@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ghtracker.model import MergeState, PullRequest, parse_pull_request
-from ghtracker.render import render_page
+from ghtracker.render import Controls, render_page
 from ghtracker.triage import Lane, Role, Tone, triage, triage_all
 
 ME = "me"
@@ -180,9 +180,11 @@ class TriageAllTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     def test_escapes_untrusted_text(self) -> None:
         pr = make_pr(title="<script>alert(1)</script>")
-        page = render_page(triage_all([pr], [], ME), ME, datetime.now(UTC))
+        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error="<b>boom</b>")
+        page = render_page(triage_all([pr], [], ME), ME, datetime.now(UTC), controls)
         self.assertNotIn("<script>alert", page)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
+        self.assertIn("&lt;b&gt;boom&lt;/b&gt;", page)
 
 
 if __name__ == "__main__":

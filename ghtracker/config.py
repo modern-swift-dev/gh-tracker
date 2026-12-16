@@ -1,0 +1,98 @@
+"""Settings from `.env` (real environment variables win), agents and the actions in `prompts/`."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PROMPTS_DIR = ROOT / "prompts"
+
+# Shell commands run in the PR's working directory. $GHT_PROMPT holds the prompt text,
+# $GHT_PROMPT_FILE the path of a file containing it.
+_BUILTIN_AGENTS = {
+    "claude": 'claude "$GHT_PROMPT"',
+    "codex": 'codex "$GHT_PROMPT"',
+    "copilot": 'copilot -i "$GHT_PROMPT"',
+}
+_AGENT_PREFIX = "GHT_AGENT_"
+
+
+@dataclass(frozen=True)
+class Agent:
+    name: str
+    command: str
+
+
+@dataclass(frozen=True)
+class Action:
+    """One prompt file in prompts/. Its first `# ` heading is the label shown in the page."""
+
+    id: str
+    label: str
+    path: Path
+
+
+@dataclass(frozen=True)
+class Config:
+    port: int
+    cache_ttl_seconds: int
+    workdir_template: str
+    agents: tuple[Agent, ...]
+    default_agent: str
+
+    def agent(self, name: str) -> Agent | None:
+        return next((a for a in self.agents if a.name == name), None)
+
+
+def load_config(env_file: Path = ROOT / ".env") -> Config:
+    values = _read_env_file(env_file) if env_file.exists() else {}
+    values.update({k: v for k, v in os.environ.items() if k.startswith("GHT_")})
+
+    commands = dict(_BUILTIN_AGENTS)
+    for key, value in values.items():
+        if key.startswith(_AGENT_PREFIX) and value:
+            commands[key.removeprefix(_AGENT_PREFIX).lower()] = value
+    agents = tuple(Agent(name, command) for name, command in commands.items())
+
+    default_agent = values.get("GHT_AGENT", "claude").lower()
+    if default_agent not in commands:
+        raise ValueError(f"GHT_AGENT={default_agent} but no such agent; known: {', '.join(commands)}")
+
+    return Config(
+        port=int(values.get("GHT_PORT", "8765")),
+        cache_ttl_seconds=int(values.get("GHT_CACHE_TTL", "300")),
+        workdir_template=values.get("GHT_WORKDIR", "~/dev/{owner}/{name}"),
+        agents=agents,
+        default_agent=default_agent,
+    )
+
+
+def load_actions(prompts_dir: Path = PROMPTS_DIR) -> tuple[Action, ...]:
+    """Read on every request, so new or renamed prompt files show up without a restart."""
+    actions = []
+    for path in sorted(prompts_dir.glob("*.md")):
+        heading = next((line[2:].strip() for line in path.read_text().splitlines() if line.startswith("# ")), "")
+        actions.append(Action(id=path.stem, label=heading or path.stem, path=path))
+    return tuple(actions)
+
+
+_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    """KEY=VALUE lines. One pair of surrounding quotes is removed; nothing is expanded."""
+    values: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = _LINE.match(line)
+        if not match:
+            raise ValueError(f"{path}: cannot parse line: {line!r}")
+        key, value = match.groups()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        values[key] = value
+    return values

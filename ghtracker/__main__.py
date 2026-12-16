@@ -1,28 +1,27 @@
-"""Usage: python3 -m ghtracker AUTHORED_JSON REVIEW_REQUESTED_JSON OUTPUT_HTML"""
+"""Usage: python3 -m ghtracker [--open]
+
+Serves the pull request page on http://127.0.0.1:$GHT_PORT. --open also opens it in your browser.
+"""
 
 from __future__ import annotations
 
 import sys
-from datetime import UTC, datetime
-from pathlib import Path
+import threading
+import webbrowser
 
-from .model import load_search
-from .render import render_page
-from .triage import triage_all
+from .config import load_config
+from .server import serve
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    if argv not in ([], ["--open"]):
         print(__doc__, file=sys.stderr)
         return 2
-    authored_path, review_path, output_path = (Path(a) for a in argv)
-    authored = load_search(authored_path)
-    review_requested = load_search(review_path)
-    items = triage_all(list(authored.pull_requests), list(review_requested.pull_requests), authored.viewer)
-
-    generated_at = datetime.fromtimestamp(authored_path.stat().st_mtime, UTC)
-    output_path.write_text(render_page(items, authored.viewer, generated_at))
-    print(f"Wrote {output_path} ({len(items)} pull requests)")
+    config = load_config()
+    if argv:
+        # The socket is bound before the browser's request can arrive.
+        threading.Timer(0.5, webbrowser.open, [f"http://127.0.0.1:{config.port}/"]).start()
+    serve(config)
     return 0
 
 

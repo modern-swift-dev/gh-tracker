@@ -1,0 +1,135 @@
+"""A local web server for the page: cached data, a refresh button and actions that launch agents."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import secrets
+import sys
+from dataclasses import dataclass
+from html import escape
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from .config import ROOT, Config, load_actions
+from .github import FetchError, Store
+from .launch import LaunchError, launch
+from .render import Controls, render_page
+
+BUILD_DIR = ROOT / "build"
+TOKEN_HEADER = "X-GHT-Token"
+
+
+@dataclass(frozen=True)
+class App:
+    config: Config
+    store: Store
+    # Sent with every POST. Other web pages cannot read it or set the header, so they
+    # cannot make this server refresh or launch agents on your behalf.
+    token: str
+
+
+def serve(config: Config) -> None:
+    store = Store(BUILD_DIR, ROOT / "queries" / "pulls.graphql", config.cache_ttl_seconds)
+    app = App(config=config, store=store, token=secrets.token_urlsafe(24))
+    server = ThreadingHTTPServer(("127.0.0.1", config.port), _handler(app))
+    print(f"Serving on http://127.0.0.1:{config.port} (Ctrl-C to stop)", file=sys.stderr)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+def _handler(app: App) -> type[BaseHTTPRequestHandler]:
+    allowed_hosts = {f"127.0.0.1:{app.config.port}", f"localhost:{app.config.port}"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if not self._host_ok():
+                return
+            if self.path != "/":
+                self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
+                return
+            error = None
+            try:
+                app.store.refresh_if_stale()
+            except FetchError as e:
+                error = str(e)
+            if not app.store.has_cache():
+                body = f"<!doctype html><title>PR tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(error or '')}</pre>"
+                self._send(HTTPStatus.BAD_GATEWAY, "text/html; charset=utf-8", body.encode())
+                return
+            snapshot = app.store.snapshot()
+            controls = Controls(
+                token=app.token,
+                actions=load_actions(),
+                agents=tuple(a.name for a in app.config.agents),
+                default_agent=app.config.default_agent,
+                error=error,
+            )
+            page = render_page(list(snapshot.items), snapshot.viewer, snapshot.fetched_at, controls)
+            self._send(HTTPStatus.OK, "text/html; charset=utf-8", page.encode())
+
+        def do_POST(self) -> None:
+            if not self._host_ok():
+                return
+            if not hmac.compare_digest(self.headers.get(TOKEN_HEADER, ""), app.token):
+                self._json(HTTPStatus.FORBIDDEN, {"error": "Stale page: reload it and try again."})
+                return
+            if self.path == "/refresh":
+                try:
+                    app.store.refresh()
+                except FetchError as e:
+                    self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+                    return
+                self._json(HTTPStatus.OK, {})
+            elif self.path == "/launch":
+                self._launch()
+            else:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+        def _launch(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                request = json.loads(self.rfile.read(length))
+                action_id, agent_name, url = str(request["action"]), str(request["agent"]), str(request["url"])
+            except (ValueError, KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            action = next((a for a in load_actions() if a.id == action_id), None)
+            agent = app.config.agent(agent_name)
+            item = app.store.snapshot().find(url)
+            if action is None or agent is None or item is None:
+                missing = "action" if action is None else "agent" if agent is None else "pull request"
+                self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {missing}: reload the page."})
+                return
+            try:
+                workdir = launch(action, agent, item, app.config.workdir_template, BUILD_DIR / "runs")
+            except LaunchError as e:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+                return
+            message = f"{action.label}: started {agent.name} on #{item.pr.number} in {workdir}"
+            self._json(HTTPStatus.OK, {"message": message})
+
+        def _host_ok(self) -> bool:
+            # Rejects DNS-rebinding attacks, where another site's name resolves to 127.0.0.1.
+            if self.headers.get("Host") in allowed_hosts:
+                return True
+            self._send(HTTPStatus.MISDIRECTED_REQUEST, "text/plain", b"Unexpected Host header")
+            return False
+
+        def _json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
+            self._send(status, "application/json", json.dumps(payload).encode())
+
+        def _send(self, status: HTTPStatus, content_type: str, body: bytes) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Handler
