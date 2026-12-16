@@ -1,0 +1,67 @@
+query($q: String!, $endCursor: String) {
+  viewer { login }
+  search(query: $q, type: ISSUE, first: 25, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on PullRequest {
+        number
+        title
+        url
+        isDraft
+        createdAt
+        updatedAt
+        additions
+        deletions
+        headRefName
+        baseRefName
+        mergeable
+        mergeStateStatus
+        reviewDecision
+        repository { nameWithOwner }
+        author { __typename login avatarUrl }
+        labels(first: 10) { nodes { name color } }
+        reviewRequests(first: 20) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { login }
+              ... on Team { slug }
+            }
+          }
+        }
+        latestReviews(first: 20) {
+          nodes { author { login } state submittedAt url }
+        }
+        reviewThreads(first: 100) {
+          nodes {
+            isResolved
+            isOutdated
+            comments(last: 1) {
+              nodes { author { __typename login } createdAt url }
+            }
+          }
+        }
+        comments(last: 1) {
+          nodes { author { __typename login } createdAt url }
+        }
+        commits(last: 1) {
+          nodes {
+            commit {
+              committedDate
+              statusCheckRollup {
+                state
+                contexts(first: 100) {
+                  nodes {
+                    __typename
+                    ... on CheckRun { name status conclusion detailsUrl }
+                    ... on StatusContext { context state targetUrl }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

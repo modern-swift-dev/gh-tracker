@@ -1,0 +1,278 @@
+"""Typed view of the data `make fetch` downloads with queries/pulls.graphql."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, Self
+
+
+class _GraphQLEnum(StrEnum):
+    """Maps values GitHub may add in the future to UNRECOGNIZED instead of crashing."""
+
+    @classmethod
+    def _missing_(cls, value: object) -> Self:
+        return cls("UNRECOGNIZED")
+
+
+class Mergeable(_GraphQLEnum):
+    MERGEABLE = "MERGEABLE"
+    CONFLICTING = "CONFLICTING"
+    UNKNOWN = "UNKNOWN"  # GitHub computes mergeability lazily; a later fetch resolves it.
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
+class MergeState(_GraphQLEnum):
+    BEHIND = "BEHIND"
+    BLOCKED = "BLOCKED"
+    CLEAN = "CLEAN"
+    DIRTY = "DIRTY"
+    DRAFT = "DRAFT"
+    HAS_HOOKS = "HAS_HOOKS"
+    UNKNOWN = "UNKNOWN"
+    UNSTABLE = "UNSTABLE"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
+class ReviewDecision(_GraphQLEnum):
+    APPROVED = "APPROVED"
+    CHANGES_REQUESTED = "CHANGES_REQUESTED"
+    REVIEW_REQUIRED = "REVIEW_REQUIRED"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
+class ReviewState(_GraphQLEnum):
+    APPROVED = "APPROVED"
+    CHANGES_REQUESTED = "CHANGES_REQUESTED"
+    COMMENTED = "COMMENTED"
+    DISMISSED = "DISMISSED"
+    PENDING = "PENDING"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
+class RollupState(_GraphQLEnum):
+    ERROR = "ERROR"
+    EXPECTED = "EXPECTED"
+    FAILURE = "FAILURE"
+    PENDING = "PENDING"
+    SUCCESS = "SUCCESS"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
+class ActorKind(_GraphQLEnum):
+    USER = "User"
+    BOT = "Bot"
+    MANNEQUIN = "Mannequin"
+    ORGANIZATION = "Organization"
+    ENTERPRISE_USER_ACCOUNT = "EnterpriseUserAccount"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
+class CheckOutcome(StrEnum):
+    PASSED = "PASSED"
+    FAILED = "FAILED"
+    PENDING = "PENDING"
+    SKIPPED = "SKIPPED"
+
+
+# CheckRun.conclusion values that GitHub's own rollup treats as failures.
+_FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+_SKIPPED_CONCLUSIONS = {"SKIPPED", "NEUTRAL", "STALE"}
+
+
+@dataclass(frozen=True)
+class Actor:
+    login: str
+    kind: ActorKind
+    avatar_url: str | None
+
+    @property
+    def is_bot(self) -> bool:
+        return self.kind is ActorKind.BOT
+
+
+@dataclass(frozen=True)
+class Comment:
+    author: Actor | None  # None when the account was deleted.
+    created_at: datetime
+    url: str
+
+
+@dataclass(frozen=True)
+class ReviewThread:
+    is_resolved: bool
+    last_comment: Comment | None
+
+
+@dataclass(frozen=True)
+class Review:
+    author: str | None
+    state: ReviewState
+    url: str
+
+
+@dataclass(frozen=True)
+class ReviewRequest:
+    """Exactly one of `user` or `team` is set when the reviewer is visible to you."""
+
+    user: str | None
+    team: str | None
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    outcome: CheckOutcome
+    url: str | None
+
+
+@dataclass(frozen=True)
+class Label:
+    name: str
+    color: str
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    number: int
+    title: str
+    url: str
+    repo: str
+    is_draft: bool
+    created_at: datetime
+    updated_at: datetime
+    additions: int
+    deletions: int
+    head_ref: str
+    base_ref: str
+    mergeable: Mergeable
+    merge_state: MergeState
+    review_decision: ReviewDecision | None
+    author: Actor | None
+    labels: tuple[Label, ...]
+    review_requests: tuple[ReviewRequest, ...]
+    latest_reviews: tuple[Review, ...]
+    review_threads: tuple[ReviewThread, ...]
+    last_comment: Comment | None
+    last_commit_at: datetime | None
+    rollup: RollupState | None  # None when the head commit has no checks at all.
+    checks: tuple[Check, ...]
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    viewer: str
+    pull_requests: tuple[PullRequest, ...]
+
+
+def load_search(path: Path) -> SearchResult:
+    """Reads the output of `gh api graphql --paginate --slurp` (a JSON array of pages)."""
+    pages: list[dict[str, Any]] = json.loads(path.read_text())
+    if not pages:
+        raise ValueError(f"{path} contains no pages")
+    viewer: str = pages[0]["data"]["viewer"]["login"]
+    prs = tuple(
+        parse_pull_request(node)
+        for page in pages
+        for node in page["data"]["search"]["nodes"]
+        if node  # Defensive: non-PR search hits come back as empty objects.
+    )
+    return SearchResult(viewer=viewer, pull_requests=prs)
+
+
+def parse_pull_request(node: dict[str, Any]) -> PullRequest:
+    head_commit = _nodes(node["commits"])[0]["commit"] if _nodes(node["commits"]) else None
+    rollup = head_commit["statusCheckRollup"] if head_commit else None
+    last_comments = _nodes(node["comments"])
+    return PullRequest(
+        number=node["number"],
+        title=node["title"],
+        url=node["url"],
+        repo=node["repository"]["nameWithOwner"],
+        is_draft=node["isDraft"],
+        created_at=_date(node["createdAt"]),
+        updated_at=_date(node["updatedAt"]),
+        additions=node["additions"],
+        deletions=node["deletions"],
+        head_ref=node["headRefName"],
+        base_ref=node["baseRefName"],
+        mergeable=Mergeable(node["mergeable"]),
+        merge_state=MergeState(node["mergeStateStatus"]),
+        review_decision=ReviewDecision(node["reviewDecision"]) if node["reviewDecision"] else None,
+        author=_actor(node["author"]),
+        labels=tuple(Label(name=n["name"], color=n["color"]) for n in _nodes(node["labels"])),
+        review_requests=tuple(_review_request(n["requestedReviewer"]) for n in _nodes(node["reviewRequests"])),
+        latest_reviews=tuple(
+            Review(
+                author=n["author"]["login"] if n["author"] else None,
+                state=ReviewState(n["state"]),
+                url=n["url"],
+            )
+            for n in _nodes(node["latestReviews"])
+        ),
+        review_threads=tuple(
+            ReviewThread(
+                is_resolved=n["isResolved"],
+                last_comment=_comment(_nodes(n["comments"])[-1]) if _nodes(n["comments"]) else None,
+            )
+            for n in _nodes(node["reviewThreads"])
+        ),
+        last_comment=_comment(last_comments[-1]) if last_comments else None,
+        last_commit_at=_date(head_commit["committedDate"]) if head_commit else None,
+        rollup=RollupState(rollup["state"]) if rollup else None,
+        checks=tuple(_check(n) for n in _nodes(rollup["contexts"])) if rollup else (),
+    )
+
+
+def _nodes(connection: dict[str, Any] | None) -> list[dict[str, Any]]:
+    return [n for n in (connection or {}).get("nodes") or [] if n]
+
+
+def _date(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def _actor(node: dict[str, Any] | None) -> Actor | None:
+    if not node:
+        return None
+    return Actor(
+        login=node["login"],
+        kind=ActorKind(node["__typename"]),
+        avatar_url=node.get("avatarUrl"),
+    )
+
+
+def _comment(node: dict[str, Any]) -> Comment:
+    return Comment(author=_actor(node["author"]), created_at=_date(node["createdAt"]), url=node["url"])
+
+
+def _review_request(reviewer: dict[str, Any] | None) -> ReviewRequest:
+    # The reviewer is null when it is a team or user you cannot see.
+    reviewer = reviewer or {}
+    return ReviewRequest(user=reviewer.get("login"), team=reviewer.get("slug"))
+
+
+def _check(node: dict[str, Any]) -> Check:
+    if node["__typename"] == "CheckRun":
+        conclusion = node["conclusion"]
+        if node["status"] != "COMPLETED" or conclusion is None:
+            outcome = CheckOutcome.PENDING
+        elif conclusion in _FAILED_CONCLUSIONS:
+            outcome = CheckOutcome.FAILED
+        elif conclusion in _SKIPPED_CONCLUSIONS:
+            outcome = CheckOutcome.SKIPPED
+        else:
+            outcome = CheckOutcome.PASSED
+        return Check(name=node["name"], outcome=outcome, url=node["detailsUrl"])
+
+    # StatusContext (commit statuses posted by external CI services).
+    state = RollupState(node["state"])
+    status_outcome = {
+        RollupState.SUCCESS: CheckOutcome.PASSED,
+        RollupState.FAILURE: CheckOutcome.FAILED,
+        RollupState.ERROR: CheckOutcome.FAILED,
+    }.get(state, CheckOutcome.PENDING)
+    return Check(name=node["context"], outcome=status_outcome, url=node["targetUrl"])
