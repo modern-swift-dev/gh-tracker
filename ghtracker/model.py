@@ -97,6 +97,7 @@ class Actor:
 @dataclass(frozen=True)
 class Comment:
     author: Actor | None  # None when the account was deleted.
+    body: str  # Plain text, Markdown already rendered away by GitHub.
     created_at: datetime
     url: str
 
@@ -104,6 +105,9 @@ class Comment:
 @dataclass(frozen=True)
 class ReviewThread:
     is_resolved: bool
+    path: str
+    line: int | None  # None when the thread is on a whole file or its line no longer exists.
+    started_by: str | None  # Login of whoever wrote the first comment.
     last_comment: Comment | None
 
 
@@ -112,6 +116,8 @@ class Review:
     author: str | None
     state: ReviewState
     url: str
+    submitted_at: datetime | None  # None while the review is pending.
+    commit_oid: str | None  # The commit the review was made on.
 
 
 @dataclass(frozen=True)
@@ -147,6 +153,7 @@ class PullRequest:
     additions: int
     deletions: int
     head_ref: str
+    head_oid: str
     base_ref: str
     mergeable: Mergeable
     merge_state: MergeState
@@ -158,6 +165,8 @@ class PullRequest:
     review_threads: tuple[ReviewThread, ...]
     last_comment: Comment | None
     last_commit_at: datetime | None
+    commit_count: int
+    commit_oids: tuple[str, ...]  # The last 100 commits, oldest first.
     rollup: RollupState | None  # None when the head commit has no checks at all.
     checks: tuple[Check, ...]
 
@@ -198,6 +207,7 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
         additions=node["additions"],
         deletions=node["deletions"],
         head_ref=node["headRefName"],
+        head_oid=node["headRefOid"],
         base_ref=node["baseRefName"],
         mergeable=Mergeable(node["mergeable"]),
         merge_state=MergeState(node["mergeStateStatus"]),
@@ -210,18 +220,25 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
                 author=n["author"]["login"] if n["author"] else None,
                 state=ReviewState(n["state"]),
                 url=n["url"],
+                submitted_at=_date(n["submittedAt"]) if n["submittedAt"] else None,
+                commit_oid=n["commit"]["oid"] if n["commit"] else None,
             )
             for n in _nodes(node["latestReviews"])
         ),
         review_threads=tuple(
             ReviewThread(
                 is_resolved=n["isResolved"],
+                path=n["path"],
+                line=n["line"],
+                started_by=next((c["author"]["login"] for c in _nodes(n["starter"]) if c["author"]), None),
                 last_comment=_comment(_nodes(n["comments"])[-1]) if _nodes(n["comments"]) else None,
             )
             for n in _nodes(node["reviewThreads"])
         ),
         last_comment=_comment(last_comments[-1]) if last_comments else None,
         last_commit_at=_date(head_commit["committedDate"]) if head_commit else None,
+        commit_count=node["allCommits"]["totalCount"],
+        commit_oids=tuple(n["commit"]["oid"] for n in _nodes(node["allCommits"])),
         rollup=RollupState(rollup["state"]) if rollup else None,
         checks=tuple(_check(n) for n in _nodes(rollup["contexts"])) if rollup else (),
     )
@@ -246,7 +263,9 @@ def _actor(node: dict[str, Any] | None) -> Actor | None:
 
 
 def _comment(node: dict[str, Any]) -> Comment:
-    return Comment(author=_actor(node["author"]), created_at=_date(node["createdAt"]), url=node["url"])
+    return Comment(
+        author=_actor(node["author"]), body=node["bodyText"], created_at=_date(node["createdAt"]), url=node["url"]
+    )
 
 
 def _review_request(reviewer: dict[str, Any] | None) -> ReviewRequest:

@@ -62,6 +62,15 @@
     }
   });
 
+  // Line-3 toggles open the panel of failing checks or unanswered comments under their row.
+  for (const toggle of document.querySelectorAll(".toggle")) {
+    toggle.addEventListener("click", () => {
+      const panel = document.getElementById(toggle.getAttribute("aria-controls"));
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    });
+  }
+
   // Talking back to the local server. The token proves the request comes from this page.
   const token = document.querySelector('meta[name="ght-token"]').content;
   const post = async (path, body = {}) => {

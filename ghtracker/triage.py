@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 
-from .model import Check, CheckOutcome, Mergeable, MergeState, PullRequest, ReviewDecision, ReviewState, RollupState
+from .model import Check, CheckOutcome, Comment, Mergeable, MergeState, PullRequest, ReviewDecision, ReviewState, RollupState
 
 
 class Role(Enum):
     AUTHOR = "author"  # You opened the pull request.
     REVIEWER = "reviewer"  # Your review (or your team's) is requested.
+    PARTICIPANT = "participant"  # You commented on it or were mentioned, without being its author or reviewer.
 
 
 class Lane(Enum):
@@ -24,6 +28,7 @@ class Lane(Enum):
     AWAITING_REPLY = "reply"
     WAITING = "waiting"
     DRAFT = "draft"
+    FOLLOWING = "following"
 
     @property
     def title(self) -> str:
@@ -35,7 +40,7 @@ class Lane(Enum):
 
     @property
     def needs_you(self) -> bool:
-        return self not in (Lane.WAITING, Lane.DRAFT)
+        return self not in (Lane.WAITING, Lane.DRAFT, Lane.FOLLOWING)
 
 
 _LANE_TEXT: dict[Lane, tuple[str, str]] = {
@@ -47,6 +52,7 @@ _LANE_TEXT: dict[Lane, tuple[str, str]] = {
     Lane.AWAITING_REPLY: ("Awaiting your reply", "Unresolved review threads or new comments from others."),
     Lane.WAITING: ("Waiting on others", "Reviews or checks still in progress. Nothing to do yet."),
     Lane.DRAFT: ("Drafts", "Your work in progress."),
+    Lane.FOLLOWING: ("Following", "Others' pull requests you commented on or were mentioned in. Nothing new for you."),
 }
 
 
@@ -58,6 +64,14 @@ class Tone(Enum):
     NEUTRAL = "neutral"
 
 
+class MergeStatus(Enum):
+    """Whether GitHub would let this pull request be merged right now."""
+
+    MERGEABLE = "mergeable"  # Green: nothing stands in the way.
+    BLOCKED = "blocked"  # Red: something is wrong (changes requested, conflicts, failing checks).
+    PENDING = "pending"  # Gray: something is missing (approval, running checks, draft, ...).
+
+
 @dataclass(frozen=True)
 class Badge:
     label: str
@@ -66,14 +80,41 @@ class Badge:
 
 
 @dataclass(frozen=True)
+class PendingComment:
+    """The last word of a conversation, written by someone else and not answered by you yet."""
+
+    author: str
+    body: str
+    url: str
+    created_at: datetime
+    location: str | None  # "path/to/file.swift:42" for review threads, None for the conversation tab.
+
+
+@dataclass(frozen=True)
+class UnseenCommits:
+    """Commits pushed since the last review: yours on others' pull requests, anyone else's on your own."""
+
+    count: int
+    url: str  # The changes in just those commits when GitHub can show them, otherwise the commit list.
+    hint: str  # What the count is measured from, for a tooltip.
+
+
+@dataclass(frozen=True)
 class TriagedPR:
     pr: PullRequest
     role: Role
     lane: Lane
+    merge_status: MergeStatus
+    merge_reasons: tuple[str, ...]  # Why it has that status, for a tooltip.
     badges: tuple[Badge, ...]
+    checks_failing: bool  # Can be True with no failed_checks when GitHub didn't list them all.
+    failed_checks: tuple[Check, ...]
+    pending_comments: tuple[PendingComment, ...]
+    unseen_commits: UnseenCommits
 
-
-_MAX_LISTED_CHECKS = 3
+    @property
+    def checks_url(self) -> str:
+        return f"{self.pr.url}/checks"
 
 
 def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
@@ -91,65 +132,26 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
     failed_checks = _unique_by_name([c for c in pr.checks if c.outcome is CheckOutcome.FAILED])
     checks_failing = bool(failed_checks) or pr.rollup in (RollupState.FAILURE, RollupState.ERROR)
     checks_pending = not checks_failing and pr.rollup in (RollupState.PENDING, RollupState.EXPECTED)
-
-    # Threads where someone other than you spoke last.
-    open_threads = [
-        t
-        for t in pr.review_threads
-        if not t.is_resolved and t.last_comment and (t.last_comment.author is None or t.last_comment.author.login != viewer)
-    ]
-    # The latest conversation comment, if a human other than you wrote it after the last commit.
-    new_comment = pr.last_comment
-    if new_comment and (
-        new_comment.author is None
-        or new_comment.author.login == viewer
-        or new_comment.author.is_bot
-        or (pr.last_commit_at is not None and new_comment.created_at < pr.last_commit_at)
-    ):
-        new_comment = None
-
     ready = (
         not pr.is_draft
         and pr.merge_state in (MergeState.CLEAN, MergeState.HAS_HOOKS)
         and (approved or not pr.review_requests)
     )
+    pending_comments = _pending_comments(pr, role, viewer)
 
     badges: list[Badge] = []
     if role is Role.REVIEWER:
         badges.extend(_review_request_badges(pr, viewer))
-    if ready and role is Role.AUTHOR:
-        badges.append(Badge("Ready to merge", Tone.SUCCESS, pr.url))
-    elif approved:
-        badges.append(Badge("Approved", Tone.SUCCESS, pr.url))
-    for review in changes_requested_by:
-        badges.append(Badge(f"Changes requested by @{review.author or 'ghost'}", Tone.DANGER, review.url))
     if conflicts:
         badges.append(Badge("Merge conflicts", Tone.WARNING, pr.url))
     elif behind:
         badges.append(Badge("Behind base", Tone.WARNING, pr.url))
-    if checks_failing:
-        for check in failed_checks[:_MAX_LISTED_CHECKS]:
-            badges.append(Badge(f"✕ {check.name}", Tone.DANGER, check.url or f"{pr.url}/checks"))
-        hidden = len(failed_checks) - _MAX_LISTED_CHECKS
-        if hidden > 0 or not failed_checks:
-            label = f"+{hidden} more failing" if hidden > 0 else "Checks failing"
-            badges.append(Badge(label, Tone.DANGER, f"{pr.url}/checks"))
-    elif checks_pending:
-        badges.append(Badge("Checks running", Tone.NEUTRAL, f"{pr.url}/checks"))
-    if role is Role.AUTHOR:
-        if open_threads:
-            first = open_threads[0].last_comment
-            noun = "thread" if len(open_threads) == 1 else "threads"
-            badges.append(Badge(f"{len(open_threads)} unresolved {noun}", Tone.WARNING, first.url if first else pr.url))
-        if new_comment:
-            who = new_comment.author.login if new_comment.author else "ghost"
-            badges.append(Badge(f"New comment from @{who}", Tone.INFO, new_comment.url))
-    if pr.mergeable is Mergeable.UNKNOWN:
-        badges.append(Badge("Mergeability not computed yet", Tone.NEUTRAL, pr.url))
 
     lane: Lane
     if role is Role.REVIEWER:
         lane = Lane.REVIEW_REQUESTED
+    elif role is Role.PARTICIPANT:
+        lane = Lane.AWAITING_REPLY if pending_comments else Lane.FOLLOWING
     elif pr.is_draft:
         lane = Lane.DRAFT
     elif changes_requested_by:
@@ -158,21 +160,133 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
         lane = Lane.NEEDS_REBASE
     elif checks_failing:
         lane = Lane.CHECKS_FAILING
-    elif open_threads or new_comment:
+    elif pending_comments:
         lane = Lane.AWAITING_REPLY
     elif ready:
         lane = Lane.READY_TO_MERGE
     else:
         lane = Lane.WAITING
 
-    return TriagedPR(pr=pr, role=role, lane=lane, badges=tuple(badges))
+    # Merge status. Unlike the lane, it counts a re-requested reviewer's "changes requested": GitHub still blocks on it.
+    blockers: list[str] = []
+    requesters = [r.author or "ghost" for r in pr.latest_reviews if r.state is ReviewState.CHANGES_REQUESTED]
+    if requesters:
+        blockers.append("Changes requested by " + ", ".join(f"@{name}" for name in requesters))
+    elif pr.review_decision is ReviewDecision.CHANGES_REQUESTED:
+        blockers.append("Changes requested")
+    if conflicts:
+        blockers.append("Merge conflicts")
+    if checks_failing:
+        count = len(failed_checks)
+        blockers.append(f"{count} failing check{'s' if count != 1 else ''}" if count else "Checks failing")
+
+    merge_status: MergeStatus
+    reasons: list[str]
+    if blockers:
+        merge_status, reasons = MergeStatus.BLOCKED, blockers
+    elif ready:
+        merge_status, reasons = MergeStatus.MERGEABLE, ["Ready to merge" + (": approved, checks green" if approved else "")]
+    else:
+        merge_status, reasons = MergeStatus.PENDING, _missing(pr, approved, behind, checks_pending)
+
+    return TriagedPR(
+        pr=pr,
+        role=role,
+        lane=lane,
+        merge_status=merge_status,
+        merge_reasons=tuple(reasons),
+        badges=tuple(badges),
+        checks_failing=checks_failing,
+        failed_checks=tuple(failed_checks),
+        pending_comments=tuple(pending_comments),
+        unseen_commits=_unseen_commits(pr, role, viewer),
+    )
 
 
-def triage_all(authored: list[PullRequest], review_requested: list[PullRequest], viewer: str) -> list[TriagedPR]:
-    """Triage both searches, drop duplicates, and sort by lane then least recently updated first."""
+def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits:
+    if role is Role.REVIEWER:
+        reviews = [r for r in pr.latest_reviews if r.author == viewer]
+        since, never = "your last review", "You haven't reviewed it yet"
+    else:
+        reviews = [r for r in pr.latest_reviews if r.author != viewer]
+        since, never = "the last review", "Nobody has reviewed it yet"
+    commits_url = f"{pr.url}/commits"
+    submitted = [r for r in reviews if r.submitted_at is not None]
+    if not submitted:
+        return UnseenCommits(pr.commit_count, commits_url, never)
+    latest = max(submitted, key=lambda r: r.submitted_at or datetime.min)
+    if latest.commit_oid not in pr.commit_oids:
+        # Force-pushed since: the reviewed commit is gone from the branch, so all of it is new.
+        return UnseenCommits(pr.commit_count, commits_url, f"The branch was rewritten since {since}")
+    count = len(pr.commit_oids) - pr.commit_oids.index(latest.commit_oid) - 1
+    url = f"{pr.url}/files/{latest.commit_oid}..{pr.head_oid}" if count else commits_url
+    return UnseenCommits(count, url, f"Commits pushed since {since}")
+
+
+def _missing(pr: PullRequest, approved: bool, behind: bool, checks_pending: bool) -> list[str]:
+    """What stands between a pull request that has no blocker and the merge button."""
+    missing: list[str] = []
+    if pr.is_draft:
+        missing.append("Draft")
+    if not approved:
+        missing.append("Awaiting approval")
+    if checks_pending:
+        missing.append("Checks running")
+    if behind:
+        missing.append("Behind the base branch")
+    if pr.mergeable is Mergeable.UNKNOWN:
+        missing.append("GitHub hasn't computed mergeability yet")
+    return missing or ["Not mergeable yet"]
+
+
+def _pending_comments(pr: PullRequest, role: Role, viewer: str) -> list[PendingComment]:
+    """Comments where someone else spoke last and you haven't answered.
+
+    Review threads: any unresolved one on your own pull request, only the ones you started on others'.
+    Conversation: the latest comment, if a human other than you wrote it, and either it's on your own pull
+    request and newer than your last commit, or it's on someone else's and @mentions you.
+    """
+    result: list[PendingComment] = []
+    for thread in pr.review_threads:
+        last = thread.last_comment
+        if thread.is_resolved or last is None or (last.author is not None and last.author.login == viewer):
+            continue
+        if role is not Role.AUTHOR and thread.started_by != viewer:
+            continue
+        location = f"{thread.path}:{thread.line}" if thread.line is not None else thread.path
+        result.append(_pending(last, location))
+
+    last = pr.last_comment
+    if last is None or last.author is None or last.author.login == viewer or last.author.is_bot:
+        return result
+    if role is Role.AUTHOR:
+        if pr.last_commit_at is None or last.created_at >= pr.last_commit_at:
+            result.append(_pending(last, None))
+    elif _mentions(last.body, viewer):
+        result.append(_pending(last, None))
+    return result
+
+
+def _mentions(text: str, login: str) -> bool:
+    return re.search(rf"(?<![\w@])@{re.escape(login)}(?![\w-])", text, re.IGNORECASE) is not None
+
+
+def _pending(comment: Comment, location: str | None) -> PendingComment:
+    return PendingComment(
+        author=comment.author.login if comment.author else "ghost",
+        body=comment.body,
+        url=comment.url,
+        created_at=comment.created_at,
+        location=location,
+    )
+
+
+def triage_all(searches: Sequence[tuple[Role, Sequence[PullRequest]]], viewer: str) -> list[TriagedPR]:
+    """Triage every search's results, keeping the first role a pull request was found with, then sort by
+    lane and least recently updated first. List the searches by priority: author, reviewer, participant."""
     seen: set[str] = set()
     result: list[TriagedPR] = []
-    for role, prs in ((Role.AUTHOR, authored), (Role.REVIEWER, review_requested)):
+    for role, prs in searches:
         for pr in prs:
             if pr.url not in seen:
                 seen.add(pr.url)

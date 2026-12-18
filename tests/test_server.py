@@ -83,7 +83,8 @@ class ServerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         cache = Path(self.tmp.name)
         (cache / "authored.json").write_text(json.dumps([_search_page([_pr_node()])]))
-        (cache / "review-requested.json").write_text(json.dumps([_search_page([])]))
+        for name in ("review-requested.json", "commented.json", "mentioned.json"):
+            (cache / name).write_text(json.dumps([_search_page([])]))
 
         self.port = _free_port()
         config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template="/nonexistent/{owner}/{name}", agents=(), default_agent="claude")
@@ -142,6 +143,7 @@ def _pr_node() -> dict[str, Any]:
         "additions": 1,
         "deletions": 1,
         "headRefName": "feature",
+        "headRefOid": "c1",
         "baseRefName": "main",
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "BLOCKED",
@@ -153,6 +155,7 @@ def _pr_node() -> dict[str, Any]:
         "latestReviews": {"nodes": []},
         "reviewThreads": {"nodes": []},
         "comments": {"nodes": []},
+        "allCommits": {"totalCount": 1, "nodes": [{"commit": {"oid": "c1"}}]},
         "commits": {"nodes": []},
     }
 

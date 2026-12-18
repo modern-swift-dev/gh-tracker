@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
 from pathlib import Path
 
 from .config import Action
-from .model import PullRequest
-from .triage import Badge, Lane, TriagedPR
+from .triage import Badge, Lane, MergeStatus, PendingComment, TriagedPR
 
 _ASSETS = Path(__file__).parent / "assets"
 
@@ -129,15 +129,23 @@ def _lane(lane: Lane, items: list[TriagedPR], has_actions: bool) -> str:
 
 
 def _row(item: TriagedPR, has_actions: bool) -> str:
+    """Line 1: merge status, id, title. Line 2: author, last update. Line 3: comments, commits, labels, extras."""
     pr = item.pr
     author = pr.author.login if pr.author else "ghost"
-    avatar = pr.author.avatar_url if pr.author and pr.author.avatar_url else ""
     search_text = " ".join([pr.title, pr.repo, f"#{pr.number}", author, pr.head_ref, *(lbl.name for lbl in pr.labels)])
+    panel_id = "pr-" + re.sub(r"[^A-Za-z0-9]+", "-", f"{pr.repo}-{pr.number}")
     labels = "".join(
-        f'<span class="label" style="--c:#{escape(lbl.color)}">{escape(lbl.name)}</span>' for lbl in pr.labels[:3]
+        f'<span class="label" style="--c:#{escape(lbl.color)}">{escape(lbl.name)}</span>' for lbl in pr.labels
     )
-    badges = "".join(_badge(b) for b in item.badges)
-    size_name, size_title = _size(pr)
+    line3 = "".join(
+        [
+            _comments_stat(item, panel_id),
+            _commits_stat(item),
+            labels,
+            _checks_toggle(item, panel_id),
+            *(_badge(b) for b in item.badges),
+        ]
+    )
     run = (
         f'<button class="run" type="button" title="Run an action on #{pr.number}">'
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>Run</button>'
@@ -146,20 +154,118 @@ def _row(item: TriagedPR, has_actions: bool) -> str:
     )
     return f"""
         <li class="pr" data-search="{escape(search_text.lower())}" data-url="{escape(pr.url)}" data-ref="{escape(f"{pr.repo}#{pr.number}")}">
-          <img class="avatar" src="{escape(avatar)}" alt="" loading="lazy" width="32" height="32">
+          {_status_icon(item)}
           <div class="main">
-            <div class="title-line"><a class="title" href="{escape(pr.url)}" target="_blank" rel="noopener">{escape(pr.title)}</a>{labels}</div>
-            <div class="meta">
-              <span class="repo">{escape(pr.repo)}</span><span class="num">#{pr.number}</span>
-              <span class="sep">·</span><span class="branch" title="{escape(pr.head_ref)} → {escape(pr.base_ref)}">{escape(pr.head_ref)}</span>
-              <span class="sep">·</span><span>@{escape(author)}</span>
-              <span class="sep">·</span><span>updated {_time(pr.updated_at)}</span>
-              <span class="sep">·</span><span class="size" title="{size_title}">{size_name}</span>
-            </div>
+            <div class="line1"><span class="ref">{escape(pr.repo)}#{pr.number}</span><a class="title" href="{escape(pr.url)}" target="_blank" rel="noopener">{escape(pr.title)}</a></div>
+            <div class="line2"><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {_time(pr.updated_at)}</span></div>
+            <div class="line3">{line3}</div>
           </div>
-          <div class="badges">{badges}</div>
-          {run}
+          {run}{_panels(item, panel_id)}
         </li>"""
+
+
+_CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>'
+_ICON_COMMENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>'
+_ICON_COMMIT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4m5 0h4"/></svg>'
+_ICON_CROSS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg>'
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _comments_stat(item: TriagedPR, panel_id: str) -> str:
+    count = len(item.pending_comments)
+    text = _plural(count, "unanswered comment")
+    if not count:
+        return f'<span class="stat zero">{_ICON_COMMENT}{text}</span>'
+    return (
+        f'<button type="button" class="toggle comments-toggle" aria-expanded="false" aria-controls="{panel_id}-comments">'
+        f"{_CHEVRON}{_ICON_COMMENT}{text}</button>"
+    )
+
+
+def _commits_stat(item: TriagedPR) -> str:
+    unseen = item.unseen_commits
+    text = _plural(unseen.count, "unseen commit")
+    if not unseen.count:
+        return f'<span class="stat zero" title="{escape(unseen.hint)}">{_ICON_COMMIT}{text}</span>'
+    return (
+        f'<a class="stat unseen" href="{escape(unseen.url)}" target="_blank" rel="noopener" title="{escape(unseen.hint)}">'
+        f"{_ICON_COMMIT}{text}</a>"
+    )
+
+
+def _checks_toggle(item: TriagedPR, panel_id: str) -> str:
+    if not item.checks_failing:
+        return ""
+    count = len(item.failed_checks)
+    text = _plural(count, "failing check") if count else "Checks failing"
+    return (
+        f'<button type="button" class="toggle checks-toggle" aria-expanded="false" aria-controls="{panel_id}-checks">'
+        f"{_CHEVRON}{_ICON_CROSS}{text}</button>"
+    )
+
+
+_STATUS_TEXT: dict[MergeStatus, str] = {
+    MergeStatus.MERGEABLE: "Can be merged",
+    MergeStatus.BLOCKED: "Cannot be merged",
+    MergeStatus.PENDING: "Not mergeable yet",
+}
+_STATUS_GLYPH: dict[MergeStatus, str] = {
+    MergeStatus.MERGEABLE: '<circle cx="8" cy="8" r="7"/><path class="mark" d="m5 8.2 2 2 4-4.4"/>',
+    MergeStatus.BLOCKED: '<circle cx="8" cy="8" r="7"/><path class="mark" d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8"/>',
+    MergeStatus.PENDING: '<circle cx="8" cy="8" r="7"/><path class="mark" d="M8 4.8V8l2.2 1.5"/>',
+}
+
+
+def _status_icon(item: TriagedPR) -> str:
+    text = f"{_STATUS_TEXT[item.merge_status]}: {'; '.join(item.merge_reasons)}"
+    return (
+        f'<span class="status status-{item.merge_status.value}" role="img" aria-label="{escape(text)}" title="{escape(text)}">'
+        f'<svg viewBox="0 0 16 16" aria-hidden="true">{_STATUS_GLYPH[item.merge_status]}</svg></span>'
+    )
+
+
+_MAX_COMMENT_CHARS = 600
+
+
+def _panels(item: TriagedPR, panel_id: str) -> str:
+    """Hidden panels, opened by the toggles on line 3: each failing check and each unanswered comment."""
+    panels: list[str] = []
+    if item.checks_failing:
+        links = "".join(
+            f'<li><a class="check" href="{escape(c.url or item.checks_url)}" target="_blank" rel="noopener">'
+            f"{_ICON_CROSS}<span>{escape(c.name)}</span></a></li>"
+            for c in item.failed_checks
+        )
+        panels.append(
+            f'<div class="panel" id="{panel_id}-checks" hidden><h3>Failing checks '
+            f'<a href="{escape(item.checks_url)}" target="_blank" rel="noopener">All checks ↗</a></h3>'
+            f'<ul class="checks">{links}</ul></div>'
+        )
+    if item.pending_comments:
+        comments = "".join(_comment(c) for c in item.pending_comments)
+        panels.append(
+            f'<div class="panel" id="{panel_id}-comments" hidden><h3>Unanswered comments</h3>'
+            f'<ul class="comments">{comments}</ul></div>'
+        )
+    return "".join(panels)
+
+
+def _comment(comment: PendingComment) -> str:
+    body = comment.body.strip() or "(no text)"
+    if len(body) > _MAX_COMMENT_CHARS:
+        body = body[:_MAX_COMMENT_CHARS].rstrip() + "…"
+    where = (
+        f' on <code>{escape(comment.location)}</code>' if comment.location else " in the conversation"
+    )
+    return (
+        f'<li><a class="comment" href="{escape(comment.url)}" target="_blank" rel="noopener" title="Open this comment on GitHub">'
+        f'<span class="comment-head"><strong>@{escape(comment.author)}</strong>{where}'
+        f'<span class="sep">·</span>{_time(comment.created_at)}<span class="go">↗</span></span>'
+        f'<span class="comment-body">{escape(body)}</span></a></li>'
+    )
 
 
 def _badge(badge: Badge) -> str:
@@ -173,9 +279,3 @@ def _time(value: datetime, extra_attr: str = "") -> str:
     iso = value.isoformat()
     attr = f" {extra_attr}" if extra_attr else ""
     return f'<time class="rel" datetime="{iso}"{attr}>{value:%Y-%m-%d %H:%M}</time>'
-
-
-def _size(pr: PullRequest) -> tuple[str, str]:
-    changed = pr.additions + pr.deletions
-    name = next(n for limit, n in ((10, "XS"), (50, "S"), (250, "M"), (1000, "L"), (float("inf"), "XL")) if changed < limit)
-    return name, f"+{pr.additions} −{pr.deletions}"

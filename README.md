@@ -14,7 +14,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 
 ## What you see
 
-Two GitHub searches feed the page: open PRs **you authored** and open PRs **where your review is requested** (directly or through a team). Each PR goes into exactly one lane. The first lane that matches wins:
+Four GitHub searches feed the page: open PRs **you authored**, open PRs **where your review is requested** (directly or through a team), and others' open PRs **you commented on** (code review comments included) or **that mention you**. A PR found by several searches counts as yours first, then as a review request. Each PR goes into exactly one lane. The first lane that matches wins:
 
 | Lane | Your PRs land here when… |
 | --- | --- |
@@ -23,11 +23,28 @@ Two GitHub searches feed the page: open PRs **you authored** and open PRs **wher
 | Changes requested | a reviewer requested changes and hasn't been asked to re-review |
 | Needs rebase | it has merge conflicts, or branch protection says it's behind its base branch |
 | Checks failing | a CI check run or commit status failed |
-| Awaiting your reply | someone else spoke last in an unresolved review thread, or a human left a comment after your last commit |
+| Awaiting your reply | someone else spoke last in an unresolved review thread, or a human left a comment after your last commit. *(Others' PRs you commented on or were mentioned in)* someone replied in a review thread you started, or the latest comment @mentions you |
 | Waiting on others | none of the above, e.g. reviews pending or checks running |
 | Drafts | your draft PRs |
+| Following | *(others' PRs you commented on or were mentioned in)* nothing new for you |
 
-Badges on each row explain why it's in that lane and link straight to the failing check, review or comment.
+Each pull request is three lines:
+
+1. Merge status icon, `owner/repo#number`, title
+2. Author, last update
+3. Unanswered comments, unseen commits, labels, then failing checks and a few badges (review requested, merge conflicts…)
+
+**Unanswered comments** are unresolved review threads where someone else spoke last. On your own PRs that's any such thread, plus a human's conversation comment newer than your last commit. On others' PRs it's only the threads you started. Click the count to read them; click a comment to open it on GitHub.
+
+**Unseen commits** are the commits pushed since the last review: yours on others' PRs, anyone else's on your own. The count links to the changes in just those commits. If the branch was force-pushed since the review, every commit counts as unseen and the link goes to the commit list.
+
+The icon in front of each pull request is its merge status. Hover it to see why.
+
+- **Green check**: GitHub would merge it now.
+- **Red cross**: something is wrong: changes requested, merge conflicts or failing checks.
+- **Gray clock**: something is missing: approval, running checks, an update from the base branch, or it's a draft.
+
+Clicking the failing-checks count lists every failing check, each linking to that check's page.
 
 ## Actions
 

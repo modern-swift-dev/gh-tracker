@@ -13,6 +13,7 @@ query($q: String!, $endCursor: String) {
         additions
         deletions
         headRefName
+        headRefOid
         baseRefName
         mergeable
         mergeStateStatus
@@ -30,19 +31,28 @@ query($q: String!, $endCursor: String) {
           }
         }
         latestReviews(first: 20) {
-          nodes { author { login } state submittedAt url }
+          nodes { author { login } state submittedAt url commit { oid } }
         }
         reviewThreads(first: 100) {
           nodes {
             isResolved
             isOutdated
+            path
+            line
+            starter: comments(first: 1) {
+              nodes { author { login } }
+            }
             comments(last: 1) {
-              nodes { author { __typename login } createdAt url }
+              nodes { author { __typename login } bodyText createdAt url }
             }
           }
         }
         comments(last: 1) {
-          nodes { author { __typename login } createdAt url }
+          nodes { author { __typename login } bodyText createdAt url }
+        }
+        allCommits: commits(last: 100) {
+          totalCount
+          nodes { commit { oid } }
         }
         commits(last: 1) {
           nodes {
