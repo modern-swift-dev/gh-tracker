@@ -1,5 +1,5 @@
 (() => {
-  // Relative timestamps, computed when the page is opened so they never go stale.
+  // Relative timestamps, computed in the browser and kept current every minute.
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   const units = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
   const relative = (date) => {
@@ -9,13 +9,24 @@
     }
     return "just now";
   };
-  for (const el of document.querySelectorAll("time.rel")) {
-    const date = new Date(el.dateTime);
-    el.title = date.toLocaleString();
-    el.textContent = relative(date);
-  }
+  const times = [...document.querySelectorAll("time.rel")];
+  for (const el of times) el.title = new Date(el.dateTime).toLocaleString();
+
+  // The data's age: amber once older than the refresh interval (with a little time to fetch),
+  // red once much older, or when the last fetch failed and some of it couldn't be updated.
   const generated = document.querySelector("[data-generated]");
-  if (generated && Date.now() - new Date(generated.dateTime) > 60 * 60 * 1000) document.body.classList.add("stale");
+  const ttl = Number(generated.dataset.ttl) * 1000;
+  const minutes = Math.round(ttl / 60000);
+  generated.title = `Fetched ${new Date(generated.dateTime).toLocaleString()}. Fetched again every ${minutes} minute${minutes === 1 ? "" : "s"} while this page is open.`;
+  const updateTimes = () => {
+    for (const el of times) el.textContent = relative(new Date(el.dateTime));
+    const age = Date.now() - new Date(generated.dateTime);
+    const stale = "failed" in generated.dataset || age > Math.max(60 * 60 * 1000, 2 * ttl);
+    generated.classList.toggle("age-stale", stale);
+    generated.classList.toggle("age-old", !stale && age > ttl + 2 * 60 * 1000);
+  };
+  updateTimes();
+  setInterval(updateTimes, 60 * 1000);
 
   // Filtering: free-text search combined with an optional lane picked from the tiles.
   const input = document.getElementById("q");
@@ -62,6 +73,48 @@
     }
   });
 
+  // The period is applied by the server, so picking one reloads the page with it.
+  document.getElementById("days").addEventListener("change", (event) => {
+    const url = new URL(location.href);
+    url.searchParams.set("days", event.target.value);
+    location.assign(url);
+  });
+
+  // The statistics stay folded or unfolded across reloads.
+  const stats = document.getElementById("stats");
+  try {
+    if (localStorage.getItem("ght-stats") === "closed") stats.open = false;
+  } catch {}
+  stats.addEventListener("toggle", () => {
+    try { localStorage.setItem("ght-stats", stats.open ? "open" : "closed"); } catch {}
+  });
+
+  // Repository filter: tick any number of repositories; the page reloads with them when the menu closes.
+  const repoMenu = document.getElementById("repo-menu");
+  const repoButton = document.getElementById("repos");
+  const repoAll = document.getElementById("repo-all");
+  const repoBoxes = [...repoMenu.querySelectorAll('input[name="repo"]')];
+  const pickedRepos = () => repoBoxes.filter((box) => box.checked).map((box) => box.value);
+  const initialRepos = pickedRepos().join("\n");
+  repoAll.addEventListener("change", () => {
+    if (repoAll.checked) for (const box of repoBoxes) box.checked = false;
+    else if (pickedRepos().length === 0) repoAll.checked = true; // "None" isn't a choice.
+  });
+  for (const box of repoBoxes) box.addEventListener("change", () => (repoAll.checked = pickedRepos().length === 0));
+  document.getElementById("repo-done").addEventListener("click", () => repoMenu.hidePopover());
+  repoMenu.addEventListener("toggle", (event) => {
+    if (event.newState === "open") {
+      const rect = repoButton.getBoundingClientRect();
+      repoMenu.style.top = `${rect.bottom + 6}px`;
+      repoMenu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - repoMenu.offsetWidth - 8))}px`;
+    } else if (pickedRepos().join("\n") !== initialRepos) {
+      const url = new URL(location.href);
+      url.searchParams.delete("repo");
+      for (const repo of pickedRepos()) url.searchParams.append("repo", repo);
+      location.assign(url);
+    }
+  });
+
   // Line-3 toggles open the panel of failing checks or unanswered comments under their row.
   for (const toggle of document.querySelectorAll(".toggle")) {
     toggle.addEventListener("click", () => {
@@ -96,20 +149,63 @@
 
   const refresh = document.getElementById("refresh");
   const refreshLabel = refresh.querySelector("span");
+  const busy = (isBusy) => {
+    refresh.disabled = isBusy;
+    refresh.classList.toggle("busy", isBusy);
+    refreshLabel.textContent = isBusy ? "Refreshing…" : "Refresh";
+  };
+  let newData = false; // Fetched in the background, not shown yet.
   refresh.addEventListener("click", async () => {
-    refresh.disabled = true;
-    refresh.classList.add("busy");
-    refreshLabel.textContent = "Refreshing…";
+    if (newData) return location.reload();
+    busy(true);
     try {
       await post("/refresh");
       location.reload();
     } catch (error) {
       notify(error.message, true);
-      refresh.disabled = false;
-      refresh.classList.remove("busy");
-      refreshLabel.textContent = "Refresh";
+      busy(false);
     }
   });
+
+  // Newer data, or a failed fetch to report: reload, unless you're filtering or have a menu open;
+  // then the button offers it.
+  const showNewData = () => {
+    const idle = !input.value && document.activeElement !== input && !document.querySelector(":popover-open");
+    if (idle) return location.reload();
+    busy(false);
+    newData = true;
+    refreshLabel.textContent = "Show new data";
+  };
+  // Asking for the status also makes the server fetch again once the data is older than the refresh
+  // interval. Asked every minute while the page is visible, and when you come back to it.
+  let waiting = "refreshing" in document.body.dataset; // A fetch is running: it ends with new data or an error.
+  let checking = false;
+  const check = async () => {
+    if (checking || newData) return;
+    checking = true;
+    try {
+      for (;;) {
+        const status = await (await fetch("/status")).json();
+        if (!status.refreshing) {
+          if (waiting || status.fetched_at !== generated.dateTime) showNewData();
+          return;
+        }
+        waiting = true;
+        busy(true);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    } catch {
+      // The server is gone; the next check tries again.
+    } finally {
+      checking = false;
+    }
+  };
+  if (waiting) {
+    busy(true);
+    check();
+  }
+  setInterval(() => document.visibilityState === "visible" && check(), 60 * 1000);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && check());
 
   // One shared "Run" menu, placed under whichever row's button opened it.
   const menu = document.getElementById("run-menu");

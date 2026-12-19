@@ -10,41 +10,95 @@ make open              # ...and open it in your browser
 
 Requires `gh` (logged in with `gh auth login`), macOS and Python 3.12+. There are no other dependencies.
 
-The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (5 minutes by default), so reloading the page doesn't hit the API. **Refresh** always fetches again. If a fetch fails, the page keeps showing the cached data and says why.
+The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. If you're filtering or have a menu open then, the button says **Show new data** instead. **Refresh** always fetches again.
+
+### How fresh is it?
+
+- **Data from…** under the title is the age of the oldest data on the page, kept current every minute. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
+- **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't fetch.
+- **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. The page waits another `GHT_CACHE_TTL` before trying again on its own.
+- **Closed or merged PRs are left out:** GitHub's search can still find a PR for a while after it's closed or merged; each PR's own state is checked.
+- **Cut lists say so:**
+  - **Review threads:** only the first 50 of a PR are checked, and a badge says when there are more.
+  - **Commits:** only the last 100 are read, so the count shows `100+` when your last review is older than those.
+  - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
+  - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
+
+Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A page of up to 25 open PRs costs 27 points, a page of history 1, so a fetch costs from about 85 points (few PRs) to about 200 (a hundred open review requests).
 
 ## What you see
 
-Four GitHub searches feed the page: open PRs **you authored**, open PRs **where your review is requested** (directly or through a team), and others' open PRs **you commented on** (code review comments included) or **that mention you**. A PR found by several searches counts as yours first, then as a review request. Each PR goes into exactly one lane. The first lane that matches wins:
+Three GitHub searches feed the page: open PRs **you authored**, open PRs **where your review is requested** (directly or through a team), and others' open PRs **you're involved in**: you commented on them (code review comments included), they mention you, or they're assigned to you. A PR found by several searches counts as yours first, then as a review request.
 
-| Lane | Your PRs land here when… |
+### Your reviews
+
+A collapsible block at the top of both views, over the **Period** picked in the toolbar (7, 14, 30 by default, 60 or 90 days, `?days=`):
+
+| | |
 | --- | --- |
-| Ready to merge | GitHub says it's mergeable (`CLEAN`), and it's approved or nobody is still requested to review it |
-| Review requested | *(others' PRs)* your review, or your team's, is requested |
+| Reviewed today / this week | Others' PRs you reviewed, against goals of 5 per workday and 25 per workweek (`GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL`). A PR counts once per day, however many times you reviewed or replied on it that day. The week starts on Monday. |
+| Your PRs wait for a first review | P95 of the time from when you asked for a review (or opened the PR, or marked it ready, if you never asked) to its first review by someone else. Bots don't count. |
+| You take to review, once asked | P95 of the time from when you, or one of your teams, were asked to review until your next review. Reviews nobody asked of you don't count. |
+| Reviews per workday | One column per workday (and any weekend day you reviewed on), with the daily goal as a dashed line |
+| Outcomes | How those reviews ended: approved, changes requested, comments only or dismissed |
+
+Times count working hours only, 9:00 to 17:00 Monday to Friday in your local time zone (public holidays are not known), and show `1d` for 8 working hours. P95 uses the nearest rank: with fewer than 20 samples it is the slowest one. Only the first 100 review requests and reviews of each PR are read. The statistics ignore the Repositories filter.
+
+Three more downloads feed them: PRs you reviewed and PRs you authored, open or closed, updated in the last 90 days (`queries/history.graphql`), and your teams (`gh api user/teams`).
+
+### Views
+
+The switch below picks one of two views (`?view=reviews` for the second). Each shows how many PRs need you there.
+
+### My PRs
+
+The PRs you opened. Each goes into the first section that matches:
+
+| Section | When… |
+| --- | --- |
 | Changes requested | a reviewer requested changes and hasn't been asked to re-review |
 | Needs rebase | it has merge conflicts, or branch protection says it's behind its base branch |
 | Checks failing | a CI check run or commit status failed |
-| Awaiting your reply | someone else spoke last in an unresolved review thread, or a human left a comment after your last commit. *(Others' PRs you commented on or were mentioned in)* someone replied in a review thread you started, or the latest comment @mentions you |
+| Awaiting your reply | someone else spoke last in an unresolved review thread, or a human left a comment after your last commit |
+| Ready to merge | GitHub says it's mergeable (`CLEAN`), and it's approved or nobody is still requested to review it |
 | Waiting on others | none of the above, e.g. reviews pending or checks running |
-| Drafts | your draft PRs |
-| Following | *(others' PRs you commented on or were mentioned in)* nothing new for you |
+| Drafts | it's a draft (checked first) |
+
+Rows show the **unanswered comments** from others, **failing checks** and the merge status.
+
+### My Reviews
+
+Others' PRs. The ones you're only involved in are limited to those updated during the **Period** (`?days=`). Each PR goes into the first section that matches:
+
+| Section | When… |
+| --- | --- |
+| Checks failing | its checks are failing: not worth reviewing yet. Collapsed and not counted as needing you |
+| Review requested | your review is requested, for the first time or again |
+| Replies to you | someone replied in a review thread you started, or the latest comment @mentions you |
+| New commits | you reviewed it before, and commits were pushed since |
+| Following | nothing new for you. Collapsed |
+
+Rows show the **replies to you**, **unseen commits** and the merge status.
+
+### Filters and rows
+
+The **Repositories** dropdown narrows the page to the repositories you tick (all of them by default). It lists every repository in the current view and how many PRs it has, and applies when the menu closes. Your picks stay in the address (`?repo=owner/name`, repeated), so you can bookmark a view.
 
 Each pull request is three lines:
 
 1. Merge status icon, `owner/repo#number`, title
 2. Author, last update
-3. Unanswered comments, unseen commits, labels, then failing checks and a few badges (review requested, merge conflicts…)
+3. Comments (and, in My Reviews, unseen commits), labels, then failing checks (My PRs) and a few badges (re-review requested, via team, merge conflicts, draft)
 
-**Unanswered comments** are unresolved review threads where someone else spoke last. On your own PRs that's any such thread, plus a human's conversation comment newer than your last commit. On others' PRs it's only the threads you started. Click the count to read them; click a comment to open it on GitHub.
+Click a comment count to read them; click a comment to open it on GitHub. Click the failing-checks count to list every failing check, each linking to that check's page.
 
-**Unseen commits** are the commits pushed since the last review: yours on others' PRs, anyone else's on your own. The count links to the changes in just those commits. If the branch was force-pushed since the review, every commit counts as unseen and the link goes to the commit list.
+**Unseen commits** are the commits pushed since your last review. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count links to the changes in just those commits. If the branch was force-pushed since the review, every commit counts as unseen and the link goes to the commit list.
 
 The icon in front of each pull request is its merge status. Hover it to see why.
 
 - **Green check**: GitHub would merge it now.
 - **Red cross**: something is wrong: changes requested, merge conflicts or failing checks.
 - **Gray clock**: something is missing: approval, running checks, an update from the base branch, or it's a draft.
-
-Clicking the failing-checks count lists every failing check, each linking to that check's page.
 
 ## Actions
 
@@ -70,11 +124,13 @@ Running an action opens a new terminal window in your clone of the repository an
 
 ## Layout
 
-- `queries/pulls.graphql`: the single GraphQL query used for both searches
+- `queries/pulls.graphql`: the GraphQL query of the three searches. It reads the first 50 review threads of each PR
+- `queries/history.graphql`: the query of the review statistics' history
 - `ghtracker/github.py`: runs the searches with `gh` and caches them
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges
+- `ghtracker/stats.py`: review goals and times
 - `ghtracker/render.py` and `ghtracker/assets/`: the HTML page

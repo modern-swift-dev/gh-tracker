@@ -7,6 +7,7 @@ query($q: String!, $endCursor: String) {
         number
         title
         url
+        state
         isDraft
         createdAt
         updatedAt
@@ -33,7 +34,9 @@ query($q: String!, $endCursor: String) {
         latestReviews(first: 20) {
           nodes { author { login } state submittedAt url commit { oid } }
         }
-        reviewThreads(first: 100) {
+        # GitHub charges for the most nodes a query could return: these threads are most of its cost.
+        reviewThreads(first: 50) {
+          totalCount
           nodes {
             isResolved
             isOutdated
@@ -61,6 +64,7 @@ query($q: String!, $endCursor: String) {
               statusCheckRollup {
                 state
                 contexts(first: 100) {
+                  totalCount
                   nodes {
                     __typename
                     ... on CheckRun { name status conclusion detailsUrl }

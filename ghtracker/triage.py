@@ -5,30 +5,83 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from enum import Enum
+from datetime import datetime, timedelta
+from enum import Enum, IntEnum
 
-from .model import Check, CheckOutcome, Comment, Mergeable, MergeState, PullRequest, ReviewDecision, ReviewState, RollupState
+from .model import (
+    Check,
+    CheckOutcome,
+    Comment,
+    Mergeable,
+    MergeState,
+    PullRequest,
+    PullRequestState,
+    ReviewDecision,
+    ReviewState,
+    RollupState,
+)
 
 
 class Role(Enum):
     AUTHOR = "author"  # You opened the pull request.
     REVIEWER = "reviewer"  # Your review (or your team's) is requested.
-    PARTICIPANT = "participant"  # You commented on it or were mentioned, without being its author or reviewer.
+    PARTICIPANT = "participant"  # You commented on it, were mentioned or are assigned, without being its author or reviewer.
+
+
+class FollowWindow(IntEnum):
+    """How many days back to show others' pull requests you only commented on or were mentioned in."""
+
+    WEEK = 7
+    TWO_WEEKS = 14
+    MONTH = 30
+    TWO_MONTHS = 60
+    QUARTER = 90
+
+    @classmethod
+    def default(cls) -> FollowWindow:
+        return cls.MONTH
+
+    @classmethod
+    def widest(cls) -> FollowWindow:
+        return max(cls)
+
+
+class View(Enum):
+    """The page shows one at a time."""
+
+    MY_PRS = "mine"  # Pull requests you opened.
+    MY_REVIEWS = "reviews"  # Others' pull requests: review requests, and ones you commented on or were mentioned in.
+
+    @property
+    def title(self) -> str:
+        return "My PRs" if self is View.MY_PRS else "My Reviews"
+
+    @classmethod
+    def default(cls) -> View:
+        return cls.MY_PRS
 
 
 class Lane(Enum):
     """Where a pull request is shown. Declaration order is display order; each PR is in exactly one lane."""
 
+    # My PRs
     READY_TO_MERGE = "ready"
-    REVIEW_REQUESTED = "review"
     CHANGES_REQUESTED = "changes"
     NEEDS_REBASE = "rebase"
     CHECKS_FAILING = "checks"
     AWAITING_REPLY = "reply"
     WAITING = "waiting"
     DRAFT = "draft"
+    # My Reviews
+    REVIEW_REQUESTED = "review"
+    REPLIES = "replies"
+    NEW_COMMITS = "commits"
     FOLLOWING = "following"
+    REVIEW_CHECKS_FAILING = "review-checks"
+
+    @property
+    def view(self) -> View:
+        return View.MY_REVIEWS if self in _REVIEW_LANES else View.MY_PRS
 
     @property
     def title(self) -> str:
@@ -40,19 +93,27 @@ class Lane(Enum):
 
     @property
     def needs_you(self) -> bool:
-        return self not in (Lane.WAITING, Lane.DRAFT, Lane.FOLLOWING)
+        return self not in (Lane.WAITING, Lane.DRAFT, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING)
+
+
+_REVIEW_LANES = frozenset(
+    {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING}
+)
 
 
 _LANE_TEXT: dict[Lane, tuple[str, str]] = {
     Lane.READY_TO_MERGE: ("Ready to merge", "Approved, green and conflict-free. Ship it."),
-    Lane.REVIEW_REQUESTED: ("Review requested", "Someone is waiting on your review."),
     Lane.CHANGES_REQUESTED: ("Changes requested", "Reviewers asked for changes on your pull request."),
     Lane.NEEDS_REBASE: ("Needs rebase", "Conflicts with, or is behind, the base branch."),
     Lane.CHECKS_FAILING: ("Checks failing", "CI or other status checks are red."),
     Lane.AWAITING_REPLY: ("Awaiting your reply", "Unresolved review threads or new comments from others."),
     Lane.WAITING: ("Waiting on others", "Reviews or checks still in progress. Nothing to do yet."),
     Lane.DRAFT: ("Drafts", "Your work in progress."),
-    Lane.FOLLOWING: ("Following", "Others' pull requests you commented on or were mentioned in. Nothing new for you."),
+    Lane.REVIEW_REQUESTED: ("Review requested", "Someone is waiting on your review, for the first time or again."),
+    Lane.REPLIES: ("Replies to you", "Someone answered in a thread you started, or @mentioned you."),
+    Lane.NEW_COMMITS: ("New commits", "Pull requests you reviewed, with commits pushed since."),
+    Lane.FOLLOWING: ("Following", "Pull requests you commented on or were mentioned in. Nothing new for you."),
+    Lane.REVIEW_CHECKS_FAILING: ("Checks failing", "Not worth reviewing until CI is green."),
 }
 
 
@@ -97,6 +158,7 @@ class UnseenCommits:
     count: int
     url: str  # The changes in just those commits when GitHub can show them, otherwise the commit list.
     hint: str  # What the count is measured from, for a tooltip.
+    at_least: bool = False  # Only the last 100 commits are read: there are `count` or more.
 
 
 @dataclass(frozen=True)
@@ -109,8 +171,9 @@ class TriagedPR:
     badges: tuple[Badge, ...]
     checks_failing: bool  # Can be True with no failed_checks when GitHub didn't list them all.
     failed_checks: tuple[Check, ...]
+    unlisted_checks: int  # Checks GitHub has beyond the ones read, so beyond failed_checks too.
     pending_comments: tuple[PendingComment, ...]
-    unseen_commits: UnseenCommits
+    unseen_commits: UnseenCommits | None  # None on pull requests you only commented on or were mentioned in.
 
     @property
     def checks_url(self) -> str:
@@ -146,12 +209,25 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
         badges.append(Badge("Merge conflicts", Tone.WARNING, pr.url))
     elif behind:
         badges.append(Badge("Behind base", Tone.WARNING, pr.url))
+    if pr.review_thread_count > len(pr.review_threads):
+        # Comments in the threads not read are not counted: say so rather than show a wrong count.
+        label = f"Only {len(pr.review_threads)} of {pr.review_thread_count} threads checked"
+        badges.append(Badge(label, Tone.WARNING, f"{pr.url}/files"))
+
+    unseen_commits = _unseen_commits(pr, role, viewer)
 
     lane: Lane
-    if role is Role.REVIEWER:
-        lane = Lane.REVIEW_REQUESTED
-    elif role is Role.PARTICIPANT:
-        lane = Lane.AWAITING_REPLY if pending_comments else Lane.FOLLOWING
+    if role is not Role.AUTHOR:
+        if checks_failing:
+            lane = Lane.REVIEW_CHECKS_FAILING
+        elif role is Role.REVIEWER:
+            lane = Lane.REVIEW_REQUESTED
+        elif pending_comments:
+            lane = Lane.REPLIES
+        elif unseen_commits is not None and unseen_commits.count:
+            lane = Lane.NEW_COMMITS
+        else:
+            lane = Lane.FOLLOWING
     elif pr.is_draft:
         lane = Lane.DRAFT
     elif changes_requested_by:
@@ -178,7 +254,10 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
         blockers.append("Merge conflicts")
     if checks_failing:
         count = len(failed_checks)
-        blockers.append(f"{count} failing check{'s' if count != 1 else ''}" if count else "Checks failing")
+        text = f"{count} failing check{'s' if count != 1 else ''}" if count else "Checks failing"
+        if pr.check_count > len(pr.checks):
+            text += f" in the first {len(pr.checks)} of {pr.check_count}"
+        blockers.append(text)
 
     merge_status: MergeStatus
     reasons: list[str]
@@ -198,24 +277,31 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
         badges=tuple(badges),
         checks_failing=checks_failing,
         failed_checks=tuple(failed_checks),
+        unlisted_checks=max(pr.check_count - len(pr.checks), 0),
         pending_comments=tuple(pending_comments),
-        unseen_commits=_unseen_commits(pr, role, viewer),
+        unseen_commits=unseen_commits,
     )
 
 
-def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits:
-    if role is Role.REVIEWER:
-        reviews = [r for r in pr.latest_reviews if r.author == viewer]
-        since, never = "your last review", "You haven't reviewed it yet"
-    else:
+def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits | None:
+    """Since your last review on others' pull requests, since anyone else's on your own. Not counted on a
+    pull request you only commented on or were mentioned in, until you review it."""
+    if role is Role.AUTHOR:
         reviews = [r for r in pr.latest_reviews if r.author != viewer]
         since, never = "the last review", "Nobody has reviewed it yet"
+    else:
+        reviews = [r for r in pr.latest_reviews if r.author == viewer]
+        since, never = "your last review", "You haven't reviewed it yet"
     commits_url = f"{pr.url}/commits"
     submitted = [r for r in reviews if r.submitted_at is not None]
     if not submitted:
-        return UnseenCommits(pr.commit_count, commits_url, never)
+        return None if role is Role.PARTICIPANT else UnseenCommits(pr.commit_count, commits_url, never)
     latest = max(submitted, key=lambda r: r.submitted_at or datetime.min)
     if latest.commit_oid not in pr.commit_oids:
+        if pr.commit_count > len(pr.commit_oids):
+            # The reviewed commit may simply be older than the commits read.
+            hint = f"More than {len(pr.commit_oids)} commits since {since}, or the branch was rewritten"
+            return UnseenCommits(len(pr.commit_oids), commits_url, hint, at_least=True)
         # Force-pushed since: the reviewed commit is gone from the branch, so all of it is new.
         return UnseenCommits(pr.commit_count, commits_url, f"The branch was rewritten since {since}")
     count = len(pr.commit_oids) - pr.commit_oids.index(latest.commit_oid) - 1
@@ -283,16 +369,30 @@ def _pending(comment: Comment, location: str | None) -> PendingComment:
 
 def triage_all(searches: Sequence[tuple[Role, Sequence[PullRequest]]], viewer: str) -> list[TriagedPR]:
     """Triage every search's results, keeping the first role a pull request was found with, then sort by
-    lane and least recently updated first. List the searches by priority: author, reviewer, participant."""
+    lane and least recently updated first. List the searches by priority: author, reviewer, participant.
+
+    GitHub's search index lags behind: a pull request it still finds may have been closed or merged since.
+    Those are left out."""
     seen: set[str] = set()
     result: list[TriagedPR] = []
     for role, prs in searches:
         for pr in prs:
-            if pr.url not in seen:
+            if pr.state is PullRequestState.OPEN and pr.url not in seen:
                 seen.add(pr.url)
                 result.append(triage(pr, role, viewer))
     lane_order = list(Lane)
     return sorted(result, key=lambda t: (lane_order.index(t.lane), t.pr.updated_at))
+
+
+def within_window(items: Sequence[TriagedPR], window: FollowWindow, now: datetime) -> list[TriagedPR]:
+    """Drops pull requests you only commented on or were mentioned in that nobody updated within the window."""
+    cutoff = now - timedelta(days=window)
+    return [item for item in items if item.role is not Role.PARTICIPANT or item.pr.updated_at >= cutoff]
+
+
+def in_repositories(items: Sequence[TriagedPR], repos: frozenset[str]) -> list[TriagedPR]:
+    """Keeps pull requests in the picked repositories (`owner/name`); all of them when none is picked."""
+    return [item for item in items if not repos or item.pr.repo in repos]
 
 
 def _review_request_badges(pr: PullRequest, viewer: str) -> list[Badge]:
@@ -300,8 +400,9 @@ def _review_request_badges(pr: PullRequest, viewer: str) -> list[Badge]:
     badges: list[Badge] = []
     teams = [r.team for r in pr.review_requests if r.team]
     if any(r.user == viewer for r in pr.review_requests):
-        reviewed_before = any(r.author == viewer for r in pr.latest_reviews)
-        badges.append(Badge("Re-review requested" if reviewed_before else "Review requested", Tone.INFO, files_url))
+        # A first request needs no badge: its section already says so.
+        if any(r.author == viewer for r in pr.latest_reviews):
+            badges.append(Badge("Re-review requested", Tone.INFO, files_url))
     elif teams:
         badges.append(Badge(f"Via team @{teams[0]}", Tone.INFO, files_url))
     if pr.is_draft:

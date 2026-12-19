@@ -1,0 +1,211 @@
+"""Review statistics: goals of reviews per workday and workweek, and how long reviews take (P95, working hours)."""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, tzinfo
+from enum import StrEnum
+
+from .model import PullRequestHistory, ReadyForReview, ReviewRequested, ReviewState, SubmittedReview
+
+# Working hours, in the local time zone. Only these count towards a review's waiting time.
+WORKDAY_START = time(9)
+WORKDAY_END = time(17)
+_WORKDAYS = range(5)  # Monday to Friday, as date.weekday() numbers them.
+
+
+class Outcome(StrEnum):
+    """What a day's review of a pull request concluded, in display order."""
+
+    APPROVED = "approved"
+    CHANGES_REQUESTED = "changes"
+    COMMENTED = "commented"
+    DISMISSED = "dismissed"
+
+    @property
+    def label(self) -> str:
+        return _OUTCOME_LABELS[self]
+
+
+_OUTCOME_LABELS: dict[Outcome, str] = {
+    Outcome.APPROVED: "Approved",
+    Outcome.CHANGES_REQUESTED: "Changes requested",
+    Outcome.COMMENTED: "Comments only",
+    Outcome.DISMISSED: "Dismissed",
+}
+
+
+@dataclass(frozen=True)
+class Goals:
+    per_workday: int
+    per_workweek: int
+
+
+@dataclass(frozen=True)
+class Turnaround:
+    """Working time from when a review was asked for until it came."""
+
+    url: str
+    asked_at: datetime
+    reviewed_at: datetime
+    working_time: timedelta
+
+
+@dataclass(frozen=True)
+class ReviewStats:
+    goals: Goals
+    days: int  # The period the rest covers, ending today.
+    today: int  # Pull requests you reviewed today.
+    this_week: int  # Pull requests you reviewed each day this week, summed.
+    per_day: tuple[tuple[date, int], ...]  # Each workday of the period (and any other day with reviews), oldest first.
+    outcomes: tuple[tuple[Outcome, int], ...]  # Over the period, in Outcome order, zeros left out.
+    my_prs: tuple[Turnaround, ...]  # Your pull requests' first review by someone else, over the period.
+    my_reviews: tuple[Turnaround, ...]  # Your reviews of others' pull requests that were asked of you, over the period.
+    cut_short: int  # Pull requests with more review events than were read: the figures may miss some.
+
+    @property
+    def reviews(self) -> int:
+        return sum(count for _, count in self.per_day)
+
+
+def review_stats(
+    reviewed: Sequence[PullRequestHistory],
+    authored: Sequence[PullRequestHistory],
+    viewer: str,
+    teams: frozenset[str],
+    goals: Goals,
+    days: int,
+    now: datetime,
+    tz: tzinfo | None = None,
+) -> ReviewStats:
+    """Statistics over the `days` ending at `now`. `tz` is the time zone of days and working hours; None means local.
+
+    A review counts once per pull request and day: several submissions (or replies to threads,
+    which GitHub records as reviews) on the same pull request that day are one review.
+    """
+    today = _day(now, tz)
+    first_day = today - timedelta(days=days - 1)
+    since = _at(first_day, time(0), tz)
+
+    # Per pull request and day, the most telling outcome of your reviews that day.
+    outcomes: dict[tuple[str, date], Outcome] = {}
+    for pr in reviewed:
+        for event in pr.events:
+            if isinstance(event, SubmittedReview) and _by_viewer(event, viewer):
+                key = (pr.url, _day(event.at, tz))
+                outcomes[key] = _stronger(outcomes.get(key), _outcome(event.state))
+
+    per_date = Counter(day for _, day in outcomes)
+    monday = today - timedelta(days=today.weekday())
+    days_shown = [day for day in _dates(first_day, today) if day.weekday() in _WORKDAYS or per_date[day]]
+    in_period = Counter(outcome for (_, day), outcome in outcomes.items() if first_day <= day <= today)
+
+    return ReviewStats(
+        goals=goals,
+        days=days,
+        today=per_date[today],
+        this_week=sum(count for day, count in per_date.items() if monday <= day <= today),
+        per_day=tuple((day, per_date[day]) for day in days_shown),
+        outcomes=tuple((o, in_period[o]) for o in Outcome if in_period[o]),
+        my_prs=tuple(t for pr in authored if (t := _first_review(pr, viewer, tz)) and t.reviewed_at >= since),
+        my_reviews=tuple(t for pr in reviewed for t in _my_reviews(pr, viewer, teams, tz) if t.reviewed_at >= since),
+        cut_short=sum(pr.events_cut for pr in (*reviewed, *authored)),
+    )
+
+
+def p95(turnarounds: Sequence[Turnaround]) -> timedelta | None:
+    """The 95th percentile of the working times (nearest rank): with fewer than 20, the slowest one."""
+    if not turnarounds:
+        return None
+    times = sorted(t.working_time for t in turnarounds)
+    return times[math.ceil(0.95 * len(times)) - 1]
+
+
+def working_time(start: datetime, end: datetime, tz: tzinfo | None = None) -> timedelta:
+    """Time between start and end that falls within working hours, Monday to Friday."""
+    total = timedelta()
+    for day in _dates(_day(start, tz), _day(end, tz)):
+        if day.weekday() not in _WORKDAYS:
+            continue
+        overlap = min(end, _at(day, WORKDAY_END, tz)) - max(start, _at(day, WORKDAY_START, tz))
+        total += max(overlap, timedelta())
+    return total
+
+
+def _first_review(pr: PullRequestHistory, viewer: str, tz: tzinfo | None) -> Turnaround | None:
+    """Your pull request's wait, from when you asked for a review (else when it was opened or marked ready),
+    until its first review by a person other than you."""
+    review = next((e for e in pr.events if isinstance(e, SubmittedReview) and _by_someone_else(e, viewer)), None)
+    if review is None:
+        return None
+    before = [e for e in pr.events if e.at <= review.at]
+    asked = next((e.at for e in before if isinstance(e, ReviewRequested) and (e.user or e.team)), None)
+    ready = next((e.at for e in reversed(before) if isinstance(e, ReadyForReview)), pr.created_at)
+    start = asked or ready
+    return Turnaround(pr.url, start, review.at, working_time(start, review.at, tz))
+
+
+def _my_reviews(pr: PullRequestHistory, viewer: str, teams: frozenset[str], tz: tzinfo | None) -> list[Turnaround]:
+    """Each of your reviews that answered a request: from the first request (to you or one of your teams)
+    since your previous review, until this one. Reviews nobody asked of you are left out."""
+    turnarounds = []
+    asked: datetime | None = None
+    for event in pr.events:
+        if isinstance(event, ReviewRequested) and asked is None and (_is(event.user, viewer) or event.team in teams):
+            asked = event.at
+        elif isinstance(event, SubmittedReview) and _by_viewer(event, viewer):
+            if asked is not None:
+                turnarounds.append(Turnaround(pr.url, asked, event.at, working_time(asked, event.at, tz)))
+            asked = None
+    return turnarounds
+
+
+def _by_viewer(review: SubmittedReview, viewer: str) -> bool:
+    return review.author is not None and _is(review.author.login, viewer)
+
+
+def _by_someone_else(review: SubmittedReview, viewer: str) -> bool:
+    return review.author is not None and not review.author.is_bot and not _is(review.author.login, viewer)
+
+
+def _is(login: str | None, viewer: str) -> bool:
+    return login is not None and login.lower() == viewer.lower()
+
+
+_OUTCOMES: dict[ReviewState, Outcome] = {
+    ReviewState.APPROVED: Outcome.APPROVED,
+    ReviewState.CHANGES_REQUESTED: Outcome.CHANGES_REQUESTED,
+    ReviewState.DISMISSED: Outcome.DISMISSED,
+}
+
+
+def _outcome(state: ReviewState) -> Outcome:
+    return _OUTCOMES.get(state, Outcome.COMMENTED)
+
+
+# A verdict outweighs comments, whatever their order in the day.
+_STRENGTH = {Outcome.COMMENTED: 0, Outcome.DISMISSED: 1, Outcome.APPROVED: 2, Outcome.CHANGES_REQUESTED: 2}
+
+
+def _stronger(previous: Outcome | None, latest: Outcome) -> Outcome:
+    """The day's outcome: the latest verdict, unless the latest review only commented."""
+    if previous is None or _STRENGTH[latest] >= _STRENGTH[previous]:
+        return latest
+    return previous
+
+
+def _dates(first: date, last: date) -> list[date]:
+    return [first + timedelta(days=n) for n in range((last - first).days + 1)]
+
+
+def _day(moment: datetime, tz: tzinfo | None) -> date:
+    return moment.astimezone(tz).date()
+
+
+def _at(day: date, clock: time, tz: tzinfo | None) -> datetime:
+    """That wall-clock time on that day, aware. With tz None, the local time zone, daylight saving time included."""
+    naive = datetime.combine(day, clock)
+    return naive.replace(tzinfo=tz) if tz is not None else naive.astimezone()

@@ -42,6 +42,8 @@ class Config:
     workdir_template: str
     agents: tuple[Agent, ...]
     default_agent: str
+    daily_review_goal: int
+    weekly_review_goal: int
 
     def agent(self, name: str) -> Agent | None:
         return next((a for a in self.agents if a.name == name), None)
@@ -63,10 +65,12 @@ def load_config(env_file: Path = ROOT / ".env") -> Config:
 
     return Config(
         port=int(values.get("GHT_PORT", "8765")),
-        cache_ttl_seconds=int(values.get("GHT_CACHE_TTL", "300")),
+        cache_ttl_seconds=int(values.get("GHT_CACHE_TTL", "900")),
         workdir_template=values.get("GHT_WORKDIR", "~/dev/{owner}/{name}"),
         agents=agents,
         default_agent=default_agent,
+        daily_review_goal=int(values.get("GHT_DAILY_REVIEW_GOAL", "5")),
+        weekly_review_goal=int(values.get("GHT_WEEKLY_REVIEW_GOAL", "25")),
     )
 
 

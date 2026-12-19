@@ -5,17 +5,23 @@ from __future__ import annotations
 import hmac
 import json
 import secrets
+import socketserver
 import sys
+from collections import Counter
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from .config import ROOT, Config, load_actions
-from .github import FetchError, Store
+from .github import Store
 from .launch import LaunchError, launch
 from .render import Controls, render_page
+from .stats import Goals, review_stats
+from .triage import FollowWindow, View, in_repositories, within_window
 
 BUILD_DIR = ROOT / "build"
 TOKEN_HEADER = "X-GHT-Token"
@@ -30,10 +36,17 @@ class App:
     token: str
 
 
+class LocalServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        # HTTPServer looks up the host's name, which can hang for half a minute on macOS. Nothing uses it.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
+
+
 def serve(config: Config) -> None:
-    store = Store(BUILD_DIR, ROOT / "queries" / "pulls.graphql", config.cache_ttl_seconds)
+    store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds)
     app = App(config=config, store=store, token=secrets.token_urlsafe(24))
-    server = ThreadingHTTPServer(("127.0.0.1", config.port), _handler(app))
+    server = LocalServer(("127.0.0.1", config.port), _handler(app))
     print(f"Serving on http://127.0.0.1:{config.port} (Ctrl-C to stop)", file=sys.stderr)
     try:
         server.serve_forever()
@@ -43,6 +56,22 @@ def serve(config: Config) -> None:
         server.server_close()
 
 
+def _follow_window(days: str) -> FollowWindow:
+    """The window picked in the page's dropdown; the default for anything else."""
+    try:
+        return FollowWindow(int(days))
+    except ValueError:
+        return FollowWindow.default()
+
+
+def _view(value: str) -> View:
+    """The view picked with the switch; the default for anything else."""
+    try:
+        return View(value)
+    except ValueError:
+        return View.default()
+
+
 def _handler(app: App) -> type[BaseHTTPRequestHandler]:
     allowed_hosts = {f"127.0.0.1:{app.config.port}", f"localhost:{app.config.port}"}
 
@@ -50,27 +79,61 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             if not self._host_ok():
                 return
-            if self.path != "/":
+            url = urlsplit(self.path)
+            if url.path == "/status":
+                # Open pages ask every minute: this is also what keeps a page left open up to date.
+                refreshing = app.store.refresh_in_background_if_stale()
+                fetched_at = app.store.fetched_at()
+                self._json(HTTPStatus.OK, {"refreshing": refreshing, "fetched_at": fetched_at.isoformat() if fetched_at else None})
+                return
+            if url.path != "/":
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
                 return
-            error = None
-            try:
-                app.store.refresh_if_stale()
-            except FetchError as e:
-                error = str(e)
+            query = parse_qs(url.query)
+            window = _follow_window(query.get("days", [""])[0])
+            repos = frozenset(query.get("repo", []))
+            view = _view(query.get("view", [""])[0])
             if not app.store.has_cache():
-                body = f"<!doctype html><title>PR tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(error or '')}</pre>"
+                app.store.refresh()  # Nothing to show yet: the first fetch has to be waited for.
+            if not app.store.has_cache():
+                body = f"<!doctype html><title>PR tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(app.store.last_error or '')}</pre>"
                 self._send(HTTPStatus.BAD_GATEWAY, "text/html; charset=utf-8", body.encode())
                 return
+            refreshing = app.store.refresh_in_background_if_stale()
             snapshot = app.store.snapshot()
+            now = datetime.now(UTC)
+            windowed = within_window(snapshot.items, window, now)
+            in_view = [item for item in windowed if item.lane.view is view]
+            needs_you = Counter(item.lane.view for item in in_repositories(windowed, repos) if item.lane.needs_you)
+            # Every repository in this view, with its pull request count, plus any picked one that has none now.
+            counts = Counter(item.pr.repo for item in in_view)
+            for repo in repos:
+                counts.setdefault(repo, 0)
             controls = Controls(
                 token=app.token,
                 actions=load_actions(),
                 agents=tuple(a.name for a in app.config.agents),
                 default_agent=app.config.default_agent,
-                error=error,
+                error=app.store.last_error,
+                refreshing=refreshing,
+                cache_ttl_seconds=app.config.cache_ttl_seconds,
+                follow_window=window,
+                repositories=tuple(sorted(counts.items(), key=lambda entry: entry[0].lower())),
+                selected_repos=repos,
+                view=view,
+                needs_you=dict(needs_you),
             )
-            page = render_page(list(snapshot.items), snapshot.viewer, snapshot.fetched_at, controls)
+            history = snapshot.history
+            stats = review_stats(
+                history.reviewed,
+                history.authored,
+                snapshot.viewer,
+                history.teams,
+                Goals(per_workday=app.config.daily_review_goal, per_workweek=app.config.weekly_review_goal),
+                days=window.value,
+                now=now,
+            )
+            page = render_page(in_repositories(in_view, repos), snapshot.viewer, snapshot.fetched_at, controls, stats)
             self._send(HTTPStatus.OK, "text/html; charset=utf-8", page.encode())
 
         def do_POST(self) -> None:
@@ -80,11 +143,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.FORBIDDEN, {"error": "Stale page: reload it and try again."})
                 return
             if self.path == "/refresh":
-                try:
-                    app.store.refresh()
-                except FetchError as e:
-                    self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
-                    return
+                app.store.refresh()  # Whatever failed is shown in the page, which reloads.
                 self._json(HTTPStatus.OK, {})
             elif self.path == "/launch":
                 self._launch()

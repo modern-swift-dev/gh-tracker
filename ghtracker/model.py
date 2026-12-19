@@ -1,4 +1,4 @@
-"""Typed view of the data `make fetch` downloads with queries/pulls.graphql."""
+"""Typed view of the data downloaded with queries/pulls.graphql and queries/history.graphql."""
 
 from __future__ import annotations
 
@@ -16,6 +16,13 @@ class _GraphQLEnum(StrEnum):
     @classmethod
     def _missing_(cls, value: object) -> Self:
         return cls("UNRECOGNIZED")
+
+
+class PullRequestState(_GraphQLEnum):
+    OPEN = "OPEN"
+    CLOSED = "CLOSED"
+    MERGED = "MERGED"
+    UNRECOGNIZED = "UNRECOGNIZED"
 
 
 class Mergeable(_GraphQLEnum):
@@ -147,6 +154,7 @@ class PullRequest:
     title: str
     url: str
     repo: str
+    state: PullRequestState  # Search results can lag behind: one may have been closed or merged since.
     is_draft: bool
     created_at: datetime
     updated_at: datetime
@@ -162,19 +170,97 @@ class PullRequest:
     labels: tuple[Label, ...]
     review_requests: tuple[ReviewRequest, ...]
     latest_reviews: tuple[Review, ...]
-    review_threads: tuple[ReviewThread, ...]
+    review_threads: tuple[ReviewThread, ...]  # The first 50.
+    review_thread_count: int  # All of them.
     last_comment: Comment | None
     last_commit_at: datetime | None
     commit_count: int
     commit_oids: tuple[str, ...]  # The last 100 commits, oldest first.
     rollup: RollupState | None  # None when the head commit has no checks at all.
-    checks: tuple[Check, ...]
+    checks: tuple[Check, ...]  # The first 100.
+    check_count: int  # All of them.
 
 
 @dataclass(frozen=True)
 class SearchResult:
     viewer: str
     pull_requests: tuple[PullRequest, ...]
+
+
+@dataclass(frozen=True)
+class ReviewRequested:
+    """A review was asked of `user` or `team` (`org/slug`); both are None for a bot or a reviewer you cannot see."""
+
+    at: datetime
+    user: str | None
+    team: str | None
+
+
+@dataclass(frozen=True)
+class ReadyForReview:
+    at: datetime
+
+
+@dataclass(frozen=True)
+class SubmittedReview:
+    at: datetime
+    author: Actor | None
+    state: ReviewState
+
+
+TimelineEvent = ReviewRequested | ReadyForReview | SubmittedReview
+
+
+@dataclass(frozen=True)
+class PullRequestHistory:
+    """An open or closed pull request, with the events the review statistics need, oldest first."""
+
+    url: str
+    created_at: datetime
+    author: Actor | None
+    events: tuple[TimelineEvent, ...]
+    events_cut: bool  # More events than were read: its statistics may miss some.
+
+
+def load_history(path: Path) -> tuple[PullRequestHistory, ...]:
+    """Reads the output of `gh api graphql --paginate --slurp` run with queries/history.graphql."""
+    pages: list[dict[str, Any]] = json.loads(path.read_text())
+    return tuple(
+        PullRequestHistory(
+            url=node["url"],
+            created_at=_date(node["createdAt"]),
+            author=_actor(node["author"]),
+            events=tuple(e for e in (_event(n) for n in _nodes(node["timelineItems"])) if e is not None),
+            events_cut=node["timelineItems"]["pageInfo"]["hasNextPage"],
+        )
+        for page in pages
+        for node in page["data"]["search"]["nodes"]
+        if node
+    )
+
+
+def load_teams(path: Path) -> frozenset[str]:
+    """Reads the output of `gh api user/teams --paginate --slurp`: your teams, as `org/slug`."""
+    pages: list[list[dict[str, Any]]] = json.loads(path.read_text())
+    return frozenset(f"{team['organization']['login']}/{team['slug']}" for page in pages for team in page)
+
+
+def _event(node: dict[str, Any]) -> TimelineEvent | None:
+    match node["__typename"]:
+        case "ReviewRequestedEvent":
+            reviewer = node["requestedReviewer"] or {}
+            kind = reviewer.get("__typename")
+            return ReviewRequested(
+                at=_date(node["createdAt"]),
+                user=reviewer.get("login") if kind == "User" else None,
+                team=reviewer.get("combinedSlug") if kind == "Team" else None,
+            )
+        case "ReadyForReviewEvent":
+            return ReadyForReview(at=_date(node["createdAt"]))
+        case "PullRequestReview" if node["submittedAt"]:  # Not yet submitted: not a review.
+            return SubmittedReview(at=_date(node["submittedAt"]), author=_actor(node["author"]), state=ReviewState(node["state"]))
+        case _:
+            return None
 
 
 def load_search(path: Path) -> SearchResult:
@@ -201,6 +287,7 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
         title=node["title"],
         url=node["url"],
         repo=node["repository"]["nameWithOwner"],
+        state=PullRequestState(node["state"]),
         is_draft=node["isDraft"],
         created_at=_date(node["createdAt"]),
         updated_at=_date(node["updatedAt"]),
@@ -235,12 +322,14 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
             )
             for n in _nodes(node["reviewThreads"])
         ),
+        review_thread_count=node["reviewThreads"]["totalCount"],
         last_comment=_comment(last_comments[-1]) if last_comments else None,
         last_commit_at=_date(head_commit["committedDate"]) if head_commit else None,
         commit_count=node["allCommits"]["totalCount"],
         commit_oids=tuple(n["commit"]["oid"] for n in _nodes(node["allCommits"])),
         rollup=RollupState(rollup["state"]) if rollup else None,
         checks=tuple(_check(n) for n in _nodes(rollup["contexts"])) if rollup else (),
+        check_count=rollup["contexts"]["totalCount"] if rollup else 0,
     )
 
 

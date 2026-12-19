@@ -1,0 +1,30 @@
+query($q: String!, $endCursor: String) {
+  viewer { login }
+  search(query: $q, type: ISSUE, first: 25, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on PullRequest {
+        url
+        createdAt
+        author { __typename login avatarUrl }
+        # Oldest first. Only the first 100 of these events are read; hasNextPage says a pull request was cut short.
+        timelineItems(first: 100, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT, PULL_REQUEST_REVIEW]) {
+          pageInfo { hasNextPage }
+          nodes {
+            __typename
+            ... on ReviewRequestedEvent {
+              createdAt
+              requestedReviewer {
+                __typename
+                ... on User { login }
+                ... on Team { combinedSlug }
+              }
+            }
+            ... on ReadyForReviewEvent { createdAt }
+            ... on PullRequestReview { submittedAt state author { __typename login avatarUrl } }
+          }
+        }
+      }
+    }
+  }
+}

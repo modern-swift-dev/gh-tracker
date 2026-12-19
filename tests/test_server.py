@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from pathlib import Path
+from datetime import UTC, datetime
 from typing import Any
 
 from ghtracker.config import Config, load_actions, load_config
-from ghtracker.github import Store
+from ghtracker.github import FetchError, Store
 from ghtracker.launch import LaunchError, render_prompt, resolve_workdir
-from ghtracker.server import TOKEN_HEADER, App, _handler
+from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler
 from ghtracker.triage import Role, triage
 
 from .test_triage import ME, make_pr
@@ -79,21 +81,35 @@ def _free_port() -> int:
 
 
 class ServerTests(unittest.TestCase):
+    server: LocalServer | None = None
+    app: App
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         cache = Path(self.tmp.name)
         (cache / "authored.json").write_text(json.dumps([_search_page([_pr_node()])]))
-        for name in ("review-requested.json", "commented.json", "mentioned.json"):
+        for name in ("review-requested.json", "involved.json", "reviewed.json", "authored-history.json"):
             (cache / name).write_text(json.dumps([_search_page([])]))
+        (cache / "teams.json").write_text("[[]]")
 
+        self.cache = cache
         self.port = _free_port()
-        config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template="/nonexistent/{owner}/{name}", agents=(), default_agent="claude")
-        store = Store(cache, Path("unused.graphql"), config.cache_ttl_seconds)
+        config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template="/nonexistent/{owner}/{name}", agents=(), default_agent="claude",
+                        daily_review_goal=5, weekly_review_goal=25)
+        self.serve(Store(cache, Path("unused"), config.cache_ttl_seconds), config)
+
+    def serve(self, store: Store, config: Config | None = None) -> None:
+        """Serves the store, in place of the one served so far."""
+        config = config or self.app.config
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
         self.app = App(config=config, store=store, token="secret")
-        self.server = ThreadingHTTPServer(("127.0.0.1", self.port), _handler(self.app))
+        self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def tearDown(self) -> None:
+        assert self.server is not None
         self.server.shutdown()
         self.server.server_close()
         self.tmp.cleanup()
@@ -112,6 +128,91 @@ class ServerTests(unittest.TestCase):
         self.assertIn('content="secret"', body)
         self.assertIn("https://github.com/acme/app/pull/1", body)
 
+    def test_days_parameter_picks_the_window_and_falls_back_to_the_default(self) -> None:
+        host = {"Host": f"localhost:{self.port}"}
+        for path, selected in (("/?view=reviews&days=7", "7"), ("/?view=reviews&days=5", "30"), ("/?view=reviews&days=abc", "30"), ("/?view=reviews", "30")):
+            status, body = self.request("GET", path, host)
+            self.assertEqual(status, 200, path)
+            self.assertIn(f'<option value="{selected}" selected>', body, path)
+
+    def test_repo_parameters_filter_the_page_and_tick_the_menu(self) -> None:
+        host = {"Host": f"localhost:{self.port}"}
+        status, body = self.request("GET", "/?repo=acme/app&repo=acme/other", host)
+        self.assertEqual(status, 200)
+        self.assertIn("https://github.com/acme/app/pull/1", body)
+        self.assertIn('value="acme/app" checked><span>acme/app</span><span class="n">1</span>', body)
+        self.assertIn('value="acme/other" checked><span>acme/other</span><span class="n">0</span>', body)
+        self.assertIn("<strong>2 repositories</strong>", body)
+
+        status, body = self.request("GET", "/?repo=acme/other", host)
+        self.assertNotIn("https://github.com/acme/app/pull/1", body)
+        self.assertIn('value="acme/app"><span>acme/app</span>', body)  # Still offered, unticked.
+
+    def test_view_parameter_picks_the_view(self) -> None:
+        host = {"Host": f"localhost:{self.port}"}
+        _, mine = self.request("GET", "/", host)
+        self.assertIn("https://github.com/acme/app/pull/1", mine)
+        self.assertIn('href="/" aria-current="page">My PRs', mine)
+        for path in ("/?view=reviews", "/?view=reviews&repo=acme/app"):
+            _, theirs = self.request("GET", path, host)
+            self.assertNotIn("https://github.com/acme/app/pull/1", theirs, path)
+            self.assertIn('aria-current="page">My Reviews', theirs, path)
+        _, bogus = self.request("GET", "/?view=nope", host)
+        self.assertIn('href="/" aria-current="page">My PRs', bogus)
+
+    def test_stale_cache_is_served_at_once_and_refreshed_in_the_background(self) -> None:
+        store = _SlowStore(self.cache, Path("unused"), ttl_seconds=0)
+        self.serve(store)
+        host = {"Host": f"localhost:{self.port}"}
+        status, body = self.request("GET", "/", host)
+        self.assertEqual(status, 200)
+        self.assertIn("<body data-refreshing>", body)
+        self.assertIn("https://github.com/acme/app/pull/1", body)  # The cached data.
+        self.assertEqual(json.loads(self.request("GET", "/status", host)[1])["refreshing"], True)
+        self.request("GET", "/", host)  # Still running: no second fetch.
+        store.release.set()
+        store.done.wait(5)
+        for _ in range(50):
+            if not store.is_refreshing:
+                break
+            time.sleep(0.01)
+        self.assertFalse(store.is_refreshing)
+        self.assertEqual(store.fetches, 1)
+
+    def test_status_starts_a_fetch_for_pages_left_open(self) -> None:
+        store = _SlowStore(self.cache, Path("unused"), ttl_seconds=60)
+        store.release.set()
+        self.serve(store)
+        host = {"Host": f"localhost:{self.port}"}
+        _, body = self.request("GET", "/", host)
+        self.assertIn(f'data-generated data-ttl="{10**9}"', body)
+        self.assertEqual(store.fetches, 0)
+        for path in self.cache.iterdir():
+            os.utime(path, (0, 0))  # The page stayed open: its data got older than the TTL.
+        status = json.loads(self.request("GET", "/status", host)[1])
+        self.assertEqual(status, {"refreshing": True, "fetched_at": "1970-01-01T00:00:00+00:00"})
+        store.done.wait(5)
+        self.assertEqual(store.fetches, 1)
+
+    def test_failed_background_refresh_is_shown_and_not_retried_at_once(self) -> None:
+        store = _SlowStore(self.cache, Path("unused"), ttl_seconds=60, fail=True)
+        os.utime(self.cache / "authored.json", (0, 0))  # Older than the TTL.
+        store.release.set()
+        self.serve(store)
+        host = {"Host": f"localhost:{self.port}"}
+        self.request("GET", "/", host)
+        store.done.wait(5)
+        for _ in range(50):
+            if not store.is_refreshing:
+                break
+            time.sleep(0.01)
+        status, body = self.request("GET", "/", host)
+        self.assertEqual(status, 200)
+        self.assertIn("Some data could not be refreshed: it is shown as last fetched.</strong> Could not fetch your review requests: rate limited.", body)
+        self.assertIn("data-failed", body)  # The data's age shows red.
+        self.assertIn("<body>", body)  # Waits a TTL before trying again on its own.
+        self.assertEqual(store.fetches, 1)
+
     def test_foreign_host_is_rejected(self) -> None:
         status, _ = self.request("GET", "/", {"Host": f"evil.example:{self.port}"})
         self.assertEqual(status, 421)
@@ -128,6 +229,79 @@ class ServerTests(unittest.TestCase):
         self.assertIn("Unknown action", text)
 
 
+class StoreTests(unittest.TestCase):
+    """Each download succeeds or fails on its own."""
+
+    def test_a_failed_download_keeps_its_old_data_and_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            (cache / "involved.json").write_text(json.dumps([_search_page([])]))
+            os.utime(cache / "involved.json", (1_000_000, 1_000_000))
+            store = _FakeGitHub(cache, Path("unused"), ttl_seconds=60)
+            store.refresh()
+            self.assertEqual(store.fetched_at(), datetime.fromtimestamp(1_000_000, UTC))  # The oldest data shown.
+            self.assertEqual(
+                store.last_error,
+                "Could not fetch pull requests you're involved in: Resource protected by organization SAML enforcement."
+                " An organization requires single sign-on: run `gh auth refresh` and authorize it in the browser,"
+                " or grant it under GitHub Settings > Applications > Authorized OAuth Apps > GitHub CLI. Then press Refresh.",
+            )
+            self.assertEqual([i.pr.number for i in store.snapshot().items], [1])
+
+    def test_data_fetched_with_an_older_query_is_fetched_again_first(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, queries = Path(tmp) / "cache", Path(tmp) / "queries"
+            cache.mkdir()
+            queries.mkdir()
+            old = [_search_page([_pr_node()])]  # As fetched by an older query.
+            for name in ("authored.json", "involved.json"):
+                (cache / name).write_text(json.dumps(old))
+                os.utime(cache / name, (1_000_000, 1_000_000))
+            (queries / "pulls.graphql").write_text("query")
+            store = _FakeGitHub(cache, queries, ttl_seconds=60)
+            self.assertFalse(store.has_cache())  # The server waits for a fetch.
+            store.refresh()
+            self.assertFalse((cache / "involved.json").exists())  # Failed again: dropped, not misread.
+            self.assertTrue(store.has_cache())
+            self.assertEqual([i.pr.number for i in store.snapshot().items], [1])
+
+    def test_works_without_data_a_download_never_got(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _FakeGitHub(Path(tmp), Path("unused"), ttl_seconds=60)
+            store.refresh()
+            self.assertTrue(store.has_cache())
+            self.assertFalse((Path(tmp) / "involved.json").exists())
+            self.assertEqual(len(store.snapshot().items), 1)
+
+
+class _FakeGitHub(Store):
+    """Answers like gh would, except that the involves: search is refused."""
+
+    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+        if any("involves:" in part for part in command):
+            raise FetchError("Resource protected by organization SAML enforcement")
+        if "user/teams" in command:
+            return b"[[]]"
+        nodes = [_pr_node()] if any("author:@me" in part and "is:open" in part for part in command) else []
+        return json.dumps([_search_page(nodes)]).encode()
+
+
+class _SlowStore(Store):
+    """Fetches only once `release` is set, without touching GitHub."""
+
+    def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int, fail: bool = False) -> None:
+        super().__init__(cache_dir, queries_dir, ttl_seconds)
+        self.release, self.done = threading.Event(), threading.Event()
+        self.fetches = 0
+        self.fail = fail
+
+    def _fetch(self) -> str | None:
+        self.fetches += 1
+        self.release.wait(5)
+        self.done.set()
+        return "Could not fetch your review requests: rate limited." if self.fail else None
+
+
 def _search_page(nodes: list[dict[str, Any]]) -> dict[str, Any]:
     return {"data": {"viewer": {"login": ME}, "search": {"nodes": nodes}}}
 
@@ -137,6 +311,7 @@ def _pr_node() -> dict[str, Any]:
         "number": 1,
         "title": "Add feature",
         "url": "https://github.com/acme/app/pull/1",
+        "state": "OPEN",
         "isDraft": False,
         "createdAt": "2026-12-01T10:00:00Z",
         "updatedAt": "2026-12-02T10:00:00Z",
@@ -153,7 +328,7 @@ def _pr_node() -> dict[str, Any]:
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},
         "latestReviews": {"nodes": []},
-        "reviewThreads": {"nodes": []},
+        "reviewThreads": {"totalCount": 0, "nodes": []},
         "comments": {"nodes": []},
         "allCommits": {"totalCount": 1, "nodes": [{"commit": {"oid": "c1"}}]},
         "commits": {"nodes": []},

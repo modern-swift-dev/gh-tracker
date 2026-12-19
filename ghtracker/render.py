@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import escape
+from urllib.parse import urlencode
 from pathlib import Path
 
 from .config import Action
-from .triage import Badge, Lane, MergeStatus, PendingComment, TriagedPR
+from .stats import WORKDAY_END, WORKDAY_START, Outcome, ReviewStats, Turnaround, p95
+from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, TriagedPR, View
 
 _ASSETS = Path(__file__).parent / "assets"
 
@@ -23,9 +25,18 @@ class Controls:
     agents: tuple[str, ...]
     default_agent: str
     error: str | None  # Why the last refresh failed, if it did.
+    refreshing: bool  # A fetch runs in the background; the page reloads itself when it ends (see app.js).
+    cache_ttl_seconds: int  # How old the data may get before it is fetched again.
+    follow_window: FollowWindow
+    repositories: tuple[tuple[str, int], ...]  # Each `owner/name` and its pull request count, sorted.
+    selected_repos: frozenset[str]  # Empty means all repositories.
+    view: View
+    needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
 
 
-def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls) -> str:
+def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats) -> str:
+    """The page for controls.view; items must already be narrowed to that view."""
+    lanes_in_view = [lane for lane in Lane if lane.view is controls.view]
     by_lane: dict[Lane, list[TriagedPR]] = {lane: [] for lane in Lane}
     for item in items:
         by_lane[item.lane].append(item)
@@ -36,11 +47,11 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         if needs_you
         else "<strong>You're all caught up.</strong> Nothing needs you right now"
     )
-    tiles = "".join(_tile(lane, len(by_lane[lane])) for lane in Lane)
+    tiles = "".join(_tile(lane, len(by_lane[lane])) for lane in lanes_in_view)
     has_actions = bool(controls.actions)
-    lanes = "".join(_lane(lane, by_lane[lane], has_actions) for lane in Lane if by_lane[lane])
+    lanes = "".join(_lane(lane, by_lane[lane], has_actions) for lane in lanes_in_view if by_lane[lane])
     error = (
-        f'<p class="error" role="alert"><strong>Refresh failed, showing cached data.</strong> {escape(controls.error)}</p>'
+        f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
         if controls.error
         else ""
     )
@@ -54,14 +65,16 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
 <title>PR tracker</title>
 <style>{(_ASSETS / "style.css").read_text()}</style>
 </head>
-<body>
+<body{" data-refreshing" if controls.refreshing else ""}>
 <div class="wrap">
   <header class="top">
     <div>
       <h1>Pull requests</h1>
-      <p class="sub">@{escape(viewer)} · refreshed {_time(generated_at, "data-generated")}</p>
+      <p class="sub">@{escape(viewer)} · data from {_time(generated_at, _freshness_attrs(controls))}</p>
     </div>
     <div class="tools">
+    {_repo_picker(controls.repositories, controls.selected_repos)}
+    {_window_picker(controls.follow_window)}
     <button class="button" id="refresh" type="button">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
       <span>Refresh</span>
@@ -73,12 +86,14 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     </label>
     </div>
   </header>{error}
+  {_stats(stats)}
+  {_view_switch(controls)}
   <p class="headline">{headline}.</p>
   <nav class="tiles" aria-label="Lanes">{tiles}</nav>
   <main>{lanes}
     <p class="empty" id="empty" hidden>No pull requests match this filter.</p>
   </main>
-  <footer>Data from GitHub via <code>gh</code>, cached for a few minutes. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Actions are the prompt files in <code>prompts/</code>.</footer>
+  <footer>Data from GitHub via <code>gh</code>, fetched again every {_plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Actions are the prompt files in <code>prompts/</code>.</footer>
 </div>
 {_run_menu(controls) if has_actions else ""}
 <div class="toast" id="toast" role="status" hidden></div>
@@ -86,6 +101,195 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
 </body>
 </html>
 """
+
+
+def _freshness_attrs(controls: Controls) -> str:
+    """For app.js, which keeps the data's age current and colours it once it's older than it should be."""
+    failed = " data-failed" if controls.error else ""
+    return f'data-generated data-ttl="{controls.cache_ttl_seconds}"{failed}'
+
+
+def _view_switch(controls: Controls) -> str:
+    """Links to each view, keeping the repository and window picks; the count is what needs you there."""
+    links = []
+    for view in View:
+        params = [] if view is View.default() else [("view", view.value)]
+        params += [("repo", repo) for repo in sorted(controls.selected_repos)]
+        if controls.follow_window is not FollowWindow.default():
+            params.append(("days", str(controls.follow_window.value)))
+        href = "?" + urlencode(params) if params else "/"
+        current = ' aria-current="page"' if view is controls.view else ""
+        count = controls.needs_you.get(view, 0)
+        badge = f'<span class="count" title="{count} need you">{count}</span>' if count else ""
+        links.append(f'<a class="view" href="{escape(href)}"{current}>{escape(view.title)}{badge}</a>')
+    return f'<nav class="views" aria-label="View">{"".join(links)}</nav>'
+
+
+def _repo_picker(repositories: tuple[tuple[str, int], ...], selected: frozenset[str]) -> str:
+    """A button showing the current pick, and a menu of checkboxes applied when it closes (see app.js)."""
+    if not selected:
+        current = "All"
+    elif len(selected) == 1:
+        current = next(iter(selected))
+    else:
+        current = f"{len(selected)} repositories"
+    options = "".join(
+        f'<label class="repo-option"><input type="checkbox" name="repo" value="{escape(name)}"'
+        f'{" checked" if name in selected else ""}><span>{escape(name)}</span><span class="n">{count}</span></label>'
+        for name, count in repositories
+    )
+    total = sum(count for _, count in repositories)
+    return f"""<button class="window picker" id="repos" type="button" popovertarget="repo-menu" title="Filter by repository">
+      <span>Repositories</span><strong>{escape(current)}</strong>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+    </button>
+    <div class="menu repo-menu" id="repo-menu" popover aria-label="Filter by repository">
+      <label class="repo-option all"><input type="checkbox" id="repo-all"{"" if selected else " checked"}><span>All repositories</span><span class="n">{total}</span></label>
+      <div class="repo-list">{options}</div>
+      <button type="button" id="repo-done">Done</button>
+    </div>"""
+
+
+def _window_picker(selected: FollowWindow) -> str:
+    options = "".join(
+        f'<option value="{w.value}"{" selected" if w is selected else ""}>last {w.value} days</option>' for w in FollowWindow
+    )
+    return (
+        '<label class="window" title="Period of the review statistics, and how far back My Reviews lists '
+        'pull requests you only commented on or were mentioned in">'
+        f'<span>Period</span><select id="days">{options}</select></label>'
+    )
+
+
+_HOURS = f"{WORKDAY_START.hour}:{WORKDAY_START:%M}–{WORKDAY_END.hour}:{WORKDAY_END:%M}"
+
+
+def _stats(stats: ReviewStats) -> str:
+    """Your review goals and times, then reviews per day and their outcomes. Collapsible; app.js remembers the choice."""
+    return f"""<details class="stats" id="stats" open>
+    <summary>
+      <h2>Your reviews</h2>
+      <span class="hint">last {stats.days} days · times count working hours only ({_HOURS}, Monday to Friday; a day is {_WORKDAY_HOURS}h)</span>
+      <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+    </summary>
+    <div class="kpis">
+      {_goal("Reviewed today", stats.today, stats.goals.per_workday, "today")}
+      {_goal("Reviewed this week", stats.this_week, stats.goals.per_workweek, "this week")}
+      {_turnaround("Your PRs wait for a first review", stats.my_prs, "pull request")}
+      {_turnaround("You take to review, once asked", stats.my_reviews, "review")}
+    </div>
+    <div class="charts">
+      {_per_day_chart(stats)}
+      {_outcomes_chart(stats)}
+    </div>{_cut_short_note(stats)}
+  </details>"""
+
+
+def _cut_short_note(stats: ReviewStats) -> str:
+    if not stats.cut_short:
+        return ""
+    prs = _plural(stats.cut_short, "pull request")
+    return f'\n    <p class="stats-note">{prs} had more than 100 review requests and reviews: only the first 100 were read, so these figures may miss some.</p>'
+
+
+
+_ICON_CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>'
+
+
+def _goal(title: str, done: int, goal: int, when: str) -> str:
+    share = min(done / goal, 1) if goal > 0 else 1
+    note = (
+        f'<span class="met">{_ICON_CHECK}Goal met</span>'
+        if done >= goal
+        else f"{goal - done} more to reach the goal"
+    )
+    return f"""<section class="kpi">
+        <h3>{escape(title)}</h3>
+        <p class="kpi-value"><strong>{done}</strong><span>/ {goal}</span></p>
+        <div class="meter" role="meter" aria-label="Pull requests reviewed {when}" aria-valuemin="0" aria-valuemax="{goal}" aria-valuenow="{done}"><span style="width:{share * 100:.1f}%"></span></div>
+        <p class="kpi-note">{note}</p>
+      </section>"""
+
+
+def _turnaround(title: str, turnarounds: tuple[Turnaround, ...], noun: str) -> str:
+    value = p95(turnarounds)
+    if value is None:
+        shown, note = "—", f"No {noun}s in this period"
+    else:
+        count = len(turnarounds)
+        shown = _duration(value)
+        # Nearest rank: below 20 samples, the 95th percentile is the slowest one.
+        note = f"P95 of {_plural(count, noun)}" + (" (the slowest)" if count < 20 else "")
+    return f"""<section class="kpi">
+        <h3>{escape(title)}</h3>
+        <p class="kpi-value"><strong>{shown}</strong></p>
+        <p class="kpi-note" title="95% of them took this long or less, counting working hours only">{escape(note)}</p>
+      </section>"""
+
+
+_WORKDAY_HOURS = WORKDAY_END.hour - WORKDAY_START.hour
+
+
+def _duration(value: timedelta) -> str:
+    """Working time: minutes and hours, then days of working hours (8h with 9:00–17:00)."""
+    minutes = round(value.total_seconds() / 60)
+    hours, minutes = divmod(minutes, 60)
+    if not hours:
+        return f"{minutes}m"
+    if hours < _WORKDAY_HOURS:
+        return f"{hours}h {minutes:02d}m" if minutes else f"{hours}h"
+    days, hours = divmod(hours + round(minutes / 60), _WORKDAY_HOURS)
+    return f"{days}d {hours}h" if hours else f"{days}d"
+
+
+def _per_day_chart(stats: ReviewStats) -> str:
+    """One column per day, with the daily goal as a line across."""
+    goal = stats.goals.per_workday
+    top = max([goal, *(count for _, count in stats.per_day)]) or 1
+    columns = "".join(
+        f'<div class="col{" weekend" if day.weekday() >= 5 else ""}" tabindex="0" '
+        f'data-tip="{day:%a %b} {day.day}: {_plural(count, "review")}" aria-label="{day:%A %B} {day.day}: {_plural(count, "review")}">'
+        f'<span class="bar" style="height:{count / top * 100:.1f}%"></span>'
+        + (f'<span class="x">{day:%b} {day.day}</span>' if day.weekday() == 0 else "")
+        + "</div>"
+        for day, count in stats.per_day
+    )
+    goal_line = (
+        f'<div class="goal-line" style="bottom:{goal / top * 100:.1f}%"><span>Goal {goal}</span></div>' if goal > 0 else ""
+    )
+    return f"""<figure class="chart">
+        <figcaption><h3>Reviews per workday</h3><span>{_plural(stats.reviews, "review")} in {stats.days} days</span></figcaption>
+        <div class="columns" role="group" aria-label="Pull requests reviewed per day">
+          <span class="y-top">{top}</span>{goal_line}{columns}
+        </div>
+      </figure>"""
+
+
+def _outcomes_chart(stats: ReviewStats) -> str:
+    """How the period's reviews ended: a bar split by outcome, and a legend with each count and share."""
+    total = sum(count for _, count in stats.outcomes)
+    if not total:
+        body = f'<p class="chart-empty">No reviews in the last {stats.days} days.</p>'
+    else:
+        segments = "".join(
+            f'<span class="seg seg-{o.value}" style="flex-grow:{count}" title="{escape(o.label)}: {count}"></span>'
+            for o, count in stats.outcomes
+        )
+        # The legend carries the figures, so the bar stays thin and unlabelled.
+        legend = "".join(
+            f'<li><span class="swatch seg-{o.value}" aria-hidden="true"></span>{escape(o.label)}'
+            f'<span class="n">{count}<span class="share">{round(count / total * 100)}%</span></span></li>'
+            for o, count in stats.outcomes
+        )
+        body = f'<div class="segments" role="img" aria-label="{escape(_outcomes_text(stats.outcomes))}">{segments}</div><ul class="legend">{legend}</ul>'
+    return f"""<figure class="chart">
+        <figcaption><h3>Outcomes</h3><span>per pull request and day</span></figcaption>
+        {body}
+      </figure>"""
+
+
+def _outcomes_text(outcomes: tuple[tuple[Outcome, int], ...]) -> str:
+    return ", ".join(f"{o.label}: {count}" for o, count in outcomes)
 
 
 def _tile(lane: Lane, count: int) -> str:
@@ -137,12 +341,13 @@ def _row(item: TriagedPR, has_actions: bool) -> str:
     labels = "".join(
         f'<span class="label" style="--c:#{escape(lbl.color)}">{escape(lbl.name)}</span>' for lbl in pr.labels
     )
+    mine = item.role is Role.AUTHOR
     line3 = "".join(
         [
             _comments_stat(item, panel_id),
-            _commits_stat(item),
+            "" if mine else _commits_stat(item),
             labels,
-            _checks_toggle(item, panel_id),
+            _checks_toggle(item, panel_id) if mine else "",
             *(_badge(b) for b in item.badges),
         ]
     )
@@ -174,9 +379,16 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
+def _comments_text(item: TriagedPR) -> str:
+    count = len(item.pending_comments)
+    if item.role is Role.AUTHOR:
+        return _plural(count, "unanswered comment")
+    return f"{count} {'reply' if count == 1 else 'replies'} to you"
+
+
 def _comments_stat(item: TriagedPR, panel_id: str) -> str:
     count = len(item.pending_comments)
-    text = _plural(count, "unanswered comment")
+    text = _comments_text(item)
     if not count:
         return f'<span class="stat zero">{_ICON_COMMENT}{text}</span>'
     return (
@@ -187,7 +399,9 @@ def _comments_stat(item: TriagedPR, panel_id: str) -> str:
 
 def _commits_stat(item: TriagedPR) -> str:
     unseen = item.unseen_commits
-    text = _plural(unseen.count, "unseen commit")
+    if unseen is None:
+        return ""
+    text = f"{unseen.count}+ unseen commits" if unseen.at_least else _plural(unseen.count, "unseen commit")
     if not unseen.count:
         return f'<span class="stat zero" title="{escape(unseen.hint)}">{_ICON_COMMIT}{text}</span>'
     return (
@@ -200,7 +414,12 @@ def _checks_toggle(item: TriagedPR, panel_id: str) -> str:
     if not item.checks_failing:
         return ""
     count = len(item.failed_checks)
-    text = _plural(count, "failing check") if count else "Checks failing"
+    if not count:
+        text = "Checks failing"
+    elif item.unlisted_checks:
+        text = f"{count}+ failing checks"  # Some checks were not read.
+    else:
+        text = _plural(count, "failing check")
     return (
         f'<button type="button" class="toggle checks-toggle" aria-expanded="false" aria-controls="{panel_id}-checks">'
         f"{_CHEVRON}{_ICON_CROSS}{text}</button>"
@@ -233,7 +452,7 @@ _MAX_COMMENT_CHARS = 600
 def _panels(item: TriagedPR, panel_id: str) -> str:
     """Hidden panels, opened by the toggles on line 3: each failing check and each unanswered comment."""
     panels: list[str] = []
-    if item.checks_failing:
+    if item.checks_failing and item.role is Role.AUTHOR:
         links = "".join(
             f'<li><a class="check" href="{escape(c.url or item.checks_url)}" target="_blank" rel="noopener">'
             f"{_ICON_CROSS}<span>{escape(c.name)}</span></a></li>"
@@ -242,15 +461,26 @@ def _panels(item: TriagedPR, panel_id: str) -> str:
         panels.append(
             f'<div class="panel" id="{panel_id}-checks" hidden><h3>Failing checks '
             f'<a href="{escape(item.checks_url)}" target="_blank" rel="noopener">All checks ↗</a></h3>'
-            f'<ul class="checks">{links}</ul></div>'
+            f'<ul class="checks">{links}</ul>{_unlisted_checks_note(item)}</div>'
         )
     if item.pending_comments:
         comments = "".join(_comment(c) for c in item.pending_comments)
+        heading = "Unanswered comments" if item.role is Role.AUTHOR else "Replies to you"
         panels.append(
-            f'<div class="panel" id="{panel_id}-comments" hidden><h3>Unanswered comments</h3>'
+            f'<div class="panel" id="{panel_id}-comments" hidden><h3>{heading}</h3>'
             f'<ul class="comments">{comments}</ul></div>'
         )
     return "".join(panels)
+
+
+def _unlisted_checks_note(item: TriagedPR) -> str:
+    if not item.unlisted_checks:
+        return ""
+    listed = item.pr.check_count - item.unlisted_checks
+    return (
+        f'<p class="panel-note">Only the first {listed} of {item.pr.check_count} checks were read: '
+        f'others may fail too. <a href="{escape(item.checks_url)}" target="_blank" rel="noopener">See them all ↗</a></p>'
+    )
 
 
 def _comment(comment: PendingComment) -> str:
