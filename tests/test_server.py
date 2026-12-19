@@ -213,6 +213,22 @@ class ServerTests(unittest.TestCase):
         self.assertIn("<body>", body)  # Waits a TTL before trying again on its own.
         self.assertEqual(store.fetches, 1)
 
+    def test_page_is_served_while_the_statistics_are_fetched(self) -> None:
+        for name in ("reviewed.json", "authored-history.json", "teams.json"):
+            (self.cache / name).unlink()
+        store = _SlowStatistics(self.cache, Path("unused"), ttl_seconds=60)
+        self.serve(store)
+        host = {"Host": f"localhost:{self.port}"}
+        status, body = self.request("GET", "/", host)
+        self.assertEqual(status, 200)
+        self.assertIn("<body data-refreshing>", body)
+        self.assertIn("Fetching your review statistics…", body)
+        store.release.set()
+        store.refresh()
+        _, body = self.request("GET", "/", host)
+        self.assertNotIn("Fetching your review statistics…", body)
+        self.assertIn("Reviewed today", body)
+
     def test_foreign_host_is_rejected(self) -> None:
         status, _ = self.request("GET", "/", {"Host": f"evil.example:{self.port}"})
         self.assertEqual(status, 421)
@@ -265,6 +281,52 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(store.has_cache())
             self.assertEqual([i.pr.number for i in store.snapshot().items], [1])
 
+    def test_a_query_file_rewritten_unchanged_keeps_the_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, queries = Path(tmp) / "cache", Path(tmp) / "queries"
+            cache.mkdir()
+            queries.mkdir()
+            (queries / "pulls.graphql").write_text("query")
+            store = _FakeGitHub(cache, queries, ttl_seconds=60)
+            store.refresh()
+            self.assertTrue(store.has_cache())
+            (queries / "pulls.graphql").write_text("query")  # As `git checkout` does: newer, same content.
+            os.utime(queries / "pulls.graphql", (time.time() + 60, time.time() + 60))
+            self.assertTrue(store.has_cache())
+            (queries / "pulls.graphql").write_text("query { more }")
+            self.assertFalse(store.has_cache())
+
+    def test_the_page_is_ready_before_the_statistics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _SlowStatistics(Path(tmp), Path("unused"), ttl_seconds=60)
+            store.refresh_page_first()
+            self.assertTrue(store.has_cache())
+            self.assertTrue(store.is_refreshing)
+            snapshot = store.snapshot()
+            self.assertEqual([i.pr.number for i in snapshot.items], [1])
+            self.assertIsNone(snapshot.history)
+            store.release.set()
+            store.refresh()  # Waits for the running fetch.
+            self.assertFalse(store.is_refreshing)
+            self.assertIsNotNone(store.snapshot().history)
+
+    def test_statistics_fetched_with_an_older_query_are_not_shown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, queries = Path(tmp) / "cache", Path(tmp) / "queries"
+            cache.mkdir()
+            queries.mkdir()
+            (queries / "history.graphql").write_text("query")
+            store = _FakeGitHub(cache, queries, ttl_seconds=60)
+            store.refuse_involves = False  # A failed fetch would wait a TTL before trying again on its own.
+            store.refresh()
+            self.assertIsNotNone(store.snapshot().history)
+            (queries / "history.graphql").write_text("query { more }")
+            self.assertTrue(store.has_cache())  # The page is still shown at once...
+            self.assertIsNone(store.snapshot().history)  # ...but not the statistics,
+            self.assertTrue(store.refresh_in_background_if_stale())  # which are fetched again.
+            store.refresh()
+            self.assertIsNotNone(store.snapshot().history)
+
     def test_works_without_data_a_download_never_got(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = _FakeGitHub(Path(tmp), Path("unused"), ttl_seconds=60)
@@ -275,15 +337,30 @@ class StoreTests(unittest.TestCase):
 
 
 class _FakeGitHub(Store):
-    """Answers like gh would, except that the involves: search is refused."""
+    """Answers like gh would, except that the involves: search is refused (unless refuse_involves is cleared)."""
+
+    refuse_involves = True
 
     def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
-        if any("involves:" in part for part in command):
+        if self.refuse_involves and any("involves:" in part for part in command):
             raise FetchError("Resource protected by organization SAML enforcement")
         if "user/teams" in command:
             return b"[[]]"
         nodes = [_pr_node()] if any("author:@me" in part and "is:open" in part for part in command) else []
         return json.dumps([_search_page(nodes)]).encode()
+
+
+class _SlowStatistics(_FakeGitHub):
+    """Like _FakeGitHub, but the statistics' downloads end only once `release` is set."""
+
+    def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int) -> None:
+        super().__init__(cache_dir, queries_dir, ttl_seconds)
+        self.release = threading.Event()
+
+    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+        if not any("is:open" in part for part in command):
+            self.release.wait(5)
+        return super()._download(command)
 
 
 class _SlowStore(Store):
@@ -295,7 +372,7 @@ class _SlowStore(Store):
         self.fetches = 0
         self.fail = fail
 
-    def _fetch(self) -> str | None:
+    def _fetch(self, page_saved: threading.Event) -> str | None:
         self.fetches += 1
         self.release.wait(5)
         self.done.set()

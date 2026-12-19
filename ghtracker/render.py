@@ -34,8 +34,8 @@ class Controls:
     needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
 
 
-def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats) -> str:
-    """The page for controls.view; items must already be narrowed to that view."""
+def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats | None) -> str:
+    """The page for controls.view; items must already be narrowed to that view. stats is None until fetched."""
     lanes_in_view = [lane for lane in Lane if lane.view is controls.view]
     # A stack is shown once, whole, in the first lane of any of its pull requests: lanes count the rows they show.
     by_lane: dict[Lane, list[TriagedPR | Stack]] = {lane: [] for lane in Lane}
@@ -87,7 +87,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     </label>
     </div>
   </header>{error}
-  {_stats(stats)}
+  {_stats(stats) if stats else _stats_missing(controls.refreshing)}
   {_view_switch(controls)}
   <p class="headline">{headline}.</p>
   <nav class="tiles" aria-label="Lanes">{tiles}</nav>
@@ -183,6 +183,17 @@ def _stats(stats: ReviewStats) -> str:
       {_per_day_chart(stats)}
       {_outcomes_chart(stats)}
     </div>{_cut_short_note(stats)}
+  </details>"""
+
+
+def _stats_missing(refreshing: bool) -> str:
+    """In place of the statistics, until they are fetched. The page reloads itself when the fetch ends."""
+    note = "Fetching your review statistics…" if refreshing else "Your review statistics could not be fetched."
+    return f"""<details class="stats" id="stats" open>
+    <summary>
+      <h2>Your reviews</h2>
+      <span class="hint">{note}</span>
+    </summary>
   </details>"""
 
 

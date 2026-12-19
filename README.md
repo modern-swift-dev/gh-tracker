@@ -10,7 +10,7 @@ make open              # ...and open it in your browser
 
 Requires `gh` (logged in with `gh auth login`), macOS and Python 3.12+. There are no other dependencies.
 
-The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. If you're filtering or have a menu open then, the button says **Show new data** instead. **Refresh** always fetches again.
+The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. If you're filtering or have a menu open then, the button says **Show new data** instead. **Refresh** always fetches again.
 
 ### How fresh is it?
 

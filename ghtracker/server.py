@@ -94,7 +94,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             repos = frozenset(query.get("repo", []))
             view = _view(query.get("view", [""])[0])
             if not app.store.has_cache():
-                app.store.refresh()  # Nothing to show yet: the first fetch has to be waited for.
+                app.store.refresh_page_first()  # Nothing to show yet: waits for the page's searches, not the statistics.
             if not app.store.has_cache():
                 body = f"<!doctype html><title>PR tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(app.store.last_error or '')}</pre>"
                 self._send(HTTPStatus.BAD_GATEWAY, "text/html; charset=utf-8", body.encode())
@@ -124,14 +124,18 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 needs_you=dict(needs_you),
             )
             history = snapshot.history
-            stats = review_stats(
-                history.reviewed,
-                history.authored,
-                snapshot.viewer,
-                history.teams,
-                Goals(per_workday=app.config.daily_review_goal, per_workweek=app.config.weekly_review_goal),
-                days=window.value,
-                now=now,
+            stats = (
+                review_stats(
+                    history.reviewed,
+                    history.authored,
+                    snapshot.viewer,
+                    history.teams,
+                    Goals(per_workday=app.config.daily_review_goal, per_workweek=app.config.weekly_review_goal),
+                    days=window.value,
+                    now=now,
+                )
+                if history
+                else None
             )
             page = render_page(in_repositories(in_view, repos), snapshot.viewer, snapshot.fetched_at, controls, stats)
             self._send(HTTPStatus.OK, "text/html; charset=utf-8", page.encode())
