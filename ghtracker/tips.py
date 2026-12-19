@@ -1,0 +1,146 @@
+"""Tips for first-time users, each pointing at one part of the page (see app.js)."""
+
+from __future__ import annotations
+
+from enum import Enum
+
+
+class Tip(Enum):
+    """Declaration order is the order they're shown in: the page first, then a row, then the tools around them.
+
+    The value is kept in the browser once the tip is seen: don't change it, or the tip shows again."""
+
+    VIEWS = "views"
+    SECTIONS = "sections"
+    MERGE_STATUS = "merge-status"
+    REVIEW_ORDER = "review-order"
+    WAIT = "wait"
+    COMMENTS = "comments"
+    UNSEEN_COMMITS = "unseen-commits"
+    FAILING_CHECKS = "failing-checks"
+    STACK = "stack"
+    SIZE = "size"
+    RUN = "run"
+    FILTER = "filter"
+    REPOSITORIES = "repositories"
+    PERIOD = "period"
+    STATS = "stats"
+    FRESHNESS = "freshness"
+    MORE = "more"
+
+    @property
+    def anchor(self) -> str:
+        """A CSS selector for what the tip points at. The tip waits until one of its matches is shown."""
+        return _TIP_TEXT[self][0]
+
+    @property
+    def title(self) -> str:
+        return _TIP_TEXT[self][1]
+
+    @property
+    def body(self) -> str:
+        """HTML."""
+        return _TIP_TEXT[self][2]
+
+
+_TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
+    Tip.VIEWS: (
+        ".views",
+        "Two views",
+        "<strong>My PRs</strong> lists the pull requests you opened; <strong>My Reviews</strong>, others' that ask "
+        "for your review or that you're involved in. The number on each is how many need you there.",
+    ),
+    Tip.SECTIONS: (
+        ".tiles",
+        "Most urgent first",
+        "Each pull request sits in one section only: the first that matches. Click a tile to see just that section, "
+        "and again to see them all. Sections with a gray count don't need you, and start folded.",
+    ),
+    Tip.MERGE_STATUS: (
+        ".pr > .status",
+        "Can it merge?",
+        "Green: GitHub would merge it now. Red: something is wrong. Gray: something is missing, such as an approval "
+        "or running checks. Hover the icon to see exactly why.",
+    ),
+    Tip.REVIEW_ORDER: (
+        "#lane-review > summary h2",
+        "Which review first",
+        "Requests to you come before requests to your teams, then the longest wait first. Look out for "
+        "<strong>Your approval unblocks it</strong> and <strong>Unblocks N stacked</strong>: those reviews free up "
+        "the most.",
+    ),
+    Tip.WAIT: (
+        ".pr .wait",
+        "How long it has waited",
+        "Counted in working hours only, 9:00 to 17:00 on weekdays. It turns amber past the target and red past twice "
+        "it. Hover it for the target.",
+    ),
+    Tip.COMMENTS: (
+        ".pr .comments-toggle",
+        "Read comments here",
+        "Click to read the comments still waiting for you, without leaving the page. Click one to answer it on GitHub.",
+    ),
+    Tip.UNSEEN_COMMITS: (
+        ".pr .unseen",
+        "Only what's new",
+        "Commits pushed since your last review. The link shows just their changes, so you re-review only what's new.",
+    ),
+    Tip.FAILING_CHECKS: (
+        ".pr .checks-toggle",
+        "What failed",
+        "Click to list every failing check, each linking to its own log.",
+    ),
+    Tip.STACK: (
+        ".stack-head",
+        "A stack",
+        "Pull requests built on each other are shown together, bottom first, since they merge in that order. The "
+        "header shows each one's status in merge order, and what holds up the next one.",
+    ),
+    Tip.SIZE: (
+        ".pr .size",
+        "Size",
+        "Lines changed: <strong>S</strong> up to 50, <strong>M</strong> up to 250, <strong>L</strong> up to 1,000, "
+        "<strong>H</strong> above. Hover it for the exact figures.",
+    ),
+    Tip.RUN: (
+        ".pr .run",
+        "Hand it to an agent",
+        "Starts a coding agent on this pull request in a new terminal, in your clone: fix CI, address reviews, or "
+        "review it. The actions are the Markdown files in <code>prompts/</code>: edit them or add your own.",
+    ),
+    Tip.FILTER: (
+        ".search",
+        "Find one quickly",
+        "Press <kbd>/</kbd> anywhere to filter by title, repository, author or branch. <kbd>Esc</kbd> clears it.",
+    ),
+    Tip.REPOSITORIES: (
+        "#repos",
+        "Narrow it down",
+        "Show only the repositories you tick (and on My Reviews, only some authors). Your picks stay in the address, "
+        "so bookmark the view you use most.",
+    ),
+    Tip.PERIOD: (
+        "#days",
+        "Period",
+        "How far back your review statistics go, and how long My Reviews keeps pull requests you only commented on "
+        "or were mentioned in.",
+    ),
+    Tip.STATS: (
+        "#stats > summary h2",
+        "Your reviews",
+        "Your daily and weekly review goals, your streak, and how long reviews take. Hover a figure for what it "
+        "counts. Click the heading to fold it away: it stays folded.",
+    ),
+    Tip.FRESHNESS: (
+        "[data-generated]",
+        "How fresh the data is",
+        "The page fetches again on its own while it's open, and turns this amber or red when the data is late. "
+        "<strong>Refresh</strong> fetches now.",
+    ),
+    Tip.MORE: (
+        "#tips-replay",
+        "More as you go",
+        "Other tips show up the first time what they explain does, such as a stack or new commits. Show them all "
+        "again from here.",
+    ),
+}

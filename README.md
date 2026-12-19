@@ -124,6 +124,10 @@ A PR is **stacked** on another when its base branch is the head branch of an ope
 
 The filter shows a whole stack when any of its PRs matches.
 
+### Tips
+
+On your first visit, a tip points at the view switch and explains it. **Next tip** moves on to the next part of the page: sections, merge status, waits, comments, unseen commits, stacks, the Run menu, filters, statistics and how fresh the data is. A tip only shows once what it explains is on the page, so the stack tip, for example, waits for your first stack: later visits show the tips not seen yet when you scroll to what they explain. **Hide tips** stops them, and **Show tips again**, in the footer, starts them over. This browser remembers which tips you've seen (`localStorage`). The tips are in `ghtracker/tips.py`.
+
 ## Actions
 
 Every Markdown file in `prompts/` is an action in a pull request's **Run** menu, labelled by its first `# ` heading. Edit the files to change what the agents do, or add a file to add an action. They are re-read on every request, so no restart is needed. The defaults:
@@ -157,4 +161,5 @@ Running an action opens a new terminal window in your clone of the repository an
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, and groups stacks
 - `ghtracker/stats.py`: review goals and times
+- `ghtracker/tips.py`: the tips for first-time users, and what each one points at
 - `ghtracker/render.py` and `ghtracker/assets/`: the HTML page

@@ -501,6 +501,31 @@ a.badge:hover { background: color-mix(in srgb, var(--tone) 20%, transparent); }
 
 .empty { padding: 40px 0; text-align: center; color: var(--muted); }
 footer { margin-top: 32px; color: var(--faint); font-size: 12.5px; text-align: center; }
+footer .link { padding: 0; background: none; border: 0; color: var(--focus); font: inherit; cursor: pointer; }
+footer .link:hover { text-decoration: underline; }
+
+/* Tips for first-time users (see app.js). Absolute in the top layer: it scrolls with what it points at. */
+.tip {
+  position: absolute; inset: auto; margin: 0;
+  width: min(320px, calc(100vw - 16px)); padding: 12px 14px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--focus); border-radius: 12px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / .18);
+}
+.tip h3 { margin: 0 0 4px; font-size: 14px; }
+.tip p { margin: 0; color: var(--muted); font-size: 13px; }
+.tip strong { color: var(--text); }
+.tip-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.tip-actions button {
+  padding: 5px 10px;
+  background: transparent; color: var(--muted);
+  border: 0; border-radius: 7px;
+  font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+.tip-actions button:hover { color: var(--text); }
+.tip-actions .primary, .tip-actions .primary:hover { background: var(--focus); color: var(--surface); }
+.tip-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tip-target { outline: 2px solid var(--focus); outline-offset: 3px; }
 
 @media (max-width: 720px) {
   .wrap { padding-top: 20px; }

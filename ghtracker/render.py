@@ -10,6 +10,7 @@ from urllib.parse import urlencode, urlsplit
 from pathlib import Path
 
 from .config import Action
+from .tips import Tip
 from .stats import WORKDAY_END, WORKDAY_START, Outcome, ReviewStats, Turnaround, p95, working_time
 from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks
 
@@ -99,9 +100,10 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
   <main>{lanes}
     <p class="empty" id="empty" hidden>No pull requests match this filter.</p>
   </main>
-  <footer>Data from GitHub via <code>gh</code>, fetched again every {_plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Actions are the prompt files in <code>prompts/</code>.</footer>
+  <footer>Data from GitHub via <code>gh</code>, fetched again every {_plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Actions are the prompt files in <code>prompts/</code>. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
 </div>
 {_run_menu(controls) if rows.has_actions else ""}
+{_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
 <script>{(_ASSETS / "app.js").read_text()}</script>
 </body>
@@ -404,6 +406,23 @@ def _run_menu(controls: Controls) -> str:
 </div>"""
 
 
+def _tips() -> str:
+    """The tip popover, and every tip in a template for app.js to pick from, in the order they're shown."""
+    tips = "".join(
+        f'<section data-id="{tip.value}" data-anchor="{escape(tip.anchor)}"><h3>{escape(tip.title)}</h3><p>{tip.body}</p></section>'
+        for tip in Tip
+    )
+    return f"""<div class="tip" id="tip" popover="manual" role="dialog" aria-labelledby="tip-title">
+  <h3 id="tip-title"></h3>
+  <p id="tip-body"></p>
+  <div class="tip-actions">
+    <button type="button" id="tip-off">Hide tips</button>
+    <button type="button" id="tip-next" class="primary">Next tip</button>
+  </div>
+</div>
+<template id="tips">{tips}</template>"""
+
+
 def _row_count(groups: list[TriagedPR | Stack]) -> int:
     return sum(len(group.entries) if isinstance(group, Stack) else 1 for group in groups)
 
@@ -557,7 +576,7 @@ def _wait(item: TriagedPR, wait: Wait, rows: _RowContext) -> str:
     else:
         label = f"Waiting {shown}"
         tip = f"Waiting for your review for {shown}, counting working hours only. Target: {target}"
-    return f'<span class="badge tone-{tone.value}" title="{escape(tip)}">{escape(label)}</span>'
+    return f'<span class="badge wait tone-{tone.value}" title="{escape(tip)}">{escape(label)}</span>'
 
 
 def _size(item: TriagedPR) -> str:

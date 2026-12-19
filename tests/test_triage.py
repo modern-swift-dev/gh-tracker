@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import unittest
+from html import escape
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ghtracker.model import MergeState, PullRequest, StackedOn, parse_pull_request
 from ghtracker.render import Controls, render_page
 from ghtracker.stats import Goals, review_stats
+from ghtracker.tips import Tip
 from ghtracker.triage import (
     FollowWindow,
     Lane,
@@ -560,12 +562,12 @@ class ReviewRequestWaitTests(unittest.TestCase):
 
         theirs = make_pr(author=user("bob"), reviewRequests=asking({"login": ME}), timelineItems={"nodes": [requested(week_ago, login=ME)]})
         self.assertRegex(page(View.MY_REVIEWS, Role.REVIEWER, theirs),
-                         r'<span class="badge tone-danger" title="Waiting for your review for (\d+d(?: \d+h)?), counting working hours only. Target: 1d">Waiting \1</span>')
+                         r'<span class="badge wait tone-danger" title="Waiting for your review for (\d+d(?: \d+h)?), counting working hours only. Target: 1d">Waiting \1</span>')
         mine = make_pr(reviewRequests=asking({"login": "alice"}, {"slug": "ios"}), timelineItems={"nodes": [requested(now.isoformat(), login="alice"), requested(now.isoformat(), team="acme/ios")]})
-        self.assertIn('<span class="badge tone-neutral" title="Waiting for a review for 0m, counting working hours only. Target: 1d">Waiting on @alice, @ios · 0m</span>',
+        self.assertIn('<span class="badge wait tone-neutral" title="Waiting for a review for 0m, counting working hours only. Target: 1d">Waiting on @alice, @ios · 0m</span>',
                       page(View.MY_PRS, Role.AUTHOR, mine))
         nobody = make_pr(createdAt=now.isoformat())
-        self.assertIn('<span class="badge tone-neutral" title="Nobody reviewed it or was asked to, for 0m, counting working hours only. Target: 1d">No reviewer asked · 0m</span>',
+        self.assertIn('<span class="badge wait tone-neutral" title="Nobody reviewed it or was asked to, for 0m, counting working hours only. Target: 1d">No reviewer asked · 0m</span>',
                       page(View.MY_PRS, Role.AUTHOR, nobody))
 
 
@@ -768,3 +770,13 @@ class RenderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TipTests(unittest.TestCase):
+    def test_every_tip_is_on_the_page_in_order(self) -> None:
+        controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+        page = render_page([], ME, datetime.now(UTC), controls, NO_STATS)
+        places = [page.index(f'data-id="{tip.value}" data-anchor="{escape(tip.anchor)}"') for tip in Tip]
+        self.assertEqual(places, sorted(places))
+        self.assertIn('id="tips-replay"', page)  # Tip.MORE points at it.

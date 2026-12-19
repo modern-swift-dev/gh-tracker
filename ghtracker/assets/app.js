@@ -211,9 +211,9 @@
   });
 
   // Newer data, or a failed fetch to report: reload, unless you're filtering or have a menu open;
-  // then the button offers it.
+  // then the button offers it. An open tip doesn't count: it shows again after the reload.
   const showNewData = () => {
-    const idle = !input.value && document.activeElement !== input && !document.querySelector(":popover-open");
+    const idle = !input.value && document.activeElement !== input && !document.querySelector(":popover-open:not(#tip)");
     if (idle) return location.reload();
     busy(false);
     newData = true;
@@ -249,6 +249,82 @@
   }
   setInterval(() => document.visibilityState === "visible" && check(), 60 * 1000);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && check());
+
+  // Tips for first-time users, one at a time, each pointing at what it explains. A tip waits until that is
+  // shown on the page (a stack, say), so later visits bring the ones not seen yet. "Hide tips" stops them all,
+  // and the footer's button shows them again from the start. Remembered in this browser only.
+  const tip = document.getElementById("tip");
+  const tipNext = document.getElementById("tip-next");
+  const tips = [...document.getElementById("tips").content.querySelectorAll("section")];
+  let seen;
+  try { seen = new Set(JSON.parse(localStorage.getItem("ght-tips-seen")) || []); } catch { seen = new Set(); }
+  const tipsOff = () => { try { return localStorage.getItem("ght-tips-off") === "1"; } catch { return false; } };
+  const remember = (key, value) => { try { value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch {} };
+  const shown = (el) => (el.checkVisibility ? el.checkVisibility() : el.getClientRects().length > 0);
+  const inView = (el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.bottom > 0 && rect.top < innerHeight;
+  };
+  // What a tip points at: the first match on screen, or failing that the first one shown at all.
+  const anchorOf = (section) => {
+    const matches = [...document.querySelectorAll(section.dataset.anchor)].filter(shown);
+    return matches.find(inView) ?? matches[0];
+  };
+  const unseen = () => tips.filter((section) => !seen.has(section.dataset.id) && anchorOf(section));
+
+  let current = null; // The tip shown, and what it points at.
+  const placeTip = () => {
+    if (!shown(current.anchor)) return showTip(false); // Filtered or folded away: point at something else.
+    const rect = current.anchor.getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = tip;
+    const above = rect.top - 10 - height;
+    const top = rect.bottom + 10 + height > innerHeight && above >= 0 ? above : rect.bottom + 10;
+    // Placed in the page rather than the window, so it scrolls along with what it points at.
+    tip.style.top = `${top + scrollY}px`;
+    tip.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - width - 8)) + scrollX}px`;
+  };
+  // Scrolls to the next tip when asked for it. Otherwise (the page loading, say) it shows the first one already
+  // on screen, if any, so the page doesn't jump.
+  const showTip = (scroll) => {
+    current?.anchor.classList.remove("tip-target");
+    const candidates = tipsOff() ? [] : unseen();
+    const next = scroll ? candidates[0] : candidates.find((section) => inView(anchorOf(section)));
+    current = next && { section: next, anchor: anchorOf(next) };
+    if (!current) {
+      if (tip.matches(":popover-open")) tip.hidePopover();
+      return;
+    }
+    document.getElementById("tip-title").textContent = next.querySelector("h3").textContent;
+    document.getElementById("tip-body").innerHTML = next.querySelector("p").innerHTML; // Written by render.py.
+    tipNext.textContent = candidates.length > 1 ? "Next tip" : "Got it";
+    current.anchor.classList.add("tip-target");
+    if (!inView(current.anchor)) current.anchor.scrollIntoView({ block: "center" });
+    if (!tip.matches(":popover-open")) tip.showPopover();
+    placeTip();
+  };
+  tipNext.addEventListener("click", () => {
+    seen.add(current.section.dataset.id);
+    remember("ght-tips-seen", JSON.stringify([...seen]));
+    showTip(true);
+  });
+  document.getElementById("tip-off").addEventListener("click", () => {
+    remember("ght-tips-off", "1");
+    showTip(false);
+    notify("Tips hidden. “Show tips again”, at the bottom of the page, brings them back.");
+  });
+  document.getElementById("tips-replay").addEventListener("click", () => {
+    seen.clear();
+    remember("ght-tips-seen", null);
+    remember("ght-tips-off", null);
+    showTip(true);
+  });
+  // Folding a section or filtering moves what the tip points at. With no tip shown, it can also bring what a tip
+  // not seen yet explains on screen, as scrolling can.
+  const update = () => (current ? placeTip() : showTip(false));
+  new ResizeObserver(update).observe(document.body);
+  addEventListener("resize", update);
+  addEventListener("scroll", () => current || showTip(false), { passive: true });
+  showTip(seen.size === 0); // The first visit starts at the first tip.
 
   // One shared "Run" menu, placed under whichever row's button opened it.
   const menu = document.getElementById("run-menu");
