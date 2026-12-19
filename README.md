@@ -60,7 +60,7 @@ The PRs you opened. Each goes into the first section that matches:
 | Needs rebase | it has merge conflicts, or branch protection says it's behind its base branch |
 | Checks failing | a CI check run or commit status failed |
 | Awaiting your reply | someone else spoke last in an unresolved review thread, or a human left a comment after your last commit |
-| Ready to merge | GitHub says it's mergeable (`CLEAN`), and it's approved or nobody is still requested to review it |
+| Ready to merge | GitHub says it's mergeable (`CLEAN`), it's approved or nobody is still requested to review it, and it isn't [stacked](#stacks) on another open PR |
 | Waiting on others | none of the above, e.g. reviews pending or checks running |
 | Drafts | it's a draft (checked first) |
 
@@ -100,6 +100,19 @@ The icon in front of each pull request is its merge status. Hover it to see why.
 - **Red cross**: something is wrong: changes requested, merge conflicts or failing checks.
 - **Gray clock**: something is missing: approval, running checks, an update from the base branch, or it's a draft.
 
+GitHub's status is about merging into the PR's base branch. For a stacked PR, that's the branch of the PR under it, so the tooltip also says to merge that one first.
+
+### Stacks
+
+A PR is **stacked** on another when its base branch is the head branch of an open PR in the same repository (as Graphite, git-town or plain branches make them; ghstack's separate base branches are not recognised). Stacked PRs are reviewed and merged bottom first, so they're shown together:
+
+- **Where:** the whole stack is shown once, in the first section of any of its PRs. A PR whose own section differs says so with a tag. Sections and tiles count the rows they show; the headline still counts each PR by its own section.
+- **Order:** bottom first, each row numbered by its level. Where several PRs are stacked on one, each branch follows in turn.
+- **Merge status:** the header shows each PR's status in merge order and how many can be merged, bottom first, then what holds up the next one. Its icon is green when the whole stack can be merged, otherwise the status of that next PR.
+- **Not in the list:** a PR stacked on one that isn't in the view (someone else's, or outside the period) shows **Stacked on #N**, linking to it, and its stack waits for it.
+
+The filter shows a whole stack when any of its PRs matches.
+
 ## Actions
 
 Every Markdown file in `prompts/` is an action in a pull request's **Run** menu, labelled by its first `# ` heading. Edit the files to change what the agents do, or add a file to add an action. They are re-read on every request, so no restart is needed. The defaults:
@@ -124,13 +137,13 @@ Running an action opens a new terminal window in your clone of the repository an
 
 ## Layout
 
-- `queries/pulls.graphql`: the GraphQL query of the three searches. It reads the first 50 review threads of each PR
+- `queries/pulls.graphql`: the GraphQL query of the three searches. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
 - `queries/history.graphql`: the query of the review statistics' history
 - `ghtracker/github.py`: runs the searches with `gh` and caches them
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
-- `ghtracker/triage.py`: decides lanes and badges
+- `ghtracker/triage.py`: decides lanes and badges, and groups stacks
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/render.py` and `ghtracker/assets/`: the HTML page

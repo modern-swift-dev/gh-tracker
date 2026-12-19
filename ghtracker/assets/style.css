@@ -314,6 +314,42 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .pr:first-child { border-top: 0; }
 .pr::before { content: ""; position: absolute; inset: 10px auto 10px 0; width: 3px; border-radius: 0 3px 3px 0; background: var(--lane); opacity: .7; }
 .pr:hover { background: var(--surface-hover); }
+/* Rows and stacks set their own display, which would otherwise win over the filter's `hidden`. */
+.pr[hidden], .stack[hidden] { display: none; }
+
+/* Stacks: pull requests stacked on one another, bottom first, under a header with their merge order. */
+.stack { border-top: 1px solid var(--border); }
+.stack:first-child { border-top: 0; }
+.stack-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  padding: 10px 16px 8px 18px;
+  background: color-mix(in srgb, var(--lane) 5%, transparent);
+  font-size: 12.5px; color: var(--muted);
+}
+.stack-head .status { margin-top: 0; }
+.stack-title { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-weight: 600; }
+.stack-title svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.merge-order { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.merge-order .step { display: inline-flex; align-items: center; gap: 4px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
+.merge-order .step + .step::before { content: "›"; margin: 0 4px 0 2px; color: var(--faint); font-family: inherit; }
+.merge-order svg { width: 13px; height: 13px; }
+.stack-summary { flex-basis: 100%; }
+.stack-prs .pr { border-top: 1px dashed var(--border); padding-left: 34px; }
+.stack-prs .pr::before { left: 16px; }
+/* A rail from the bottom pull request up through the stack. */
+.stack-prs { position: relative; }
+.stack-prs::after { content: ""; position: absolute; top: 0; bottom: 18px; left: 25px; border-left: 2px solid color-mix(in srgb, var(--lane) 35%, transparent); }
+.level {
+  flex: none; align-self: center;
+  min-width: 18px; padding: 0 5px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums;
+  color: var(--lane); background: color-mix(in srgb, var(--lane) 14%, transparent);
+}
+.lane-tag {
+  padding: 1px 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; white-space: nowrap;
+  color: var(--lane); background: color-mix(in srgb, var(--lane) 12%, transparent);
+}
 
 /* Merge status: green can merge, red something is wrong, gray something is missing. */
 .status { display: flex; align-self: start; margin-top: 2px; }

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .config import Action
 from .stats import WORKDAY_END, WORKDAY_START, Outcome, ReviewStats, Turnaround, p95
-from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, TriagedPR, View
+from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, TriagedPR, View, group_stacks
 
 _ASSETS = Path(__file__).parent / "assets"
 
@@ -37,17 +37,18 @@ class Controls:
 def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats) -> str:
     """The page for controls.view; items must already be narrowed to that view."""
     lanes_in_view = [lane for lane in Lane if lane.view is controls.view]
-    by_lane: dict[Lane, list[TriagedPR]] = {lane: [] for lane in Lane}
-    for item in items:
-        by_lane[item.lane].append(item)
-    needs_you = sum(len(v) for lane, v in by_lane.items() if lane.needs_you)
+    # A stack is shown once, whole, in the first lane of any of its pull requests: lanes count the rows they show.
+    by_lane: dict[Lane, list[TriagedPR | Stack]] = {lane: [] for lane in Lane}
+    for group in group_stacks(items):
+        by_lane[group.lane].append(group)
+    needs_you = sum(1 for item in items if item.lane.needs_you)
 
     headline = (
         f"<strong>{needs_you}</strong> pull request{'s' if needs_you != 1 else ''} need{'s' if needs_you == 1 else ''} you"
         if needs_you
         else "<strong>You're all caught up.</strong> Nothing needs you right now"
     )
-    tiles = "".join(_tile(lane, len(by_lane[lane])) for lane in lanes_in_view)
+    tiles = "".join(_tile(lane, _row_count(by_lane[lane])) for lane in lanes_in_view)
     has_actions = bool(controls.actions)
     lanes = "".join(_lane(lane, by_lane[lane], has_actions) for lane in lanes_in_view if by_lane[lane])
     error = (
@@ -316,15 +317,22 @@ def _run_menu(controls: Controls) -> str:
 </div>"""
 
 
-def _lane(lane: Lane, items: list[TriagedPR], has_actions: bool) -> str:
-    rows = "".join(_row(item, has_actions) for item in items)
+def _row_count(groups: list[TriagedPR | Stack]) -> int:
+    return sum(len(group.entries) if isinstance(group, Stack) else 1 for group in groups)
+
+
+def _lane(lane: Lane, groups: list[TriagedPR | Stack], has_actions: bool) -> str:
+    rows = "".join(
+        _stack(group, has_actions) if isinstance(group, Stack) else _row(group, has_actions, _stacked_on_badge(group))
+        for group in groups
+    )
     is_open = " open" if lane.needs_you else ""
     return f"""
     <details class="lane" data-lane="{lane.value}" id="lane-{lane.value}"{is_open}>
       <summary>
         <span class="dot" aria-hidden="true"></span>
         <h2>{escape(lane.title)}</h2>
-        <span class="pill">{len(items)}</span>
+        <span class="pill">{_row_count(groups)}</span>
         <span class="hint">{escape(lane.summary)}</span>
         <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
       </summary>
@@ -332,8 +340,67 @@ def _lane(lane: Lane, items: list[TriagedPR], has_actions: bool) -> str:
     </details>"""
 
 
-def _row(item: TriagedPR, has_actions: bool) -> str:
-    """Line 1: merge status, id, title. Line 2: author, last update. Line 3: comments, commits, labels, extras."""
+_ICON_STACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3M2 11l6 3 6-3"/></svg>'
+
+
+def _stack(stack: Stack, has_actions: bool) -> str:
+    """A header with the stack's merge order, then its pull requests, bottom first. Each row says its own
+    section when it isn't the one the stack is shown in."""
+    lane = stack.lane
+    steps = "".join(
+        f'<li class="step status-{e.item.merge_status.value}" title="{escape(_status_text(e.item))}">'
+        f'<svg viewBox="0 0 16 16" aria-hidden="true">{_STATUS_GLYPH[e.item.merge_status]}</svg>#{e.item.pr.number}</li>'
+        for e in stack.entries
+    )
+    rows = "".join(
+        _row(
+            e.item,
+            has_actions,
+            ("" if e.item.lane is lane else f'<span class="lane-tag" data-lane="{e.item.lane.value}">{escape(e.item.lane.title)}</span>')
+            + (_stacked_on_badge(e.item) if e.level == 1 else ""),
+            level=e.level,
+        )
+        for e in stack.entries
+    )
+    summary = _stack_summary(stack)
+    status = f"Stack: {summary}"
+    return f"""
+        <li class="stack">
+          <div class="stack-head">
+            <span class="status status-{stack.merge_status.value}" role="img" aria-label="{escape(status)}" title="{escape(status)}">
+              <svg viewBox="0 0 16 16" aria-hidden="true">{_STATUS_GLYPH[stack.merge_status]}</svg></span>
+            <span class="stack-title">{_ICON_STACK}Stack of {len(stack.entries)}</span>
+            <ol class="merge-order" aria-label="Merge order, bottom first">{steps}</ol>
+            <span class="stack-summary">{escape(summary)}</span>
+          </div>
+          <ul class="stack-prs">{rows}
+          </ul>
+        </li>"""
+
+
+def _stack_summary(stack: Stack) -> str:
+    next_up = stack.next_up
+    if next_up is None:
+        return "All ready: merge them bottom first"
+    if stack.stacked_on is not None:
+        return f"Waits for #{stack.stacked_on.number}, under it and not in this list, to be merged"
+    ready = f"{stack.ready_count} of {len(stack.entries)} ready to merge, bottom first. " if stack.ready_count else ""
+    return f"{ready}Next up, #{next_up.item.pr.number}: {'; '.join(next_up.item.merge_reasons)}"
+
+
+def _stacked_on_badge(item: TriagedPR) -> str:
+    """Links the pull request this one is stacked on, for rows with none of their stack above them."""
+    parent = item.pr.stacked_on
+    if parent is None:
+        return ""
+    tip = f"Stacked on #{parent.number} {parent.title}: merge it first"
+    return f'<a class="badge tone-info" href="{escape(parent.url)}" target="_blank" rel="noopener" title="{escape(tip)}">Stacked on #{parent.number}</a>'
+
+
+def _row(item: TriagedPR, has_actions: bool, extras: str = "", level: int | None = None) -> str:
+    """Line 1: merge status, id, title. Line 2: author, last update. Line 3: comments, commits, labels, extras.
+
+    `extras` is HTML put first among the badges; `level` is the row's place in its stack, if it's in one."""
     pr = item.pr
     author = pr.author.login if pr.author else "ghost"
     search_text = " ".join([pr.title, pr.repo, f"#{pr.number}", author, pr.head_ref, *(lbl.name for lbl in pr.labels)])
@@ -348,6 +415,7 @@ def _row(item: TriagedPR, has_actions: bool) -> str:
             "" if mine else _commits_stat(item),
             labels,
             _checks_toggle(item, panel_id) if mine else "",
+            extras,
             *(_badge(b) for b in item.badges),
         ]
     )
@@ -361,7 +429,7 @@ def _row(item: TriagedPR, has_actions: bool) -> str:
         <li class="pr" data-search="{escape(search_text.lower())}" data-url="{escape(pr.url)}" data-ref="{escape(f"{pr.repo}#{pr.number}")}">
           {_status_icon(item)}
           <div class="main">
-            <div class="line1"><span class="ref">{escape(pr.repo)}#{pr.number}</span><a class="title" href="{escape(pr.url)}" target="_blank" rel="noopener">{escape(pr.title)}</a></div>
+            <div class="line1">{_level(level)}<span class="ref">{escape(pr.repo)}#{pr.number}</span><a class="title" href="{escape(pr.url)}" target="_blank" rel="noopener">{escape(pr.title)}</a></div>
             <div class="line2"><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {_time(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
@@ -438,8 +506,18 @@ _STATUS_GLYPH: dict[MergeStatus, str] = {
 }
 
 
+def _level(level: int | None) -> str:
+    if level is None:
+        return ""
+    return f'<span class="level" title="Level {level} of its stack, from the bottom">{level}</span>'
+
+
+def _status_text(item: TriagedPR) -> str:
+    return f"{_STATUS_TEXT[item.merge_status]}: {'; '.join(item.merge_reasons)}"
+
+
 def _status_icon(item: TriagedPR) -> str:
-    text = f"{_STATUS_TEXT[item.merge_status]}: {'; '.join(item.merge_reasons)}"
+    text = _status_text(item)
     return (
         f'<span class="status status-{item.merge_status.value}" role="img" aria-label="{escape(text)}" title="{escape(text)}">'
         f'<svg viewBox="0 0 16 16" aria-hidden="true">{_STATUS_GLYPH[item.merge_status]}</svg></span>'

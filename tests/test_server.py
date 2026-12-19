@@ -320,6 +320,7 @@ def _pr_node() -> dict[str, Any]:
         "headRefName": "feature",
         "headRefOid": "c1",
         "baseRefName": "main",
+        "baseRef": None,
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "BLOCKED",
         "reviewDecision": None,

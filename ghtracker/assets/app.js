@@ -41,10 +41,12 @@
     for (const lane of lanes) {
       const laneMatches = !focusedLane || lane.dataset.lane === focusedLane;
       let visible = 0;
-      for (const row of lane.querySelectorAll(".pr")) {
-        const show = laneMatches && (!term || row.dataset.search.includes(term));
-        row.hidden = !show;
-        if (show) visible++;
+      // Each item of a lane is a row or a stack of rows; a stack is shown whole when any of its rows matches.
+      for (const group of lane.querySelectorAll(":scope > ul > li")) {
+        const rows = group.matches(".stack") ? [...group.querySelectorAll(".pr")] : [group];
+        const show = laneMatches && (!term || rows.some((row) => row.dataset.search.includes(term)));
+        group.hidden = !show;
+        if (show) visible += rows.length;
       }
       lane.hidden = visible === 0;
       if (visible && (term || focusedLane)) lane.open = true;

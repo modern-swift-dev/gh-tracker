@@ -19,6 +19,7 @@ from .model import (
     ReviewDecision,
     ReviewState,
     RollupState,
+    StackedOn,
 )
 
 
@@ -238,7 +239,7 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
         lane = Lane.CHECKS_FAILING
     elif pending_comments:
         lane = Lane.AWAITING_REPLY
-    elif ready:
+    elif ready and pr.stacked_on is None:  # Stacked: it waits for the pull request under it to be merged.
         lane = Lane.READY_TO_MERGE
     else:
         lane = Lane.WAITING
@@ -267,6 +268,9 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
         merge_status, reasons = MergeStatus.MERGEABLE, ["Ready to merge" + (": approved, checks green" if approved else "")]
     else:
         merge_status, reasons = MergeStatus.PENDING, _missing(pr, approved, behind, checks_pending)
+    if pr.stacked_on is not None:
+        # GitHub's status is about merging into the base branch, which is that pull request's head branch.
+        reasons.append(f"Stacked on #{pr.stacked_on.number}: merge it first")
 
     return TriagedPR(
         pr=pr,
@@ -281,6 +285,89 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
         pending_comments=tuple(pending_comments),
         unseen_commits=unseen_commits,
     )
+
+
+@dataclass(frozen=True)
+class StackEntry:
+    item: TriagedPR
+    level: int  # 1 for the bottom pull request, 2 for one stacked on it, and so on.
+    ready: bool  # Mergeable, and so is everything under it: it can be merged as soon as those are.
+
+
+@dataclass(frozen=True)
+class Stack:
+    """Pull requests stacked on one another, shown together. Each one merges after the one it's stacked on."""
+
+    entries: tuple[StackEntry, ...]  # Bottom first; where several are stacked on one, each branch in turn.
+
+    @property
+    def lane(self) -> Lane:
+        """Where the stack is shown: the first lane, in display order, of any of its pull requests."""
+        order = list(Lane)
+        return min((entry.item.lane for entry in self.entries), key=order.index)
+
+    @property
+    def stacked_on(self) -> StackedOn | None:
+        """An open pull request under the bottom one that isn't in the list: the whole stack waits for it."""
+        return self.entries[0].item.pr.stacked_on
+
+    @property
+    def ready_count(self) -> int:
+        return sum(entry.ready for entry in self.entries)
+
+    @property
+    def next_up(self) -> StackEntry | None:
+        """The first pull request, bottom first, that can't be merged once the ones under it are."""
+        return next((entry for entry in self.entries if not entry.ready), None)
+
+    @property
+    def merge_status(self) -> MergeStatus:
+        """Green when all of it can be merged, bottom first; otherwise red or gray as the next one up."""
+        next_up = self.next_up
+        if next_up is None:
+            return MergeStatus.MERGEABLE
+        return MergeStatus.BLOCKED if next_up.item.merge_status is MergeStatus.BLOCKED else MergeStatus.PENDING
+
+
+def group_stacks(items: Sequence[TriagedPR]) -> list[TriagedPR | Stack]:
+    """Gathers the pull requests stacked on one another, keeping the order of `items`: each stack takes the
+    place of the first of its pull requests. Others stay alone, even when stacked on one not in `items`."""
+    by_url = {item.pr.url: item for item in items}
+    children: dict[str, list[TriagedPR]] = {}
+    for item in items:
+        parent = item.pr.stacked_on
+        if parent is not None and parent.url in by_url:
+            children.setdefault(parent.url, []).append(item)
+
+    def bottom(item: TriagedPR) -> TriagedPR:
+        seen = {item.pr.url}  # Branches can point at each other in a loop.
+        while (parent := item.pr.stacked_on) is not None and parent.url in by_url and parent.url not in seen:
+            item = by_url[parent.url]
+            seen.add(item.pr.url)
+        return item
+
+    result: list[TriagedPR | Stack] = []
+    placed: set[str] = set()
+    for item in items:
+        if item.pr.url in placed:
+            continue
+        base = bottom(item)
+        if base.pr.url not in children:
+            result.append(item)
+            continue
+        entries: list[StackEntry] = []
+
+        def visit(node: TriagedPR, level: int, below_ready: bool) -> None:
+            placed.add(node.pr.url)
+            ready = below_ready and node.merge_status is MergeStatus.MERGEABLE
+            entries.append(StackEntry(node, level, ready))
+            for child in sorted(children.get(node.pr.url, []), key=lambda c: c.pr.number):
+                if child.pr.url not in placed:
+                    visit(child, level + 1, ready)
+
+        visit(base, 1, base.pr.stacked_on is None)
+        result.append(Stack(tuple(entries)))
+    return result
 
 
 def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits | None:

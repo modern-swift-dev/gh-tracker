@@ -16,6 +16,13 @@ query($q: String!, $endCursor: String) {
         headRefName
         headRefOid
         baseRefName
+        # The open pull request whose head branch is this one's base branch: this one is stacked on it.
+        # Pull requests in forks count too (one from upstream's main, say), so several are read to find it.
+        baseRef {
+          associatedPullRequests(states: OPEN, first: 10) {
+            nodes { number title url repository { nameWithOwner } }
+          }
+        }
         mergeable
         mergeStateStatus
         reviewDecision

@@ -149,6 +149,16 @@ class Label:
 
 
 @dataclass(frozen=True)
+class StackedOn:
+    """The open pull request whose head branch is another's base branch: the other is stacked on it, and
+    merges into its branch until it is merged."""
+
+    number: int
+    title: str
+    url: str
+
+
+@dataclass(frozen=True)
 class PullRequest:
     number: int
     title: str
@@ -163,6 +173,7 @@ class PullRequest:
     head_ref: str
     head_oid: str
     base_ref: str
+    stacked_on: StackedOn | None  # None when its base branch is no open pull request's head branch.
     mergeable: Mergeable
     merge_state: MergeState
     review_decision: ReviewDecision | None
@@ -296,6 +307,7 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
         head_ref=node["headRefName"],
         head_oid=node["headRefOid"],
         base_ref=node["baseRefName"],
+        stacked_on=_stacked_on(node["baseRef"], node["repository"]["nameWithOwner"]),
         mergeable=Mergeable(node["mergeable"]),
         merge_state=MergeState(node["mergeStateStatus"]),
         review_decision=ReviewDecision(node["reviewDecision"]) if node["reviewDecision"] else None,
@@ -355,6 +367,14 @@ def _comment(node: dict[str, Any]) -> Comment:
     return Comment(
         author=_actor(node["author"]), body=node["bodyText"], created_at=_date(node["createdAt"]), url=node["url"]
     )
+
+
+def _stacked_on(base_ref: dict[str, Any] | None, repo: str) -> StackedOn | None:
+    """The base branch's open pull request in the same repository; ones in forks are about another repository."""
+    # The base ref is null when its branch was deleted.
+    candidates = _nodes(base_ref["associatedPullRequests"]) if base_ref else []
+    parent = next((n for n in candidates if n["repository"]["nameWithOwner"] == repo), None)
+    return StackedOn(number=parent["number"], title=parent["title"], url=parent["url"]) if parent else None
 
 
 def _review_request(reviewer: dict[str, Any] | None) -> ReviewRequest:

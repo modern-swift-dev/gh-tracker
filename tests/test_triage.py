@@ -4,7 +4,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from ghtracker.model import MergeState, PullRequest, parse_pull_request
+from ghtracker.model import MergeState, PullRequest, StackedOn, parse_pull_request
 from ghtracker.render import Controls, render_page
 from ghtracker.stats import Goals, review_stats
 from ghtracker.triage import (
@@ -12,7 +12,10 @@ from ghtracker.triage import (
     Lane,
     MergeStatus,
     Role,
+    Stack,
+    TriagedPR,
     UnseenCommits,
+    group_stacks,
     in_repositories,
     triage,
     triage_all,
@@ -39,6 +42,7 @@ def make_pr(**overrides: Any) -> PullRequest:
         "headRefName": "feature",
         "headRefOid": "c3",
         "baseRefName": "main",
+        "baseRef": None,
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "BLOCKED",
         "reviewDecision": "REVIEW_REQUIRED",
@@ -399,6 +403,110 @@ class CompletenessTests(unittest.TestCase):
         page = render_page([item], ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn("2+ failing checks", page)
         self.assertIn("Only the first 2 of 140 checks were read", page)
+
+
+READY = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
+CHANGES = {"reviewDecision": "CHANGES_REQUESTED", "latestReviews": {"nodes": [review("alice", "CHANGES_REQUESTED")]}}
+
+
+def stacked(number: int, on: int | None, **overrides: Any) -> PullRequest:
+    """#number on branch `b<number>`, stacked on #on when given."""
+    parent = {"number": on, "title": f"Part {on}", "url": f"https://github.com/acme/app/pull/{on}", "repository": {"nameWithOwner": "acme/app"}}
+    return make_pr(
+        number=number,
+        url=f"https://github.com/acme/app/pull/{number}",
+        headRefName=f"b{number}",
+        baseRefName=f"b{on}" if on else "main",
+        baseRef={"associatedPullRequests": {"nodes": [parent] if on else []}},
+        **overrides,
+    )
+
+
+def groups_of(*prs: PullRequest) -> list[TriagedPR | Stack]:
+    return group_stacks(triage_all([(Role.AUTHOR, prs)], ME))
+
+
+def numbers(stack: TriagedPR | Stack) -> list[int]:
+    assert isinstance(stack, Stack)
+    return [entry.item.pr.number for entry in stack.entries]
+
+
+class StackTests(unittest.TestCase):
+    def test_parses_the_open_pull_request_it_is_stacked_on(self) -> None:
+        self.assertEqual(stacked(2, on=1).stacked_on, StackedOn(1, "Part 1", "https://github.com/acme/app/pull/1"))
+        self.assertIsNone(stacked(1, on=None).stacked_on)
+        self.assertIsNone(make_pr(baseRef=None).stacked_on)  # Its base branch was deleted.
+
+    def test_a_pull_request_in_a_fork_from_the_base_branch_is_not_what_it_is_stacked_on(self) -> None:
+        fork = {"number": 1, "title": "Sync", "url": "https://github.com/someone/app/pull/1", "repository": {"nameWithOwner": "someone/app"}}
+        own = {"number": 7, "title": "Part 7", "url": "https://github.com/acme/app/pull/7", "repository": {"nameWithOwner": "acme/app"}}
+        self.assertIsNone(make_pr(baseRef={"associatedPullRequests": {"nodes": [fork]}}).stacked_on)
+        parent = make_pr(baseRef={"associatedPullRequests": {"nodes": [fork, own]}}).stacked_on
+        self.assertEqual(parent and parent.number, 7)
+
+    def test_a_stacked_pull_request_is_not_ready_to_merge_before_the_one_under_it(self) -> None:
+        item = triage(stacked(2, on=1, **READY), Role.AUTHOR, ME)
+        self.assertEqual(item.lane, Lane.WAITING)
+        self.assertEqual(item.merge_status, MergeStatus.MERGEABLE)  # GitHub's own status, into the branch under it.
+        self.assertIn("Stacked on #1: merge it first", item.merge_reasons)
+
+    def test_stack_is_grouped_bottom_first_in_the_first_lane_of_its_pull_requests(self) -> None:
+        groups = groups_of(stacked(3, on=2), make_pr(number=9, url="https://github.com/acme/app/pull/9"), stacked(2, on=1), stacked(1, on=None, **CHANGES))
+        self.assertEqual(len(groups), 2)
+        stack, alone = groups
+        assert isinstance(stack, Stack) and isinstance(alone, TriagedPR)
+        self.assertEqual(numbers(stack), [1, 2, 3])
+        self.assertEqual([e.level for e in stack.entries], [1, 2, 3])
+        self.assertEqual(stack.lane, Lane.CHANGES_REQUESTED)
+        self.assertEqual(alone.pr.number, 9)
+
+    def test_merge_status_counts_what_can_be_merged_bottom_first(self) -> None:
+        def stack_of(*prs: PullRequest) -> Stack:
+            (stack,) = groups_of(*prs)
+            assert isinstance(stack, Stack)
+            return stack
+
+        partly = stack_of(stacked(1, on=None, **READY), stacked(2, on=1, **READY), stacked(3, on=2))
+        assert partly.next_up is not None
+        self.assertEqual((partly.ready_count, partly.next_up.item.pr.number, partly.merge_status), (2, 3, MergeStatus.PENDING))
+        # Ready itself, but the one under it isn't: nothing above a stuck pull request counts as ready.
+        stuck = stack_of(stacked(1, on=None, mergeable="CONFLICTING"), stacked(2, on=1, **READY))
+        self.assertEqual((stuck.ready_count, stuck.merge_status), (0, MergeStatus.BLOCKED))
+        whole = stack_of(stacked(1, on=None, **READY), stacked(2, on=1, **READY))
+        self.assertEqual((whole.ready_count, whole.next_up, whole.merge_status), (2, None, MergeStatus.MERGEABLE))
+
+    def test_a_stack_on_a_pull_request_not_in_the_list_waits_for_it(self) -> None:
+        stack, alone = groups_of(stacked(2, on=1, **READY), stacked(3, on=2, **READY), stacked(5, on=4))
+        assert isinstance(stack, Stack) and isinstance(alone, TriagedPR)
+        self.assertEqual(numbers(stack), [2, 3])
+        self.assertEqual((stack.stacked_on and stack.stacked_on.number, stack.ready_count), (1, 0))
+        self.assertEqual(stack.merge_status, MergeStatus.PENDING)
+        self.assertEqual(alone.pr.number, 5)  # Alone in the list: no stack, but its row says what it's on.
+
+    def test_branches_are_listed_one_after_the_other(self) -> None:
+        (stack,) = groups_of(stacked(3, on=1), stacked(4, on=2), stacked(2, on=1), stacked(1, on=None))
+        assert isinstance(stack, Stack)
+        self.assertEqual(numbers(stack), [1, 2, 4, 3])
+        self.assertEqual([e.level for e in stack.entries], [1, 2, 3, 2])
+
+    def test_branches_in_a_loop_are_grouped_once(self) -> None:
+        (stack,) = groups_of(stacked(1, on=2), stacked(2, on=1))
+        self.assertEqual(sorted(numbers(stack)), [1, 2])
+
+    def test_stack_is_shown_once_with_its_merge_order(self) -> None:
+        controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), view=View.MY_PRS, needs_you={})
+        items = triage_all([(Role.AUTHOR, [stacked(1, on=None, **CHANGES), stacked(2, on=1, **READY), stacked(5, on=4)])], ME)
+        page = render_page(items, ME, datetime.now(UTC), controls, NO_STATS)
+        self.assertEqual(page.count('<li class="stack">'), 1)
+        self.assertEqual(page.count('<li class="pr"'), 3)
+        self.assertIn("Stack of 2", page)
+        self.assertIn('aria-label="Merge order, bottom first"', page)
+        self.assertIn("Next up, #1: Changes requested by @alice", page)
+        self.assertIn('<span class="lane-tag" data-lane="waiting">Waiting on others</span>', page)  # #2, shown under Changes requested.
+        self.assertIn('data-lane="changes" aria-pressed="false"><span class="count">2</span>', page)  # Sections count the rows they show...
+        self.assertIn("<strong>1</strong> pull request needs you", page)  # ...the headline, the pull requests in a section that needs you.
+        self.assertIn('href="https://github.com/acme/app/pull/4" target="_blank" rel="noopener" title="Stacked on #4 Part 4: merge it first">Stacked on #4</a>', page)
 
 
 class RenderTests(unittest.TestCase):
