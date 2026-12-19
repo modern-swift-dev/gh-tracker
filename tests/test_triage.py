@@ -489,7 +489,7 @@ class ReviewRequestWaitTests(unittest.TestCase):
         self.assertIsNone(wait_of(make_pr(isDraft=True, **asked), Role.REVIEWER))
         self.assertIsNone(wait_of(make_pr(commits=rollup("FAILURE", check_run("build", "FAILURE")), **asked), Role.REVIEWER))
         self.assertIsNone(wait_of(make_pr(**asked), Role.PARTICIPANT))
-        self.assertIsNone(wait_of(make_pr(), Role.AUTHOR))  # Nobody asked to review it.
+        self.assertIsNone(wait_of(make_pr(latestReviews={"nodes": [review("alice", "COMMENTED")]}), Role.AUTHOR))  # Reviewed, nobody asked again.
 
     def test_longest_wait_first_and_requests_to_you_before_your_team_s(self) -> None:
         def asked(number: int, since: str, **reviewer: str) -> PullRequest:
@@ -542,6 +542,13 @@ class ReviewRequestWaitTests(unittest.TestCase):
         self.assertEqual(item.lane, Lane.WAITING)
         self.assertEqual(item.wait, Wait(since=at("2026-12-04T10:00:00Z"), on=("alice", "ios")))
 
+    def test_your_pull_request_with_nobody_asked_waits_for_a_first_review(self) -> None:
+        self.assertEqual(wait_of(make_pr(), Role.AUTHOR), Wait(since=at("2026-12-01T10:00:00Z"), on=()))  # Since it was opened...
+        ready = make_pr(timelineItems={"nodes": [ready_for_review("2026-12-03T10:00:00Z")]})
+        self.assertEqual(wait_of(ready, Role.AUTHOR), Wait(since=at("2026-12-03T10:00:00Z"), on=()))  # ...or marked ready.
+        self.assertEqual(wait_of(make_pr(latestReviews={"nodes": [review(ME, "COMMENTED")]}), Role.AUTHOR),  # Your replies aren't reviews.
+                         Wait(since=at("2026-12-01T10:00:00Z"), on=()))
+
     def test_rows_show_the_wait_coloured_against_the_review_target(self) -> None:
         now = datetime.now(UTC)
         week_ago = (now - timedelta(days=7)).isoformat()  # Five working days in any time zone, give or take a daylight saving hour.
@@ -557,6 +564,9 @@ class ReviewRequestWaitTests(unittest.TestCase):
         mine = make_pr(reviewRequests=asking({"login": "alice"}, {"slug": "ios"}), timelineItems={"nodes": [requested(now.isoformat(), login="alice"), requested(now.isoformat(), team="acme/ios")]})
         self.assertIn('<span class="badge tone-neutral" title="Waiting for a review for 0m, counting working hours only. Target: 1d">Waiting on @alice, @ios · 0m</span>',
                       page(View.MY_PRS, Role.AUTHOR, mine))
+        nobody = make_pr(createdAt=now.isoformat())
+        self.assertIn('<span class="badge tone-neutral" title="Nobody reviewed it or was asked to, for 0m, counting working hours only. Target: 1d">No reviewer asked · 0m</span>',
+                      page(View.MY_PRS, Role.AUTHOR, nobody))
 
 
 class UnblockTests(unittest.TestCase):

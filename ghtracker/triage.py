@@ -193,7 +193,7 @@ class Wait:
     """Someone waits on a review: on My Reviews the author waits on you, on My PRs you wait on reviewers."""
 
     since: datetime  # The longest-standing request still unanswered, or when it was marked ready, if later.
-    on: tuple[str, ...]  # On My PRs, the reviewers asked: logins and team slugs. Empty on My Reviews: it's you.
+    on: tuple[str, ...]  # On My PRs, the reviewers asked (logins and team slugs), none if nobody is. Empty on My Reviews.
 
 
 @dataclass(frozen=True)
@@ -443,11 +443,12 @@ def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits |
 
 def _wait(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str]) -> Wait | None:
     """Since the longest-standing review request still unanswered: yours, else your teams', on others' pull
-    requests; every reviewer's on your own. None when no review is asked."""
+    requests; every reviewer's on your own, or with nobody asked, since it was opened or marked ready, until a
+    first review. None when no review is awaited."""
     if role is Role.AUTHOR:
         asked = [(r, r.user) for r in pr.review_requests if r.user or r.team]
-        if not asked:
-            return None
+        if not asked and any(r.author != viewer and r.submitted_at for r in pr.latest_reviews):
+            return None  # Reviewed, and nobody asked again.
         names = tuple(r.user or r.team or "" for r, _ in asked)
     else:
         # A team request (team slugs are within the repository's organization) is answered by your review.

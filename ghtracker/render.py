@@ -514,7 +514,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             "" if mine else _commits_stat(item),
             labels,
             _checks_toggle(item, panel_id) if mine else "",
-            _wait(item.wait, rows) if item.wait else "",
+            _wait(item, item.wait, rows) if item.wait else "",
             extras,
             *(_badge(b) for b in item.badges),
         ]
@@ -543,12 +543,15 @@ _ICON_COMMIT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8
 _ICON_CROSS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg>'
 
 
-def _wait(wait: Wait, rows: _RowContext) -> str:
+def _wait(item: TriagedPR, wait: Wait, rows: _RowContext) -> str:
     """How long the review has waited, in working time: amber past the target, red past twice it."""
     waited = working_time(wait.since, rows.now)
     tone = Tone.DANGER if waited >= 2 * rows.review_target else Tone.WARNING if waited >= rows.review_target else Tone.NEUTRAL
     shown, target = _duration(waited), _duration(rows.review_target)
-    if wait.on:
+    if item.role is Role.AUTHOR and not wait.on:
+        label = f"No reviewer asked · {shown}"
+        tip = f"Nobody reviewed it or was asked to, for {shown}, counting working hours only. Target: {target}"
+    elif item.role is Role.AUTHOR:
         label = f"Waiting on {', '.join(f'@{name}' for name in wait.on)} · {shown}"
         tip = f"Waiting for a review for {shown}, counting working hours only. Target: {target}"
     else:
