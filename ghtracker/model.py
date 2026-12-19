@@ -191,6 +191,11 @@ class PullRequest:
     checks: tuple[Check, ...]  # The first 100.
     check_count: int  # All of them.
 
+    @property
+    def author_login(self) -> str:
+        """GitHub shows deleted accounts as `ghost`."""
+        return self.author.login if self.author else "ghost"
+
 
 @dataclass(frozen=True)
 class SearchResult:

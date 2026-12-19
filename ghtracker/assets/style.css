@@ -141,17 +141,17 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .picker strong { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
 .picker svg { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Repository menu. Only style it while open: a closed popover must keep the browser's display: none. */
-.repo-menu { width: min(340px, calc(100vw - 32px)); max-height: min(440px, 70vh); }
-.repo-menu:popover-open { display: flex; flex-direction: column; }
-.repo-list { overflow-y: auto; }
-.repo-option { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
-.repo-option:hover { background: color-mix(in srgb, var(--focus) 10%, transparent); }
-.repo-option span:first-of-type { flex: 1; overflow-wrap: anywhere; }
-.repo-option input { margin: 0; accent-color: var(--focus); }
-.repo-option .n { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
-.repo-option.all { margin-bottom: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--border); border-radius: 7px 7px 0 0; font-weight: 600; }
-.repo-menu #repo-done { margin-top: 6px; text-align: center; font-weight: 600; color: var(--focus); }
+/* Repository and author menus. Only style it while open: a closed popover must keep the browser's display: none. */
+.pick-menu { width: min(340px, calc(100vw - 32px)); max-height: min(440px, 70vh); }
+.pick-menu:popover-open { display: flex; flex-direction: column; }
+.pick-list { overflow-y: auto; }
+.pick-option { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
+.pick-option:hover { background: color-mix(in srgb, var(--focus) 10%, transparent); }
+.pick-option span:first-of-type { flex: 1; overflow-wrap: anywhere; }
+.pick-option input { margin: 0; accent-color: var(--focus); }
+.pick-option .n { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pick-option.all { margin-bottom: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--border); border-radius: 7px 7px 0 0; font-weight: 600; }
+.pick-menu .pick-done { margin-top: 6px; text-align: center; font-weight: 600; color: var(--focus); }
 
 .search {
   display: flex; align-items: center; gap: 8px;
@@ -360,7 +360,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .status-pending svg { fill: none; stroke: var(--faint); stroke-width: 1.4; }
 .status-pending .mark { stroke: var(--faint); stroke-width: 1.5; }
 
-/* Line 1: status icon, id, title. Line 2: author, last update. Line 3: comments, commits, labels, extras. */
+/* Line 1: status icon, title. Line 2: id, author, last update. Line 3: comments, commits, labels, extras. */
 .line1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .ref { flex: none; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 .title { font-weight: 600; font-size: 14.5px; min-width: 0; }

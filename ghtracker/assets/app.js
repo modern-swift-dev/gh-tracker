@@ -91,6 +91,13 @@
     try { localStorage.setItem("ght-stats", stats.open ? "open" : "closed"); } catch {}
   });
 
+  // A filter menu opens under its button.
+  const placeUnder = (menu, button) => {
+    const rect = button.getBoundingClientRect();
+    menu.style.top = `${rect.bottom + 6}px`;
+    menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - menu.offsetWidth - 8))}px`;
+  };
+
   // Repository filter: tick any number of repositories; the page reloads with them when the menu closes.
   const repoMenu = document.getElementById("repo-menu");
   const repoButton = document.getElementById("repos");
@@ -106,9 +113,7 @@
   document.getElementById("repo-done").addEventListener("click", () => repoMenu.hidePopover());
   repoMenu.addEventListener("toggle", (event) => {
     if (event.newState === "open") {
-      const rect = repoButton.getBoundingClientRect();
-      repoMenu.style.top = `${rect.bottom + 6}px`;
-      repoMenu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - repoMenu.offsetWidth - 8))}px`;
+      placeUnder(repoMenu, repoButton);
     } else if (pickedRepos().join("\n") !== initialRepos) {
       const url = new URL(location.href);
       url.searchParams.delete("repo");
@@ -116,6 +121,42 @@
       location.assign(url);
     }
   });
+
+  // Author filter, on My Reviews only: every author starts ticked; untick the ones to hide. The page
+  // reloads with the ticked ones when the menu closes. All of them, or none, means everyone.
+  const authorMenu = document.getElementById("author-menu");
+  if (authorMenu) {
+    const authorButton = document.getElementById("authors");
+    const authorAll = document.getElementById("author-all");
+    const authorBoxes = [...authorMenu.querySelectorAll('input[name="author"]')];
+    const pickedAuthors = () => {
+      const ticked = authorBoxes.filter((box) => box.checked).map((box) => box.value);
+      return ticked.length === authorBoxes.length ? [] : ticked;
+    };
+    const syncAll = () => {
+      const ticked = authorBoxes.filter((box) => box.checked).length;
+      authorAll.checked = ticked === authorBoxes.length;
+      authorAll.indeterminate = ticked > 0 && ticked < authorBoxes.length;
+    };
+    syncAll();
+    const initialAuthors = pickedAuthors().join("\n");
+    authorAll.addEventListener("change", () => {
+      for (const box of authorBoxes) box.checked = authorAll.checked;
+      syncAll();
+    });
+    for (const box of authorBoxes) box.addEventListener("change", syncAll);
+    document.getElementById("author-done").addEventListener("click", () => authorMenu.hidePopover());
+    authorMenu.addEventListener("toggle", (event) => {
+      if (event.newState === "open") {
+        placeUnder(authorMenu, authorButton);
+      } else if (pickedAuthors().join("\n") !== initialAuthors) {
+        const url = new URL(location.href);
+        url.searchParams.delete("author");
+        for (const author of pickedAuthors()) url.searchParams.append("author", author);
+        location.assign(url);
+      }
+    });
+  }
 
   // Line-3 toggles open the panel of failing checks or unanswered comments under their row.
   for (const toggle of document.querySelectorAll(".toggle")) {

@@ -21,7 +21,7 @@ from .github import Store
 from .launch import LaunchError, launch
 from .render import Controls, render_page
 from .stats import Goals, review_stats
-from .triage import FollowWindow, View, in_repositories, within_window
+from .triage import FollowWindow, View, by_authors, in_repositories, within_window
 
 BUILD_DIR = ROOT / "build"
 TOKEN_HEADER = "X-GHT-Token"
@@ -92,6 +92,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             query = parse_qs(url.query)
             window = _follow_window(query.get("days", [""])[0])
             repos = frozenset(query.get("repo", []))
+            authors = frozenset(query.get("author", []))
             view = _view(query.get("view", [""])[0])
             if not app.store.has_cache():
                 app.store.refresh_page_first()  # Nothing to show yet: waits for the page's searches, not the statistics.
@@ -104,11 +105,18 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             now = datetime.now(UTC)
             windowed = within_window(snapshot.items, window, now)
             in_view = [item for item in windowed if item.lane.view is view]
-            needs_you = Counter(item.lane.view for item in in_repositories(windowed, repos) if item.lane.needs_you)
-            # Every repository in this view, with its pull request count, plus any picked one that has none now.
-            counts = Counter(item.pr.repo for item in in_view)
+            picked = by_authors(in_repositories(windowed, repos), authors)
+            needs_you = Counter(item.lane.view for item in picked if item.lane.needs_you)
+            # Every repository in this view, with its pull request count by the picked authors, plus any picked one that has none now.
+            counts = Counter(item.pr.repo for item in by_authors(in_view, authors))
             for repo in repos:
                 counts.setdefault(repo, 0)
+            # Likewise every author, on My Reviews only, counted in the picked repositories.
+            author_counts: Counter[str] = Counter()
+            if view is View.MY_REVIEWS:
+                author_counts.update(item.pr.author_login for item in in_repositories(in_view, repos))
+                for author in authors:
+                    author_counts.setdefault(author, 0)
             controls = Controls(
                 token=app.token,
                 actions=load_actions(),
@@ -120,6 +128,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 follow_window=window,
                 repositories=tuple(sorted(counts.items(), key=lambda entry: entry[0].lower())),
                 selected_repos=repos,
+                authors=tuple(sorted(author_counts.items(), key=lambda entry: entry[0].lower())),
+                selected_authors=authors,
                 view=view,
                 needs_you=dict(needs_you),
             )
@@ -137,7 +147,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 if history
                 else None
             )
-            page = render_page(in_repositories(in_view, repos), snapshot.viewer, snapshot.fetched_at, controls, stats)
+            page = render_page([item for item in picked if item.lane.view is view], snapshot.viewer, snapshot.fetched_at, controls, stats)
             self._send(HTTPStatus.OK, "text/html; charset=utf-8", page.encode())
 
         def do_POST(self) -> None:

@@ -482,6 +482,12 @@ def in_repositories(items: Sequence[TriagedPR], repos: frozenset[str]) -> list[T
     return [item for item in items if not repos or item.pr.repo in repos]
 
 
+def by_authors(items: Sequence[TriagedPR], authors: frozenset[str]) -> list[TriagedPR]:
+    """Keeps My Reviews' pull requests opened by the picked authors (logins), and all of My PRs;
+    everything when none is picked."""
+    return [item for item in items if not authors or item.lane.view is View.MY_PRS or item.pr.author_login in authors]
+
+
 def _review_request_badges(pr: PullRequest, viewer: str) -> list[Badge]:
     files_url = f"{pr.url}/files"
     badges: list[Badge] = []

@@ -30,6 +30,8 @@ class Controls:
     follow_window: FollowWindow
     repositories: tuple[tuple[str, int], ...]  # Each `owner/name` and its pull request count, sorted.
     selected_repos: frozenset[str]  # Empty means all repositories.
+    authors: tuple[tuple[str, int], ...]  # On My Reviews, each author's login and pull request count, sorted.
+    selected_authors: frozenset[str]  # Empty means all authors.
     view: View
     needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
 
@@ -50,7 +52,8 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     )
     tiles = "".join(_tile(lane, _row_count(by_lane[lane])) for lane in lanes_in_view)
     has_actions = bool(controls.actions)
-    lanes = "".join(_lane(lane, by_lane[lane], has_actions) for lane in lanes_in_view if by_lane[lane])
+    show_repo = len(controls.selected_repos) != 1  # With one repository picked, every row would repeat it.
+    lanes = "".join(_lane(lane, by_lane[lane], has_actions, show_repo) for lane in lanes_in_view if by_lane[lane])
     error = (
         f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
         if controls.error
@@ -75,6 +78,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     </div>
     <div class="tools">
     {_repo_picker(controls.repositories, controls.selected_repos)}
+    {_author_picker(controls.authors, controls.selected_authors) if controls.view is View.MY_REVIEWS else ""}
     {_window_picker(controls.follow_window)}
     <button class="button" id="refresh" type="button">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
@@ -111,11 +115,12 @@ def _freshness_attrs(controls: Controls) -> str:
 
 
 def _view_switch(controls: Controls) -> str:
-    """Links to each view, keeping the repository and window picks; the count is what needs you there."""
+    """Links to each view, keeping the repository, author and window picks; the count is what needs you there."""
     links = []
     for view in View:
         params = [] if view is View.default() else [("view", view.value)]
         params += [("repo", repo) for repo in sorted(controls.selected_repos)]
+        params += [("author", author) for author in sorted(controls.selected_authors)]
         if controls.follow_window is not FollowWindow.default():
             params.append(("days", str(controls.follow_window.value)))
         href = "?" + urlencode(params) if params else "/"
@@ -135,7 +140,7 @@ def _repo_picker(repositories: tuple[tuple[str, int], ...], selected: frozenset[
     else:
         current = f"{len(selected)} repositories"
     options = "".join(
-        f'<label class="repo-option"><input type="checkbox" name="repo" value="{escape(name)}"'
+        f'<label class="pick-option"><input type="checkbox" name="repo" value="{escape(name)}"'
         f'{" checked" if name in selected else ""}><span>{escape(name)}</span><span class="n">{count}</span></label>'
         for name, count in repositories
     )
@@ -144,10 +149,35 @@ def _repo_picker(repositories: tuple[tuple[str, int], ...], selected: frozenset[
       <span>Repositories</span><strong>{escape(current)}</strong>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </button>
-    <div class="menu repo-menu" id="repo-menu" popover aria-label="Filter by repository">
-      <label class="repo-option all"><input type="checkbox" id="repo-all"{"" if selected else " checked"}><span>All repositories</span><span class="n">{total}</span></label>
-      <div class="repo-list">{options}</div>
-      <button type="button" id="repo-done">Done</button>
+    <div class="menu pick-menu" id="repo-menu" popover aria-label="Filter by repository">
+      <label class="pick-option all"><input type="checkbox" id="repo-all"{"" if selected else " checked"}><span>All repositories</span><span class="n">{total}</span></label>
+      <div class="pick-list">{options}</div>
+      <button type="button" class="pick-done" id="repo-done">Done</button>
+    </div>"""
+
+
+def _author_picker(authors: tuple[tuple[str, int], ...], selected: frozenset[str]) -> str:
+    """Like the repository picker, but every author is ticked when none is picked: untick the ones to hide (see app.js)."""
+    if not selected:
+        current = "All"
+    elif len(selected) == 1:
+        current = f"@{next(iter(selected))}"
+    else:
+        current = f"{len(selected)} authors"
+    options = "".join(
+        f'<label class="pick-option"><input type="checkbox" name="author" value="{escape(login)}"'
+        f'{" checked" if not selected or login in selected else ""}><span>@{escape(login)}</span><span class="n">{count}</span></label>'
+        for login, count in authors
+    )
+    total = sum(count for _, count in authors)
+    return f"""<button class="window picker" id="authors" type="button" popovertarget="author-menu" title="Filter by author">
+      <span>Authors</span><strong>{escape(current)}</strong>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+    </button>
+    <div class="menu pick-menu" id="author-menu" popover aria-label="Filter by author">
+      <label class="pick-option all"><input type="checkbox" id="author-all"{"" if selected else " checked"}><span>All authors</span><span class="n">{total}</span></label>
+      <div class="pick-list">{options}</div>
+      <button type="button" class="pick-done" id="author-done">Done</button>
     </div>"""
 
 
@@ -332,9 +362,11 @@ def _row_count(groups: list[TriagedPR | Stack]) -> int:
     return sum(len(group.entries) if isinstance(group, Stack) else 1 for group in groups)
 
 
-def _lane(lane: Lane, groups: list[TriagedPR | Stack], has_actions: bool) -> str:
+def _lane(lane: Lane, groups: list[TriagedPR | Stack], has_actions: bool, show_repo: bool) -> str:
     rows = "".join(
-        _stack(group, has_actions) if isinstance(group, Stack) else _row(group, has_actions, _stacked_on_badge(group))
+        _stack(group, has_actions, show_repo)
+        if isinstance(group, Stack)
+        else _row(group, has_actions, show_repo, _stacked_on_badge(group))
         for group in groups
     )
     is_open = " open" if lane.needs_you else ""
@@ -354,7 +386,7 @@ def _lane(lane: Lane, groups: list[TriagedPR | Stack], has_actions: bool) -> str
 _ICON_STACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3M2 11l6 3 6-3"/></svg>'
 
 
-def _stack(stack: Stack, has_actions: bool) -> str:
+def _stack(stack: Stack, has_actions: bool, show_repo: bool) -> str:
     """A header with the stack's merge order, then its pull requests, bottom first. Each row says its own
     section when it isn't the one the stack is shown in."""
     lane = stack.lane
@@ -367,6 +399,7 @@ def _stack(stack: Stack, has_actions: bool) -> str:
         _row(
             e.item,
             has_actions,
+            show_repo,
             ("" if e.item.lane is lane else f'<span class="lane-tag" data-lane="{e.item.lane.value}">{escape(e.item.lane.title)}</span>')
             + (_stacked_on_badge(e.item) if e.level == 1 else ""),
             level=e.level,
@@ -408,12 +441,14 @@ def _stacked_on_badge(item: TriagedPR) -> str:
     return f'<a class="badge tone-info" href="{escape(parent.url)}" target="_blank" rel="noopener" title="{escape(tip)}">Stacked on #{parent.number}</a>'
 
 
-def _row(item: TriagedPR, has_actions: bool, extras: str = "", level: int | None = None) -> str:
-    """Line 1: merge status, id, title. Line 2: author, last update. Line 3: comments, commits, labels, extras.
+def _row(item: TriagedPR, has_actions: bool, show_repo: bool, extras: str = "", level: int | None = None) -> str:
+    """Line 1: merge status, title. Line 2: id (with its repository if show_repo), author, last update.
+    Line 3: comments, commits, labels, extras.
 
     `extras` is HTML put first among the badges; `level` is the row's place in its stack, if it's in one."""
     pr = item.pr
-    author = pr.author.login if pr.author else "ghost"
+    ref = f"{pr.repo}#{pr.number}" if show_repo else f"#{pr.number}"
+    author = pr.author_login
     search_text = " ".join([pr.title, pr.repo, f"#{pr.number}", author, pr.head_ref, *(lbl.name for lbl in pr.labels)])
     panel_id = "pr-" + re.sub(r"[^A-Za-z0-9]+", "-", f"{pr.repo}-{pr.number}")
     labels = "".join(
@@ -440,8 +475,8 @@ def _row(item: TriagedPR, has_actions: bool, extras: str = "", level: int | None
         <li class="pr" data-search="{escape(search_text.lower())}" data-url="{escape(pr.url)}" data-ref="{escape(f"{pr.repo}#{pr.number}")}">
           {_status_icon(item)}
           <div class="main">
-            <div class="line1">{_level(level)}<span class="ref">{escape(pr.repo)}#{pr.number}</span><a class="title" href="{escape(pr.url)}" target="_blank" rel="noopener">{escape(pr.title)}</a></div>
-            <div class="line2"><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {_time(pr.updated_at)}</span></div>
+            <div class="line1">{_level(level)}<a class="title" href="{escape(pr.url)}" target="_blank" rel="noopener">{escape(pr.title)}</a></div>
+            <div class="line2"><span class="ref" title="{escape(pr.repo)}#{pr.number}">{escape(ref)}</span><span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {_time(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
           {run}{_panels(item, panel_id)}

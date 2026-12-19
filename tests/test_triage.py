@@ -15,6 +15,7 @@ from ghtracker.triage import (
     Stack,
     TriagedPR,
     UnseenCommits,
+    by_authors,
     group_stacks,
     in_repositories,
     triage,
@@ -343,6 +344,17 @@ class RepositoryFilterTests(unittest.TestCase):
         self.assertEqual(in_repositories(items, frozenset({"acme/gone"})), [])
 
 
+class AuthorFilterTests(unittest.TestCase):
+    def test_keeps_picked_authors_on_my_reviews_and_all_of_my_prs(self) -> None:
+        bob = make_pr(url="https://x/1", author=user("bob"))
+        carol = make_pr(url="https://x/2", author=user("carol"))
+        ghost = make_pr(url="https://x/3", author=None)
+        mine = make_pr(url="https://x/4")
+        items = triage_all([(Role.REVIEWER, [bob, carol, ghost]), (Role.AUTHOR, [mine])], ME)
+        self.assertEqual(len(by_authors(items, frozenset())), 4)
+        self.assertEqual(sorted(i.pr.url for i in by_authors(items, frozenset({"bob", "ghost"}))), ["https://x/1", "https://x/3", "https://x/4"])
+
+
 class ReviewerLaneTests(unittest.TestCase):
     def test_review_requested_from_me(self) -> None:
         pr = make_pr(author=user("bob"), reviewRequests={"nodes": [{"requestedReviewer": user(ME)}]})
@@ -399,7 +411,7 @@ class CompletenessTests(unittest.TestCase):
         self.assertEqual(item.unlisted_checks, 138)
         self.assertIn("2 failing checks in the first 2 of 140", item.merge_reasons)
         controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
-                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), view=View.MY_PRS, needs_you={})
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
         page = render_page([item], ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn("2+ failing checks", page)
         self.assertIn("Only the first 2 of 140 checks were read", page)
@@ -495,7 +507,7 @@ class StackTests(unittest.TestCase):
 
     def test_stack_is_shown_once_with_its_merge_order(self) -> None:
         controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
-                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), view=View.MY_PRS, needs_you={})
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
         items = triage_all([(Role.AUTHOR, [stacked(1, on=None, **CHANGES), stacked(2, on=1, **READY), stacked(5, on=4)])], ME)
         page = render_page(items, ME, datetime.now(UTC), controls, NO_STATS)
         self.assertEqual(page.count('<li class="stack">'), 1)
@@ -512,18 +524,31 @@ class StackTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     def test_escapes_untrusted_text(self) -> None:
         pr = make_pr(title="<script>alert(1)</script>")
-        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error="<b>boom</b>", refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), view=View.MY_PRS, needs_you={})
+        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error="<b>boom</b>", refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [pr])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertNotIn("<script>alert", page)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
         self.assertIn("&lt;b&gt;boom&lt;/b&gt;", page)
+
+    def test_title_comes_first_and_the_repository_only_when_more_than_one_is_shown(self) -> None:
+        items = triage_all([(Role.AUTHOR, [make_pr()])], ME)
+
+        def page_for(selected_repos: frozenset[str]) -> str:
+            controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
+                                repositories=(("acme/app", 1),), selected_repos=selected_repos, authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
+            return render_page(items, ME, datetime.now(UTC), controls, NO_STATS)
+
+        everything = page_for(frozenset())
+        self.assertIn('<div class="line1"><a class="title"', everything)
+        self.assertIn('<div class="line2"><span class="ref" title="acme/app#1">acme/app#1</span>', everything)
+        self.assertIn('<div class="line2"><span class="ref" title="acme/app#1">#1</span>', page_for(frozenset({"acme/app"})))
 
     def test_rows_show_what_matters_in_each_view(self) -> None:
         failing = rollup("FAILURE", check_run("build", "FAILURE"))
         mine = render_page(
             triage_all([(Role.AUTHOR, [make_pr(commits=failing)])], ME), ME, datetime.now(UTC),
             Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
-                     repositories=(), selected_repos=frozenset(), view=View.MY_PRS, needs_you={}),
+                     repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={}),
             NO_STATS,
         )
         self.assertIn("1 failing check", mine)
@@ -535,7 +560,7 @@ class RenderTests(unittest.TestCase):
         theirs = render_page(
             triage_all([(Role.REVIEWER, [reviewed])], ME), ME, datetime.now(UTC),
             Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
-                     repositories=(), selected_repos=frozenset(), view=View.MY_REVIEWS, needs_you={View.MY_PRS: 3}),
+                     repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_REVIEWS, needs_you={View.MY_PRS: 3}),
             NO_STATS,
         )
         self.assertIn("2 unseen commits", theirs)
@@ -549,7 +574,7 @@ class RenderTests(unittest.TestCase):
             commits=rollup("FAILURE", check_run("build", "FAILURE"), check_run("lint", "TIMED_OUT")),
             reviewThreads={"nodes": [thread(comment("alice", body="<img src=x>"))]},
         )
-        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), view=View.MY_PRS, needs_you={})
+        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [pr])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn('href="https://ci/build"', page)
         self.assertIn('href="https://ci/lint"', page)
