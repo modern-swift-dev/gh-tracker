@@ -94,6 +94,11 @@ The **size** chip says how many lines the PR changes, added plus deleted: **S** 
 
 In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to your team; a review from you answers it, and asking you again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists requests to you before requests to your team, then longest wait first. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
 
+Two badges in **Review requested** say when your review unblocks more than itself:
+
+- **Your approval unblocks it**: others approved, checks are green, there are no conflicts, and GitHub still requires a review. It's a guess: GitHub doesn't tell how many approvals a branch needs without admin access.
+- **Unblocks N stacked**: N of the PRs on the page are [stacked](#stacks) on it, directly or not, so they can only merge after it.
+
 Click a comment count to read them; click a comment to open it on GitHub. Click the failing-checks count to list every failing check, each linking to that check's page.
 
 **Unseen commits** are the commits pushed since your last review. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count links to the changes in just those commits. If the branch was force-pushed since the review, every commit counts as unseen and the link goes to the commit list.

@@ -652,7 +652,7 @@ def _comment(comment: PendingComment) -> str:
 
 
 def _badge(badge: Badge) -> str:
-    attrs = f'class="badge tone-{badge.tone.value}" title="{escape(badge.label)}"'
+    attrs = f'class="badge tone-{badge.tone.value}" title="{escape(badge.tip or badge.label)}"'
     if badge.url:
         return f'<a {attrs} href="{escape(badge.url)}" target="_blank" rel="noopener">{escape(badge.label)}</a>'
     return f"<span {attrs}>{escape(badge.label)}</span>"

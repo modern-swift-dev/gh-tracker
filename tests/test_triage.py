@@ -536,6 +536,32 @@ class ReviewRequestWaitTests(unittest.TestCase):
                       page(View.MY_PRS, Role.AUTHOR, mine))
 
 
+class UnblockTests(unittest.TestCase):
+    def labels(self, pr: PullRequest) -> list[str]:
+        return [b.label for b in triage(pr, Role.REVIEWER, ME).badges]
+
+    def test_flags_when_your_approval_is_the_one_missing(self) -> None:
+        asked = {"author": user("bob"), "reviewRequests": asking({"login": ME})}
+        approved = {"latestReviews": {"nodes": [review("alice", "APPROVED")]}}
+        self.assertIn("Your approval unblocks it", self.labels(make_pr(**asked, **approved)))
+        self.assertIn("Your approval unblocks it", self.labels(make_pr(commits=rollup("SUCCESS", check_run("build", "SUCCESS")), **asked, **approved)))
+        self.assertNotIn("Your approval unblocks it", self.labels(make_pr(**asked)))  # Nobody approved yet.
+        self.assertNotIn("Your approval unblocks it", self.labels(make_pr(commits=rollup("PENDING", check_run("build", None, "IN_PROGRESS")), **asked, **approved)))
+        self.assertNotIn("Your approval unblocks it", self.labels(make_pr(mergeable="CONFLICTING", **asked, **approved)))
+        self.assertNotIn("Your approval unblocks it", self.labels(make_pr(reviewDecision="APPROVED", **asked, **approved)))  # Already enough.
+        both = {"latestReviews": {"nodes": [review("alice", "APPROVED"), review("carol", "CHANGES_REQUESTED")]}}
+        self.assertNotIn("Your approval unblocks it", self.labels(make_pr(**asked, **both)))
+
+    def test_counts_the_pull_requests_stacked_on_a_review_request(self) -> None:
+        base = stacked(1, on=None, author=user("bob"), reviewRequests=asking({"login": ME}))
+        items = triage_all([(Role.AUTHOR, [stacked(3, on=2)]), (Role.REVIEWER, [base, stacked(2, on=1, author=user("bob"), reviewRequests=asking({"login": ME}))]),
+                            (Role.PARTICIPANT, [stacked(4, on=1, author=user("bob"))])], ME)
+        badges = {item.pr.number: [b.label for b in item.badges] for item in items}
+        self.assertIn("Unblocks 3 stacked", badges[1])
+        self.assertIn("Unblocks 1 stacked", badges[2])
+        self.assertNotIn("Unblocks", " ".join(badges[3] + badges[4]))  # Not review requests.
+
+
 READY = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
 CHANGES = {"reviewDecision": "CHANGES_REQUESTED", "latestReviews": {"nodes": [review("alice", "CHANGES_REQUESTED")]}}
 

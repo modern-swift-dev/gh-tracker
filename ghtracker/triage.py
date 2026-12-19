@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum, IntEnum
 
@@ -165,6 +165,7 @@ class Badge:
     label: str
     tone: Tone
     url: str | None = None
+    tip: str | None = None  # Shown on hover; the label when None.
 
 
 @dataclass(frozen=True)
@@ -242,6 +243,12 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
     badges: list[Badge] = []
     if role is Role.REVIEWER:
         badges.extend(_review_request_badges(pr, viewer))
+        if _approval_unblocks(pr, viewer, checks_failing, checks_pending):
+            tip = (
+                "Approved by others, checks green and no conflicts, yet GitHub still requires a review: probably yours. "
+                "A guess: GitHub doesn't say how many approvals a branch needs."
+            )
+            badges.append(Badge("Your approval unblocks it", Tone.SUCCESS, f"{pr.url}/files", tip))
     if conflicts:
         badges.append(Badge("Merge conflicts", Tone.WARNING, pr.url))
     elif behind:
@@ -537,6 +544,7 @@ def triage_all(searches: Sequence[tuple[Role, Sequence[PullRequest]]], viewer: s
             if pr.state is PullRequestState.OPEN and pr.url not in seen:
                 seen.add(pr.url)
                 result.append(triage(pr, role, viewer))
+    result = _with_stacked_counts(result)
     lane_order = list(Lane)
 
     def order(item: TriagedPR) -> tuple[int, bool, datetime]:
@@ -564,6 +572,50 @@ def by_authors(items: Sequence[TriagedPR], authors: frozenset[str]) -> list[Tria
     """Keeps My Reviews' pull requests opened by the picked authors (logins), and all of My PRs;
     everything when none is picked."""
     return [item for item in items if not authors or item.lane.view is View.MY_PRS or item.pr.author_login in authors]
+
+
+def _with_stacked_counts(items: list[TriagedPR]) -> list[TriagedPR]:
+    """Badges each review request with how many of the listed pull requests are stacked on it, directly or not:
+    they merge after it."""
+    children: dict[str, list[str]] = {}
+    for item in items:
+        if item.pr.stacked_on is not None:
+            children.setdefault(item.pr.stacked_on.url, []).append(item.pr.url)
+
+    def above(url: str) -> set[str]:
+        found: set[str] = set()
+        todo = list(children.get(url, []))
+        while todo:
+            child = todo.pop()
+            if child not in found and child != url:  # Branches can point at each other in a loop.
+                found.add(child)
+                todo.extend(children.get(child, []))
+        return found
+
+    result = []
+    for item in items:
+        count = len(above(item.pr.url)) if item.role is Role.REVIEWER else 0
+        if count:
+            tip = f"{count} open pull request{'s are' if count != 1 else ' is'} stacked on it: {'they' if count != 1 else 'it'} can only merge after it"
+            item = replace(item, badges=(*item.badges, Badge(f"Unblocks {count} stacked", Tone.INFO, None, tip)))
+        result.append(item)
+    return result
+
+
+def _approval_unblocks(pr: PullRequest, viewer: str, checks_failing: bool, checks_pending: bool) -> bool:
+    """Whether only a review stands between the pull request and the merge, and others approved already: the
+    approval missing is likely yours. Branch protection's required count isn't readable, so this is a guess."""
+    others = [r for r in pr.latest_reviews if r.author != viewer]
+    return (
+        pr.review_decision is ReviewDecision.REVIEW_REQUIRED
+        and any(r.state is ReviewState.APPROVED for r in others)
+        and not any(r.state is ReviewState.CHANGES_REQUESTED for r in others)
+        and pr.mergeable is Mergeable.MERGEABLE
+        and pr.merge_state is MergeState.BLOCKED
+        and not checks_failing
+        and not checks_pending
+        and not pr.is_draft
+    )
 
 
 def _review_request_badges(pr: PullRequest, viewer: str) -> list[Badge]:
