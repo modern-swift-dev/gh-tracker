@@ -190,6 +190,7 @@ class PullRequest:
     rollup: RollupState | None  # None when the head commit has no checks at all.
     checks: tuple[Check, ...]  # The first 100.
     check_count: int  # All of them.
+    review_timeline: tuple[ReviewRequested | ReadyForReview, ...]  # The last 20 review requests and ready-for-reviews, oldest first.
 
     @property
     def author_login(self) -> str:
@@ -347,6 +348,9 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
         rollup=RollupState(rollup["state"]) if rollup else None,
         checks=tuple(_check(n) for n in _nodes(rollup["contexts"])) if rollup else (),
         check_count=rollup["contexts"]["totalCount"] if rollup else 0,
+        review_timeline=tuple(
+            e for e in (_event(n) for n in _nodes(node["timelineItems"])) if isinstance(e, ReviewRequested | ReadyForReview)
+        ),
     )
 
 

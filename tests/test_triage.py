@@ -12,9 +12,11 @@ from ghtracker.triage import (
     Lane,
     MergeStatus,
     Role,
+    Size,
     Stack,
     TriagedPR,
     UnseenCommits,
+    Wait,
     by_authors,
     group_stacks,
     in_repositories,
@@ -56,6 +58,7 @@ def make_pr(**overrides: Any) -> PullRequest:
         "comments": {"nodes": []},
         "allCommits": {"totalCount": 3, "nodes": [{"commit": {"oid": oid}} for oid in ("c1", "c2", "c3")]},
         "commits": {"nodes": [{"commit": {"committedDate": "2026-12-02T09:00:00Z", "statusCheckRollup": None}}]},
+        "timelineItems": {"nodes": []},
     }
     node.update(overrides)
     node["reviewThreads"].setdefault("totalCount", len(node["reviewThreads"]["nodes"]))
@@ -83,6 +86,25 @@ def thread(*comments: dict[str, Any], resolved: bool = False, line: int | None =
 
 def review(login: str, state: str, on: str = "c3", at: str = "2026-12-02T11:00:00Z") -> dict[str, Any]:
     return {"author": {"login": login}, "state": state, "submittedAt": at, "url": "https://example.com/r", "commit": {"oid": on}}
+
+
+def requested(at: str, login: str | None = None, team: str | None = None) -> dict[str, Any]:
+    """A review request event, to a user or a team (`org/slug`)."""
+    reviewer = {"__typename": "User", "login": login} if login else {"__typename": "Team", "combinedSlug": team}
+    return {"__typename": "ReviewRequestedEvent", "createdAt": at, "requestedReviewer": reviewer}
+
+
+def ready_for_review(at: str) -> dict[str, Any]:
+    return {"__typename": "ReadyForReviewEvent", "createdAt": at}
+
+
+def asking(*requests: dict[str, Any]) -> dict[str, Any]:
+    """The reviewRequests connection: pending requests, to users ({"login"}) or teams ({"slug"})."""
+    return {"nodes": [{"requestedReviewer": ({"__typename": "User", **r} if "login" in r else {"__typename": "Team", **r})} for r in requests]}
+
+
+def wait_of(pr: PullRequest, role: Role) -> Wait | None:
+    return triage(pr, role, ME).wait
 
 
 def rollup(state: str, *contexts: dict[str, Any]) -> dict[str, Any]:
@@ -411,10 +433,107 @@ class CompletenessTests(unittest.TestCase):
         self.assertEqual(item.unlisted_checks, 138)
         self.assertIn("2 failing checks in the first 2 of 140", item.merge_reasons)
         controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
-                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page([item], ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn("2+ failing checks", page)
         self.assertIn("Only the first 2 of 140 checks were read", page)
+
+
+class SizeTests(unittest.TestCase):
+    def test_size_is_the_lines_changed(self) -> None:
+        def size(additions: int, deletions: int) -> Size:
+            return triage(make_pr(additions=additions, deletions=deletions), Role.AUTHOR, ME).size
+
+        self.assertEqual([size(40, 10), size(40, 11), size(200, 50), size(200, 51), size(900, 100), size(900, 101)],
+                         [Size.SMALL, Size.MEDIUM, Size.MEDIUM, Size.LARGE, Size.LARGE, Size.HUGE])
+
+    def test_each_row_shows_its_size_and_its_lines_on_hover(self) -> None:
+        controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+        page = render_page(triage_all([(Role.AUTHOR, [make_pr(additions=1200, deletions=34)])], ME), ME, datetime.now(UTC), controls, NO_STATS)
+        self.assertIn('<span class="size size-H" title="Huge: +1200 −34 lines">H</span>', page)
+
+
+def at(text: str) -> datetime:
+    return datetime.fromisoformat(text)
+
+
+class ReviewRequestWaitTests(unittest.TestCase):
+    def test_wait_starts_at_the_first_request_since_your_last_review(self) -> None:
+        pr = make_pr(
+            author=user("bob"),
+            reviewRequests=asking({"login": ME}),
+            latestReviews={"nodes": [review(ME, "COMMENTED", at="2026-12-03T10:00:00Z")]},
+            timelineItems={"nodes": [
+                requested("2026-12-02T10:00:00Z", login=ME),  # Answered by your review.
+                requested("2026-12-04T10:00:00Z", login="alice"),  # Not you.
+                requested("2026-12-05T10:00:00Z", login=ME),  # Asked again: the wait starts here...
+                requested("2026-12-06T10:00:00Z", login=ME),  # ...not at a reminder.
+            ]},
+        )
+        self.assertEqual(wait_of(pr, Role.REVIEWER), Wait(since=at("2026-12-05T10:00:00Z"), on=()))
+
+    def test_a_request_to_your_team_counts_and_marking_ready_restarts_the_wait(self) -> None:
+        def pr(*events: dict[str, Any]) -> PullRequest:
+            return make_pr(author=user("bob"), reviewRequests=asking({"slug": "ios"}), timelineItems={"nodes": list(events)})
+
+        team = requested("2026-12-02T10:00:00Z", team="acme/ios")
+        other_team = requested("2026-12-01T10:00:00Z", team="acme/web")
+        self.assertEqual(wait_of(pr(other_team, team), Role.REVIEWER), Wait(at("2026-12-02T10:00:00Z"), ()))
+        self.assertEqual(wait_of(pr(team, ready_for_review("2026-12-03T10:00:00Z")), Role.REVIEWER), Wait(at("2026-12-03T10:00:00Z"), ()))
+        # No request among the events read: since it was opened.
+        self.assertEqual(wait_of(pr(), Role.REVIEWER), Wait(at("2026-12-01T10:00:00Z"), ()))
+
+    def test_no_wait_where_nobody_waits_on_a_review(self) -> None:
+        asked = {"author": user("bob"), "reviewRequests": asking({"login": ME})}
+        self.assertIsNone(wait_of(make_pr(isDraft=True, **asked), Role.REVIEWER))
+        self.assertIsNone(wait_of(make_pr(commits=rollup("FAILURE", check_run("build", "FAILURE")), **asked), Role.REVIEWER))
+        self.assertIsNone(wait_of(make_pr(**asked), Role.PARTICIPANT))
+        self.assertIsNone(wait_of(make_pr(), Role.AUTHOR))  # Nobody asked to review it.
+
+    def test_longest_wait_first_and_requests_to_you_before_your_team_s(self) -> None:
+        def asked(number: int, since: str, **reviewer: str) -> PullRequest:
+            event = requested(since, login=reviewer.get("login"), team=f"acme/{reviewer['slug']}" if "slug" in reviewer else None)
+            return make_pr(number=number, url=f"https://github.com/acme/app/pull/{number}", author=user("bob"),
+                           updatedAt="2026-12-09T10:00:00Z", reviewRequests=asking(reviewer), timelineItems={"nodes": [event]})
+
+        items = triage_all([(Role.REVIEWER, [
+            asked(1, "2026-12-03T10:00:00Z", login=ME),
+            asked(2, "2026-12-01T10:00:00Z", slug="ios"),
+            asked(3, "2026-12-02T10:00:00Z", login=ME),
+        ])], ME)
+        self.assertEqual([item.pr.number for item in items], [3, 1, 2])
+
+    def test_your_pull_request_waits_on_each_reviewer_asked_since_the_longest_standing_request(self) -> None:
+        pr = make_pr(
+            reviewRequests=asking({"login": "alice"}, {"slug": "ios"}),
+            latestReviews={"nodes": [review("alice", "CHANGES_REQUESTED", at="2026-12-03T10:00:00Z"), review("bob", "APPROVED", at="2026-12-04T10:00:00Z")]},
+            timelineItems={"nodes": [
+                requested("2026-12-02T10:00:00Z", login="alice"),  # Answered by her review.
+                requested("2026-12-02T11:00:00Z", login="bob"),  # Not asked anymore.
+                requested("2026-12-04T10:00:00Z", login="alice"),  # Re-review asked.
+                requested("2026-12-05T10:00:00Z", team="acme/ios"),
+            ]},
+        )
+        item = triage(pr, Role.AUTHOR, ME)
+        self.assertEqual(item.lane, Lane.WAITING)
+        self.assertEqual(item.wait, Wait(since=at("2026-12-04T10:00:00Z"), on=("alice", "ios")))
+
+    def test_rows_show_the_wait_coloured_against_the_review_target(self) -> None:
+        now = datetime.now(UTC)
+        week_ago = (now - timedelta(days=7)).isoformat()  # Five working days in any time zone, give or take a daylight saving hour.
+
+        def page(view: View, role: Role, pr: PullRequest) -> str:
+            controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
+                                repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=view, review_target=timedelta(hours=8), now=now, needs_you={})
+            return render_page(triage_all([(role, [pr])], ME), ME, now, controls, NO_STATS)
+
+        theirs = make_pr(author=user("bob"), reviewRequests=asking({"login": ME}), timelineItems={"nodes": [requested(week_ago, login=ME)]})
+        self.assertRegex(page(View.MY_REVIEWS, Role.REVIEWER, theirs),
+                         r'<span class="badge tone-danger" title="Asked of you (\d+d(?: \d+h)?) ago, counting working hours only. Target: 1d">Waiting \1</span>')
+        mine = make_pr(reviewRequests=asking({"login": "alice"}, {"slug": "ios"}), timelineItems={"nodes": [requested(now.isoformat(), login="alice"), requested(now.isoformat(), team="acme/ios")]})
+        self.assertIn('<span class="badge tone-neutral" title="Asked 0m ago, counting working hours only. Target: 1d">Waiting on @alice, @ios · 0m</span>',
+                      page(View.MY_PRS, Role.AUTHOR, mine))
 
 
 READY = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
@@ -507,7 +626,7 @@ class StackTests(unittest.TestCase):
 
     def test_stack_is_shown_once_with_its_merge_order(self) -> None:
         controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
-                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         items = triage_all([(Role.AUTHOR, [stacked(1, on=None, **CHANGES), stacked(2, on=1, **READY), stacked(5, on=4)])], ME)
         page = render_page(items, ME, datetime.now(UTC), controls, NO_STATS)
         self.assertEqual(page.count('<li class="stack">'), 1)
@@ -524,7 +643,7 @@ class StackTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     def test_escapes_untrusted_text(self) -> None:
         pr = make_pr(title="<script>alert(1)</script>")
-        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error="<b>boom</b>", refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
+        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error="<b>boom</b>", refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [pr])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertNotIn("<script>alert", page)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
@@ -535,7 +654,7 @@ class RenderTests(unittest.TestCase):
 
         def page_for(selected_repos: frozenset[str]) -> str:
             controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
-                                repositories=(("acme/app", 1),), selected_repos=selected_repos, authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
+                                repositories=(("acme/app", 1),), selected_repos=selected_repos, authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
             return render_page(items, ME, datetime.now(UTC), controls, NO_STATS)
 
         everything = page_for(frozenset())
@@ -548,7 +667,7 @@ class RenderTests(unittest.TestCase):
         mine = render_page(
             triage_all([(Role.AUTHOR, [make_pr(commits=failing)])], ME), ME, datetime.now(UTC),
             Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
-                     repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={}),
+                     repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={}),
             NO_STATS,
         )
         self.assertIn("1 failing check", mine)
@@ -560,7 +679,7 @@ class RenderTests(unittest.TestCase):
         theirs = render_page(
             triage_all([(Role.REVIEWER, [reviewed])], ME), ME, datetime.now(UTC),
             Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
-                     repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_REVIEWS, needs_you={View.MY_PRS: 3}),
+                     repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_REVIEWS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={View.MY_PRS: 3}),
             NO_STATS,
         )
         self.assertIn("2 unseen commits", theirs)
@@ -574,7 +693,7 @@ class RenderTests(unittest.TestCase):
             commits=rollup("FAILURE", check_run("build", "FAILURE"), check_run("lint", "TIMED_OUT")),
             reviewThreads={"nodes": [thread(comment("alice", body="<img src=x>"))]},
         )
-        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, needs_you={})
+        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [pr])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn('href="https://ci/build"', page)
         self.assertIn('href="https://ci/lint"', page)

@@ -9,7 +9,7 @@ import socketserver
 import sys
 from collections import Counter
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -131,6 +131,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 authors=tuple(sorted(author_counts.items(), key=lambda entry: entry[0].lower())),
                 selected_authors=authors,
                 view=view,
+                review_target=timedelta(hours=app.config.review_target_hours),
+                now=now,
                 needs_you=dict(needs_you),
             )
             history = snapshot.history

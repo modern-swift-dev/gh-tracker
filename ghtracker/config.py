@@ -44,6 +44,7 @@ class Config:
     default_agent: str
     daily_review_goal: int
     weekly_review_goal: int
+    review_target_hours: int  # Working hours a review should wait at most.
 
     def agent(self, name: str) -> Agent | None:
         return next((a for a in self.agents if a.name == name), None)
@@ -71,6 +72,7 @@ def load_config(env_file: Path = ROOT / ".env") -> Config:
         default_agent=default_agent,
         daily_review_goal=int(values.get("GHT_DAILY_REVIEW_GOAL", "5")),
         weekly_review_goal=int(values.get("GHT_WEEKLY_REVIEW_GOAL", "25")),
+        review_target_hours=int(values.get("GHT_REVIEW_TARGET_HOURS", "8")),
     )
 
 

@@ -24,7 +24,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A page of up to 25 open PRs costs 27 points, a page of history 1, so a fetch costs from about 85 points (few PRs) to about 200 (a hundred open review requests).
+Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A page of up to 25 open PRs costs 28 points, a page of history 1, so a fetch costs from about 85 points (few PRs) to about 200 (a hundred open review requests).
 
 ## What you see
 
@@ -86,9 +86,13 @@ The **Repositories** dropdown narrows the page to the repositories you tick (all
 
 Each pull request is three lines:
 
-1. Merge status icon, `owner/repo#number`, title
-2. Author, last update
+1. Merge status icon, title
+2. `owner/repo#number` (just `#number` with one repository picked), size, author, last update
 3. Comments (and, in My Reviews, unseen commits), labels, then failing checks (My PRs) and a few badges (re-review requested, via team, merge conflicts, draft)
+
+The **size** chip says how many lines the PR changes, added plus deleted: **S** up to 50, **M** up to 250, **L** up to 1,000, **H** (huge) above. Hover it for the exact figures.
+
+In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to your team; a review from you answers it, and asking you again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists requests to you before requests to your team, then longest wait first. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
 
 Click a comment count to read them; click a comment to open it on GitHub. Click the failing-checks count to list every failing check, each linking to that check's page.
 

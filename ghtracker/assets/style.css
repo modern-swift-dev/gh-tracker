@@ -365,6 +365,16 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .ref { flex: none; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 .title { font-weight: 600; font-size: 14.5px; min-width: 0; }
 .title:hover { color: var(--focus); text-decoration: underline; text-underline-offset: 2px; }
+/* Size chip after the id: S, M, L, H(uge) */
+.size {
+  --tone: var(--neutral);
+  align-self: center; padding: 0 5px; border-radius: 4px;
+  font: 700 10.5px/16px ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--tone); background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+.size-S { --tone: var(--success); }
+.size-L { --tone: var(--warning); }
+.size-H { --tone: var(--danger); }
 .line2 { display: flex; flex-wrap: wrap; gap: 0 6px; margin-top: 2px; color: var(--muted); font-size: 12.5px; }
 .author { color: var(--text); font-weight: 500; }
 .sep { color: var(--faint); }

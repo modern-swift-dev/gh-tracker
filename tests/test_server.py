@@ -35,6 +35,7 @@ class ConfigTests(unittest.TestCase):
             )
             config = load_config(env)
         self.assertEqual(config.port, 9000)
+        self.assertEqual(config.review_target_hours, 8)  # The default.
         self.assertEqual(config.default_agent, "mytool")
         self.assertEqual(config.agent("mytool"), config.agents[-1])
         self.assertEqual(config.agents[-1].command, 'my-tool --file "$GHT_PROMPT_FILE"')
@@ -95,7 +96,7 @@ class ServerTests(unittest.TestCase):
         self.cache = cache
         self.port = _free_port()
         config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template="/nonexistent/{owner}/{name}", agents=(), default_agent="claude",
-                        daily_review_goal=5, weekly_review_goal=25)
+                        daily_review_goal=5, weekly_review_goal=25, review_target_hours=8)
         self.serve(Store(cache, Path("unused"), config.cache_ttl_seconds), config)
 
     def serve(self, store: Store, config: Config | None = None) -> None:
@@ -439,6 +440,7 @@ def _pr_node() -> dict[str, Any]:
         "comments": {"nodes": []},
         "allCommits": {"totalCount": 1, "nodes": [{"commit": {"oid": "c1"}}]},
         "commits": {"nodes": []},
+        "timelineItems": {"nodes": []},
     }
 
 

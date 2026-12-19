@@ -60,6 +60,21 @@ query($q: String!, $endCursor: String) {
         comments(last: 1) {
           nodes { author { __typename login } bodyText createdAt url }
         }
+        # Oldest first: when a review was asked of whom, and when it was marked ready, for how long reviews have waited.
+        timelineItems(last: 20, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT]) {
+          nodes {
+            __typename
+            ... on ReviewRequestedEvent {
+              createdAt
+              requestedReviewer {
+                __typename
+                ... on User { login }
+                ... on Team { combinedSlug }
+              }
+            }
+            ... on ReadyForReviewEvent { createdAt }
+          }
+        }
         allCommits: commits(last: 100) {
           totalCount
           nodes { commit { oid } }

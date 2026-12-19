@@ -10,8 +10,8 @@ from urllib.parse import urlencode
 from pathlib import Path
 
 from .config import Action
-from .stats import WORKDAY_END, WORKDAY_START, Outcome, ReviewStats, Turnaround, p95
-from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, TriagedPR, View, group_stacks
+from .stats import WORKDAY_END, WORKDAY_START, Outcome, ReviewStats, Turnaround, p95, working_time
+from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks
 
 _ASSETS = Path(__file__).parent / "assets"
 
@@ -33,6 +33,8 @@ class Controls:
     authors: tuple[tuple[str, int], ...]  # On My Reviews, each author's login and pull request count, sorted.
     selected_authors: frozenset[str]  # Empty means all authors.
     view: View
+    review_target: timedelta  # Working time a review should wait at most: waits past it are coloured.
+    now: datetime  # What waits are measured to.
     needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
 
 
@@ -51,9 +53,8 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         else "<strong>You're all caught up.</strong> Nothing needs you right now"
     )
     tiles = "".join(_tile(lane, _row_count(by_lane[lane])) for lane in lanes_in_view)
-    has_actions = bool(controls.actions)
-    show_repo = len(controls.selected_repos) != 1  # With one repository picked, every row would repeat it.
-    lanes = "".join(_lane(lane, by_lane[lane], has_actions, show_repo) for lane in lanes_in_view if by_lane[lane])
+    rows = _Rows(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now)
+    lanes = "".join(_lane(lane, by_lane[lane], rows) for lane in lanes_in_view if by_lane[lane])
     error = (
         f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
         if controls.error
@@ -100,7 +101,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
   </main>
   <footer>Data from GitHub via <code>gh</code>, fetched again every {_plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Actions are the prompt files in <code>prompts/</code>.</footer>
 </div>
-{_run_menu(controls) if has_actions else ""}
+{_run_menu(controls) if rows.has_actions else ""}
 <div class="toast" id="toast" role="status" hidden></div>
 <script>{(_ASSETS / "app.js").read_text()}</script>
 </body>
@@ -362,11 +363,19 @@ def _row_count(groups: list[TriagedPR | Stack]) -> int:
     return sum(len(group.entries) if isinstance(group, Stack) else 1 for group in groups)
 
 
-def _lane(lane: Lane, groups: list[TriagedPR | Stack], has_actions: bool, show_repo: bool) -> str:
-    rows = "".join(
-        _stack(group, has_actions, show_repo)
-        if isinstance(group, Stack)
-        else _row(group, has_actions, show_repo, _stacked_on_badge(group))
+@dataclass(frozen=True)
+class _Rows:
+    """How every row is drawn."""
+
+    has_actions: bool
+    show_repo: bool  # With one repository picked, every row would repeat it.
+    review_target: timedelta
+    now: datetime
+
+
+def _lane(lane: Lane, groups: list[TriagedPR | Stack], rows: _Rows) -> str:
+    items = "".join(
+        _stack(group, rows) if isinstance(group, Stack) else _row(group, rows, _stacked_on_badge(group))
         for group in groups
     )
     is_open = " open" if lane.needs_you else ""
@@ -379,14 +388,14 @@ def _lane(lane: Lane, groups: list[TriagedPR | Stack], has_actions: bool, show_r
         <span class="hint">{escape(lane.summary)}</span>
         <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
       </summary>
-      <ul>{rows}</ul>
+      <ul>{items}</ul>
     </details>"""
 
 
 _ICON_STACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3M2 11l6 3 6-3"/></svg>'
 
 
-def _stack(stack: Stack, has_actions: bool, show_repo: bool) -> str:
+def _stack(stack: Stack, rows: _Rows) -> str:
     """A header with the stack's merge order, then its pull requests, bottom first. Each row says its own
     section when it isn't the one the stack is shown in."""
     lane = stack.lane
@@ -395,11 +404,10 @@ def _stack(stack: Stack, has_actions: bool, show_repo: bool) -> str:
         f'<svg viewBox="0 0 16 16" aria-hidden="true">{_STATUS_GLYPH[e.item.merge_status]}</svg>#{e.item.pr.number}</li>'
         for e in stack.entries
     )
-    rows = "".join(
+    items = "".join(
         _row(
             e.item,
-            has_actions,
-            show_repo,
+            rows,
             ("" if e.item.lane is lane else f'<span class="lane-tag" data-lane="{e.item.lane.value}">{escape(e.item.lane.title)}</span>')
             + (_stacked_on_badge(e.item) if e.level == 1 else ""),
             level=e.level,
@@ -417,7 +425,7 @@ def _stack(stack: Stack, has_actions: bool, show_repo: bool) -> str:
             <ol class="merge-order" aria-label="Merge order, bottom first">{steps}</ol>
             <span class="stack-summary">{escape(summary)}</span>
           </div>
-          <ul class="stack-prs">{rows}
+          <ul class="stack-prs">{items}
           </ul>
         </li>"""
 
@@ -441,13 +449,13 @@ def _stacked_on_badge(item: TriagedPR) -> str:
     return f'<a class="badge tone-info" href="{escape(parent.url)}" target="_blank" rel="noopener" title="{escape(tip)}">Stacked on #{parent.number}</a>'
 
 
-def _row(item: TriagedPR, has_actions: bool, show_repo: bool, extras: str = "", level: int | None = None) -> str:
-    """Line 1: merge status, title. Line 2: id (with its repository if show_repo), author, last update.
+def _row(item: TriagedPR, rows: _Rows, extras: str = "", level: int | None = None) -> str:
+    """Line 1: merge status, title. Line 2: id (with its repository if rows.show_repo), size, author, last update.
     Line 3: comments, commits, labels, extras.
 
     `extras` is HTML put first among the badges; `level` is the row's place in its stack, if it's in one."""
     pr = item.pr
-    ref = f"{pr.repo}#{pr.number}" if show_repo else f"#{pr.number}"
+    ref = f"{pr.repo}#{pr.number}" if rows.show_repo else f"#{pr.number}"
     author = pr.author_login
     search_text = " ".join([pr.title, pr.repo, f"#{pr.number}", author, pr.head_ref, *(lbl.name for lbl in pr.labels)])
     panel_id = "pr-" + re.sub(r"[^A-Za-z0-9]+", "-", f"{pr.repo}-{pr.number}")
@@ -461,6 +469,7 @@ def _row(item: TriagedPR, has_actions: bool, show_repo: bool, extras: str = "", 
             "" if mine else _commits_stat(item),
             labels,
             _checks_toggle(item, panel_id) if mine else "",
+            _wait(item.wait, rows) if item.wait else "",
             extras,
             *(_badge(b) for b in item.badges),
         ]
@@ -468,7 +477,7 @@ def _row(item: TriagedPR, has_actions: bool, show_repo: bool, extras: str = "", 
     run = (
         f'<button class="run" type="button" title="Run an action on #{pr.number}">'
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>Run</button>'
-        if has_actions
+        if rows.has_actions
         else ""
     )
     return f"""
@@ -476,7 +485,7 @@ def _row(item: TriagedPR, has_actions: bool, show_repo: bool, extras: str = "", 
           {_status_icon(item)}
           <div class="main">
             <div class="line1">{_level(level)}<a class="title" href="{escape(pr.url)}" target="_blank" rel="noopener">{escape(pr.title)}</a></div>
-            <div class="line2"><span class="ref" title="{escape(pr.repo)}#{pr.number}">{escape(ref)}</span><span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {_time(pr.updated_at)}</span></div>
+            <div class="line2"><span class="ref" title="{escape(pr.repo)}#{pr.number}">{escape(ref)}</span>{_size(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {_time(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
           {run}{_panels(item, panel_id)}
@@ -487,6 +496,26 @@ _CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6
 _ICON_COMMENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>'
 _ICON_COMMIT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4m5 0h4"/></svg>'
 _ICON_CROSS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg>'
+
+
+def _wait(wait: Wait, rows: _Rows) -> str:
+    """How long the review has waited, in working time: amber past the target, red past twice it."""
+    waited = working_time(wait.since, rows.now)
+    tone = Tone.DANGER if waited >= 2 * rows.review_target else Tone.WARNING if waited >= rows.review_target else Tone.NEUTRAL
+    shown, target = _duration(waited), _duration(rows.review_target)
+    if wait.on:
+        label = f"Waiting on {', '.join(f'@{name}' for name in wait.on)} · {shown}"
+        tip = f"Asked {shown} ago, counting working hours only. Target: {target}"
+    else:
+        label = f"Waiting {shown}"
+        tip = f"Asked of you {shown} ago, counting working hours only. Target: {target}"
+    return f'<span class="badge tone-{tone.value}" title="{escape(tip)}">{escape(label)}</span>'
+
+
+def _size(item: TriagedPR) -> str:
+    size, pr = item.size, item.pr
+    tip = f"{size.title}: +{pr.additions} −{pr.deletions} lines"
+    return f'<span class="size size-{size.value}" title="{escape(tip)}">{size.value}</span>'
 
 
 def _plural(count: int, noun: str) -> str:
