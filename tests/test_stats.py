@@ -47,8 +47,9 @@ def asked(when: datetime, user: str | None = None, team: str | None = None) -> R
     return ReviewRequested(at=when, user=user, team=team)
 
 
-def history(*events: TimelineEvent, url: str = "https://github.com/acme/app/pull/1", created: datetime = at(1), cut: bool = False) -> PullRequestHistory:
-    return PullRequestHistory(url=url, created_at=created, author=person("bob"), events=events, events_cut=cut)
+def history(*events: TimelineEvent, url: str = "https://github.com/acme/app/pull/1", created: datetime = at(1), cut: bool = False,
+            merged: datetime | None = None) -> PullRequestHistory:
+    return PullRequestHistory(url=url, created_at=created, merged_at=merged, author=person("bob"), events=events, events_cut=cut)
 
 
 def stats(
@@ -146,11 +147,67 @@ class TurnaroundTests(unittest.TestCase):
         self.assertEqual(hours(result.my_prs), [3, 0.5, 3])
 
 
+class GivenAndReceivedTests(unittest.TestCase):
+    def test_received_counts_each_reviewer_once_per_pull_request_and_day(self) -> None:
+        mine = history(
+            reviewed_by("alice", at(14, 10)),
+            reviewed_by("alice", at(14, 11), ReviewState.APPROVED),  # Same reviewer, same day: one review.
+            reviewed_by("bob", at(14, 12)),
+            reviewed_by("alice", at(15, 10)),
+            reviewed_by("copilot[bot]", at(15, 11)),  # Bots don't count...
+            reviewed_by(ME, at(15, 12)),  # ...nor your replies.
+            reviewed_by("alice", at(1, 10)),  # Before the period.
+        )
+        other = history(reviewed_by("alice", at(14, 10)), url="https://github.com/acme/app/pull/2")
+        given = history(reviewed_by(ME, at(14)), url="https://github.com/acme/app/pull/3")
+        result = stats([given], [mine, other], days=7)
+        self.assertEqual((result.reviews, result.received), (1, 4))
+
+
+class MergedAfterApprovalTests(unittest.TestCase):
+    def test_counts_merges_whose_last_verdict_from_you_before_them_approved(self) -> None:
+        def pr(number: int, *events: TimelineEvent, merged: datetime | None = at(15)) -> PullRequestHistory:
+            return history(*events, url=f"https://github.com/acme/app/pull/{number}", merged=merged)
+
+        approved = ReviewState.APPROVED
+        result = stats([
+            pr(1, reviewed_by(ME, at(14), approved), merged=at(16)),
+            pr(2, reviewed_by(ME, at(14), approved), reviewed_by(ME, at(14, 11))),  # A comment after approving.
+            pr(3, reviewed_by(ME, at(14), approved), reviewed_by(ME, at(14, 11), ReviewState.CHANGES_REQUESTED)),
+            pr(4, reviewed_by(ME, at(14), approved), reviewed_by(ME, at(14, 11), ReviewState.DISMISSED)),
+            pr(5, reviewed_by("alice", at(14), approved)),  # Not yours.
+            pr(6, reviewed_by(ME, at(14), approved), merged=None),  # Not merged.
+            pr(7, reviewed_by(ME, at(1), approved), merged=at(2)),  # Before the period.
+            pr(8, reviewed_by(ME, at(16), approved)),  # Approved after the merge.
+        ], days=7)
+        self.assertEqual(result.approved_merges, ("https://github.com/acme/app/pull/2", "https://github.com/acme/app/pull/1"))
+
+
+def reviewed_on(*days: tuple[int, int]) -> list[PullRequestHistory]:
+    """For each (day, count), that many pull requests you reviewed that day."""
+    return [history(reviewed_by(ME, at(day)), url=f"https://github.com/acme/app/pull/{day * 100 + n}") for day, count in days for n in range(count)]
+
+
+class StreakTests(unittest.TestCase):
+    def test_counts_workdays_meeting_the_goal_back_from_today(self) -> None:
+        # Thursday 10th short of the goal; Friday, Monday and Tuesday met it; the weekend doesn't matter.
+        result = stats(reviewed_on((10, 4), (11, 5), (14, 5), (15, 6), (16, 2)))
+        self.assertEqual((result.streak, result.streak_capped), (3, False))  # Today isn't over: it doesn't break it...
+        self.assertEqual(stats(reviewed_on((10, 4), (11, 5), (14, 5), (15, 6), (16, 5))).streak, 4)  # ...and counts once met.
+        self.assertEqual(stats(reviewed_on((15, 4), (16, 5))).streak, 1)
+
+    def test_stops_at_the_start_of_the_period(self) -> None:
+        result = stats(reviewed_on((11, 5), (14, 5), (15, 5), (16, 5)), days=3)
+        self.assertEqual((result.streak, result.streak_capped), (3, True))
+        self.assertIn("3+ workdays meeting the goal", RenderTests().page(result))
+
+
 class LoadTests(unittest.TestCase):
     def test_reads_timeline_events_and_teams(self) -> None:
         node: dict[str, Any] = {
             "url": "https://github.com/acme/app/pull/1",
             "createdAt": "2026-12-01T10:00:00Z",
+            "mergedAt": "2026-12-02T10:00:00Z",
             "author": {"__typename": "User", "login": "bob", "avatarUrl": None},
             "timelineItems": {
                 "pageInfo": {"hasNextPage": True},
@@ -171,6 +228,7 @@ class LoadTests(unittest.TestCase):
             teams_file.write_text(json.dumps(teams))
             (pr,) = load_history(pulls)
             self.assertEqual(load_teams(teams_file), frozenset({"acme/core", "acme/web"}))
+        self.assertEqual(pr.merged_at, datetime(2026, 12, 2, 10, tzinfo=UTC))
         self.assertEqual(
             pr.events,
             (
@@ -190,18 +248,21 @@ class RenderTests(unittest.TestCase):
         return render_page([], ME, NOW, controls, result)
 
     def test_shows_goals_times_and_charts(self) -> None:
-        reviewed = history(asked(at(16, 9), user=ME), reviewed_by(ME, at(16, 10, 30), ReviewState.APPROVED))
+        reviewed = history(asked(at(16, 9), user=ME), reviewed_by(ME, at(16, 10, 30), ReviewState.APPROVED), merged=at(16, 11))
         mine = history(asked(at(14, 9), user="alice"), reviewed_by("alice", at(15, 11)))
         page = self.page(stats([reviewed], [mine], days=7))
         self.assertIn("<strong>1</strong><span>/ 5</span>", page)
         self.assertIn("<strong>1</strong><span>/ 25</span>", page)
         self.assertIn("4 more to reach the goal", page)
+        self.assertNotIn("meeting the goal", page)  # No streak.
         self.assertIn("<strong>1d 2h</strong>", page)  # Your PR: 8h on Monday, 2h on Tuesday; a day is 8h.
         self.assertIn("<strong>1h 30m</strong>", page)  # Your review.
         self.assertIn("P95 of 1 pull request (the slowest)", page)
         self.assertIn('data-tip="Wed Dec 16: 1 review"', page)
         self.assertIn("Goal 5", page)
         self.assertIn('aria-label="Approved: 1"', page)
+        self.assertIn("<strong>1</strong><span>given</span><strong>1</strong><span>received</span>", page)
+        self.assertIn('<p class="kpi-note" title="acme/app#1">Pull requests you approved, merged since</p>', page)
 
     def test_flags_histories_cut_short(self) -> None:
         self.assertNotIn('class="stats-note"', self.page(stats(days=7)))  # The stylesheet names it too.

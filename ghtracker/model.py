@@ -234,6 +234,7 @@ class PullRequestHistory:
 
     url: str
     created_at: datetime
+    merged_at: datetime | None  # None while open, or when closed without merging.
     author: Actor | None
     events: tuple[TimelineEvent, ...]
     events_cut: bool  # More events than were read: its statistics may miss some.
@@ -246,6 +247,7 @@ def load_history(path: Path) -> tuple[PullRequestHistory, ...]:
         PullRequestHistory(
             url=node["url"],
             created_at=_date(node["createdAt"]),
+            merged_at=_date(node["mergedAt"]) if node["mergedAt"] else None,
             author=_actor(node["author"]),
             events=tuple(e for e in (_event(n) for n in _nodes(node["timelineItems"])) if e is not None),
             events_cut=node["timelineItems"]["pageInfo"]["hasNextPage"],

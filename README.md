@@ -36,9 +36,11 @@ A collapsible block at the top of both views, over the **Period** picked in the 
 
 | | |
 | --- | --- |
-| Reviewed today / this week | Others' PRs you reviewed, against goals of 5 per workday and 25 per workweek (`GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL`). A PR counts once per day, however many times you reviewed or replied on it that day. The week starts on Monday. |
+| Reviewed today / this week | Others' PRs you reviewed, against goals of 5 per workday and 25 per workweek (`GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL`). A PR counts once per day, however many times you reviewed or replied on it that day. The week starts on Monday. Under today's goal, your **streak**: workdays in a row, back from today, you met the daily goal. Weekends neither break nor extend it, and today counts once met without breaking it before. It can't go further back than the period, and shows `30+` when it reaches its start. |
 | Your PRs wait for a first review | P95 of the time from when you asked for a review (or opened the PR, or marked it ready, if you never asked) to its first review by someone else. Bots don't count. |
 | You take to review, once asked | P95 of the time from when you, or one of your teams, were asked to review until your next review. Reviews nobody asked of you don't count. |
+| Reviews given and received | Reviews you gave others' PRs (as counted above), and reviews others gave yours, once per PR, reviewer and day. Bots and your own replies don't count. |
+| Merged after your approval | Others' PRs merged during the period after you approved them: your last verdict before the merge approved it (comment-only reviews are no verdict). Hover for the list. |
 | Reviews per workday | One column per workday (and any weekend day you reviewed on), with the daily goal as a dashed line |
 | Outcomes | How those reviews ended: approved, changes requested, comments only or dismissed |
 

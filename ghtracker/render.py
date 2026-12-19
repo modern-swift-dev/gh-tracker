@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from html import escape
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from pathlib import Path
 
 from .config import Action
@@ -205,10 +205,12 @@ def _stats(stats: ReviewStats) -> str:
       <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </summary>
     <div class="kpis">
-      {_goal("Reviewed today", stats.today, stats.goals.per_workday, "today")}
+      {_goal("Reviewed today", stats.today, stats.goals.per_workday, "today", _streak(stats))}
       {_goal("Reviewed this week", stats.this_week, stats.goals.per_workweek, "this week")}
       {_turnaround("Your PRs wait for a first review", stats.my_prs, "pull request")}
       {_turnaround("You take to review, once asked", stats.my_reviews, "review")}
+      {_given_and_received(stats)}
+      {_approved_merges(stats)}
     </div>
     <div class="charts">
       {_per_day_chart(stats)}
@@ -239,7 +241,17 @@ def _cut_short_note(stats: ReviewStats) -> str:
 _ICON_CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>'
 
 
-def _goal(title: str, done: int, goal: int, when: str) -> str:
+def _streak(stats: ReviewStats) -> str:
+    if not stats.streak:
+        return ""
+    days = f"{stats.streak}+ workdays" if stats.streak_capped else _plural(stats.streak, "workday")
+    tip = "Workdays in a row you met the daily goal, back from today. Weekends don't count; today counts once met."
+    if stats.streak_capped:
+        tip += " The period picked starts there: the streak may be longer."
+    return f'<p class="kpi-note streak" title="{escape(tip)}">{days} meeting the goal</p>'
+
+
+def _goal(title: str, done: int, goal: int, when: str, extra: str = "") -> str:
     share = min(done / goal, 1) if goal > 0 else 1
     note = (
         f'<span class="met">{_ICON_CHECK}Goal met</span>'
@@ -250,8 +262,40 @@ def _goal(title: str, done: int, goal: int, when: str) -> str:
         <h3>{escape(title)}</h3>
         <p class="kpi-value"><strong>{done}</strong><span>/ {goal}</span></p>
         <div class="meter" role="meter" aria-label="Pull requests reviewed {when}" aria-valuemin="0" aria-valuemax="{goal}" aria-valuenow="{done}"><span style="width:{share * 100:.1f}%"></span></div>
-        <p class="kpi-note">{note}</p>
+        <p class="kpi-note">{note}</p>{extra}
       </section>"""
+
+
+def _given_and_received(stats: ReviewStats) -> str:
+    given, received = stats.reviews, stats.received
+    note = (
+        "As many as you received" if given == received
+        else f"{given - received} more than you received" if given > received
+        else f"{received - given} fewer than you received"
+    )
+    return f"""<section class="kpi">
+        <h3>Reviews given and received</h3>
+        <p class="kpi-value"><strong>{given}</strong><span>given</span><strong>{received}</strong><span>received</span></p>
+        <p class="kpi-note" title="Given: others' pull requests you reviewed, once per day. Received: reviews of your pull requests, once per reviewer and day. Bots don't count.">{note}</p>
+      </section>"""
+
+
+def _approved_merges(stats: ReviewStats) -> str:
+    merges = stats.approved_merges
+    refs = ", ".join(_ref(url) for url in merges)
+    note = "Pull requests you approved, merged since" if merges else "None in this period"
+    tip = f' title="{escape(refs)}"' if merges else ""
+    return f"""<section class="kpi">
+        <h3>Merged after your approval</h3>
+        <p class="kpi-value"><strong>{len(merges)}</strong></p>
+        <p class="kpi-note"{tip}>{note}</p>
+      </section>"""
+
+
+def _ref(url: str) -> str:
+    """`owner/name#number` from a pull request's URL."""
+    owner, name, _, number = (urlsplit(url).path.strip("/").split("/") + ["", "", "", ""])[:4]
+    return f"{owner}/{name}#{number}"
 
 
 def _turnaround(title: str, turnarounds: tuple[Turnaround, ...], noun: str) -> str:

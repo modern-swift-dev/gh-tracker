@@ -64,6 +64,10 @@ class ReviewStats:
     outcomes: tuple[tuple[Outcome, int], ...]  # Over the period, in Outcome order, zeros left out.
     my_prs: tuple[Turnaround, ...]  # Your pull requests' first review by someone else, over the period.
     my_reviews: tuple[Turnaround, ...]  # Your reviews of others' pull requests that were asked of you, over the period.
+    received: int  # Reviews others gave your pull requests over the period, once per pull request, reviewer and day.
+    approved_merges: tuple[str, ...]  # URLs of pull requests merged over the period after you approved them, by merge time.
+    streak: int  # Workdays in a row, back from today, you met the daily goal. Today counts once met, and breaks nothing before.
+    streak_capped: bool  # The streak reaches the start of the period: it may be longer.
     cut_short: int  # Pull requests with more review events than were read: the figures may miss some.
 
     @property
@@ -102,6 +106,10 @@ def review_stats(
     monday = today - timedelta(days=today.weekday())
     days_shown = [day for day in _dates(first_day, today) if day.weekday() in _WORKDAYS or per_date[day]]
     in_period = Counter(outcome for (_, day), outcome in outcomes.items() if first_day <= day <= today)
+    workdays = [day for day in reversed(_dates(first_day, today)) if day.weekday() in _WORKDAYS]
+    if workdays and workdays[0] == today and per_date[today] < goals.per_workday:
+        workdays = workdays[1:]  # Today isn't over.
+    streak = next((n for n, day in enumerate(workdays) if per_date[day] < goals.per_workday), len(workdays))
 
     return ReviewStats(
         goals=goals,
@@ -112,6 +120,22 @@ def review_stats(
         outcomes=tuple((o, in_period[o]) for o in Outcome if in_period[o]),
         my_prs=tuple(t for pr in authored if (t := _first_review(pr, viewer, tz)) and t.reviewed_at >= since),
         my_reviews=tuple(t for pr in reviewed for t in _my_reviews(pr, viewer, teams, tz) if t.reviewed_at >= since),
+        received=len(
+            {
+                (pr.url, event.author.login.lower(), day)
+                for pr in authored
+                for event in pr.events
+                if isinstance(event, SubmittedReview) and event.author is not None and _by_someone_else(event, viewer)
+                and first_day <= (day := _day(event.at, tz)) <= today
+            }
+        ),
+        approved_merges=tuple(
+            pr.url
+            for pr in sorted(reviewed, key=lambda pr: pr.merged_at or since)
+            if pr.merged_at is not None and pr.merged_at >= since and _approved_before(pr, pr.merged_at, viewer)
+        ),
+        streak=streak,
+        streak_capped=bool(workdays) and streak == len(workdays),
         cut_short=sum(pr.events_cut for pr in (*reviewed, *authored)),
     )
 
@@ -161,6 +185,16 @@ def _my_reviews(pr: PullRequestHistory, viewer: str, teams: frozenset[str], tz: 
                 turnarounds.append(Turnaround(pr.url, asked, event.at, working_time(asked, event.at, tz)))
             asked = None
     return turnarounds
+
+
+def _approved_before(pr: PullRequestHistory, moment: datetime, viewer: str) -> bool:
+    """Whether your last verdict before that moment approved it. Comment-only reviews (and replies) are no verdict."""
+    verdicts = [
+        e.state
+        for e in pr.events
+        if isinstance(e, SubmittedReview) and _by_viewer(e, viewer) and e.at <= moment and e.state is not ReviewState.COMMENTED
+    ]
+    return bool(verdicts) and verdicts[-1] is ReviewState.APPROVED
 
 
 def _by_viewer(review: SubmittedReview, viewer: str) -> bool:
