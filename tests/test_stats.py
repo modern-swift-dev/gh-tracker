@@ -262,7 +262,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn("Goal 5", page)
         self.assertIn('aria-label="Approved: 1"', page)
         self.assertIn("<strong>1</strong><span>given</span><strong>1</strong><span>received</span>", page)
-        self.assertIn('<p class="kpi-note" title="acme/app#1">Pull requests you approved, merged since</p>', page)
+        self.assertIn('<p class="kpi-note" title="acme/app#1">Pull requests merged after you approved them</p>', page)
 
     def test_flags_histories_cut_short(self) -> None:
         self.assertNotIn('class="stats-note"', self.page(stats(days=7)))  # The stylesheet names it too.

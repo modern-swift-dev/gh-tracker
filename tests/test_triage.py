@@ -504,6 +504,29 @@ class ReviewRequestWaitTests(unittest.TestCase):
         ])], ME)
         self.assertEqual([item.pr.number for item in items], [3, 1, 2])
 
+    def test_drafts_come_after_the_requests_that_wait(self) -> None:
+        def asked(number: int, **overrides: Any) -> PullRequest:
+            return make_pr(number=number, url=f"https://github.com/acme/app/pull/{number}", author=user("bob"), reviewRequests=asking({"login": ME}), **overrides)
+
+        draft = asked(1, isDraft=True, updatedAt="2026-10-01T10:00:00Z")
+        waiting = asked(2, timelineItems={"nodes": [requested("2026-11-01T10:00:00Z", login=ME)]})
+        self.assertEqual([item.pr.number for item in triage_all([(Role.REVIEWER, [draft, waiting])], ME)], [2, 1])
+
+    def test_only_your_teams_count_and_your_review_answers_a_team_request(self) -> None:
+        pr = make_pr(
+            author=user("bob"),
+            reviewRequests=asking({"slug": "web"}, {"slug": "ios"}),
+            latestReviews={"nodes": [review(ME, "COMMENTED", at="2026-12-03T10:00:00Z")]},
+            timelineItems={"nodes": [
+                requested("2026-12-01T10:00:00Z", team="acme/web"),  # Not your team.
+                requested("2026-12-02T10:00:00Z", team="acme/ios"),  # Answered by your review.
+                requested("2026-12-05T10:00:00Z", team="acme/ios"),
+            ]},
+        )
+        self.assertEqual(triage(pr, Role.REVIEWER, ME, frozenset({"acme/ios"})).wait, Wait(at("2026-12-05T10:00:00Z"), ()))
+        # Your teams not fetched yet: any team asked may be yours, and web's request was answered by your review too.
+        self.assertEqual(triage(pr, Role.REVIEWER, ME).wait, Wait(at("2026-12-03T10:00:00Z"), ()))
+
     def test_your_pull_request_waits_on_each_reviewer_asked_since_the_longest_standing_request(self) -> None:
         pr = make_pr(
             reviewRequests=asking({"login": "alice"}, {"slug": "ios"}),
@@ -530,9 +553,9 @@ class ReviewRequestWaitTests(unittest.TestCase):
 
         theirs = make_pr(author=user("bob"), reviewRequests=asking({"login": ME}), timelineItems={"nodes": [requested(week_ago, login=ME)]})
         self.assertRegex(page(View.MY_REVIEWS, Role.REVIEWER, theirs),
-                         r'<span class="badge tone-danger" title="Asked of you (\d+d(?: \d+h)?) ago, counting working hours only. Target: 1d">Waiting \1</span>')
+                         r'<span class="badge tone-danger" title="Waiting for your review for (\d+d(?: \d+h)?), counting working hours only. Target: 1d">Waiting \1</span>')
         mine = make_pr(reviewRequests=asking({"login": "alice"}, {"slug": "ios"}), timelineItems={"nodes": [requested(now.isoformat(), login="alice"), requested(now.isoformat(), team="acme/ios")]})
-        self.assertIn('<span class="badge tone-neutral" title="Asked 0m ago, counting working hours only. Target: 1d">Waiting on @alice, @ios · 0m</span>',
+        self.assertIn('<span class="badge tone-neutral" title="Waiting for a review for 0m, counting working hours only. Target: 1d">Waiting on @alice, @ios · 0m</span>',
                       page(View.MY_PRS, Role.AUTHOR, mine))
 
 

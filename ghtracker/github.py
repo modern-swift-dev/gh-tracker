@@ -164,11 +164,12 @@ class Store:
         Requires has_cache()."""
         with self._files_lock:
             results = [load_search(path) if self._usable(path) else None for path in self._paths]
+            teams = load_teams(self._teams_path) if self._usable(self._teams_path) else frozenset()
             history = (
                 History(
                     reviewed=load_history(self._reviewed_path) if self._usable(self._reviewed_path) else (),
                     authored=load_history(self._authored_path) if self._usable(self._authored_path) else (),
-                    teams=load_teams(self._teams_path) if self._usable(self._teams_path) else frozenset(),
+                    teams=teams,
                 )
                 if self._ready(self._history_paths())
                 else None
@@ -177,7 +178,7 @@ class Store:
         assert fetched_at is not None, "snapshot() requires has_cache()"
         viewer = next(result.viewer for result in results if result is not None)
         searches = [(role, result.pull_requests if result else ()) for (_, _, role), result in zip(_SEARCHES, results, strict=True)]
-        return Snapshot(viewer=viewer, items=tuple(triage_all(searches, viewer)), history=history, fetched_at=fetched_at)
+        return Snapshot(viewer=viewer, items=tuple(triage_all(searches, viewer, teams)), history=history, fetched_at=fetched_at)
 
     def fetched_at(self) -> datetime | None:
         """When the oldest data shown was fetched, to the second; None before any fetch succeeded."""

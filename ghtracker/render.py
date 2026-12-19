@@ -53,7 +53,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         else "<strong>You're all caught up.</strong> Nothing needs you right now"
     )
     tiles = "".join(_tile(lane, _row_count(by_lane[lane])) for lane in lanes_in_view)
-    rows = _Rows(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now)
+    rows = _RowContext(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now)
     lanes = "".join(_lane(lane, by_lane[lane], rows) for lane in lanes_in_view if by_lane[lane])
     error = (
         f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
@@ -269,7 +269,8 @@ def _goal(title: str, done: int, goal: int, when: str, extra: str = "") -> str:
 def _given_and_received(stats: ReviewStats) -> str:
     given, received = stats.reviews, stats.received
     note = (
-        "As many as you received" if given == received
+        "None in this period" if not given and not received
+        else "As many as you received" if given == received
         else f"{given - received} more than you received" if given > received
         else f"{received - given} fewer than you received"
     )
@@ -283,7 +284,7 @@ def _given_and_received(stats: ReviewStats) -> str:
 def _approved_merges(stats: ReviewStats) -> str:
     merges = stats.approved_merges
     refs = ", ".join(_ref(url) for url in merges)
-    note = "Pull requests you approved, merged since" if merges else "None in this period"
+    note = "Pull requests merged after you approved them" if merges else "None in this period"
     tip = f' title="{escape(refs)}"' if merges else ""
     return f"""<section class="kpi">
         <h3>Merged after your approval</h3>
@@ -408,7 +409,7 @@ def _row_count(groups: list[TriagedPR | Stack]) -> int:
 
 
 @dataclass(frozen=True)
-class _Rows:
+class _RowContext:
     """How every row is drawn."""
 
     has_actions: bool
@@ -417,7 +418,7 @@ class _Rows:
     now: datetime
 
 
-def _lane(lane: Lane, groups: list[TriagedPR | Stack], rows: _Rows) -> str:
+def _lane(lane: Lane, groups: list[TriagedPR | Stack], rows: _RowContext) -> str:
     items = "".join(
         _stack(group, rows) if isinstance(group, Stack) else _row(group, rows, _stacked_on_badge(group))
         for group in groups
@@ -439,7 +440,7 @@ def _lane(lane: Lane, groups: list[TriagedPR | Stack], rows: _Rows) -> str:
 _ICON_STACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3M2 11l6 3 6-3"/></svg>'
 
 
-def _stack(stack: Stack, rows: _Rows) -> str:
+def _stack(stack: Stack, rows: _RowContext) -> str:
     """A header with the stack's merge order, then its pull requests, bottom first. Each row says its own
     section when it isn't the one the stack is shown in."""
     lane = stack.lane
@@ -493,7 +494,7 @@ def _stacked_on_badge(item: TriagedPR) -> str:
     return f'<a class="badge tone-info" href="{escape(parent.url)}" target="_blank" rel="noopener" title="{escape(tip)}">Stacked on #{parent.number}</a>'
 
 
-def _row(item: TriagedPR, rows: _Rows, extras: str = "", level: int | None = None) -> str:
+def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None = None) -> str:
     """Line 1: merge status, title. Line 2: id (with its repository if rows.show_repo), size, author, last update.
     Line 3: comments, commits, labels, extras.
 
@@ -542,17 +543,17 @@ _ICON_COMMIT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8
 _ICON_CROSS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg>'
 
 
-def _wait(wait: Wait, rows: _Rows) -> str:
+def _wait(wait: Wait, rows: _RowContext) -> str:
     """How long the review has waited, in working time: amber past the target, red past twice it."""
     waited = working_time(wait.since, rows.now)
     tone = Tone.DANGER if waited >= 2 * rows.review_target else Tone.WARNING if waited >= rows.review_target else Tone.NEUTRAL
     shown, target = _duration(waited), _duration(rows.review_target)
     if wait.on:
         label = f"Waiting on {', '.join(f'@{name}' for name in wait.on)} · {shown}"
-        tip = f"Asked {shown} ago, counting working hours only. Target: {target}"
+        tip = f"Waiting for a review for {shown}, counting working hours only. Target: {target}"
     else:
         label = f"Waiting {shown}"
-        tip = f"Asked of you {shown} ago, counting working hours only. Target: {target}"
+        tip = f"Waiting for your review for {shown}, counting working hours only. Target: {target}"
     return f'<span class="badge tone-{tone.value}" title="{escape(tip)}">{escape(label)}</span>'
 
 

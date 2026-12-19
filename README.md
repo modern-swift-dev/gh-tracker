@@ -36,7 +36,7 @@ A collapsible block at the top of both views, over the **Period** picked in the 
 
 | | |
 | --- | --- |
-| Reviewed today / this week | Others' PRs you reviewed, against goals of 5 per workday and 25 per workweek (`GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL`). A PR counts once per day, however many times you reviewed or replied on it that day. The week starts on Monday. Under today's goal, your **streak**: workdays in a row, back from today, you met the daily goal. Weekends neither break nor extend it, and today counts once met without breaking it before. It can't go further back than the period, and shows `30+` when it reaches its start. |
+| Reviewed today / this week | Others' PRs you reviewed, against goals of 5 per workday and 25 per workweek (`GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL`). A PR counts once per day, however many times you reviewed or replied on it that day. The week starts on Monday. Under today's goal, your **streak**: workdays in a row, back from today, you met the daily goal. Weekends neither break nor extend it, and today counts once met without breaking it before. It can't go further back than the period, and shows a `+` (`22+ workdays`) when it reaches its start. |
 | Your PRs wait for a first review | P95 of the time from when you asked for a review (or opened the PR, or marked it ready, if you never asked) to its first review by someone else. Bots don't count. |
 | You take to review, once asked | P95 of the time from when you, or one of your teams, were asked to review until your next review. Reviews nobody asked of you don't count. |
 | Reviews given and received | Reviews you gave others' PRs (as counted above), and reviews others gave yours, once per PR, reviewer and day. Bots and your own replies don't count. |
@@ -94,12 +94,12 @@ Each pull request is three lines:
 
 The **size** chip says how many lines the PR changes, added plus deleted: **S** up to 50, **M** up to 250, **L** up to 1,000, **H** (huge) above. Hover it for the exact figures.
 
-In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to your team; a review from you answers it, and asking you again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists requests to you before requests to your team, then longest wait first. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
+In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to one of your teams (any team asked, until your teams are fetched); a review from you answers it, and asking again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists requests to you before requests to your team, then longest wait first. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
 
 Two badges in **Review requested** say when your review unblocks more than itself:
 
-- **Your approval unblocks it**: others approved, checks are green, there are no conflicts, and GitHub still requires a review. It's a guess: GitHub doesn't tell how many approvals a branch needs without admin access.
-- **Unblocks N stacked**: N of the PRs on the page are [stacked](#stacks) on it, directly or not, so they can only merge after it.
+- **Your approval unblocks it**: others approved and nobody requested changes, checks are green, there are no conflicts, and GitHub still blocks it for want of a review. It's a guess: GitHub doesn't tell how many approvals a branch needs without admin access.
+- **Unblocks N stacked**: N of the open PRs found by the page's searches (yours, review requests, and ones you're involved in) are [stacked](#stacks) on it, directly or not, so they can only merge after it. Others' PRs you're not involved in aren't known.
 
 Click a comment count to read them; click a comment to open it on GitHub. Click the failing-checks count to list every failing check, each linking to that check's page.
 

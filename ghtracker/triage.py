@@ -131,7 +131,7 @@ class Size(Enum):
 
     @property
     def title(self) -> str:
-        return _SIZE_TITLES[self]
+        return self.name.title()
 
     @classmethod
     def of(cls, pr: PullRequest) -> Size:
@@ -141,7 +141,6 @@ class Size(Enum):
 
 # The most lines changed of each size but the last.
 _SIZE_LIMITS: tuple[tuple[Size, int], ...] = ((Size.SMALL, 50), (Size.MEDIUM, 250), (Size.LARGE, 1000))
-_SIZE_TITLES: dict[Size, str] = {Size.SMALL: "Small", Size.MEDIUM: "Medium", Size.LARGE: "Large", Size.HUGE: "Huge"}
 
 
 class Tone(Enum):
@@ -218,7 +217,8 @@ class TriagedPR:
         return f"{self.pr.url}/checks"
 
 
-def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
+def triage(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str] = frozenset()) -> TriagedPR:
+    """`teams` are yours, as `org/slug`; empty when not fetched yet, and then any team asked may be yours."""
     pending_reviewers = {r.user for r in pr.review_requests if r.user}
 
     # A reviewer who requested changes and was asked to re-review is no longer waiting on you.
@@ -328,7 +328,7 @@ def triage(pr: PullRequest, role: Role, viewer: str) -> TriagedPR:
         unlisted_checks=max(pr.check_count - len(pr.checks), 0),
         pending_comments=tuple(pending_comments),
         unseen_commits=unseen_commits,
-        wait=_wait(pr, role, viewer) if lane in (Lane.REVIEW_REQUESTED, Lane.WAITING) and not pr.is_draft else None,
+        wait=_wait(pr, role, viewer, teams) if lane in (Lane.REVIEW_REQUESTED, Lane.WAITING) and not pr.is_draft else None,
     )
 
 
@@ -441,27 +441,31 @@ def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits |
     return UnseenCommits(count, url, f"Commits pushed since {since}")
 
 
-def _wait(pr: PullRequest, role: Role, viewer: str) -> Wait | None:
+def _wait(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str]) -> Wait | None:
     """Since the longest-standing review request still unanswered: yours, else your teams', on others' pull
     requests; every reviewer's on your own. None when no review is asked."""
     if role is Role.AUTHOR:
-        asked = [r for r in pr.review_requests if r.user or r.team]
+        asked = [(r, r.user) for r in pr.review_requests if r.user or r.team]
         if not asked:
             return None
-        names = tuple(r.user or r.team or "" for r in asked)
+        names = tuple(r.user or r.team or "" for r, _ in asked)
     else:
-        asked = [r for r in pr.review_requests if r.user == viewer] or [r for r in pr.review_requests if r.team]
+        # A team request (team slugs are within the repository's organization) is answered by your review.
+        org = pr.repo.split("/")[0]
+        yours = [r for r in pr.review_requests if r.team and (not teams or f"{org}/{r.team}" in teams)]
+        asked = [(r, viewer) for r in pr.review_requests if r.user == viewer] or [(r, viewer) for r in yours]
         names = ()
     readies = [e.at for e in pr.review_timeline if isinstance(e, ReadyForReview)]
     ready = max(readies, default=pr.created_at)
     # No request among the events read (or none you can see): waiting since it was opened or marked ready.
-    since = min((_asked_since(pr, request, ready) for request in asked), default=ready)
+    since = min((_asked_since(pr, request, answered_by, ready) for request, answered_by in asked), default=ready)
     return Wait(since=max(since, ready), on=names)
 
 
-def _asked_since(pr: PullRequest, request: ReviewRequest, ready: datetime) -> datetime:
-    """When the reviewer was first asked since their last review; when it was opened or marked ready if not read."""
-    reviewed = [r.submitted_at for r in pr.latest_reviews if request.user and r.author == request.user and r.submitted_at]
+def _asked_since(pr: PullRequest, request: ReviewRequest, answered_by: str | None, ready: datetime) -> datetime:
+    """When the reviewer was first asked since `answered_by`'s last review (any time, for a team whose members
+    aren't known); when it was opened or marked ready if no such request was read."""
+    reviewed = [r.submitted_at for r in pr.latest_reviews if answered_by and r.author == answered_by and r.submitted_at]
     last_review = max(reviewed, default=None)
     for event in pr.review_timeline:
         if (
@@ -531,9 +535,13 @@ def _pending(comment: Comment, location: str | None) -> PendingComment:
     )
 
 
-def triage_all(searches: Sequence[tuple[Role, Sequence[PullRequest]]], viewer: str) -> list[TriagedPR]:
+def triage_all(
+    searches: Sequence[tuple[Role, Sequence[PullRequest]]], viewer: str, teams: frozenset[str] = frozenset()
+) -> list[TriagedPR]:
     """Triage every search's results, keeping the first role a pull request was found with, then sort by
-    lane and least recently updated first; review requests to you before your team's, then longest wait first. List the searches by priority: author, reviewer, participant.
+    lane and least recently updated first. List the searches by priority: author, reviewer, participant.
+
+    Review requested is sorted otherwise: requests to you, then to your teams, longest wait first; drafts last.
 
     GitHub's search index lags behind: a pull request it still finds may have been closed or merged since.
     Those are left out."""
@@ -543,16 +551,17 @@ def triage_all(searches: Sequence[tuple[Role, Sequence[PullRequest]]], viewer: s
         for pr in prs:
             if pr.state is PullRequestState.OPEN and pr.url not in seen:
                 seen.add(pr.url)
-                result.append(triage(pr, role, viewer))
+                result.append(triage(pr, role, viewer, teams))
     result = _with_stacked_counts(result)
     lane_order = list(Lane)
 
-    def order(item: TriagedPR) -> tuple[int, bool, datetime]:
-        if item.lane is Lane.REVIEW_REQUESTED and item.wait is not None:
-            # Asked of you before asked of your team, then whoever has waited longest.
-            personal = any(r.user == viewer for r in item.pr.review_requests)
-            return lane_order.index(item.lane), not personal, item.wait.since
-        return lane_order.index(item.lane), False, item.pr.updated_at
+    def order(item: TriagedPR) -> tuple[int, int, datetime]:
+        if item.lane is not Lane.REVIEW_REQUESTED:
+            return lane_order.index(item.lane), 0, item.pr.updated_at
+        if item.wait is None:  # A draft: nobody waits on it yet.
+            return lane_order.index(item.lane), 2, item.pr.updated_at
+        personal = any(r.user == viewer for r in item.pr.review_requests)
+        return lane_order.index(item.lane), 0 if personal else 1, item.wait.since
 
     return sorted(result, key=order)
 
@@ -596,7 +605,7 @@ def _with_stacked_counts(items: list[TriagedPR]) -> list[TriagedPR]:
     for item in items:
         count = len(above(item.pr.url)) if item.role is Role.REVIEWER else 0
         if count:
-            tip = f"{count} open pull request{'s are' if count != 1 else ' is'} stacked on it: {'they' if count != 1 else 'it'} can only merge after it"
+            tip = f"Open pull requests stacked on it, directly or not, that can only merge after it: {count}"
             item = replace(item, badges=(*item.badges, Badge(f"Unblocks {count} stacked", Tone.INFO, None, tip)))
         result.append(item)
     return result
