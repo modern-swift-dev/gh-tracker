@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import Action, Agent
-from .runs import record_run
+from .runs import prune_runs, record_run
 from .triage import TriagedPR
 
 
@@ -24,6 +24,7 @@ def launch(action: Action, agent: Agent, item: TriagedPR, workdir_template: str,
     prompt = render_prompt(action.path.read_text(), item, workdir)
 
     now = datetime.now(UTC)
+    prune_runs(runs_dir, now)
     runs_dir.mkdir(parents=True, exist_ok=True)
     stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
     base = runs_dir / f"{stamp}-{action.id}-{pr.repo.replace('/', '-')}-{pr.number}"

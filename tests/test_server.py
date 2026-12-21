@@ -18,7 +18,7 @@ from unittest import mock
 from ghtracker.config import Config, load_actions, load_config
 from ghtracker.github import FetchError, Store
 from ghtracker.launch import LaunchError, render_prompt, resolve_workdir
-from ghtracker.runs import recent_runs, record_run
+from ghtracker.runs import prune_runs, recent_runs, record_run
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler
 from ghtracker.triage import Lane, Role, triage
 
@@ -512,6 +512,17 @@ class RunTests(unittest.TestCase):
                 process.communicate(b"\n")
             self.assertFalse(recent_runs(Path(tmp), self.NOW)[0].is_running)
             self.assertEqual(recent_runs(Path(tmp), self.NOW + timedelta(days=3)), ())
+
+    def test_old_runs_are_deleted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, days in (("old", 15), ("new", 13)):
+                for extension in ("command", "md", "json"):
+                    path = Path(tmp) / f"{name}.{extension}"
+                    path.write_text("{}")
+                    os.utime(path, ((self.NOW - timedelta(days=days)).timestamp(),) * 2)
+            prune_runs(Path(tmp), self.NOW)
+            self.assertEqual({path.stem for path in Path(tmp).iterdir()}, {"new"})
+            prune_runs(Path(tmp) / "none", self.NOW)
 
 
 class _Answering(Store):

@@ -146,7 +146,7 @@ Every Markdown file in `prompts/` is an action in a pull request's **Run** menu,
 
 Prompts can use `{{url}}`, `{{repo}}`, `{{number}}`, `{{title}}`, `{{head_ref}}`, `{{base_ref}}`, `{{lane}}` and `{{workdir}}`.
 
-Running an action opens a new terminal window in your clone of the repository and starts the agent picked in the menu, with the filled-in prompt in `$GHT_PROMPT` (and in a file at `$GHT_PROMPT_FILE`). Agents are shell commands set in `.env`. `claude`, `codex` and `copilot` are built in, and `GHT_AGENT_<NAME>=…` overrides one or adds your own (see `.env.example`). The clone is found through `GHT_WORKDIR` (`~/dev/{owner}/{name}` by default), or failing that, a clone of the same repository in that directory under another name. The script and prompt of each run are kept in `build/runs/`.
+Running an action opens a new terminal window in your clone of the repository and starts the agent picked in the menu, with the filled-in prompt in `$GHT_PROMPT` (and in a file at `$GHT_PROMPT_FILE`). Agents are shell commands set in `.env`. `claude`, `codex` and `copilot` are built in, and `GHT_AGENT_<NAME>=…` overrides one or adds your own (see `.env.example`). The clone is found through `GHT_WORKDIR` (`~/dev/{owner}/{name}` by default), or failing that, a clone of the same repository in that directory under another name. The script and prompt of each run are kept in `build/runs/` for two weeks.
 
 A badge on the PR says which agents are **running** on it and since when, so you don't start a second one. A run counts as running until the agent exits or its window is closed; after that, the badge says the last one **ended**, for a day after it started.
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+_KEPT = timedelta(days=14)  # Older runs' files are deleted when another one starts.
 _SHOWN = timedelta(days=1)  # How long the page shows that a run ended.
 
 
@@ -30,6 +31,14 @@ def recent_runs(runs_dir: Path, now: datetime) -> tuple[Run, ...]:
     """The runs still going, and the ones started within a day, oldest first."""
     runs = _all_runs(runs_dir)
     return tuple(run for run in runs if run.is_running or now - run.started_at <= _SHOWN)
+
+
+def prune_runs(runs_dir: Path, now: datetime) -> None:
+    """Deletes the files of runs that ended and are older than two weeks, records or not."""
+    running = {run.id for run in _all_runs(runs_dir) if run.is_running}
+    for path in runs_dir.iterdir() if runs_dir.is_dir() else ():
+        if path.stem not in running and now.timestamp() - path.stat().st_mtime > _KEPT.total_seconds():
+            path.unlink()
 
 
 def _all_runs(runs_dir: Path) -> list[Run]:
