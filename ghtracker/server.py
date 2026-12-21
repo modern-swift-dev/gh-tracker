@@ -8,6 +8,7 @@ import secrets
 import socketserver
 import sys
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from html import escape
@@ -17,10 +18,10 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .config import ROOT, Config, load_actions
-from .github import Store
+from .github import Snapshot, Store
 from .launch import LaunchError, launch
 from .render import Controls, render_page
-from .stats import Goals, review_stats
+from .stats import Goals, ReviewStats, review_stats
 from .triage import FollowWindow, View, by_authors, in_repositories, within_window
 
 BUILD_DIR = ROOT / "build"
@@ -56,6 +57,26 @@ def serve(config: Config) -> None:
         server.server_close()
 
 
+@dataclass(frozen=True)
+class PageQuery:
+    """What the page's address picks."""
+
+    view: View
+    window: FollowWindow
+    repos: frozenset[str]
+    authors: frozenset[str]
+
+    @classmethod
+    def parse(cls, query: str) -> PageQuery:
+        values = parse_qs(query)
+        return cls(
+            view=_view(values.get("view", [""])[0]),
+            window=_follow_window(values.get("days", [""])[0]),
+            repos=frozenset(values.get("repo", [])),
+            authors=frozenset(values.get("author", [])),
+        )
+
+
 def _follow_window(days: str) -> FollowWindow:
     """The window picked in the page's dropdown; the default for anything else."""
     try:
@@ -72,6 +93,52 @@ def _view(value: str) -> View:
         return View.default()
 
 
+def _page(app: App, query: PageQuery, refreshing: bool) -> str:
+    """The page, from the cache. Requires app.store.has_cache()."""
+    snapshot = app.store.snapshot()
+    now = datetime.now(UTC)
+    windowed = within_window(snapshot.items, query.window, now)
+    in_view = [item for item in windowed if item.lane.view is query.view]
+    picked = by_authors(in_repositories(windowed, query.repos), query.authors)
+    # Each menu counts what the other one leaves.
+    repositories = _counts((item.pr.repo for item in by_authors(in_view, query.authors)), query.repos)
+    authors = _counts((item.pr.author_login for item in in_repositories(in_view, query.repos)), query.authors)
+    controls = Controls(
+        token=app.token,
+        actions=load_actions(),
+        agents=tuple(a.name for a in app.config.agents),
+        default_agent=app.config.default_agent,
+        error=app.store.last_error,
+        refreshing=refreshing,
+        cache_ttl_seconds=app.config.cache_ttl_seconds,
+        follow_window=query.window,
+        repositories=repositories,
+        selected_repos=query.repos,
+        authors=authors if query.view is View.MY_REVIEWS else (),
+        selected_authors=query.authors,
+        view=query.view,
+        review_target=timedelta(hours=app.config.review_target_hours),
+        now=now,
+        needs_you=dict(Counter(item.lane.view for item in picked if item.lane.needs_you)),
+    )
+    items = [item for item in picked if item.lane.view is query.view]
+    return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
+
+
+def _counts(names: Iterable[str], selected: frozenset[str]) -> tuple[tuple[str, int], ...]:
+    """How many times each name comes up, sorted by name; the selected ones are listed even when they don't."""
+    counts = Counter(names)
+    return tuple(sorted(((name, counts[name]) for name in counts.keys() | selected), key=lambda entry: entry[0].lower()))
+
+
+def _stats(config: Config, snapshot: Snapshot, window: FollowWindow, now: datetime) -> ReviewStats | None:
+    history = snapshot.history
+    if history is None:
+        return None
+    goals = Goals(per_workday=config.daily_review_goal, per_workweek=config.weekly_review_goal)
+    return review_stats(history.reviewed, history.authored, snapshot.viewer, history.teams, goals, days=window.value, now=now)
+
+
 def _handler(app: App) -> type[BaseHTTPRequestHandler]:
     allowed_hosts = {f"127.0.0.1:{app.config.port}", f"localhost:{app.config.port}"}
 
@@ -81,19 +148,19 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             url = urlsplit(self.path)
             if url.path == "/status":
-                # Open pages ask every minute: this is also what keeps a page left open up to date.
-                refreshing = app.store.refresh_in_background_if_stale()
-                fetched_at = app.store.fetched_at()
-                self._json(HTTPStatus.OK, {"refreshing": refreshing, "fetched_at": fetched_at.isoformat() if fetched_at else None})
-                return
-            if url.path != "/":
+                self._status()
+            elif url.path == "/":
+                self._serve_page(PageQuery.parse(url.query))
+            else:
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
-                return
-            query = parse_qs(url.query)
-            window = _follow_window(query.get("days", [""])[0])
-            repos = frozenset(query.get("repo", []))
-            authors = frozenset(query.get("author", []))
-            view = _view(query.get("view", [""])[0])
+
+        def _status(self) -> None:
+            # Open pages ask every minute: this is also what keeps a page left open up to date.
+            refreshing = app.store.refresh_in_background_if_stale()
+            fetched_at = app.store.fetched_at()
+            self._json(HTTPStatus.OK, {"refreshing": refreshing, "fetched_at": fetched_at.isoformat() if fetched_at else None})
+
+        def _serve_page(self, query: PageQuery) -> None:
             if not app.store.has_cache():
                 app.store.refresh_page_first()  # Nothing to show yet: waits for the page's searches, not the statistics.
             if not app.store.has_cache():
@@ -101,56 +168,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._send(HTTPStatus.BAD_GATEWAY, "text/html; charset=utf-8", body.encode())
                 return
             refreshing = app.store.refresh_in_background_if_stale()
-            snapshot = app.store.snapshot()
-            now = datetime.now(UTC)
-            windowed = within_window(snapshot.items, window, now)
-            in_view = [item for item in windowed if item.lane.view is view]
-            picked = by_authors(in_repositories(windowed, repos), authors)
-            needs_you = Counter(item.lane.view for item in picked if item.lane.needs_you)
-            # Every repository in this view, with its pull request count by the picked authors, plus any picked one that has none now.
-            counts = Counter(item.pr.repo for item in by_authors(in_view, authors))
-            for repo in repos:
-                counts.setdefault(repo, 0)
-            # Likewise every author, on My Reviews only, counted in the picked repositories.
-            author_counts: Counter[str] = Counter()
-            if view is View.MY_REVIEWS:
-                author_counts.update(item.pr.author_login for item in in_repositories(in_view, repos))
-                for author in authors:
-                    author_counts.setdefault(author, 0)
-            controls = Controls(
-                token=app.token,
-                actions=load_actions(),
-                agents=tuple(a.name for a in app.config.agents),
-                default_agent=app.config.default_agent,
-                error=app.store.last_error,
-                refreshing=refreshing,
-                cache_ttl_seconds=app.config.cache_ttl_seconds,
-                follow_window=window,
-                repositories=tuple(sorted(counts.items(), key=lambda entry: entry[0].lower())),
-                selected_repos=repos,
-                authors=tuple(sorted(author_counts.items(), key=lambda entry: entry[0].lower())),
-                selected_authors=authors,
-                view=view,
-                review_target=timedelta(hours=app.config.review_target_hours),
-                now=now,
-                needs_you=dict(needs_you),
-            )
-            history = snapshot.history
-            stats = (
-                review_stats(
-                    history.reviewed,
-                    history.authored,
-                    snapshot.viewer,
-                    history.teams,
-                    Goals(per_workday=app.config.daily_review_goal, per_workweek=app.config.weekly_review_goal),
-                    days=window.value,
-                    now=now,
-                )
-                if history
-                else None
-            )
-            page = render_page([item for item in picked if item.lane.view is view], snapshot.viewer, snapshot.fetched_at, controls, stats)
-            self._send(HTTPStatus.OK, "text/html; charset=utf-8", page.encode())
+            self._send(HTTPStatus.OK, "text/html; charset=utf-8", _page(app, query, refreshing).encode())
 
         def do_POST(self) -> None:
             if not self._host_ok():
