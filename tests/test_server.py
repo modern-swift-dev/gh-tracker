@@ -21,7 +21,7 @@ from ghtracker.launch import LaunchError, render_prompt, resolve_workdir
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler
 from ghtracker.triage import Lane, Role, triage
 
-from .test_triage import ME, make_pr, user
+from .test_triage import ME, make_pr, repository, review, user
 
 
 class ConfigTests(unittest.TestCase):
@@ -100,7 +100,7 @@ class ServerTests(unittest.TestCase):
         self.cache = cache
         self.port = _free_port()
         config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template="/nonexistent/{owner}/{name}", agents=(), default_agent="claude",
-                        daily_review_goal=5, weekly_review_goal=25, review_target_hours=8)
+                        daily_review_goal=5, weekly_review_goal=25, review_target_hours=8, long_lived_branches=frozenset())
         self.serve(Store(cache, Path("unused"), config.cache_ttl_seconds), config)
 
     def serve(self, store: Store, config: Config | None = None) -> None:
@@ -155,7 +155,7 @@ class ServerTests(unittest.TestCase):
 
     def test_author_parameters_filter_my_reviews_and_tick_the_menu(self) -> None:
         def by(login: str, number: int, repo: str = "acme/app") -> dict[str, Any]:
-            return _pr_node() | {"number": number, "url": f"https://github.com/{repo}/pull/{number}", "repository": {"nameWithOwner": repo},
+            return _pr_node() | {"number": number, "url": f"https://github.com/{repo}/pull/{number}", "repository": repository(repo),
                                  "author": user(login)}
         (self.cache / "review-requested.json").write_text(json.dumps({"viewer": ME, "pullRequests": [by("bob", 2), by("carol", 3), by("carol", 4, "acme/web")]}))
         host = {"Host": f"localhost:{self.port}"}
@@ -585,7 +585,7 @@ def _pr_node() -> dict[str, Any]:
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "BLOCKED",
         "reviewDecision": None,
-        "repository": {"nameWithOwner": "acme/app"},
+        "repository": repository("acme/app"),
         "author": user(ME),
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},

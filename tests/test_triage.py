@@ -52,7 +52,7 @@ def make_pr(**overrides: Any) -> PullRequest:
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "BLOCKED",
         "reviewDecision": "REVIEW_REQUIRED",
-        "repository": {"nameWithOwner": "acme/app"},
+        "repository": repository("acme/app"),
         "author": user(ME),
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},
@@ -70,6 +70,10 @@ def make_pr(**overrides: Any) -> PullRequest:
 
 def user(login: str, kind: str = "User") -> dict[str, Any]:
     return {"__typename": kind, "login": login}
+
+
+def repository(name: str, default_branch: str = "main") -> dict[str, Any]:
+    return {"nameWithOwner": name, "defaultBranchRef": {"name": default_branch}}
 
 
 def comment(login: str, at: str = "2026-12-02T12:00:00Z", kind: str = "User", body: str = "Looks off") -> dict[str, Any]:
@@ -362,7 +366,7 @@ class MyReviewsTests(unittest.TestCase):
 
 class RepositoryFilterTests(unittest.TestCase):
     def test_keeps_picked_repositories_or_everything(self) -> None:
-        items = triage_all([(Role.AUTHOR, [make_pr(url="https://x/1"), make_pr(url="https://x/2", repository={"nameWithOwner": "acme/web"})])], ME)
+        items = triage_all([(Role.AUTHOR, [make_pr(url="https://x/1"), make_pr(url="https://x/2", repository=repository("acme/web"))])], ME)
         self.assertEqual(len(in_repositories(items, frozenset())), 2)
         self.assertEqual([i.pr.repo for i in in_repositories(items, frozenset({"acme/web"}))], ["acme/web"])
         self.assertEqual(in_repositories(items, frozenset({"acme/gone"})), [])
@@ -638,9 +642,14 @@ class StackTests(unittest.TestCase):
     def test_a_pull_request_in_a_fork_from_the_base_branch_is_not_what_it_is_stacked_on(self) -> None:
         fork = {"number": 1, "title": "Sync", "url": "https://github.com/someone/app/pull/1", "repository": {"nameWithOwner": "someone/app"}}
         own = {"number": 7, "title": "Part 7", "url": "https://github.com/acme/app/pull/7", "repository": {"nameWithOwner": "acme/app"}}
-        self.assertIsNone(make_pr(baseRef={"associatedPullRequests": {"nodes": [fork]}}).stacked_on)
-        parent = make_pr(baseRef={"associatedPullRequests": {"nodes": [fork, own]}}).stacked_on
+        self.assertIsNone(make_pr(baseRefName="b7", baseRef={"associatedPullRequests": {"nodes": [fork]}}).stacked_on)
+        parent = make_pr(baseRefName="b7", baseRef={"associatedPullRequests": {"nodes": [fork, own]}}).stacked_on
         self.assertEqual(parent and parent.number, 7)
+
+    def test_nothing_is_stacked_on_a_pull_request_from_a_long_lived_branch(self) -> None:
+        release = {"associatedPullRequests": {"nodes": [{"number": 9, "title": "Release", "url": "https://github.com/acme/app/pull/9", "repository": {"nameWithOwner": "acme/app"}}]}}
+        self.assertIsNone(make_pr(baseRefName="develop", baseRef=release, repository=repository("acme/app", "develop")).stacked_on)
+        self.assertIsNotNone(make_pr(baseRefName="develop", baseRef=release).stacked_on)  # Unless GHT_LONG_LIVED_BRANCHES says so.
 
     def test_a_stacked_pull_request_is_not_ready_to_merge_before_the_one_under_it(self) -> None:
         item = triage(stacked(2, on=1, **READY), Role.AUTHOR, ME)

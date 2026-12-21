@@ -45,7 +45,7 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def serve(config: Config) -> None:
-    store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds)
+    store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds, config.long_lived_branches)
     app = App(config=config, store=store, token=secrets.token_urlsafe(24))
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
     print(f"Serving on http://127.0.0.1:{config.port} (Ctrl-C to stop)", file=sys.stderr)

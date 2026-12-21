@@ -173,7 +173,7 @@ class PullRequest:
     head_ref: str
     head_oid: str
     base_ref: str
-    stacked_on: StackedOn | None  # None when its base branch is no open pull request's head branch.
+    stacked_on: StackedOn | None  # None when its base branch is no open pull request's head branch, or is a long-lived one.
     mergeable: Mergeable
     merge_state: MergeState
     review_decision: ReviewDecision | None
@@ -283,17 +283,22 @@ def _event(node: dict[str, Any]) -> TimelineEvent | None:
             return None
 
 
-def parse_search(content: bytes) -> SearchResult:
+def parse_search(content: bytes, long_lived_branches: frozenset[str] = frozenset()) -> SearchResult:
     """Reads what Store saves for a search: the viewer's login and the pull requests read with queries/pulls.graphql."""
     data: dict[str, Any] = json.loads(content)
-    return SearchResult(viewer=data["viewer"], pull_requests=tuple(parse_pull_request(node) for node in data["pullRequests"]))
+    return SearchResult(
+        viewer=data["viewer"], pull_requests=tuple(parse_pull_request(node, long_lived_branches) for node in data["pullRequests"])
+    )
 
 
-def parse_pull_request(node: dict[str, Any]) -> PullRequest:
+def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str] = frozenset()) -> PullRequest:
+    """Nothing is stacked on a pull request from one of `long_lived_branches`, or from the repository's default branch."""
     head_commit = _nodes(node["commits"])[0]["commit"] if _nodes(node["commits"]) else None
     rollup = head_commit["statusCheckRollup"] if head_commit else None
     last_comments = _nodes(node["comments"])
     reviews = [_review(n) for n in _nodes(node["reviews"]) if n["submittedAt"]]  # Not submitted yet: only you see it.
+    default_branch = node["repository"]["defaultBranchRef"]  # Null in an empty repository.
+    long_lived = long_lived_branches | ({default_branch["name"]} if default_branch else set())
     return PullRequest(
         id=node["id"],
         number=node["number"],
@@ -309,7 +314,7 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
         head_ref=node["headRefName"],
         head_oid=node["headRefOid"],
         base_ref=node["baseRefName"],
-        stacked_on=_stacked_on(node["baseRef"], node["repository"]["nameWithOwner"]),
+        stacked_on=None if node["baseRefName"] in long_lived else _stacked_on(node["baseRef"], node["repository"]["nameWithOwner"]),
         mergeable=Mergeable(node["mergeable"]),
         merge_state=MergeState(node["mergeStateStatus"]),
         review_decision=ReviewDecision(node["reviewDecision"]) if node["reviewDecision"] else None,

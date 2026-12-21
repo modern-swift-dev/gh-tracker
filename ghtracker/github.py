@@ -119,7 +119,7 @@ class Store:
 
     mergeability_wait_seconds = 3.0  # GitHub works out whether a pull request can be merged once asked, in a few seconds.
 
-    def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int) -> None:
+    def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int, long_lived_branches: frozenset[str] = frozenset()) -> None:
         self._paths = tuple(cache_dir / name for name, _, _ in _SEARCHES)
         self._reviewed_path = cache_dir / _REVIEWED[0]
         self._authored_path = cache_dir / _AUTHORED_HISTORY[0]
@@ -128,6 +128,7 @@ class Store:
         self._pulls_query = queries_dir / "pulls.graphql"
         self._history_query = queries_dir / "history.graphql"
         self._ttl = ttl_seconds
+        self._parse_search = partial(parse_search, long_lived_branches=long_lived_branches)
         self._files_lock = threading.Lock()  # Readers never see a half-written set of the page's or the statistics' files.
         self._state_lock = threading.Lock()  # Guards the fields below.
         self._running: _Fetch | None = None  # One fetch at a time.
@@ -198,7 +199,7 @@ class Store:
         """The cached data, as of each download's last success; a download that never succeeded counts as empty.
         Requires has_cache()."""
         with self._files_lock:
-            results = [parse_search(path.read_bytes()) if self._usable(path) else None for path in self._paths]
+            results = [self._parse_search(path.read_bytes()) if self._usable(path) else None for path in self._paths]
             teams = parse_teams(self._teams_path.read_bytes()) if self._usable(self._teams_path) else frozenset()
             history = (
                 History(
@@ -269,7 +270,7 @@ class Store:
             _Download(
                 path,
                 partial(self._pulls, path, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")),
-                parse_search,
+                self._parse_search,
                 pulls,
             )
             for path, (_, qualifiers, role) in zip(self._paths, _SEARCHES, strict=True)

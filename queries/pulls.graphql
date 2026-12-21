@@ -25,7 +25,8 @@ query($ids: [ID!]!) {
       mergeable
       mergeStateStatus
       reviewDecision
-      repository { nameWithOwner }
+      # Its default branch: an open pull request from it (develop to main, say) is a release, not the bottom of a stack.
+      repository { nameWithOwner defaultBranchRef { name } }
       author { __typename login }
       labels(first: 10) { nodes { name color } }
       reviewRequests(first: 20) {

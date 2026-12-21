@@ -118,7 +118,7 @@ GitHub's status is about merging into the PR's base branch. For a stacked PR, th
 
 ### Stacks
 
-A PR is **stacked** on another when its base branch is the head branch of an open PR in the same repository (as Graphite, git-town or plain branches make them; ghstack's separate base branches are not recognised). Stacked PRs are reviewed and merged bottom first, so they're shown together:
+A PR is **stacked** on another when its base branch is the head branch of an open PR in the same repository (as Graphite, git-town or plain branches make them; ghstack's separate base branches are not recognised). A PR into a long-lived branch isn't stacked on that branch's own PR, such as a release from `develop` to `main`: long-lived are the repository's default branch and those in `GHT_LONG_LIVED_BRANCHES` (`main,master,develop` by default). Stacked PRs are reviewed and merged bottom first, so they're shown together:
 
 - **Where:** the whole stack is shown once, in the first section of any of its PRs. A PR whose own section differs says so with a tag. Sections and tiles count the rows they show; the headline still counts each PR by its own section.
 - **Order:** bottom first, each row numbered by its level. Where several PRs are stacked on one, each branch follows in turn.
