@@ -76,13 +76,13 @@ def comment(login: str, at: str = "2026-12-02T12:00:00Z", kind: str = "User", bo
 
 
 def thread(*comments: dict[str, Any], resolved: bool = False, line: int | None = 12, starter: str = "alice") -> dict[str, Any]:
+    """A review thread started by `starter`; `comments` are its last ones, replies to the starter's first comment."""
     return {
         "isResolved": resolved,
         "isOutdated": False,
         "path": "Sources/App.swift",
         "line": line,
-        "starter": {"nodes": [{"author": {"login": starter}}]},
-        "comments": {"nodes": list(comments)},
+        "comments": {"nodes": [{**c, "replyTo": {"author": {"login": starter}}} for c in comments]},
     }
 
 
@@ -399,6 +399,12 @@ class ReviewerLaneTests(unittest.TestCase):
 class ParsingTests(unittest.TestCase):
     def test_unknown_enum_values_do_not_crash(self) -> None:
         self.assertIs(make_pr(mergeStateStatus="SOMETHING_NEW").merge_state, MergeState.UNRECOGNIZED)
+
+    def test_a_thread_is_started_by_whom_its_last_comment_replies_to(self) -> None:
+        replied = make_pr(reviewThreads={"nodes": [thread(comment("bob"), starter="alice")]})
+        self.assertEqual(replied.review_threads[0].started_by, "alice")
+        unanswered = make_pr(reviewThreads={"nodes": [thread(comment("bob")) | {"comments": {"nodes": [comment("bob") | {"replyTo": None}]}}]})
+        self.assertEqual(unanswered.review_threads[0].started_by, "bob")  # Not a reply: its first comment.
 
 
 class TriageAllTests(unittest.TestCase):

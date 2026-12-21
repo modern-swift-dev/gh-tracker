@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 from .model import PullRequestHistory, load_history, load_search, load_teams
 from .triage import FollowWindow, Role, TriagedPR, triage_all
@@ -27,6 +31,8 @@ _SEARCHES: tuple[tuple[str, str, Role], ...] = (
 _REVIEWED = ("reviewed.json", "is:pr reviewed-by:@me -author:@me")
 _AUTHORED_HISTORY = ("authored-history.json", "is:pr author:@me")
 _TEAMS = "teams.json"
+# Pull requests read per request, by id. GitHub may time out on a request reading many more.
+_BATCH = 25
 
 
 class FetchError(Exception):
@@ -69,7 +75,7 @@ _SSO_HINT = (
 @dataclass(frozen=True)
 class _Download:
     path: Path
-    command: tuple[str, ...]
+    fetch: Callable[[], bytes]
     query_digest: str | None  # Of the query it runs, saved next to its file; None for a download without a query.
 
 
@@ -93,6 +99,7 @@ class Store:
         self._reviewed_path = cache_dir / _REVIEWED[0]
         self._authored_path = cache_dir / _AUTHORED_HISTORY[0]
         self._teams_path = cache_dir / _TEAMS
+        self._search_query = queries_dir / "search.graphql"
         self._pulls_query = queries_dir / "pulls.graphql"
         self._history_query = queries_dir / "history.graphql"
         self._ttl = ttl_seconds
@@ -229,17 +236,17 @@ class Store:
         pulls = _digest(self._pulls_query) if self._pulls_query.exists() else None
         history = _digest(self._history_query) if self._history_query.exists() else None
         downloads = [
-            _Download(path, self._graphql(self._pulls_query, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")), pulls)
+            _Download(path, partial(self._pulls, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")), pulls)
             for path, (_, qualifiers, role) in zip(self._paths, _SEARCHES, strict=True)
         ]
         downloads += [
-            _Download(self._reviewed_path, self._graphql(self._history_query, f"{_REVIEWED[1]} updated:>={since}"), history),
-            _Download(self._authored_path, self._graphql(self._history_query, f"{_AUTHORED_HISTORY[1]} updated:>={since}"), history),
-            _Download(self._teams_path, ("gh", "api", "user/teams", "--paginate", "--slurp"), None),
+            _Download(self._reviewed_path, partial(self._download, self._graphql(self._history_query, f"{_REVIEWED[1]} updated:>={since}")), history),
+            _Download(self._authored_path, partial(self._download, self._graphql(self._history_query, f"{_AUTHORED_HISTORY[1]} updated:>={since}")), history),
+            _Download(self._teams_path, partial(self._download, ("gh", "api", "user/teams", "--paginate", "--slurp")), None),
         ]
         page = len(self._paths)
         with ThreadPoolExecutor(max_workers=len(downloads)) as pool:
-            futures = [pool.submit(self._download, d.command) for d in downloads]
+            futures = [pool.submit(d.fetch) for d in downloads]
             errors = self._save(downloads[:page], futures[:page])
             page_saved.set()
             errors += self._save(downloads[page:], futures[page:])
@@ -269,6 +276,18 @@ class Store:
                 elif self._outdated(download.path):
                     download.path.unlink()  # Can't be read anymore: better shown as missing, with the error.
         return errors
+
+    def _pulls(self, search: str) -> bytes:
+        """Finds the pull requests, then reads them by id, as JSON for load_search. GitHub charges a search for all
+        it could return for each of its results, found or not; reading by id is charged only for those found."""
+        pages: list[dict[str, Any]] = json.loads(self._download(self._graphql(self._search_query, search)))
+        ids = [node["id"] for page in pages for node in page["data"]["search"]["nodes"] if node]  # Non-PR hits are empty.
+        pull_requests: list[dict[str, Any]] = []
+        for start in range(0, len(ids), _BATCH):
+            ids_args = (arg for pr_id in ids[start : start + _BATCH] for arg in ("-f", f"ids[]={pr_id}"))
+            response = json.loads(self._download(("gh", "api", "graphql", "-F", f"query=@{self._pulls_query}", *ids_args)))
+            pull_requests += (node for node in response["data"]["nodes"] if node)  # Null when deleted since the search.
+        return json.dumps({"viewer": pages[0]["data"]["viewer"]["login"], "pullRequests": pull_requests}).encode()
 
     @staticmethod
     def _graphql(query: Path, search: str) -> tuple[str, ...]:

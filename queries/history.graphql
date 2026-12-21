@@ -1,6 +1,6 @@
 query($q: String!, $endCursor: String) {
   viewer { login }
-  search(query: $q, type: ISSUE, first: 25, after: $endCursor) {
+  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {

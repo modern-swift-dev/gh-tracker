@@ -1,97 +1,92 @@
-query($q: String!, $endCursor: String) {
-  viewer { login }
-  search(query: $q, type: ISSUE, first: 25, after: $endCursor) {
-    pageInfo { hasNextPage endCursor }
-    nodes {
-      ... on PullRequest {
-        number
-        title
-        url
-        state
-        isDraft
-        createdAt
-        updatedAt
-        additions
-        deletions
-        headRefName
-        headRefOid
-        baseRefName
-        # The open pull request whose head branch is this one's base branch: this one is stacked on it.
-        # Pull requests in forks count too (one from upstream's main, say), so several are read to find it.
-        baseRef {
-          associatedPullRequests(states: OPEN, first: 10) {
-            nodes { number title url repository { nameWithOwner } }
+# Reads the pull requests queries/search.graphql found, by id: charged only for those asked for.
+query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      number
+      title
+      url
+      state
+      isDraft
+      createdAt
+      updatedAt
+      additions
+      deletions
+      headRefName
+      headRefOid
+      baseRefName
+      # The open pull request whose head branch is this one's base branch: this one is stacked on it.
+      # Pull requests in forks count too (one from upstream's main, say), so several are read to find it.
+      baseRef {
+        associatedPullRequests(states: OPEN, first: 10) {
+          nodes { number title url repository { nameWithOwner } }
+        }
+      }
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      repository { nameWithOwner }
+      author { __typename login avatarUrl }
+      labels(first: 10) { nodes { name color } }
+      reviewRequests(first: 20) {
+        nodes {
+          requestedReviewer {
+            __typename
+            ... on User { login }
+            ... on Team { slug }
           }
         }
-        mergeable
-        mergeStateStatus
-        reviewDecision
-        repository { nameWithOwner }
-        author { __typename login avatarUrl }
-        labels(first: 10) { nodes { name color } }
-        reviewRequests(first: 20) {
-          nodes {
+      }
+      latestReviews(first: 20) {
+        nodes { author { login } state submittedAt url commit { oid } }
+      }
+      # GitHub charges for the most nodes a query could return: these threads are most of its cost.
+      reviewThreads(first: 50) {
+        totalCount
+        nodes {
+          isResolved
+          isOutdated
+          path
+          line
+          # Every reply in a thread replies to its first comment: whoever started the thread, at no extra cost.
+          comments(last: 1) {
+            nodes { author { __typename login } bodyText createdAt url replyTo { author { login } } }
+          }
+        }
+      }
+      comments(last: 1) {
+        nodes { author { __typename login } bodyText createdAt url }
+      }
+      # Oldest first: when a review was asked of whom, and when it was marked ready, for how long reviews have waited.
+      timelineItems(last: 20, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT]) {
+        nodes {
+          __typename
+          ... on ReviewRequestedEvent {
+            createdAt
             requestedReviewer {
               __typename
               ... on User { login }
-              ... on Team { slug }
+              ... on Team { combinedSlug }
             }
           }
+          ... on ReadyForReviewEvent { createdAt }
         }
-        latestReviews(first: 20) {
-          nodes { author { login } state submittedAt url commit { oid } }
-        }
-        # GitHub charges for the most nodes a query could return: these threads are most of its cost.
-        reviewThreads(first: 50) {
-          totalCount
-          nodes {
-            isResolved
-            isOutdated
-            path
-            line
-            starter: comments(first: 1) {
-              nodes { author { login } }
-            }
-            comments(last: 1) {
-              nodes { author { __typename login } bodyText createdAt url }
-            }
-          }
-        }
-        comments(last: 1) {
-          nodes { author { __typename login } bodyText createdAt url }
-        }
-        # Oldest first: when a review was asked of whom, and when it was marked ready, for how long reviews have waited.
-        timelineItems(last: 20, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT]) {
-          nodes {
-            __typename
-            ... on ReviewRequestedEvent {
-              createdAt
-              requestedReviewer {
-                __typename
-                ... on User { login }
-                ... on Team { combinedSlug }
-              }
-            }
-            ... on ReadyForReviewEvent { createdAt }
-          }
-        }
-        allCommits: commits(last: 100) {
-          totalCount
-          nodes { commit { oid } }
-        }
-        commits(last: 1) {
-          nodes {
-            commit {
-              committedDate
-              statusCheckRollup {
-                state
-                contexts(first: 100) {
-                  totalCount
-                  nodes {
-                    __typename
-                    ... on CheckRun { name status conclusion detailsUrl }
-                    ... on StatusContext { context state targetUrl }
-                  }
+      }
+      allCommits: commits(last: 100) {
+        totalCount
+        nodes { commit { oid } }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            committedDate
+            statusCheckRollup {
+              state
+              contexts(first: 100) {
+                totalCount
+                nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion detailsUrl }
+                  ... on StatusContext { context state targetUrl }
                 }
               }
             }

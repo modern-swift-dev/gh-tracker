@@ -24,7 +24,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A page of up to 25 open PRs costs 28 points, a page of history 1, so a fetch costs from about 85 points (few PRs) to about 200 (a hundred open review requests).
+Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 15 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 70 (a hundred open review requests).
 
 ## What you see
 
@@ -152,7 +152,8 @@ Running an action opens a new terminal window in your clone of the repository an
 
 ## Layout
 
-- `queries/pulls.graphql`: the GraphQL query of the three searches. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
+- `queries/search.graphql`: the GraphQL query of the page's three searches, which find the PRs' ids
+- `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
 - `queries/history.graphql`: the query of the review statistics' history
 - `ghtracker/github.py`: runs the searches with `gh` and caches them
 - `ghtracker/server.py`: the local web server

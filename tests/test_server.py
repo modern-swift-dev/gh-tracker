@@ -88,8 +88,10 @@ class ServerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         cache = Path(self.tmp.name)
-        (cache / "authored.json").write_text(json.dumps([_search_page([_pr_node()])]))
-        for name in ("review-requested.json", "involved.json", "reviewed.json", "authored-history.json"):
+        (cache / "authored.json").write_text(json.dumps({"viewer": ME, "pullRequests": [_pr_node()]}))
+        for name in ("review-requested.json", "involved.json"):
+            (cache / name).write_text(json.dumps({"viewer": ME, "pullRequests": []}))
+        for name in ("reviewed.json", "authored-history.json"):
             (cache / name).write_text(json.dumps([_search_page([])]))
         (cache / "teams.json").write_text("[[]]")
 
@@ -153,7 +155,7 @@ class ServerTests(unittest.TestCase):
         def by(login: str, number: int, repo: str = "acme/app") -> dict[str, Any]:
             return _pr_node() | {"number": number, "url": f"https://github.com/{repo}/pull/{number}", "repository": {"nameWithOwner": repo},
                                  "author": {"__typename": "User", "login": login, "avatarUrl": None}}
-        (self.cache / "review-requested.json").write_text(json.dumps([_search_page([by("bob", 2), by("carol", 3), by("carol", 4, "acme/web")])]))
+        (self.cache / "review-requested.json").write_text(json.dumps({"viewer": ME, "pullRequests": [by("bob", 2), by("carol", 3), by("carol", 4, "acme/web")]}))
         host = {"Host": f"localhost:{self.port}"}
 
         _, mine = self.request("GET", "/?author=bob", host)
@@ -281,7 +283,7 @@ class StoreTests(unittest.TestCase):
     def test_a_failed_download_keeps_its_old_data_and_is_named(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)
-            (cache / "involved.json").write_text(json.dumps([_search_page([])]))
+            (cache / "involved.json").write_text(json.dumps({"viewer": ME, "pullRequests": []}))
             os.utime(cache / "involved.json", (1_000_000, 1_000_000))
             store = _FakeGitHub(cache, Path("unused"), ttl_seconds=60)
             store.refresh()
@@ -299,7 +301,7 @@ class StoreTests(unittest.TestCase):
             cache, queries = Path(tmp) / "cache", Path(tmp) / "queries"
             cache.mkdir()
             queries.mkdir()
-            old = [_search_page([_pr_node()])]  # As fetched by an older query.
+            old = {"viewer": ME, "pullRequests": [_pr_node()]}  # As fetched by an older query.
             for name in ("authored.json", "involved.json"):
                 (cache / name).write_text(json.dumps(old))
                 os.utime(cache / name, (1_000_000, 1_000_000))
@@ -366,8 +368,37 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(len(store.snapshot().items), 1)
 
 
+    def test_pull_requests_are_read_by_id_25_at_a_time(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _ManyPullRequests(Path(tmp), Path("unused"), ttl_seconds=60)
+            store.refresh()
+            self.assertIsNone(store.last_error)
+            self.assertEqual(store.batches, [25, 5])
+            self.assertEqual(len(store.snapshot().items), 30)
+
+
+class _ManyPullRequests(Store):
+    """30 of your pull requests are open; nothing else is found. Records how many are read per request."""
+
+    def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int) -> None:
+        super().__init__(cache_dir, queries_dir, ttl_seconds)
+        self.batches: list[int] = []
+
+    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+        if "user/teams" in command:
+            return b"[[]]"
+        ids = [int(part.removeprefix("ids[]=PR_")) for part in command if part.startswith("ids[]=")]
+        if ids:
+            self.batches.append(len(ids))
+            nodes = [_pr_node() | {"number": n, "url": f"https://github.com/acme/app/pull/{n}"} for n in ids]
+            return json.dumps({"data": {"nodes": nodes}}).encode()
+        mine = any(" author:@me" in part and "is:open" in part for part in command)  # Not -author:@me.
+        return json.dumps([_search_page([{"id": f"PR_{n}"} for n in range(1, 31)] if mine else [])]).encode()
+
+
 class _FakeGitHub(Store):
-    """Answers like gh would, except that the involves: search is refused (unless refuse_involves is cleared)."""
+    """Answers like gh would, except that the involves: search is refused (unless refuse_involves is cleared).
+    Your open pull requests are one, with the id PR_1."""
 
     refuse_involves = True
 
@@ -376,7 +407,10 @@ class _FakeGitHub(Store):
             raise FetchError("Resource protected by organization SAML enforcement")
         if "user/teams" in command:
             return b"[[]]"
-        nodes = [_pr_node()] if any("author:@me" in part and "is:open" in part for part in command) else []
+        if "-f" in command and command[command.index("-f") + 1].startswith("ids[]="):  # Pull requests read by id.
+            ids = [part.removeprefix("ids[]=") for part in command if part.startswith("ids[]=")]
+            return json.dumps({"data": {"nodes": [_pr_node() if pr_id == "PR_1" else None for pr_id in ids]}}).encode()
+        nodes = [{"id": "PR_1"}, {}] if any("author:@me" in part and "is:open" in part for part in command) else []
         return json.dumps([_search_page(nodes)]).encode()
 
 
@@ -388,7 +422,7 @@ class _SlowStatistics(_FakeGitHub):
         self.release = threading.Event()
 
     def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
-        if not any("is:open" in part for part in command):
+        if not any("is:open" in part or part.startswith("ids[]=") for part in command):
             self.release.wait(5)
         return super()._download(command)
 

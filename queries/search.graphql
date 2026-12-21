@@ -1,0 +1,9 @@
+# Finds the pull requests that queries/pulls.graphql then reads by id. GitHub charges a search for all the fields
+# it could return for each of its results, found or not, so this one reads ids only.
+query($q: String!, $endCursor: String) {
+  viewer { login }
+  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { id } }
+  }
+}

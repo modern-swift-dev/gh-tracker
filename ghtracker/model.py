@@ -283,18 +283,9 @@ def _event(node: dict[str, Any]) -> TimelineEvent | None:
 
 
 def load_search(path: Path) -> SearchResult:
-    """Reads the output of `gh api graphql --paginate --slurp` (a JSON array of pages)."""
-    pages: list[dict[str, Any]] = json.loads(path.read_text())
-    if not pages:
-        raise ValueError(f"{path} contains no pages")
-    viewer: str = pages[0]["data"]["viewer"]["login"]
-    prs = tuple(
-        parse_pull_request(node)
-        for page in pages
-        for node in page["data"]["search"]["nodes"]
-        if node  # Defensive: non-PR search hits come back as empty objects.
-    )
-    return SearchResult(viewer=viewer, pull_requests=prs)
+    """Reads what Store saves for a search: the viewer's login and the pull requests read with queries/pulls.graphql."""
+    data: dict[str, Any] = json.loads(path.read_text())
+    return SearchResult(viewer=data["viewer"], pull_requests=tuple(parse_pull_request(node) for node in data["pullRequests"]))
 
 
 def parse_pull_request(node: dict[str, Any]) -> PullRequest:
@@ -337,7 +328,7 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
                 is_resolved=n["isResolved"],
                 path=n["path"],
                 line=n["line"],
-                started_by=next((c["author"]["login"] for c in _nodes(n["starter"]) if c["author"]), None),
+                started_by=_thread_starter(_nodes(n["comments"])[-1]) if _nodes(n["comments"]) else None,
                 last_comment=_comment(_nodes(n["comments"])[-1]) if _nodes(n["comments"]) else None,
             )
             for n in _nodes(node["reviewThreads"])
@@ -378,6 +369,13 @@ def _comment(node: dict[str, Any]) -> Comment:
     return Comment(
         author=_actor(node["author"]), body=node["bodyText"], created_at=_date(node["createdAt"]), url=node["url"]
     )
+
+
+def _thread_starter(last_comment: dict[str, Any]) -> str | None:
+    """Login of whoever wrote a review thread's first comment, from its last: every reply replies to the first.
+    A thread from before GitHub threaded replies (2016) has none, so its last commenter counts as its starter."""
+    first = last_comment["replyTo"] or last_comment
+    return first["author"]["login"] if first["author"] else None
 
 
 def _stacked_on(base_ref: dict[str, Any] | None, repo: str) -> StackedOn | None:
