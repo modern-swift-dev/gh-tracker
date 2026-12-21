@@ -8,10 +8,12 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from http.client import HTTPConnection
 from pathlib import Path
 from datetime import UTC, datetime
 from typing import Any
+from unittest import mock
 
 from ghtracker.config import Config, load_actions, load_config
 from ghtracker.github import FetchError, Store
@@ -375,6 +377,44 @@ class StoreTests(unittest.TestCase):
             self.assertIsNone(store.last_error)
             self.assertEqual(store.batches, [25, 5])
             self.assertEqual(len(store.snapshot().items), 30)
+
+    def test_an_answer_that_is_not_json_is_an_error_and_is_not_retried_at_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
+            store.answer = lambda command: b"<html>502 Bad Gateway</html>"
+            store.refresh()
+            self.assertIn("Could not fetch your pull requests: GitHub's answer could not be read", store.last_error or "")
+            self.assertFalse(store.has_cache())
+            self.assertFalse(store.refresh_in_background_if_stale())
+
+    def test_an_answer_that_cannot_be_read_does_not_replace_the_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _FakeGitHub(Path(tmp), Path("unused"), ttl_seconds=60)
+            store.refresh()
+            broken = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
+            broken.answer = lambda command: (
+                b'{"data": {"nodes": [{"title": "Not all of it"}]}}' if "ids[]=PR_1" in command else json.dumps([_search_page([{"id": "PR_1"}])]).encode()
+            )
+            broken.refresh()
+            self.assertIn("could not be read (KeyError", broken.last_error or "")
+            self.assertEqual([i.pr.number for i in broken.snapshot().items], [1])
+
+    def test_a_crash_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
+            with mock.patch.object(store, "_fetch", side_effect=OSError("disk full")), mock.patch("traceback.print_exc"):
+                store.refresh()
+            self.assertEqual(store.last_error, "The fetch stopped unexpectedly (OSError: disk full).")
+            self.assertFalse(store.refresh_in_background_if_stale())
+
+
+class _Answering(Store):
+    """Answers every gh command with `answer`."""
+
+    answer: Callable[[tuple[str, ...]], bytes]
+
+    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+        return self.answer(command)
 
 
 class _ManyPullRequests(Store):

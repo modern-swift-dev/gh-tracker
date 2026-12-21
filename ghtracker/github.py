@@ -7,6 +7,7 @@ import json
 import subprocess
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -15,7 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .model import PullRequestHistory, load_history, load_search, load_teams
+from .model import PullRequestHistory, parse_history, parse_search, parse_teams
 from .triage import FollowWindow, Role, TriagedPR, triage_all
 
 _SEARCH = "is:open is:pr archived:false"
@@ -37,6 +38,10 @@ _BATCH = 25
 
 class FetchError(Exception):
     pass
+
+
+# What reading an answer of another shape than expected raises, such as an error page instead of JSON.
+_UNREADABLE = (ValueError, KeyError, TypeError, IndexError, AttributeError)
 
 
 @dataclass(frozen=True)
@@ -76,7 +81,16 @@ _SSO_HINT = (
 class _Download:
     path: Path
     fetch: Callable[[], bytes]
+    parse: Callable[[bytes], object]  # How the file is read later: an answer it can't read isn't saved.
     query_digest: str | None  # Of the query it runs, saved next to its file; None for a download without a query.
+
+    def run(self) -> bytes:
+        try:
+            output = self.fetch()
+            self.parse(output)
+        except _UNREADABLE as error:
+            raise FetchError(f"GitHub's answer could not be read ({type(error).__name__}: {error})") from error
+        return output
 
 
 @dataclass(frozen=True)
@@ -158,9 +172,12 @@ class Store:
     def _run(self, fetch: _Fetch) -> None:
         try:
             self._last_error = self._fetch(fetch.page_saved)
+        except Exception as error:  # A bug, or a full disk: shown in the page rather than lost with this thread.
+            traceback.print_exc()
+            self._last_error = f"The fetch stopped unexpectedly ({type(error).__name__}: {error})."
+        finally:
             if self._last_error:
                 self._failed_at = time.time()
-        finally:
             with self._state_lock:
                 self._running = None
             fetch.page_saved.set()
@@ -170,12 +187,12 @@ class Store:
         """The cached data, as of each download's last success; a download that never succeeded counts as empty.
         Requires has_cache()."""
         with self._files_lock:
-            results = [load_search(path) if self._usable(path) else None for path in self._paths]
-            teams = load_teams(self._teams_path) if self._usable(self._teams_path) else frozenset()
+            results = [parse_search(path.read_bytes()) if self._usable(path) else None for path in self._paths]
+            teams = parse_teams(self._teams_path.read_bytes()) if self._usable(self._teams_path) else frozenset()
             history = (
                 History(
-                    reviewed=load_history(self._reviewed_path) if self._usable(self._reviewed_path) else (),
-                    authored=load_history(self._authored_path) if self._usable(self._authored_path) else (),
+                    reviewed=parse_history(self._reviewed_path.read_bytes()) if self._usable(self._reviewed_path) else (),
+                    authored=parse_history(self._authored_path.read_bytes()) if self._usable(self._authored_path) else (),
                     teams=teams,
                 )
                 if self._ready(self._history_paths())
@@ -236,17 +253,17 @@ class Store:
         pulls = _digest(self._pulls_query) if self._pulls_query.exists() else None
         history = _digest(self._history_query) if self._history_query.exists() else None
         downloads = [
-            _Download(path, partial(self._pulls, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")), pulls)
+            _Download(path, partial(self._pulls, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")), parse_search, pulls)
             for path, (_, qualifiers, role) in zip(self._paths, _SEARCHES, strict=True)
         ]
         downloads += [
-            _Download(self._reviewed_path, partial(self._download, self._graphql(self._history_query, f"{_REVIEWED[1]} updated:>={since}")), history),
-            _Download(self._authored_path, partial(self._download, self._graphql(self._history_query, f"{_AUTHORED_HISTORY[1]} updated:>={since}")), history),
-            _Download(self._teams_path, partial(self._download, ("gh", "api", "user/teams", "--paginate", "--slurp")), None),
+            _Download(self._reviewed_path, partial(self._download, self._graphql(self._history_query, f"{_REVIEWED[1]} updated:>={since}")), parse_history, history),
+            _Download(self._authored_path, partial(self._download, self._graphql(self._history_query, f"{_AUTHORED_HISTORY[1]} updated:>={since}")), parse_history, history),
+            _Download(self._teams_path, partial(self._download, ("gh", "api", "user/teams", "--paginate", "--slurp")), parse_teams, None),
         ]
         page = len(self._paths)
         with ThreadPoolExecutor(max_workers=len(downloads)) as pool:
-            futures = [pool.submit(d.fetch) for d in downloads]
+            futures = [pool.submit(d.run) for d in downloads]
             errors = self._save(downloads[:page], futures[:page])
             page_saved.set()
             errors += self._save(downloads[page:], futures[page:])
@@ -278,7 +295,7 @@ class Store:
         return errors
 
     def _pulls(self, search: str) -> bytes:
-        """Finds the pull requests, then reads them by id, as JSON for load_search. GitHub charges a search for all
+        """Finds the pull requests, then reads them by id, as JSON for parse_search. GitHub charges a search for all
         it could return for each of its results, found or not; reading by id is charged only for those found."""
         pages: list[dict[str, Any]] = json.loads(self._download(self._graphql(self._search_query, search)))
         ids = [node["id"] for page in pages for node in page["data"]["search"]["nodes"] if node]  # Non-PR hits are empty.

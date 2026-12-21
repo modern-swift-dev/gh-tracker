@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from ghtracker.triage import FollowWindow, View
@@ -17,8 +15,8 @@ from ghtracker.model import (
     ReviewState,
     SubmittedReview,
     TimelineEvent,
-    load_history,
-    load_teams,
+    parse_history,
+    parse_teams,
 )
 from ghtracker.render import Controls, render_page
 from ghtracker.stats import Goals, Outcome, ReviewStats, Turnaround, p95, review_stats, working_time
@@ -222,12 +220,8 @@ class LoadTests(unittest.TestCase):
             },
         }
         teams = [[{"slug": "core", "organization": {"login": "acme"}}], [{"slug": "web", "organization": {"login": "acme"}}]]
-        with tempfile.TemporaryDirectory() as tmp:
-            pulls, teams_file = Path(tmp) / "pulls.json", Path(tmp) / "teams.json"
-            pulls.write_text(json.dumps([{"data": {"viewer": {"login": ME}, "search": {"nodes": [node, {}]}}}]))
-            teams_file.write_text(json.dumps(teams))
-            (pr,) = load_history(pulls)
-            self.assertEqual(load_teams(teams_file), frozenset({"acme/core", "acme/web"}))
+        (pr,) = parse_history(json.dumps([{"data": {"viewer": {"login": ME}, "search": {"nodes": [node, {}]}}}]).encode())
+        self.assertEqual(parse_teams(json.dumps(teams).encode()), frozenset({"acme/core", "acme/web"}))
         self.assertEqual(pr.merged_at, datetime(2026, 12, 2, 10, tzinfo=UTC))
         self.assertEqual(
             pr.events,

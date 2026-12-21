@@ -6,7 +6,6 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from pathlib import Path
 from typing import Any, Self
 
 
@@ -239,9 +238,9 @@ class PullRequestHistory:
     events_cut: bool  # More events than were read: its statistics may miss some.
 
 
-def load_history(path: Path) -> tuple[PullRequestHistory, ...]:
+def parse_history(content: bytes) -> tuple[PullRequestHistory, ...]:
     """Reads the output of `gh api graphql --paginate --slurp` run with queries/history.graphql."""
-    pages: list[dict[str, Any]] = json.loads(path.read_text())
+    pages: list[dict[str, Any]] = json.loads(content)
     return tuple(
         PullRequestHistory(
             url=node["url"],
@@ -257,9 +256,9 @@ def load_history(path: Path) -> tuple[PullRequestHistory, ...]:
     )
 
 
-def load_teams(path: Path) -> frozenset[str]:
+def parse_teams(content: bytes) -> frozenset[str]:
     """Reads the output of `gh api user/teams --paginate --slurp`: your teams, as `org/slug`."""
-    pages: list[list[dict[str, Any]]] = json.loads(path.read_text())
+    pages: list[list[dict[str, Any]]] = json.loads(content)
     return frozenset(f"{team['organization']['login']}/{team['slug']}" for page in pages for team in page)
 
 
@@ -281,9 +280,9 @@ def _event(node: dict[str, Any]) -> TimelineEvent | None:
             return None
 
 
-def load_search(path: Path) -> SearchResult:
+def parse_search(content: bytes) -> SearchResult:
     """Reads what Store saves for a search: the viewer's login and the pull requests read with queries/pulls.graphql."""
-    data: dict[str, Any] = json.loads(path.read_text())
+    data: dict[str, Any] = json.loads(content)
     return SearchResult(viewer=data["viewer"], pull_requests=tuple(parse_pull_request(node) for node in data["pullRequests"]))
 
 
