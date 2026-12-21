@@ -401,7 +401,7 @@ class MyReviewsTests(unittest.TestCase):
         self.assertNotIn(Lane.REVIEW_REQUESTED, mine)
         self.assertEqual(
             {lane for lane in Lane if lane.view is View.MY_REVIEWS},
-            {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING},
+            {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED},
         )
 
 

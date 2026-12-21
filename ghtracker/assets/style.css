@@ -261,7 +261,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .tile .count { font-size: 26px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .tile:not(.quiet):not(:disabled) .count { color: var(--lane); }
 .tile .name { color: var(--muted); font-size: 12.5px; font-weight: 500; }
-.tile:focus-visible, .lane summary:focus-visible, a:focus-visible, .button:focus-visible, .run:focus-visible, .menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tile:focus-visible, .lane summary:focus-visible, a:focus-visible, .button:focus-visible, .action:focus-visible, .menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Lane accents */
 [data-lane="ready"] { --lane: var(--ready); }
@@ -271,7 +271,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 [data-lane="checks"] { --lane: var(--checks); }
 [data-lane="reply"] { --lane: var(--reply); }
 [data-lane="waiting"] { --lane: var(--waiting); }
-[data-lane="draft"] { --lane: var(--draft); }
+[data-lane="draft"], [data-lane="snoozed"], [data-lane="review-snoozed"] { --lane: var(--draft); }
 [data-lane="following"] { --lane: var(--following); }
 [data-lane="replies"] { --lane: var(--reply); }
 [data-lane="commits"] { --lane: var(--info); }
@@ -461,15 +461,16 @@ a.badge:hover { background: color-mix(in srgb, var(--tone) 20%, transparent); }
   white-space: pre-line; overflow-wrap: anywhere;
 }
 
-/* Run menu */
-.run {
+/* Row actions: snooze, and the Run menu's button */
+.actions { display: flex; gap: 6px; }
+.action {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 3px 9px 3px 7px;
   background: transparent; color: var(--muted);
   border: 1px solid var(--border); border-radius: 999px;
   font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
 }
-.run:hover, .run:focus-visible { color: var(--text); border-color: var(--focus); }
+.action:hover, .action:focus-visible { color: var(--text); border-color: var(--focus); }
 .run svg { width: 12px; height: 12px; fill: currentColor; }
 .menu {
   position: fixed; inset: auto; margin: 0;
@@ -538,7 +539,7 @@ footer .link:hover { text-decoration: underline; }
   .wrap { padding-top: 20px; }
   .pr { grid-template-columns: 20px minmax(0, 1fr); }
   .line1 { flex-wrap: wrap; gap: 0 8px; }
-  .run { grid-column: 2; justify-self: start; }
+  .actions { grid-column: 2; justify-self: start; }
   .hint { flex-basis: 100%; order: 5; }
   .charts { grid-template-columns: minmax(0, 1fr); }
 }

@@ -4,7 +4,7 @@
 #   make open     ...and open it in your browser
 #   make test     Run the unit tests
 #   make check    Type-check with mypy (via uvx, nothing is installed in the project)
-#   make clean    Delete build/ (the GitHub cache and the scripts of past runs)
+#   make clean    Delete build/ (the GitHub cache, the scripts of past runs and your snoozes)
 
 PYTHON := python3
 

@@ -20,6 +20,7 @@ class Tip(Enum):
     FAILING_CHECKS = "failing-checks"
     STACK = "stack"
     SIZE = "size"
+    SNOOZE = "snooze"
     RUN = "run"
     FILTER = "filter"
     REPOSITORIES = "repositories"
@@ -102,6 +103,12 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         "Size",
         "Lines changed: <strong>S</strong> up to 50, <strong>M</strong> up to 250, <strong>L</strong> up to 1,000, "
         "<strong>H</strong> above. Hover it for the exact figures.",
+    ),
+    Tip.SNOOZE: (
+        ".pr .snooze",
+        "Not now",
+        "Sets the pull request aside, in <strong>Snoozed</strong>, until there is something new for you: a push, a "
+        "comment, a review, or a reason to be in another section.",
     ),
     Tip.RUN: (
         ".pr .run",

@@ -20,9 +20,10 @@ from ghtracker.github import FetchError, Store
 from ghtracker.launch import LaunchError, render_prompt, resolve_workdir
 from ghtracker.runs import prune_runs, recent_runs, record_run
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler
-from ghtracker.triage import Lane, Role, triage
+from ghtracker.snooze import Snoozes
+from ghtracker.triage import Lane, Role, TriagedPR, triage
 
-from .test_triage import ME, make_pr, repository, review, user
+from .test_triage import ME, comment, make_pr, repository, review, user
 
 
 class ConfigTests(unittest.TestCase):
@@ -110,7 +111,7 @@ class ServerTests(unittest.TestCase):
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
-        self.app = App(config=config, store=store, runs_dir=self.cache / "runs", token="secret")
+        self.app = App(config=config, store=store, snoozes=Snoozes(self.cache / "snoozed.json"), runs_dir=self.cache / "runs", token="secret")
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -282,6 +283,24 @@ class ServerTests(unittest.TestCase):
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, str]:
         return self.request("POST", path, {"Host": f"127.0.0.1:{self.port}", TOKEN_HEADER: "secret"}, body)
+
+    def test_snoozing_sets_a_pull_request_aside_until_unsnoozed(self) -> None:
+        url = "https://github.com/acme/app/pull/1"
+        node = _pr_node() | {"mergeStateStatus": "CLEAN"}
+        (self.cache / "authored.json").write_text(json.dumps({"viewer": ME, "pullRequests": [node]}))
+        host = {"Host": f"localhost:{self.port}"}
+        self.assertIn('id="lane-ready"', self.request("GET", "/", host)[1])
+
+        self.assertEqual(self.post("/snooze", {"url": url})[0], 200)
+        _, body = self.request("GET", "/", host)
+        self.assertNotIn('id="lane-ready"', body)
+        self.assertIn('id="lane-snoozed"', body)
+        self.assertIn("You're all caught up.", body)
+
+        self.assertEqual(self.post("/wake", {"url": url})[0], 200)
+        self.assertIn('id="lane-ready"', self.request("GET", "/", host)[1])
+        self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/404"})[0], 404)
+        self.assertEqual(self.post("/snooze", {})[0], 400)
 
     def test_asking_for_another_review_asks_whoever_is_still_to_ask(self) -> None:
         requested = _pr_node() | {"headRefOid": "c2", "reviews": {"nodes": [review("alice", "CHANGES_REQUESTED", on="c1"), review("bob", "CHANGES_REQUESTED", on="c1")]}}
@@ -491,6 +510,38 @@ class StoreTests(unittest.TestCase):
             store.nodes = [_pr_node() | {"title": "Renamed"}]
             store.reread(["PR_1"])
             self.assertEqual((store.snapshot().items[0].pr.title, path.stat().st_mtime), ("Renamed", 1_000_000))
+
+
+class SnoozeTests(unittest.TestCase):
+    def test_a_snooze_ends_with_something_new_for_you(self) -> None:
+        def item(**overrides: Any) -> TriagedPR:
+            return triage(make_pr(**({"comments": {"nodes": [comment("alice")]}} | overrides)), Role.AUTHOR, ME)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snoozes = Snoozes(Path(tmp) / "snoozed.json")
+            snoozes.snooze(item(), [item()])
+
+            def lane(**overrides: Any) -> Lane:
+                return snoozes.apply([item(**overrides)])[0].lane
+
+            self.assertEqual(lane(), Lane.SNOOZED)
+            bot = comment("codecov", kind="Bot")
+            self.assertEqual(lane(updatedAt="2026-12-09T10:00:00Z", comments={"nodes": [comment("alice"), bot]}), Lane.SNOOZED)
+            self.assertEqual(lane(comments={"nodes": [comment("alice"), comment("bob")]}), Lane.AWAITING_REPLY)
+            self.assertEqual(lane(headRefOid="c4"), Lane.AWAITING_REPLY)
+            self.assertEqual(lane(mergeable="CONFLICTING"), Lane.NEEDS_REBASE)
+            self.assertEqual(lane(), Lane.SNOOZED)  # Still, once it's as it was: mergeability comes and goes.
+
+    def test_closed_pull_requests_are_forgotten_and_a_broken_file_is_empty(self) -> None:
+        one, two = (triage(make_pr(url=f"https://x/{n}", mergeStateStatus="CLEAN", reviewDecision=None), Role.AUTHOR, ME) for n in (1, 2))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "snoozed.json"
+            path.write_text("{oops")
+            snoozes = Snoozes(path)
+            self.assertEqual(snoozes.apply([one])[0].lane, Lane.READY_TO_MERGE)
+            snoozes.snooze(one, [one, two])
+            snoozes.snooze(two, [two])
+            self.assertEqual(list(json.loads(path.read_text())), ["https://x/2"])
 
 
 class RunTests(unittest.TestCase):

@@ -78,12 +78,14 @@ class Lane(Enum):
     AWAITING_REPLY = "reply"
     WAITING = "waiting"
     DRAFT = "draft"
+    SNOOZED = "snoozed"
     # My Reviews
     REVIEW_REQUESTED = "review"
     REPLIES = "replies"
     NEW_COMMITS = "commits"
     FOLLOWING = "following"
     REVIEW_CHECKS_FAILING = "review-checks"
+    REVIEW_SNOOZED = "review-snoozed"
 
     @property
     def view(self) -> View:
@@ -99,11 +101,18 @@ class Lane(Enum):
 
     @property
     def needs_you(self) -> bool:
-        return self not in (Lane.WAITING, Lane.DRAFT, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING)
+        return self not in _QUIET_LANES
+
+    @property
+    def is_snoozed(self) -> bool:
+        return self in (Lane.SNOOZED, Lane.REVIEW_SNOOZED)
 
 
 _REVIEW_LANES = frozenset(
-    {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING}
+    {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED}
+)
+_QUIET_LANES = frozenset(
+    {Lane.WAITING, Lane.DRAFT, Lane.SNOOZED, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED}
 )
 
 
@@ -115,11 +124,13 @@ _LANE_TEXT: dict[Lane, tuple[str, str]] = {
     Lane.AWAITING_REPLY: ("Awaiting your reply", "Unresolved review threads or new comments from others."),
     Lane.WAITING: ("Waiting on others", "Reviews or checks still in progress. Nothing to do yet."),
     Lane.DRAFT: ("Drafts", "Your work in progress."),
+    Lane.SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
     Lane.REVIEW_REQUESTED: ("Review requested", "Someone is waiting on your review, for the first time or again."),
     Lane.REPLIES: ("Replies to you", "Someone answered in a thread you started, or @mentioned you."),
     Lane.NEW_COMMITS: ("New commits", "Pull requests you reviewed, with commits pushed since."),
     Lane.FOLLOWING: ("Following", "Pull requests you commented on or were mentioned in. Nothing new for you."),
     Lane.REVIEW_CHECKS_FAILING: ("Checks failing", "Not worth reviewing until CI is green."),
+    Lane.REVIEW_SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
 }
 
 

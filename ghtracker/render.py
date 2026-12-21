@@ -545,7 +545,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
         ]
     )
     run = (
-        f'<button class="run" type="button" title="Run an action on #{pr.number}">'
+        f'<button class="action run" type="button" title="Run an action on #{pr.number}">'
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>Run</button>'
         if rows.has_actions
         else ""
@@ -558,7 +558,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             <div class="line2"><span class="ref" title="{escape(pr.repo)}#{pr.number}">{escape(ref)}</span>{_size(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {_time(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
-          {run}{_panels(item, panel_id)}
+          <div class="actions">{_snooze(item)}{run}</div>{_panels(item, panel_id)}
         </li>"""
 
 
@@ -567,6 +567,15 @@ _ICON_COMMENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h1
 _ICON_COMMIT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4m5 0h4"/></svg>'
 _ICON_AGAIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>'
 _ICON_CROSS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg>'
+
+
+def _snooze(item: TriagedPR) -> str:
+    if item.lane.is_snoozed:
+        return '<button class="action wake" type="button" title="Put it back in its section">Unsnooze</button>'
+    if not item.lane.needs_you:
+        return ""
+    tip = "Set it aside until there is something new for you: a push, a comment, a review, or another section"
+    return f'<button class="action snooze" type="button" title="{tip}">Snooze</button>'
 
 
 def _ask_again(item: TriagedPR) -> str:

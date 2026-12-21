@@ -68,6 +68,7 @@ The PRs you opened. Each goes into the first section that matches:
 | Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it (bots don't count), it isn't [stacked](#stacks) on another open PR, and auto-merge is off |
 | Waiting on others | none of the above, e.g. reviews pending or checks running. A PR in a **merge queue** is here whatever else it has, unless the queue can't merge it |
 | Drafts | it's a draft (checked first) |
+| Snoozed | you [snoozed](#snooze) it. Collapsed |
 
 Rows show the **unanswered comments** from others, **failing checks** and the merge status, and a badge when the PR is in a merge queue (with its position) or has auto-merge on.
 
@@ -84,8 +85,13 @@ Others' PRs. The ones you're only involved in are limited to those updated durin
 | Replies to you | someone replied in a review thread you started, or the latest comment @mentions you |
 | New commits | you reviewed it before, and commits were pushed since |
 | Following | nothing new for you. Collapsed |
+| Snoozed | you [snoozed](#snooze) it. Collapsed |
 
 Rows show the **replies to you**, **unseen commits** and the merge status.
+
+### Snooze
+
+**Snooze** sets a PR that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you: a push, a comment waiting for you, a review, a new review request, or a reason to be in another section. Bots' comments and labels don't bring it back. **Unsnooze** does it at once. Snoozes are kept in `build/snoozed.json`, so `make clean` forgets them.
 
 ### Filters and rows
 
@@ -132,7 +138,7 @@ The filter shows a whole stack when any of its PRs matches, unfolded while the f
 
 ### Tips
 
-On your first visit, a tip points at the view switch and explains it. **Next tip** moves on to the next part of the page: sections, merge status, waits, comments, unseen commits, stacks, the Run menu, filters, statistics and how fresh the data is. A tip only shows once what it explains is on the page, so the stack tip, for example, waits for your first stack: later visits show the tips not seen yet when you scroll to what they explain. **Hide tips** stops them, and **Show tips again**, in the footer, starts them over. This browser remembers which tips you've seen (`localStorage`). The tips are in `ghtracker/tips.py`.
+On your first visit, a tip points at the view switch and explains it. **Next tip** moves on to the next part of the page: sections, merge status, waits, comments, unseen commits, stacks, snoozing, the Run menu, filters, statistics and how fresh the data is. A tip only shows once what it explains is on the page, so the stack tip, for example, waits for your first stack: later visits show the tips not seen yet when you scroll to what they explain. **Hide tips** stops them, and **Show tips again**, in the footer, starts them over. This browser remembers which tips you've seen (`localStorage`). The tips are in `ghtracker/tips.py`.
 
 ## Actions
 
@@ -156,7 +162,7 @@ A badge on the PR says which agents are **running** on it and since when, so you
 | --- | --- |
 | `make test` | Unit tests (`unittest`) |
 | `make check` | `mypy --strict`, run through `uvx` |
-| `make clean` | Delete `build/`: the cache and past runs |
+| `make clean` | Delete `build/`: the cache, past runs and snoozes |
 
 ## Layout
 
@@ -168,6 +174,7 @@ A badge on the PR says which agents are **running** on it and since when, so you
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal
 - `ghtracker/runs.py`: which agents were started, and which still run
+- `ghtracker/snooze.py`: the PRs you snoozed
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, and groups stacks
 - `ghtracker/stats.py`: review goals and times

@@ -292,6 +292,8 @@
       });
     }
   };
+  onRowButton(".snooze", "/snooze");
+  onRowButton(".wake", "/wake");
   onRowButton(".ask-again", "/ask-again", (button, ref) => `Ask ${button.dataset.names} on GitHub to review ${ref} again?`);
 
   // Tips for first-time users, one at a time, each pointing at what it explains. A tip waits until that is

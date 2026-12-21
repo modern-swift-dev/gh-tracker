@@ -23,6 +23,7 @@ from .github import FetchError, Snapshot, Store
 from .launch import LaunchError, launch
 from .render import Controls, render_page
 from .runs import recent_runs
+from .snooze import Snoozes
 from .stats import Goals, ReviewStats, review_stats
 from .triage import FollowWindow, TriagedPR, View, by_authors, in_repositories, within_window
 
@@ -34,6 +35,7 @@ TOKEN_HEADER = "X-GHT-Token"
 class App:
     config: Config
     store: Store
+    snoozes: Snoozes
     runs_dir: Path
     # Sent with every POST. Other web pages cannot read it or set the header, so they
     # cannot make this server refresh or launch agents on your behalf.
@@ -49,7 +51,7 @@ class LocalServer(ThreadingHTTPServer):
 
 def serve(config: Config) -> None:
     store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds, config.long_lived_branches)
-    app = App(config=config, store=store, runs_dir=BUILD_DIR / "runs", token=secrets.token_urlsafe(24))
+    app = App(config=config, store=store, snoozes=Snoozes(BUILD_DIR / "snoozed.json"), runs_dir=BUILD_DIR / "runs", token=secrets.token_urlsafe(24))
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
     print(f"Serving on http://127.0.0.1:{config.port} (Ctrl-C to stop)", file=sys.stderr)
     try:
@@ -100,7 +102,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     """The page, from the cache. Requires app.store.has_cache()."""
     snapshot = app.store.snapshot()
     now = datetime.now(UTC)
-    windowed = within_window(snapshot.items, query.window, now)
+    windowed = within_window(app.snoozes.apply(snapshot.items), query.window, now)
     in_view = [item for item in windowed if item.lane.view is query.view]
     picked = by_authors(in_repositories(windowed, query.repos), query.authors)
     # Each menu counts what the other one leaves.
@@ -188,7 +190,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 app.store.refresh()  # Whatever failed is shown in the page, which reloads.
                 self._json(HTTPStatus.OK, {})
                 return
-            handle = {"/launch": self._launch, "/ask-again": self._ask_again}.get(self.path)
+            handle = {"/launch": self._launch, "/snooze": self._snooze, "/wake": self._wake, "/ask-again": self._ask_again}.get(self.path)
             if handle is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
@@ -217,6 +219,14 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             message = f"{action.label}: started {agent.name} on #{item.pr.number} in {workdir}"
             self._json(HTTPStatus.OK, {"message": message})
+
+        def _snooze(self, item: TriagedPR, request: dict[str, Any]) -> None:
+            app.snoozes.snooze(item, app.store.snapshot().items)
+            self._json(HTTPStatus.OK, {})
+
+        def _wake(self, item: TriagedPR, request: dict[str, Any]) -> None:
+            app.snoozes.wake(item.pr.url)
+            self._json(HTTPStatus.OK, {})
 
         def _ask_again(self, item: TriagedPR, request: dict[str, Any]) -> None:
             """Asks for another review the reviewers the page offered to ask, unless they've been asked or have
