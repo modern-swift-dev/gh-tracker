@@ -17,6 +17,7 @@ from .model import (
     PullRequest,
     PullRequestState,
     ReadyForReview,
+    Review,
     ReviewDecision,
     ReviewRequest,
     ReviewRequested,
@@ -180,7 +181,7 @@ class PendingComment:
 
 @dataclass(frozen=True)
 class UnseenCommits:
-    """Commits pushed since the last review: yours on others' pull requests, anyone else's on your own."""
+    """Commits pushed since your last review of someone else's pull request."""
 
     count: int
     url: str  # The changes in just those commits when GitHub can show them, otherwise the commit list.
@@ -209,7 +210,7 @@ class TriagedPR:
     failed_checks: tuple[Check, ...]
     unlisted_checks: int  # Checks GitHub has beyond the ones read, so beyond failed_checks too.
     pending_comments: tuple[PendingComment, ...]
-    unseen_commits: UnseenCommits | None  # None on pull requests you only commented on or were mentioned in.
+    unseen_commits: UnseenCommits | None  # None on your own, and on ones you only commented on or were mentioned in.
     wait: Wait | None  # Only in Review requested and Waiting on others, when a review was asked.
 
     @property
@@ -217,119 +218,156 @@ class TriagedPR:
         return f"{self.pr.url}/checks"
 
 
+@dataclass(frozen=True)
+class _Findings:
+    """What the lane, the badges and the merge status are all decided from."""
+
+    changes_requested_by: tuple[Review, ...]  # Without who was asked to review again: they no longer wait on you.
+    approved: bool
+    conflicts: bool
+    behind: bool
+    failed_checks: tuple[Check, ...]
+    checks_failing: bool  # Can be True with no failed_checks when GitHub didn't list them all.
+    checks_pending: bool
+    ready: bool  # GitHub would merge it now.
+    pending_comments: tuple[PendingComment, ...]
+    unseen_commits: UnseenCommits | None
+
+
 def triage(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str] = frozenset()) -> TriagedPR:
     """`teams` are yours, as `org/slug`; empty when not fetched yet, and then any team asked may be yours."""
-    pending_reviewers = {r.user for r in pr.review_requests if r.user}
-
-    # A reviewer who requested changes and was asked to re-review is no longer waiting on you.
-    changes_requested_by = [
-        r for r in pr.latest_reviews if r.state is ReviewState.CHANGES_REQUESTED and r.author not in pending_reviewers
-    ]
-    approved = pr.review_decision is ReviewDecision.APPROVED or (
-        pr.review_decision is None and any(r.state is ReviewState.APPROVED for r in pr.latest_reviews)
-    )
-    conflicts = pr.mergeable is Mergeable.CONFLICTING
-    behind = pr.merge_state is MergeState.BEHIND
-    failed_checks = _unique_by_name([c for c in pr.checks if c.outcome is CheckOutcome.FAILED])
-    checks_failing = bool(failed_checks) or pr.rollup in (RollupState.FAILURE, RollupState.ERROR)
-    checks_pending = not checks_failing and pr.rollup in (RollupState.PENDING, RollupState.EXPECTED)
-    ready = (
-        not pr.is_draft
-        and pr.merge_state in (MergeState.CLEAN, MergeState.HAS_HOOKS)
-        and (approved or not pr.review_requests)
-    )
-    pending_comments = _pending_comments(pr, role, viewer)
-
-    badges: list[Badge] = []
-    if role is Role.REVIEWER:
-        badges.extend(_review_request_badges(pr, viewer))
-        if _approval_unblocks(pr, viewer, checks_failing, checks_pending):
-            tip = (
-                "Approved by others, checks green and no conflicts, yet GitHub still requires a review: probably yours. "
-                "A guess: GitHub doesn't say how many approvals a branch needs."
-            )
-            badges.append(Badge("Your approval unblocks it", Tone.SUCCESS, f"{pr.url}/files", tip))
-    if conflicts:
-        badges.append(Badge("Merge conflicts", Tone.WARNING, pr.url))
-    elif behind:
-        badges.append(Badge("Behind base", Tone.WARNING, pr.url))
-    if pr.review_thread_count > len(pr.review_threads):
-        # Comments in the threads not read are not counted: say so rather than show a wrong count.
-        label = f"Only {len(pr.review_threads)} of {pr.review_thread_count} threads checked"
-        badges.append(Badge(label, Tone.WARNING, f"{pr.url}/files"))
-
-    unseen_commits = _unseen_commits(pr, role, viewer)
-
-    lane: Lane
-    if role is not Role.AUTHOR:
-        if checks_failing:
-            lane = Lane.REVIEW_CHECKS_FAILING
-        elif role is Role.REVIEWER:
-            lane = Lane.REVIEW_REQUESTED
-        elif pending_comments:
-            lane = Lane.REPLIES
-        elif unseen_commits is not None and unseen_commits.count:
-            lane = Lane.NEW_COMMITS
-        else:
-            lane = Lane.FOLLOWING
-    elif pr.is_draft:
-        lane = Lane.DRAFT
-    elif changes_requested_by:
-        lane = Lane.CHANGES_REQUESTED
-    elif conflicts or behind:
-        lane = Lane.NEEDS_REBASE
-    elif checks_failing:
-        lane = Lane.CHECKS_FAILING
-    elif pending_comments:
-        lane = Lane.AWAITING_REPLY
-    elif ready and pr.stacked_on is None:  # Stacked: it waits for the pull request under it to be merged.
-        lane = Lane.READY_TO_MERGE
-    else:
-        lane = Lane.WAITING
-
-    # Merge status. Unlike the lane, it counts a re-requested reviewer's "changes requested": GitHub still blocks on it.
-    blockers: list[str] = []
-    requesters = [r.author or "ghost" for r in pr.latest_reviews if r.state is ReviewState.CHANGES_REQUESTED]
-    if requesters:
-        blockers.append("Changes requested by " + ", ".join(f"@{name}" for name in requesters))
-    elif pr.review_decision is ReviewDecision.CHANGES_REQUESTED:
-        blockers.append("Changes requested")
-    if conflicts:
-        blockers.append("Merge conflicts")
-    if checks_failing:
-        count = len(failed_checks)
-        text = f"{count} failing check{'s' if count != 1 else ''}" if count else "Checks failing"
-        if pr.check_count > len(pr.checks):
-            text += f" in the first {len(pr.checks)} of {pr.check_count}"
-        blockers.append(text)
-
-    merge_status: MergeStatus
-    reasons: list[str]
-    if blockers:
-        merge_status, reasons = MergeStatus.BLOCKED, blockers
-    elif ready:
-        merge_status, reasons = MergeStatus.MERGEABLE, ["Ready to merge" + (": approved, checks green" if approved else "")]
-    else:
-        merge_status, reasons = MergeStatus.PENDING, _missing(pr, approved, behind, checks_pending)
-    if pr.stacked_on is not None:
-        # GitHub's status is about merging into the base branch, which is that pull request's head branch.
-        reasons.append(f"Stacked on #{pr.stacked_on.number}: merge it first")
-
+    found = _findings(pr, role, viewer)
+    lane = _lane(pr, role, found)
+    merge_status, merge_reasons = _merge_status(pr, found)
+    awaits_review = lane in (Lane.REVIEW_REQUESTED, Lane.WAITING) and not pr.is_draft
     return TriagedPR(
         pr=pr,
         role=role,
         lane=lane,
         size=Size.of(pr),
         merge_status=merge_status,
-        merge_reasons=tuple(reasons),
-        badges=tuple(badges),
-        checks_failing=checks_failing,
-        failed_checks=tuple(failed_checks),
+        merge_reasons=merge_reasons,
+        badges=_badges(pr, role, viewer, found),
+        checks_failing=found.checks_failing,
+        failed_checks=found.failed_checks,
         unlisted_checks=max(pr.check_count - len(pr.checks), 0),
-        pending_comments=tuple(pending_comments),
-        unseen_commits=unseen_commits,
-        wait=_wait(pr, role, viewer, teams) if lane in (Lane.REVIEW_REQUESTED, Lane.WAITING) and not pr.is_draft else None,
+        pending_comments=found.pending_comments,
+        unseen_commits=found.unseen_commits,
+        wait=_wait(pr, role, viewer, teams) if awaits_review else None,
     )
+
+
+def _findings(pr: PullRequest, role: Role, viewer: str) -> _Findings:
+    pending_reviewers = {r.user for r in pr.review_requests if r.user}
+    approved = pr.review_decision is ReviewDecision.APPROVED or (
+        pr.review_decision is None and any(r.state is ReviewState.APPROVED for r in pr.latest_reviews)
+    )
+    failed_checks = _unique_by_name([c for c in pr.checks if c.outcome is CheckOutcome.FAILED])
+    checks_failing = bool(failed_checks) or pr.rollup in (RollupState.FAILURE, RollupState.ERROR)
+    return _Findings(
+        changes_requested_by=tuple(
+            r for r in pr.latest_reviews if r.state is ReviewState.CHANGES_REQUESTED and r.author not in pending_reviewers
+        ),
+        approved=approved,
+        conflicts=pr.mergeable is Mergeable.CONFLICTING,
+        behind=pr.merge_state is MergeState.BEHIND,
+        failed_checks=tuple(failed_checks),
+        checks_failing=checks_failing,
+        checks_pending=not checks_failing and pr.rollup in (RollupState.PENDING, RollupState.EXPECTED),
+        ready=not pr.is_draft
+        and pr.merge_state in (MergeState.CLEAN, MergeState.HAS_HOOKS)
+        and (approved or not pr.review_requests),
+        pending_comments=tuple(_pending_comments(pr, role, viewer)),
+        unseen_commits=None if role is Role.AUTHOR else _unseen_commits(pr, role, viewer),
+    )
+
+
+def _lane(pr: PullRequest, role: Role, found: _Findings) -> Lane:
+    return _lane_of_mine(pr, found) if role is Role.AUTHOR else _lane_of_theirs(role, found)
+
+
+def _lane_of_mine(pr: PullRequest, found: _Findings) -> Lane:
+    if pr.is_draft:
+        return Lane.DRAFT
+    if found.changes_requested_by:
+        return Lane.CHANGES_REQUESTED
+    if found.conflicts or found.behind:
+        return Lane.NEEDS_REBASE
+    if found.checks_failing:
+        return Lane.CHECKS_FAILING
+    if found.pending_comments:
+        return Lane.AWAITING_REPLY
+    if found.ready and pr.stacked_on is None:  # Stacked: it waits for the pull request under it to be merged.
+        return Lane.READY_TO_MERGE
+    return Lane.WAITING
+
+
+def _lane_of_theirs(role: Role, found: _Findings) -> Lane:
+    if found.checks_failing:
+        return Lane.REVIEW_CHECKS_FAILING
+    if role is Role.REVIEWER:
+        return Lane.REVIEW_REQUESTED
+    if found.pending_comments:
+        return Lane.REPLIES
+    if found.unseen_commits is not None and found.unseen_commits.count:
+        return Lane.NEW_COMMITS
+    return Lane.FOLLOWING
+
+
+def _badges(pr: PullRequest, role: Role, viewer: str, found: _Findings) -> tuple[Badge, ...]:
+    badges: list[Badge] = []
+    if role is Role.REVIEWER:
+        badges.extend(_review_request_badges(pr, viewer))
+        if _approval_unblocks(pr, viewer, found):
+            tip = (
+                "Approved by others, checks green and no conflicts, yet GitHub still requires a review: probably yours. "
+                "A guess: GitHub doesn't say how many approvals a branch needs."
+            )
+            badges.append(Badge("Your approval unblocks it", Tone.SUCCESS, f"{pr.url}/files", tip))
+    if found.conflicts:
+        badges.append(Badge("Merge conflicts", Tone.WARNING, pr.url))
+    elif found.behind:
+        badges.append(Badge("Behind base", Tone.WARNING, pr.url))
+    if pr.review_thread_count > len(pr.review_threads):
+        # Comments in the threads not read are not counted: say so rather than show a wrong count.
+        label = f"Only {len(pr.review_threads)} of {pr.review_thread_count} threads checked"
+        badges.append(Badge(label, Tone.WARNING, f"{pr.url}/files"))
+    return tuple(badges)
+
+
+def _merge_status(pr: PullRequest, found: _Findings) -> tuple[MergeStatus, tuple[str, ...]]:
+    """The status, and why. Unlike the lane, it counts a re-requested reviewer's "changes requested": GitHub still
+    blocks on it."""
+    status: MergeStatus
+    reasons: list[str]
+    if blockers := _blockers(pr, found):
+        status, reasons = MergeStatus.BLOCKED, blockers
+    elif found.ready:
+        status, reasons = MergeStatus.MERGEABLE, ["Ready to merge" + (": approved, checks green" if found.approved else "")]
+    else:
+        status, reasons = MergeStatus.PENDING, _missing(pr, found)
+    if pr.stacked_on is not None:
+        # GitHub's status is about merging into the base branch, which is that pull request's head branch.
+        reasons.append(f"Stacked on #{pr.stacked_on.number}: merge it first")
+    return status, tuple(reasons)
+
+
+def _blockers(pr: PullRequest, found: _Findings) -> list[str]:
+    blockers: list[str] = []
+    requesters = [r.author or "ghost" for r in pr.latest_reviews if r.state is ReviewState.CHANGES_REQUESTED]
+    if requesters:
+        blockers.append("Changes requested by " + ", ".join(f"@{name}" for name in requesters))
+    elif pr.review_decision is ReviewDecision.CHANGES_REQUESTED:
+        blockers.append("Changes requested")
+    if found.conflicts:
+        blockers.append("Merge conflicts")
+    if found.checks_failing:
+        count = len(found.failed_checks)
+        text = f"{count} failing check{'s' if count != 1 else ''}" if count else "Checks failing"
+        if pr.check_count > len(pr.checks):
+            text += f" in the first {len(pr.checks)} of {pr.check_count}"
+        blockers.append(text)
+    return blockers
 
 
 @dataclass(frozen=True)
@@ -416,18 +454,13 @@ def group_stacks(items: Sequence[TriagedPR]) -> list[TriagedPR | Stack]:
 
 
 def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits | None:
-    """Since your last review on others' pull requests, since anyone else's on your own. Not counted on a
-    pull request you only commented on or were mentioned in, until you review it."""
-    if role is Role.AUTHOR:
-        reviews = [r for r in pr.latest_reviews if r.author != viewer]
-        since, never = "the last review", "Nobody has reviewed it yet"
-    else:
-        reviews = [r for r in pr.latest_reviews if r.author == viewer]
-        since, never = "your last review", "You haven't reviewed it yet"
+    """Since your last review of someone else's pull request. Not counted on one you only commented on or were
+    mentioned in, until you review it."""
+    since = "your last review"
     commits_url = f"{pr.url}/commits"
-    submitted = [r for r in reviews if r.submitted_at is not None]
+    submitted = [r for r in pr.latest_reviews if r.author == viewer and r.submitted_at is not None]
     if not submitted:
-        return None if role is Role.PARTICIPANT else UnseenCommits(pr.commit_count, commits_url, never)
+        return None if role is Role.PARTICIPANT else UnseenCommits(pr.commit_count, commits_url, "You haven't reviewed it yet")
     latest = max(submitted, key=lambda r: r.submitted_at or datetime.min)
     if latest.commit_oid not in pr.commit_oids:
         if pr.commit_count > len(pr.commit_oids):
@@ -478,16 +511,16 @@ def _asked_since(pr: PullRequest, request: ReviewRequest, answered_by: str | Non
     return max(ready, last_review) if last_review else ready
 
 
-def _missing(pr: PullRequest, approved: bool, behind: bool, checks_pending: bool) -> list[str]:
+def _missing(pr: PullRequest, found: _Findings) -> list[str]:
     """What stands between a pull request that has no blocker and the merge button."""
     missing: list[str] = []
     if pr.is_draft:
         missing.append("Draft")
-    if not approved:
+    if not found.approved:
         missing.append("Awaiting approval")
-    if checks_pending:
+    if found.checks_pending:
         missing.append("Checks running")
-    if behind:
+    if found.behind:
         missing.append("Behind the base branch")
     if pr.mergeable is Mergeable.UNKNOWN:
         missing.append("GitHub hasn't computed mergeability yet")
@@ -612,7 +645,7 @@ def _with_stacked_counts(items: list[TriagedPR]) -> list[TriagedPR]:
     return result
 
 
-def _approval_unblocks(pr: PullRequest, viewer: str, checks_failing: bool, checks_pending: bool) -> bool:
+def _approval_unblocks(pr: PullRequest, viewer: str, found: _Findings) -> bool:
     """Whether only a review stands between the pull request and the merge, and others approved already: the
     approval missing is likely yours. Branch protection's required count isn't readable, so this is a guess."""
     others = [r for r in pr.latest_reviews if r.author != viewer]
@@ -622,8 +655,8 @@ def _approval_unblocks(pr: PullRequest, viewer: str, checks_failing: bool, check
         and not any(r.state is ReviewState.CHANGES_REQUESTED for r in others)
         and pr.mergeable is Mergeable.MERGEABLE
         and pr.merge_state is MergeState.BLOCKED
-        and not checks_failing
-        and not checks_pending
+        and not found.checks_failing
+        and not found.checks_pending
         and not pr.is_draft
     )
 

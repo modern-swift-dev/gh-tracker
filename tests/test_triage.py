@@ -252,18 +252,13 @@ class UnseenCommitsTests(unittest.TestCase):
         unseen = unseen_of(make_pr(), Role.REVIEWER)
         self.assertEqual((unseen.count, unseen.url), (3, f"{self.URL}/commits"))
 
-    def test_author_counts_commits_since_the_latest_review_by_someone_else(self) -> None:
-        reviews = [
-            review("alice", "COMMENTED", on="c1", at="2026-12-02T08:00:00Z"),
-            review("bob", "APPROVED", on="c2", at="2026-12-02T10:00:00Z"),
-            review(ME, "COMMENTED", on="c3", at="2026-12-02T11:00:00Z"),  # Your own doesn't count.
-        ]
-        unseen = unseen_of(make_pr(latestReviews={"nodes": reviews}), Role.AUTHOR)
-        self.assertEqual((unseen.count, unseen.url), (1, f"{self.URL}/files/c2..c3"))
+    def test_not_counted_on_your_own(self) -> None:
+        pr = make_pr(latestReviews={"nodes": [review("bob", "APPROVED", on="c2")]})
+        self.assertIsNone(triage(pr, Role.AUTHOR, ME).unseen_commits)
 
     def test_up_to_date_review_leaves_nothing_unseen(self) -> None:
-        pr = make_pr(latestReviews={"nodes": [review("alice", "APPROVED", on="c3")]})
-        self.assertEqual(unseen_of(pr, Role.AUTHOR).count, 0)
+        pr = make_pr(author=user("bob"), latestReviews={"nodes": [review(ME, "APPROVED", on="c3")]})
+        self.assertEqual(unseen_of(pr, Role.REVIEWER).count, 0)
 
     def test_force_push_makes_every_commit_unseen(self) -> None:
         pr = make_pr(latestReviews={"nodes": [review(ME, "APPROVED", on="gone")]})
