@@ -403,6 +403,7 @@ a.stat.unseen:hover { text-decoration: underline; text-underline-offset: 2px; }
 .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .comments-toggle { color: var(--reply); }
 .checks-toggle { color: var(--danger); }
+.ask-again { color: var(--info); }
 
 .label {
   display: inline-flex; align-items: center; gap: 5px;

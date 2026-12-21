@@ -253,6 +253,16 @@ class AuthoredLaneTests(unittest.TestCase):
         self.assertEqual(lane_of(make_pr(mergeStateStatus="CLEAN", reviewDecision="APPROVED", **auto)), Lane.WAITING)
         self.assertEqual(lane_of(make_pr(mergeable="CONFLICTING", **auto)), Lane.NEEDS_REBASE)  # It still needs you.
 
+    def test_offers_to_ask_again_whoever_requested_changes_before_the_last_push(self) -> None:
+        pr = make_pr(reviews={"nodes": [
+            review("alice", "CHANGES_REQUESTED", on="c1"),
+            review("bob", "CHANGES_REQUESTED", on="c3"),  # On the last commit: nothing pushed since.
+            review("rabbit", "CHANGES_REQUESTED", on="c1", kind="Bot"),
+            review("carol", "APPROVED", on="c1"),
+        ]})
+        self.assertEqual(triage(pr, Role.AUTHOR, ME).ask_again, ("alice",))
+        self.assertEqual(triage(pr, Role.PARTICIPANT, ME).ask_again, ())
+
     def test_draft_wins_over_everything(self) -> None:
         pr = make_pr(isDraft=True, mergeable="CONFLICTING", commits=rollup("FAILURE", check_run("test", "FAILURE")))
         self.assertEqual(lane_of(pr), Lane.DRAFT)

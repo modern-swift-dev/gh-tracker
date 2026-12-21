@@ -183,7 +183,7 @@
   }
 
   // Line-3 toggles open the panel of failing checks or unanswered comments under their row.
-  for (const toggle of document.querySelectorAll(".toggle")) {
+  for (const toggle of document.querySelectorAll(".toggle[aria-controls]")) {
     toggle.addEventListener("click", () => {
       const panel = document.getElementById(toggle.getAttribute("aria-controls"));
       panel.hidden = !panel.hidden;
@@ -273,6 +273,25 @@
   }
   setInterval(() => document.visibilityState === "visible" && check(), 60 * 1000);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && check());
+
+  // Buttons that change a pull request's row, and reload the page to show it.
+  const onRowButton = (selector, path, confirmation) => {
+    for (const button of document.querySelectorAll(selector)) {
+      button.addEventListener("click", async () => {
+        const { url, ref } = button.closest(".pr").dataset;
+        if (confirmation && !confirm(confirmation(button, ref))) return;
+        button.disabled = true;
+        try {
+          await post(path, { url });
+          location.reload();
+        } catch (error) {
+          notify(error.message, true);
+          button.disabled = false;
+        }
+      });
+    }
+  };
+  onRowButton(".ask-again", "/ask-again", (button, ref) => `Ask ${button.dataset.names} on GitHub to review ${ref} again?`);
 
   // Tips for first-time users, one at a time, each pointing at what it explains. A tip waits until that is
   // shown on the page (a stack, say), so later visits bring the ones not seen yet. "Hide tips" stops them all,

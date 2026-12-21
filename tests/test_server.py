@@ -279,6 +279,28 @@ class ServerTests(unittest.TestCase):
         self.assertIn("Unknown action", text)
 
 
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, str]:
+        return self.request("POST", path, {"Host": f"127.0.0.1:{self.port}", TOKEN_HEADER: "secret"}, body)
+
+    def test_asking_for_another_review_asks_whoever_is_still_to_ask(self) -> None:
+        requested = _pr_node() | {"headRefOid": "c2", "reviews": {"nodes": [review("alice", "CHANGES_REQUESTED", on="c1"), review("bob", "CHANGES_REQUESTED", on="c1")]}}
+        asked_bob = requested | {"reviewRequests": {"nodes": [{"requestedReviewer": user("bob")}]}}  # Since the last fetch.
+        asked_both = requested | {"reviewRequests": {"nodes": [{"requestedReviewer": user("bob")}, {"requestedReviewer": user("alice")}]}}
+        (self.cache / "authored.json").write_text(json.dumps({"viewer": ME, "pullRequests": [requested]}))
+        store = _Rereading(self.cache, Path("unused"), ttl_seconds=10**9)
+        store.nodes = [asked_bob, asked_both]
+        self.serve(store)
+        host = {"Host": f"localhost:{self.port}"}
+        self.assertIn("Ask @alice, @bob to review again", self.request("GET", "/", host)[1])
+
+        body = {"url": "https://github.com/acme/app/pull/1"}
+        self.assertEqual(self.post("/ask-again", body)[0], 200)
+        self.assertEqual(store.posted, [("gh", "api", "--method", "POST", "repos/acme/app/pulls/1/requested_reviewers", "-f", "reviewers[]=alice")])
+        self.assertNotIn("to review again", self.request("GET", "/", host)[1])  # Read again right after.
+        self.assertEqual(self.post("/ask-again", body)[0], 409)  # Nobody left to ask.
+        self.assertEqual(len(store.posted), 1)
+
+
 class StoreTests(unittest.TestCase):
     """Each download succeeds or fails on its own."""
 
@@ -517,13 +539,17 @@ class _FakeGitHub(Store):
 
 
 class _Rereading(_FakeGitHub):
-    """PR_1 reads as each of `nodes` in turn."""
+    """PR_1 reads as each of `nodes` in turn. Keeps what is posted instead of posting it."""
 
     def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int) -> None:
         super().__init__(cache_dir, queries_dir, ttl_seconds)
         self.nodes: list[dict[str, Any]] = []
+        self.posted: list[tuple[str, ...]] = []
 
     def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+        if "POST" in command:
+            self.posted.append(command)
+            return b"{}"
         if "ids[]=PR_1" in command and self.nodes:
             return _answer({"nodes": [self.nodes.pop(0)]})
         return super()._download(command)

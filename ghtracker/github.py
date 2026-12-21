@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .model import Mergeable, PullRequestHistory, PullRequestState, parse_history, parse_pull_request, parse_search, parse_teams
+from .model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, parse_history, parse_pull_request, parse_search, parse_teams
 from .triage import FollowWindow, Role, TriagedPR, triage_all
 
 _SEARCH = "is:open is:pr archived:false"
@@ -353,6 +353,15 @@ class Store:
                 if any(node["id"] in nodes for node in data["pullRequests"]):
                     data["pullRequests"] = [nodes.get(node["id"], node) for node in data["pullRequests"]]
                     _write(path, json.dumps(data).encode(), modified_at=path.stat().st_mtime)
+
+    def ask_to_review_again(self, pr: PullRequest, logins: Sequence[str]) -> None:
+        """Asks those reviewers for another review of the pull request, on GitHub. Raises FetchError."""
+        reviewers = (arg for login in logins for arg in ("-f", f"reviewers[]={login}"))
+        self._download(("gh", "api", "--method", "POST", f"repos/{pr.repo}/pulls/{pr.number}/requested_reviewers", *reviewers))
+        try:
+            self.reread([pr.id])
+        except FetchError:
+            pass  # They were asked all the same: the next fetch shows it.
 
     def _reread_unknown_mergeability(self) -> None:
         """GitHub starts working out whether a pull request can be merged when asked, and answers UNKNOWN meanwhile."""

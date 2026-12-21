@@ -129,6 +129,7 @@ class ReviewThread:
 @dataclass(frozen=True)
 class Review:
     author: str | None
+    by_bot: bool
     state: ReviewState
     url: str
     submitted_at: datetime
@@ -398,6 +399,7 @@ def _review(node: dict[str, Any]) -> Review:
     author = _actor(node["author"])
     return Review(
         author=author.login if author else None,
+        by_bot=author is not None and author.is_bot,
         state=ReviewState(node["state"]),
         url=node["url"],
         submitted_at=_date(node["submittedAt"]),

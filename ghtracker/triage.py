@@ -213,6 +213,7 @@ class TriagedPR:
     pending_comments: tuple[PendingComment, ...]
     unseen_commits: UnseenCommits | None  # None on your own, and on ones you only commented on or were mentioned in.
     wait: Wait | None  # Only in Review requested and Waiting on others, when a review was asked.
+    ask_again: tuple[str, ...]  # On your own, who requested changes and hasn't been asked to review the commits since.
 
     @property
     def checks_url(self) -> str:
@@ -257,6 +258,7 @@ def triage(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str] = fro
         pending_comments=found.pending_comments,
         unseen_commits=found.unseen_commits,
         wait=_wait(pr, role, viewer, teams) if awaits_review else None,
+        ask_again=_ask_again(pr, found) if role is Role.AUTHOR else (),
     )
 
 
@@ -400,6 +402,11 @@ def _blockers(pr: PullRequest, found: _Findings) -> list[str]:
             text += f" in the first {len(pr.checks)} of {pr.check_count}"
         blockers.append(text)
     return blockers
+
+
+def _ask_again(pr: PullRequest, found: _Findings) -> tuple[str, ...]:
+    """People (GitHub has no such request for most bots) whose requested changes are followed by commits."""
+    return tuple(r.author for r in found.changes_requested_by if r.author and not r.by_bot and r.commit_oid != pr.head_oid)
 
 
 @dataclass(frozen=True)

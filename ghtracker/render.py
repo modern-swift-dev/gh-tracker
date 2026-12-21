@@ -534,6 +534,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             "" if mine else _commits_stat(item),
             labels,
             _checks_toggle(item, panel_id) if mine else "",
+            _ask_again(item),
             _wait(item, item.wait, rows) if item.wait else "",
             extras,
             *(_badge(b) for b in item.badges),
@@ -560,7 +561,16 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
 _CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>'
 _ICON_COMMENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>'
 _ICON_COMMIT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4m5 0h4"/></svg>'
+_ICON_AGAIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>'
 _ICON_CROSS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg>'
+
+
+def _ask_again(item: TriagedPR) -> str:
+    if not item.ask_again:
+        return ""
+    names = ", ".join(f"@{login}" for login in item.ask_again)
+    tip = f"You pushed commits since {names} requested changes. Requests another review on GitHub"
+    return f'<button type="button" class="toggle ask-again" data-names="{escape(names)}" title="{escape(tip)}">{_ICON_AGAIN}Ask {escape(names)} to review again</button>'
 
 
 def _wait(item: TriagedPR, wait: Wait, rows: _RowContext) -> str:

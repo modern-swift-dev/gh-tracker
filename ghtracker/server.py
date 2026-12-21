@@ -18,11 +18,11 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .config import ROOT, Config, load_actions
-from .github import Snapshot, Store
+from .github import FetchError, Snapshot, Store
 from .launch import LaunchError, launch
 from .render import Controls, render_page
 from .stats import Goals, ReviewStats, review_stats
-from .triage import FollowWindow, View, by_authors, in_repositories, within_window
+from .triage import FollowWindow, TriagedPR, View, by_authors, in_repositories, within_window
 
 BUILD_DIR = ROOT / "build"
 TOKEN_HEADER = "X-GHT-Token"
@@ -179,25 +179,28 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if self.path == "/refresh":
                 app.store.refresh()  # Whatever failed is shown in the page, which reloads.
                 self._json(HTTPStatus.OK, {})
-            elif self.path == "/launch":
-                self._launch()
-            else:
+                return
+            handle = {"/launch": self._launch, "/ask-again": self._ask_again}.get(self.path)
+            if handle is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-
-        def _launch(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
+                return
             try:
-                request = json.loads(self.rfile.read(length))
-                action_id, agent_name, url = str(request["action"]), str(request["agent"]), str(request["url"])
+                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                url = str(request["url"])
             except (ValueError, KeyError, TypeError):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 return
-            action = next((a for a in load_actions() if a.id == action_id), None)
-            agent = app.config.agent(agent_name)
-            item = app.store.snapshot().find(url)
-            if action is None or agent is None or item is None:
-                missing = "action" if action is None else "agent" if agent is None else "pull request"
-                self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {missing}: reload the page."})
+            item = app.store.snapshot().find(url) if app.store.has_cache() else None
+            if item is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown pull request: reload the page."})
+                return
+            handle(item, request)
+
+        def _launch(self, item: TriagedPR, request: dict[str, Any]) -> None:
+            action = next((a for a in load_actions() if a.id == request.get("action")), None)
+            agent = app.config.agent(str(request.get("agent")))
+            if action is None or agent is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {'action' if action is None else 'agent'}: reload the page."})
                 return
             try:
                 workdir = launch(action, agent, item, app.config.workdir_template, BUILD_DIR / "runs")
@@ -206,6 +209,22 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             message = f"{action.label}: started {agent.name} on #{item.pr.number} in {workdir}"
             self._json(HTTPStatus.OK, {"message": message})
+
+        def _ask_again(self, item: TriagedPR, request: dict[str, Any]) -> None:
+            """Asks for another review the reviewers the page offered to ask, unless they've been asked or have
+            reviewed since the last fetch."""
+            try:
+                app.store.reread([item.pr.id])
+                current = app.store.snapshot().find(item.pr.url)
+                logins = [login for login in item.ask_again if current is not None and login in current.ask_again]
+                if not logins:
+                    self._json(HTTPStatus.CONFLICT, {"error": "Nobody left to ask: this changed on GitHub since. Reload the page."})
+                    return
+                app.store.ask_to_review_again(item.pr, logins)
+            except FetchError as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"Could not ask for a review: {e}"})
+                return
+            self._json(HTTPStatus.OK, {})
 
         def _host_ok(self) -> bool:
             # Rejects DNS-rebinding attacks, where another site's name resolves to 127.0.0.1.

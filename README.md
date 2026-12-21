@@ -71,6 +71,8 @@ The PRs you opened. Each goes into the first section that matches:
 
 Rows show the **unanswered comments** from others, **failing checks** and the merge status, and a badge when the PR is in a merge queue (with its position) or has auto-merge on.
 
+Once you push commits after a reviewer requested changes, the row offers to **Ask @reviewer to review again**. It asks you to confirm, then requests the review on GitHub: the only thing the page itself ever changes there. It first checks on GitHub that they weren't asked, and didn't review, in the meantime. Bots aren't asked.
+
 ### My Reviews
 
 Others' PRs. The ones you're only involved in are limited to those updated during the **Period** (`?days=`). Each PR goes into the first section that matches:
