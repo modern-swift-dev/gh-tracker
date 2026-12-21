@@ -35,7 +35,7 @@ def at(day: int, hour: int = 10, minute: int = 0) -> datetime:
 
 
 def person(login: str, kind: ActorKind = ActorKind.USER) -> Actor:
-    return Actor(login=login, kind=kind, avatar_url=None)
+    return Actor(login=login, kind=kind)
 
 
 def reviewed_by(login: str, when: datetime, state: ReviewState = ReviewState.COMMENTED) -> SubmittedReview:
@@ -208,7 +208,7 @@ class LoadTests(unittest.TestCase):
             "url": "https://github.com/acme/app/pull/1",
             "createdAt": "2026-12-01T10:00:00Z",
             "mergedAt": "2026-12-02T10:00:00Z",
-            "author": {"__typename": "User", "login": "bob", "avatarUrl": None},
+            "author": {"__typename": "User", "login": "bob"},
             "timelineItems": {
                 "pageInfo": {"hasNextPage": True},
                 "nodes": [

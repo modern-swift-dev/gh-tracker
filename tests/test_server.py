@@ -154,7 +154,7 @@ class ServerTests(unittest.TestCase):
     def test_author_parameters_filter_my_reviews_and_tick_the_menu(self) -> None:
         def by(login: str, number: int, repo: str = "acme/app") -> dict[str, Any]:
             return _pr_node() | {"number": number, "url": f"https://github.com/{repo}/pull/{number}", "repository": {"nameWithOwner": repo},
-                                 "author": {"__typename": "User", "login": login, "avatarUrl": None}}
+                                 "author": {"__typename": "User", "login": login}}
         (self.cache / "review-requested.json").write_text(json.dumps({"viewer": ME, "pullRequests": [by("bob", 2), by("carol", 3), by("carol", 4, "acme/web")]}))
         host = {"Host": f"localhost:{self.port}"}
 
@@ -466,7 +466,7 @@ def _pr_node() -> dict[str, Any]:
         "mergeStateStatus": "BLOCKED",
         "reviewDecision": None,
         "repository": {"nameWithOwner": "acme/app"},
-        "author": {"__typename": "User", "login": ME, "avatarUrl": None},
+        "author": {"__typename": "User", "login": ME},
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},
         "latestReviews": {"nodes": []},

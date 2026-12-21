@@ -94,7 +94,6 @@ _SKIPPED_CONCLUSIONS = {"SKIPPED", "NEUTRAL", "STALE"}
 class Actor:
     login: str
     kind: ActorKind
-    avatar_url: str | None
 
     @property
     def is_bot(self) -> bool:
@@ -361,7 +360,6 @@ def _actor(node: dict[str, Any] | None) -> Actor | None:
     return Actor(
         login=node["login"],
         kind=ActorKind(node["__typename"]),
-        avatar_url=node.get("avatarUrl"),
     )
 
 

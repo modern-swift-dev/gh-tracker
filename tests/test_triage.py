@@ -68,7 +68,7 @@ def make_pr(**overrides: Any) -> PullRequest:
 
 
 def user(login: str, kind: str = "User") -> dict[str, Any]:
-    return {"__typename": kind, "login": login, "avatarUrl": None}
+    return {"__typename": kind, "login": login}
 
 
 def comment(login: str, at: str = "2026-12-02T12:00:00Z", kind: str = "User", body: str = "Looks off") -> dict[str, Any]:
@@ -79,7 +79,6 @@ def thread(*comments: dict[str, Any], resolved: bool = False, line: int | None =
     """A review thread started by `starter`; `comments` are its last ones, replies to the starter's first comment."""
     return {
         "isResolved": resolved,
-        "isOutdated": False,
         "path": "Sources/App.swift",
         "line": line,
         "comments": {"nodes": [{**c, "replyTo": {"author": {"login": starter}}} for c in comments]},

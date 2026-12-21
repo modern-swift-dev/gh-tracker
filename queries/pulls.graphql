@@ -25,7 +25,7 @@ query($ids: [ID!]!) {
       mergeStateStatus
       reviewDecision
       repository { nameWithOwner }
-      author { __typename login avatarUrl }
+      author { __typename login }
       labels(first: 10) { nodes { name color } }
       reviewRequests(first: 20) {
         nodes {
@@ -44,7 +44,6 @@ query($ids: [ID!]!) {
         totalCount
         nodes {
           isResolved
-          isOutdated
           path
           line
           # Every reply in a thread replies to its first comment: whoever started the thread, at no extra cost.
