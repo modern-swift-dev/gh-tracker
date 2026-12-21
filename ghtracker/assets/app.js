@@ -91,7 +91,7 @@
     if (event.key === "/" && document.activeElement !== input) {
       event.preventDefault();
       input.focus();
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && !document.querySelector(":popover-open:not(#tip)")) { // Else it closes that menu.
       input.value = "";
       focusedLane = null;
       input.blur();
