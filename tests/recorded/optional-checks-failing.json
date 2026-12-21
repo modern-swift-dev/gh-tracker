@@ -1,0 +1,812 @@
+{
+ "id": "PR_kwDOAOaWjc8AAAABYE3-Xg",
+ "number": 140942,
+ "title": "[release-12.4.18] Upgrade zod to 4.6.7",
+ "url": "https://github.com/grafana/grafana/pull/140942",
+ "state": "OPEN",
+ "isDraft": false,
+ "createdAt": "2026-12-18T16:17:38Z",
+ "updatedAt": "2026-12-18T19:05:42Z",
+ "additions": 3,
+ "deletions": 3,
+ "headRefName": "topic",
+ "headRefOid": "a59467646d14b0f548b36d67f4e560f0f723c320",
+ "baseRefName": "release-12.4.18",
+ "baseRef": {
+  "associatedPullRequests": {
+   "nodes": []
+  }
+ },
+ "mergeable": "MERGEABLE",
+ "mergeStateStatus": "UNSTABLE",
+ "reviewDecision": "APPROVED",
+ "mergeQueueEntry": null,
+ "autoMergeRequest": null,
+ "repository": {
+  "nameWithOwner": "grafana/grafana",
+  "defaultBranchRef": {
+   "name": "main"
+  }
+ },
+ "author": {
+  "__typename": "User",
+  "login": "person1"
+ },
+ "labels": {
+  "nodes": [
+   {
+    "name": "area/frontend",
+    "color": "c7def8"
+   },
+   {
+    "name": "dependencies",
+    "color": "0366d6"
+   },
+   {
+    "name": "backport",
+    "color": "b60205"
+   }
+  ]
+ },
+ "reviewRequests": {
+  "nodes": []
+ },
+ "reviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person2"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-12-18T19:05:41Z",
+    "url": "https://github.com/grafana/grafana/pull/140942#pullrequestreview-6416530137",
+    "commit": {
+     "oid": "a59467646d14b0f548b36d67f4e560f0f723c320"
+    }
+   }
+  ]
+ },
+ "reviewThreads": {
+  "totalCount": 0,
+  "nodes": []
+ },
+ "comments": {
+  "nodes": []
+ },
+ "timelineItems": {
+  "nodes": [
+   {
+    "__typename": "ReadyForReviewEvent",
+    "createdAt": "2026-12-18T16:30:47Z"
+   }
+  ]
+ },
+ "allCommits": {
+  "totalCount": 1,
+  "nodes": [
+   {
+    "commit": {
+     "oid": "a59467646d14b0f548b36d67f4e560f0f723c320"
+    }
+   }
+  ]
+ },
+ "commits": {
+  "nodes": [
+   {
+    "commit": {
+     "committedDate": "2026-12-18T16:15:29Z",
+     "statusCheckRollup": {
+      "state": "FAILURE",
+      "contexts": {
+       "totalCount": 104,
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "add-comment",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238104/job/155276663595"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "add-comment",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238504/job/155276662731"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "add-comment",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238707/job/155276731875"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "trigger",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237975/job/155276661048"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "trigger",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238730/job/155276664649"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "trigger",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238983/job/155276664034"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "dashboard-schema-v2-e2e",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236776/job/155276658278"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Lint GitHub Actions files",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236405/job/155276653772"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236022/job/155276654037"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276653751"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276652692"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236211/job/155276652826"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276657013"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276653580"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276653495"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276654128"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "reject-gh-secrets",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236177/job/155276655869"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236537/job/155386028343"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Shellcheck scripts",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336243888/job/155276691842"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236019/job/155276653146"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236704/job/155276654085"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run Trufflehog",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236314/job/155276653455"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "verify-i18n / verify-i18n",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237349/job/155276656112"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect whether code changed",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236543/job/155276653724"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check whether there are things to scan",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155276655683"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run Storybook a11y tests (light theme)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236537/job/155386102241"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Validate Backend Configs",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236022/job/155276830330"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Grafana (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276834641"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Publish metrics",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276656238"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Feature toggles documentation is in sync with source",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236211/job/155276851233"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (${{ matrix.shard }} / ${{ matrix.total }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276823356"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Sqlite (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276870303"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Verify API clients",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276656067"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Verify committed API specs match",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236019/job/155276786288"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build-dockerfile",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236704/job/155276867329"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "go-fmt",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236543/job/155276839135"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "setup",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276810981"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run zizmor / Generate and upload zizmor results \ud83c\udf08",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155276826600"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run Storybook a11y tests (dark theme)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236537/job/155386024747"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Grafana Enterprise (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276833454"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Sqlite Without CGo (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276870046"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint-go",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236543/job/155276840403"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Build backend",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276823790"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (1 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820312"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Verify API clients (enterprise)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276653029"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build frontend",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276942180"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run zizmor / Send zizmor metrics to Prometheus via Grafana Bench",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155277278039"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (2 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820331"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (3 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276821169"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (4 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820191"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (5 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820171"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (6 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820293"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (7 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820289"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (8 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820364"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (9 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820501"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (10 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820389"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (11 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820499"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (12 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820329"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (13 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820309"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (14 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820381"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (15 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820297"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Unit tests (16 / 16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820274"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "MySQL (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869954"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Lint",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276830612"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run zizmor / Delete branch with dangerous-trigger vulnerability",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155277281541"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "All backend unit tests complete",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276832576"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Build frontend",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276823870"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Decoupled plugin tests",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276819744"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build backend",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276942213"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Postgres (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276871095"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Verify Storybook (Playwright)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276823820"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Packages unit tests",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276819754"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276826259"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build targz",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155281563859"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Devenv frontend-service build",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276826695"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Sqlite Enterprise (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869345"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Typecheck",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276830710"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Playwright E2E tests (1/8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231599"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build docker",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155283069704"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Playwright E2E tests (2/8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231682"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Playwright E2E tests (3/8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231537"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Playwright E2E tests (4/8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231382"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Playwright E2E tests (5/8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231530"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Playwright E2E tests (6/8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231556"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Playwright E2E tests (7/8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231566"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Playwright E2E tests (8/8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231448"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Sqlite Without CGo Enterprise (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869434"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "All Playwright tests complete",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155285467991"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "All frontend unit tests complete",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155283069621"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Typecheck",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276826171"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "MySQL Enterprise (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276870655"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Verify packed frontend packages",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276829936"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Report Playwright benchmarks",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155285467928"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Postgres Enterprise (${{ matrix.shard }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869985"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "All E2E tests complete",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155285467950"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check circular dependencies",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276826231"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "All backend integration tests complete",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276868061"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "GitHub Actions lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/runs/155276837119"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "zizmor",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/grafana/grafana/runs/155277156049"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Cursor Bugbot",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://cursor.com/docs/bugbot"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ]
+ }
+}

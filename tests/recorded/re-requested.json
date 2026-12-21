@@ -1,0 +1,887 @@
+{
+ "id": "PR_kwDOAMSroc8AAAABLO3qpw",
+ "number": 189183,
+ "title": "Deprecate conversation agents that are not entities",
+ "url": "https://github.com/home-assistant/core/pull/189183",
+ "state": "MERGED",
+ "isDraft": false,
+ "createdAt": "2026-10-28T10:14:00Z",
+ "updatedAt": "2026-11-21T03:03:05Z",
+ "additions": 35,
+ "deletions": 2,
+ "headRefName": "topic",
+ "headRefOid": "0ac7f3514e1f9e48e5e178a4daf99fe4beff09bb",
+ "baseRefName": "dev",
+ "baseRef": {
+  "associatedPullRequests": {
+   "nodes": [
+    {
+     "number": 1,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/1",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 1,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/1",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 2,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/2",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 1,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/1",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 1,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/1",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 7,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/7",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 1,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/1",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 3,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/3",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 1530,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/1530",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 758,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/758",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    }
+   ]
+  }
+ },
+ "mergeable": "UNKNOWN",
+ "mergeStateStatus": "UNKNOWN",
+ "reviewDecision": "CHANGES_REQUESTED",
+ "mergeQueueEntry": null,
+ "autoMergeRequest": null,
+ "repository": {
+  "nameWithOwner": "home-assistant/core",
+  "defaultBranchRef": {
+   "name": "dev"
+  }
+ },
+ "author": {
+  "__typename": "User",
+  "login": "person1"
+ },
+ "labels": {
+  "nodes": [
+   {
+    "name": "core",
+    "color": "c5def5"
+   },
+   {
+    "name": "integration: conversation",
+    "color": "ededed"
+   },
+   {
+    "name": "small-pr",
+    "color": "e5bd7e"
+   },
+   {
+    "name": "has-tests",
+    "color": "adb3f7"
+   },
+   {
+    "name": "deprecation",
+    "color": "d93f0b"
+   },
+   {
+    "name": "Quality Scale: platinum",
+    "color": "ededed"
+   },
+   {
+    "name": "integration: google_assistant_sdk",
+    "color": "ededed"
+   },
+   {
+    "name": "quality-scale",
+    "color": "D2D699"
+   }
+  ]
+ },
+ "reviewRequests": {
+  "nodes": [
+   {
+    "requestedReviewer": {
+     "__typename": "User",
+     "login": "person2"
+    }
+   },
+   {
+    "requestedReviewer": {
+     "__typename": "User",
+     "login": "person3"
+    }
+   }
+  ]
+ },
+ "reviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "copilot-pull-request-reviewer"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-10-28T10:17:57Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#pullrequestreview-5681041736",
+    "commit": {
+     "oid": "4ee4eea2b7a7c75305fb6f79a04d99606011d1d4"
+    }
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "copilot-pull-request-reviewer"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-10-28T10:21:05Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#pullrequestreview-5681080779",
+    "commit": {
+     "oid": "9d3f6a39af634d250c51e7ab4cfa2eee80387db4"
+    }
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "copilot-pull-request-reviewer"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-10-30T00:36:21Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#pullrequestreview-5706738808",
+    "commit": {
+     "oid": "aafcfad1d00f0a05dab826a162fab6741b8d2e86"
+    }
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "copilot-pull-request-reviewer"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-11-06T09:35:55Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#pullrequestreview-5798291727",
+    "commit": {
+     "oid": "3b653bbdb412c1e701a05e536a1460578ecbf68b"
+    }
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "copilot-pull-request-reviewer"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-11-16T01:34:32Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#pullrequestreview-5914091916",
+    "commit": {
+     "oid": "2d89c0f3c1eff0afbd576fd02c14eebdf9412bec"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person3"
+    },
+    "state": "CHANGES_REQUESTED",
+    "submittedAt": "2026-11-16T13:00:56Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#pullrequestreview-5920286311",
+    "commit": {
+     "oid": "2d89c0f3c1eff0afbd576fd02c14eebdf9412bec"
+    }
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "copilot-pull-request-reviewer"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-11-16T13:08:21Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#pullrequestreview-5920464373",
+    "commit": {
+     "oid": "0ac7f3514e1f9e48e5e178a4daf99fe4beff09bb"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person4"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-11-19T18:38:27Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#pullrequestreview-5981068552",
+    "commit": {
+     "oid": "0ac7f3514e1f9e48e5e178a4daf99fe4beff09bb"
+    }
+   }
+  ]
+ },
+ "reviewThreads": {
+  "totalCount": 2,
+  "nodes": [
+   {
+    "isResolved": true,
+    "path": "homeassistant/components/conversation/__init__.py",
+    "line": null,
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "__typename": "User",
+        "login": "person3"
+       },
+       "bodyText": "(left out)",
+       "createdAt": "2026-11-16T12:54:37Z",
+       "url": "https://github.com/home-assistant/core/pull/189183#discussion_r4585965276",
+       "replyTo": null
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "path": "homeassistant/components/conversation/__init__.py",
+    "line": null,
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "__typename": "User",
+        "login": "person3"
+       },
+       "bodyText": "(left out)",
+       "createdAt": "2026-11-16T12:56:52Z",
+       "url": "https://github.com/home-assistant/core/pull/189183#discussion_r4585988040",
+       "replyTo": null
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "comments": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "home-assistant"
+    },
+    "bodyText": "(left out)",
+    "createdAt": "2026-10-28T10:14:15Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#issuecomment-6466302964"
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "home-assistant"
+    },
+    "bodyText": "(left out)",
+    "createdAt": "2026-10-28T10:14:18Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#issuecomment-6466303967"
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "home-assistant"
+    },
+    "bodyText": "(left out)",
+    "createdAt": "2026-11-16T01:31:42Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#issuecomment-6904842603"
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "chatgpt-codex-connector"
+    },
+    "bodyText": "(left out)",
+    "createdAt": "2026-11-16T01:53:03Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#issuecomment-6905134931"
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "home-assistant"
+    },
+    "bodyText": "(left out)",
+    "createdAt": "2026-11-16T13:01:03Z",
+    "url": "https://github.com/home-assistant/core/pull/189183#issuecomment-6917131963"
+   }
+  ]
+ },
+ "timelineItems": {
+  "nodes": [
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-10-28T10:14:03Z",
+    "requestedReviewer": {
+     "__typename": "Bot"
+    }
+   },
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-10-28T10:18:01Z",
+    "requestedReviewer": {
+     "__typename": "Bot"
+    }
+   },
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-10-30T00:34:29Z",
+    "requestedReviewer": {
+     "__typename": "Bot"
+    }
+   },
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-11-06T09:33:43Z",
+    "requestedReviewer": {
+     "__typename": "Bot"
+    }
+   },
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-11-16T01:31:39Z",
+    "requestedReviewer": {
+     "__typename": "Bot"
+    }
+   },
+   {
+    "__typename": "ReadyForReviewEvent",
+    "createdAt": "2026-11-16T01:52:48Z"
+   },
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-11-16T01:52:49Z",
+    "requestedReviewer": {
+     "__typename": "User",
+     "login": "person4"
+    }
+   },
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-11-16T01:52:49Z",
+    "requestedReviewer": {
+     "__typename": "User",
+     "login": "person2"
+    }
+   },
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-11-16T01:52:49Z",
+    "requestedReviewer": null
+   },
+   {
+    "__typename": "ReadyForReviewEvent",
+    "createdAt": "2026-11-16T02:00:15Z"
+   },
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-11-16T13:05:19Z",
+    "requestedReviewer": {
+     "__typename": "Bot"
+    }
+   },
+   {
+    "__typename": "ReadyForReviewEvent",
+    "createdAt": "2026-11-18T03:12:29Z"
+   },
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-11-18T03:12:30Z",
+    "requestedReviewer": {
+     "__typename": "User",
+     "login": "person3"
+    }
+   }
+  ]
+ },
+ "allCommits": {
+  "totalCount": 7,
+  "nodes": [
+   {
+    "commit": {
+     "oid": "aab97902411ef676099c0d94ac899be077e19dc0"
+    }
+   },
+   {
+    "commit": {
+     "oid": "4ee4eea2b7a7c75305fb6f79a04d99606011d1d4"
+    }
+   },
+   {
+    "commit": {
+     "oid": "9d3f6a39af634d250c51e7ab4cfa2eee80387db4"
+    }
+   },
+   {
+    "commit": {
+     "oid": "aafcfad1d00f0a05dab826a162fab6741b8d2e86"
+    }
+   },
+   {
+    "commit": {
+     "oid": "3b653bbdb412c1e701a05e536a1460578ecbf68b"
+    }
+   },
+   {
+    "commit": {
+     "oid": "2d89c0f3c1eff0afbd576fd02c14eebdf9412bec"
+    }
+   },
+   {
+    "commit": {
+     "oid": "0ac7f3514e1f9e48e5e178a4daf99fe4beff09bb"
+    }
+   }
+  ]
+ },
+ "commits": {
+  "nodes": [
+   {
+    "commit": {
+     "committedDate": "2026-11-16T13:04:06Z",
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "totalCount": 55,
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "Collect information & changes data",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133316838666"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Trigger the quality scale review",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/44228767185/job/134548358073"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check GitHub Actions workflows",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450914/job/133316838644"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Scan accepted ${{ matrix.branch }} GitHub Actions",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450914/job/133316842554"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run prek checks",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317068022"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Upload accepted ${{ matrix.branch }} GitHub Actions findings",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450914/job/133316841836"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check Dockerfile",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317068069"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check Dockerfile.dev",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317067980"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check script/hassfest/docker/Dockerfile",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317068209"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Prepare dependencies (3.14.10)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317068023"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Build pylint-home-assistant package",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317068057"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check recorder database versions",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317070012"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Build hassfest package",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317068058"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Build pytest-homeassistant package",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317068164"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check hassfest",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317433068"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check all requirements",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317433110"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Dependency review",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317435307"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Audit licenses",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317436577"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check pylint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317432773"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check pylint on tests",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317432880"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Check mypy",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317433877"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run benchmarks",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317436118"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Split tests for full run",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317432909"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python ${{ matrix.python-version }} (${{ matrix.group }})",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317435132"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run mariadb:10.3.32 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176636"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run mariadb:10.6.10 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176641"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run mariadb:10.11.2 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176610"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run mariadb:11.4.9 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318177467"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run mariadb:11.8.8 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318177822"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run mariadb:12.3.3 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176509"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run mysql:8.0.32 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176745"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run postgres:12.22 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176470"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run postgres:15.20 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176662"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run postgres:18.7 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176608"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run SQLite 3.40.1 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176822"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run SQLite 3.53.4 tests Python 3.14.10",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176531"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (1)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318177018"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (2)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318177082"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (3)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176962"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (4)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176865"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (5)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176731"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (6)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318177096"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (7)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318177022"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318177020"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (9)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176867"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Run tests Python 3.14.10 (10)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133318176992"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Upload test coverage to Codecov (partial suite)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133317436321"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Upload test coverage to Codecov (full suite)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133323282211"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Upload test results to Codecov",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/43872450790/job/133323282324"
+        },
+        {
+         "__typename": "StatusContext",
+         "context": "CodeRabbit",
+         "state": "SUCCESS",
+         "targetUrl": null
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "codecov/patch",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/189183"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "codecov/patch/required",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/189183"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "codecov/project",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/189183"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "codecov/project/required",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/189183"
+        },
+        {
+         "__typename": "StatusContext",
+         "context": "ha-bot",
+         "state": "SUCCESS",
+         "targetUrl": "https://github.com/home-assistant/core/pull/189183#issuecomment-6904842603"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,169 @@
+{
+ "id": "PR_kwDOBxbJ588AAAABYtBiAQ",
+ "number": 1100,
+ "title": "Include index 0 in `last_nonnan_index`",
+ "url": "https://github.com/radis/radis/pull/1100",
+ "state": "OPEN",
+ "isDraft": false,
+ "createdAt": "2026-12-21T13:23:49Z",
+ "updatedAt": "2026-12-21T13:41:14Z",
+ "additions": 11,
+ "deletions": 2,
+ "headRefName": "topic",
+ "headRefOid": "a866f4dce176b79540aca9cbdd6a3bfd33f84ce1",
+ "baseRefName": "develop",
+ "baseRef": {
+  "associatedPullRequests": {
+   "nodes": [
+    {
+     "number": 1102,
+     "title": "Release 0.18",
+     "url": "https://github.com/radis/radis/pull/1102",
+     "repository": {
+      "nameWithOwner": "radis/radis"
+     }
+    }
+   ]
+  }
+ },
+ "mergeable": "MERGEABLE",
+ "mergeStateStatus": "UNSTABLE",
+ "reviewDecision": null,
+ "mergeQueueEntry": null,
+ "autoMergeRequest": null,
+ "repository": {
+  "nameWithOwner": "radis/radis",
+  "defaultBranchRef": {
+   "name": "develop"
+  }
+ },
+ "author": {
+  "__typename": "User",
+  "login": "person1"
+ },
+ "labels": {
+  "nodes": []
+ },
+ "reviewRequests": {
+  "nodes": []
+ },
+ "reviews": {
+  "nodes": []
+ },
+ "reviewThreads": {
+  "totalCount": 0,
+  "nodes": []
+ },
+ "comments": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "codecov"
+    },
+    "bodyText": "(left out)",
+    "createdAt": "2026-12-21T13:31:20Z",
+    "url": "https://github.com/radis/radis/pull/1100#issuecomment-7913673925"
+   }
+  ]
+ },
+ "timelineItems": {
+  "nodes": []
+ },
+ "allCommits": {
+  "totalCount": 1,
+  "nodes": [
+   {
+    "commit": {
+     "oid": "a866f4dce176b79540aca9cbdd6a3bfd33f84ce1"
+    }
+   }
+  ]
+ },
+ "commits": {
+  "nodes": [
+   {
+    "commit": {
+     "committedDate": "2026-12-21T12:53:17Z",
+     "statusCheckRollup": {
+      "state": "FAILURE",
+      "contexts": {
+       "totalCount": 10,
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "build (3.10)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396378/job/156806740844"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build (ubuntu-latest, 3.10)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806739724"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build (ubuntu-latest, 3.12)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740179"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build (ubuntu-latest, 3.13)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740213"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build (ubuntu-latest, 3.14)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740186"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build (windows-latest, 3.12)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740227"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build (macos-latest, 3.12)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740421"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "codecov/patch",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "detailsUrl": "https://app.codecov.io/gh/radis/radis/pull/1100"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "codecov/project",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "detailsUrl": "https://app.codecov.io/gh/radis/radis/pull/1100"
+        },
+        {
+         "__typename": "StatusContext",
+         "context": "docs/readthedocs.org:radis",
+         "state": "SUCCESS",
+         "targetUrl": "https://radis--1100.org.readthedocs.build/en/1100/"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ]
+ }
+}

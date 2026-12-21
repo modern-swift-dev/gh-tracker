@@ -1,0 +1,665 @@
+{
+ "id": "PR_kwDOAn8RLM8AAAABYpaz2g",
+ "number": 354461,
+ "title": "fix(git): defer autofetch until the first successful status",
+ "url": "https://github.com/microsoft/vscode/pull/354461",
+ "state": "OPEN",
+ "isDraft": false,
+ "createdAt": "2026-12-21T09:29:31Z",
+ "updatedAt": "2026-12-21T21:03:04Z",
+ "additions": 88,
+ "deletions": 14,
+ "headRefName": "topic",
+ "headRefOid": "e872f8c50f16c0e5a5b430f25767b6ec00bbc7b4",
+ "baseRefName": "main",
+ "baseRef": {
+  "associatedPullRequests": {
+   "nodes": [
+    {
+     "number": 1,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/1",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 312,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/312",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 183,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/183",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 70,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/70",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 7,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/7",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 6,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/6",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 28,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/28",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 259,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/259",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 216,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/216",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    },
+    {
+     "number": 181,
+     "title": "(left out)",
+     "url": "https://github.com/someone/fork/pull/181",
+     "repository": {
+      "nameWithOwner": "someone/fork"
+     }
+    }
+   ]
+  }
+ },
+ "mergeable": "UNKNOWN",
+ "mergeStateStatus": "UNKNOWN",
+ "reviewDecision": "APPROVED",
+ "mergeQueueEntry": {
+  "position": 1,
+  "state": "AWAITING_CHECKS"
+ },
+ "autoMergeRequest": null,
+ "repository": {
+  "nameWithOwner": "microsoft/vscode",
+  "defaultBranchRef": {
+   "name": "main"
+  }
+ },
+ "author": {
+  "__typename": "User",
+  "login": "person1"
+ },
+ "labels": {
+  "nodes": []
+ },
+ "reviewRequests": {
+  "nodes": []
+ },
+ "reviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "copilot-pull-request-reviewer"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-12-21T09:36:01Z",
+    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6437804979",
+    "commit": {
+     "oid": "a9e11bfab4379023ad28d88b0e7a00e1486201d7"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person1"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-12-21T09:41:18Z",
+    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6437872224",
+    "commit": {
+     "oid": "e605e002088c73478c056076698d495cbf078270"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person2"
+    },
+    "state": "DISMISSED",
+    "submittedAt": "2026-12-21T09:58:33Z",
+    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6438100985",
+    "commit": {
+     "oid": "e605e002088c73478c056076698d495cbf078270"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person3"
+    },
+    "state": "DISMISSED",
+    "submittedAt": "2026-12-21T10:12:16Z",
+    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6438287219",
+    "commit": {
+     "oid": "e605e002088c73478c056076698d495cbf078270"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person3"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-12-21T15:58:58Z",
+    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6443755882",
+    "commit": {
+     "oid": "e872f8c50f16c0e5a5b430f25767b6ec00bbc7b4"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person4"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-12-21T21:03:04Z",
+    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6448572264",
+    "commit": {
+     "oid": "e872f8c50f16c0e5a5b430f25767b6ec00bbc7b4"
+    }
+   }
+  ]
+ },
+ "reviewThreads": {
+  "totalCount": 1,
+  "nodes": [
+   {
+    "isResolved": true,
+    "path": "extensions/git/src/autofetch.ts",
+    "line": null,
+    "comments": {
+     "nodes": [
+      {
+       "author": {
+        "__typename": "User",
+        "login": "person1"
+       },
+       "bodyText": "(left out)",
+       "createdAt": "2026-12-21T09:41:18Z",
+       "url": "https://github.com/microsoft/vscode/pull/354461#discussion_r4999328027",
+       "replyTo": {
+        "author": {
+         "login": "person5"
+        }
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "comments": {
+  "nodes": []
+ },
+ "timelineItems": {
+  "nodes": [
+   {
+    "__typename": "ReviewRequestedEvent",
+    "createdAt": "2026-12-21T09:29:33Z",
+    "requestedReviewer": {
+     "__typename": "Bot"
+    }
+   }
+  ]
+ },
+ "allCommits": {
+  "totalCount": 3,
+  "nodes": [
+   {
+    "commit": {
+     "oid": "a9e11bfab4379023ad28d88b0e7a00e1486201d7"
+    }
+   },
+   {
+    "commit": {
+     "oid": "e605e002088c73478c056076698d495cbf078270"
+    }
+   },
+   {
+    "commit": {
+     "oid": "e872f8c50f16c0e5a5b430f25767b6ec00bbc7b4"
+    }
+   }
+  ]
+ },
+ "commits": {
+  "nodes": [
+   {
+    "commit": {
+     "committedDate": "2026-12-21T10:34:16Z",
+     "statusCheckRollup": {
+      "state": "SUCCESS",
+      "contexts": {
+       "totalCount": 55,
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "Detect Changes",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156708978356"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Analyze (javascript-typescript)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558229/job/156708966102"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Detect Changes",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156708967052"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Analyze (rust)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558229/job/156708965736"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Compile & Hygiene",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272367"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Playwright Fixture Tests",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156709216677"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Monaco Editor",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272371"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Screenshots",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156709216709"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Publish Screenshots",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156711542355"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Telemetry",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272334"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Ripple",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709274542"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Screenshots & Tests",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156713438297"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Dependency Release Age",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276772"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / CLI",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276329"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Copilot Shim",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276236"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Electron-Unit (electron)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275824"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Electron-Unit (node)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276574"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Electron (node.js)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276805"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Electron (extension host)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272882"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Agent-Host-E2E",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275788"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Electron-Smoke (shard 1/3)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709273486"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Electron-Smoke (shard 2/3)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709273276"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Electron-Smoke (shard 3/3)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709273065"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Browser-Unit",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276287"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Browser-Unit (WebKit)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709277005"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Browser",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272874"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Remote (integration)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709273236"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Linux / Remote (smoke)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272841"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Electron-Unit (electron)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275821"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Electron-Unit (node)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275639"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Electron (node.js)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276380"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Electron (extension host)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275483"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Agent-Host-E2E (shard 1/3)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276480"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Agent-Host-E2E (shard 2/3)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276900"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Agent-Host-E2E (shard 3/3)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276366"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Electron-Smoke (shard 1/3)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276314"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Electron-Smoke (shard 2/3)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276183"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Electron-Smoke (shard 3/3)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709277384"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Electron-Smoke (WSL)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709277640"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Browser-Unit",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276636"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Browser (integration)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276539"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Browser (smoke)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276344"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Remote (integration)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276212"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Remote (smoke, shard 1/2)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276238"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Windows / Remote (smoke, shard 2/2)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276612"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Copilot - Check Test Cache",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275675"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Copilot - Check Telemetry",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276682"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Copilot - Test (Linux)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276304"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Copilot - Test (Windows)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275235"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "chat-lib - Test (Linux)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275935"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "chat-lib - Test (Windows)",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275200"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Cancel Run",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156712111212"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "PR Gate",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156713193229"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "CodeQL",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/runs/156711857672"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "license/cla",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/apps/microsoft-github-policy-service"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ]
+ }
+}

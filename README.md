@@ -170,3 +170,4 @@ Running an action opens a new terminal window in your clone of the repository an
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
 - `ghtracker/render.py` and `ghtracker/assets/`: the HTML page
+- `tests/recorded/`: GitHub's real answers about public PRs, with people's names replaced. `python3 -m tests.record <name> <PR URL>` adds one; record them again when `queries/pulls.graphql` reads more fields
