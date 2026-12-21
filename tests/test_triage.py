@@ -22,6 +22,7 @@ from ghtracker.triage import (
     by_authors,
     group_stacks,
     in_repositories,
+    without_failing_checks,
     triage,
     triage_all,
     View,
@@ -394,6 +395,12 @@ class MyReviewsTests(unittest.TestCase):
         self.assertEqual({item.lane for item in items}, {Lane.REVIEW_REQUESTED})
         badges = {item.pr.number: [b.label for b in item.badges] for item in items}
         self.assertEqual((badges[1], badges[2], badges[4]), (["Checks failing"], ["Optional checks failing"], []))
+
+    def test_hiding_failing_checks_leaves_your_own(self) -> None:
+        red, green = make_pr(url="https://x/1", author=user("bob"), commits=self.FAILING), make_pr(url="https://x/2", author=user("bob"))
+        mine = make_pr(url="https://x/3", commits=self.FAILING)
+        items = triage_all([(Role.AUTHOR, [mine]), (Role.REVIEWER, [red, green])], ME)
+        self.assertEqual([i.pr.url for i in without_failing_checks(items)], ["https://x/3", "https://x/2"])
 
     def test_reviewed_earlier_with_commits_since_is_new_commits(self) -> None:
         pr = make_pr(author=user("bob"), reviews={"nodes": [review(ME, "COMMENTED", on="c1")]})

@@ -25,7 +25,7 @@ from .render import Controls, render_page
 from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import Goals, ReviewStats, review_stats
-from .triage import FollowWindow, TriagedPR, View, by_authors, in_repositories, within_window
+from .triage import FollowWindow, TriagedPR, View, by_authors, in_repositories, within_window, without_failing_checks
 
 BUILD_DIR = ROOT / "build"
 TOKEN_HEADER = "X-GHT-Token"
@@ -70,6 +70,7 @@ class PageQuery:
     window: FollowWindow
     repos: frozenset[str]
     authors: frozenset[str]
+    hide_failing: bool  # My Reviews' pull requests with failing checks.
 
     @classmethod
     def parse(cls, query: str) -> PageQuery:
@@ -79,6 +80,7 @@ class PageQuery:
             window=_follow_window(values.get("days", [""])[0]),
             repos=frozenset(values.get("repo", [])),
             authors=frozenset(values.get("author", [])),
+            hide_failing=values.get("failing") == ["hide"],
         )
 
 
@@ -103,6 +105,8 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     snapshot = app.store.snapshot()
     now = datetime.now(UTC)
     windowed = within_window(app.snoozes.apply(snapshot.items), query.window, now)
+    if query.hide_failing:
+        windowed = without_failing_checks(windowed)
     in_view = [item for item in windowed if item.lane.view is query.view]
     picked = by_authors(in_repositories(windowed, query.repos), query.authors)
     # Each menu counts what the other one leaves.
@@ -121,6 +125,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         selected_repos=query.repos,
         authors=authors if query.view is View.MY_REVIEWS else (),
         selected_authors=query.authors,
+        hide_failing=query.hide_failing,
         view=query.view,
         review_target=timedelta(hours=app.config.review_target_hours),
         now=now,

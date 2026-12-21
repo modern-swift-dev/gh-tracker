@@ -106,6 +106,14 @@
     location.assign(url);
   });
 
+  // So is hiding My Reviews' pull requests with failing checks.
+  document.getElementById("hide-failing")?.addEventListener("change", (event) => {
+    const url = new URL(location.href);
+    if (event.target.checked) url.searchParams.set("failing", "hide");
+    else url.searchParams.delete("failing");
+    location.assign(url);
+  });
+
   // The statistics stay folded or unfolded across reloads.
   const stats = document.getElementById("stats");
   try {

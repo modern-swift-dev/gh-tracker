@@ -38,6 +38,7 @@ class Controls:
     review_target: timedelta  # Working time a review should wait at most: waits past it are coloured.
     now: datetime  # What waits are measured to.
     needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
+    hide_failing: bool = False  # Leaves My Reviews' pull requests with failing checks out.
     runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request, oldest first.
 
 
@@ -82,7 +83,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     </div>
     <div class="tools">
     {_repo_picker(controls.repositories, controls.selected_repos)}
-    {_author_picker(controls.authors, controls.selected_authors) if controls.view is View.MY_REVIEWS else ""}
+    {_author_picker(controls.authors, controls.selected_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else ""}
     {_window_picker(controls.follow_window)}
     <button class="button" id="refresh" type="button">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
@@ -120,12 +121,14 @@ def _freshness_attrs(controls: Controls) -> str:
 
 
 def _view_switch(controls: Controls) -> str:
-    """Links to each view, keeping the repository, author and window picks; the count is what needs you there."""
+    """Links to each view, keeping the filters and the window picked; the count is what needs you there."""
     links = []
     for view in View:
         params = [] if view is View.default() else [("view", view.value)]
         params += [("repo", repo) for repo in sorted(controls.selected_repos)]
         params += [("author", author) for author in sorted(controls.selected_authors)]
+        if controls.hide_failing:
+            params.append(("failing", "hide"))
         if controls.follow_window is not FollowWindow.default():
             params.append(("days", str(controls.follow_window.value)))
         href = "?" + urlencode(params) if params else "/"
@@ -184,6 +187,13 @@ def _author_picker(authors: tuple[tuple[str, int], ...], selected: frozenset[str
       <div class="pick-list">{options}</div>
       <button type="button" class="pick-done" id="author-done">Done</button>
     </div>"""
+
+
+def _failing_picker(hide: bool) -> str:
+    return (
+        '<label class="window picker" title="Leave out pull requests with a failing check, optional or not">'
+        f'<input type="checkbox" id="hide-failing"{" checked" if hide else ""}><span>Hide failing checks</span></label>'
+    )
 
 
 def _window_picker(selected: FollowWindow) -> str:

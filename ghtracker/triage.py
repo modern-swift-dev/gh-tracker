@@ -671,6 +671,11 @@ def by_authors(items: Sequence[TriagedPR], authors: frozenset[str]) -> list[Tria
     return [item for item in items if not authors or item.lane.view is View.MY_PRS or item.pr.author_login in authors]
 
 
+def without_failing_checks(items: Sequence[TriagedPR]) -> list[TriagedPR]:
+    """Drops My Reviews' pull requests with a failing check, optional or not. Yours stay: they're yours to fix."""
+    return [item for item in items if item.lane.view is View.MY_PRS or not item.checks_failing]
+
+
 def _with_stacked_counts(items: list[TriagedPR]) -> list[TriagedPR]:
     """Badges each review request with how many of the listed pull requests are stacked on it, directly or not:
     they merge after it."""

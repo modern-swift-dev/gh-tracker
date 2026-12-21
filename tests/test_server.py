@@ -23,7 +23,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler
 from ghtracker.snooze import Snoozes
 from ghtracker.triage import Lane, Role, TriagedPR, triage
 
-from .test_triage import ME, comment, make_pr, repository, review, user
+from .test_triage import ME, check_run, comment, make_pr, repository, review, rollup, user
 
 
 class ConfigTests(unittest.TestCase):
@@ -183,6 +183,24 @@ class ServerTests(unittest.TestCase):
         _, web = self.request("GET", "/?view=reviews&repo=acme/web", host)
         self.assertIn('value="carol" checked><span>@carol</span><span class="n">1</span>', web)  # ...and authors the picked repositories'.
         self.assertNotIn("@bob</span>", web)
+
+    def test_failing_parameter_hides_reviews_with_failing_checks(self) -> None:
+        red = _pr_node() | {"number": 2, "url": "https://github.com/acme/app/pull/2", "author": user("bob"), "commits": rollup("FAILURE", check_run("build", "FAILURE"))}
+        (self.cache / "review-requested.json").write_text(json.dumps({"viewer": ME, "pullRequests": [red]}))
+        host = {"Host": f"localhost:{self.port}"}
+        _, shown = self.request("GET", "/?view=reviews", host)
+        self.assertIn("https://github.com/acme/app/pull/2", shown)
+        self.assertIn('id="hide-failing"><span>', shown)
+        self.assertIn('title="1 need you">1</span>', shown)
+
+        _, hidden = self.request("GET", "/?view=reviews&failing=hide", host)
+        self.assertNotIn("https://github.com/acme/app/pull/2", hidden)
+        self.assertIn('id="hide-failing" checked>', hidden)
+        self.assertNotIn('title="1 need you">1</span>', hidden)
+
+        _, mine = self.request("GET", "/?failing=hide", host)
+        self.assertNotIn('id="hide-failing"', mine)
+        self.assertIn('href="?view=reviews&amp;failing=hide"', mine)  # Kept for My Reviews.
 
     def test_view_parameter_picks_the_view(self) -> None:
         host = {"Host": f"localhost:{self.port}"}

@@ -97,6 +97,8 @@ Rows show the **replies to you**, **unseen commits** and the merge status.
 
 The **Repositories** dropdown narrows the page to the repositories you tick (all of them by default). It lists every repository in the current view and how many PRs it has, and applies when the menu closes. Your picks stay in the address (`?repo=owner/name`, repeated), so you can bookmark a view.
 
+On My Reviews, **Hide failing checks** leaves out every PR with a failing check, optional ones included, and the counts follow. It stays in the address too (`?failing=hide`). Your own PRs are never hidden: their checks are yours to fix.
+
 Each pull request is three lines:
 
 1. Merge status icon, title
