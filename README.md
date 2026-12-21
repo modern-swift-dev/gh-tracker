@@ -121,8 +121,9 @@ A PR is **stacked** on another when its base branch is the head branch of an ope
 - **Order:** bottom first, each row numbered by its level. Where several PRs are stacked on one, each branch follows in turn.
 - **Merge status:** the header shows each PR's status in merge order and how many can be merged, bottom first, then what holds up the next one. Its icon is green when the whole stack can be merged, otherwise the status of that next PR.
 - **Not in the list:** a PR stacked on one that isn't in the view (someone else's, or outside the period) shows **Stacked on #N**, linking to it, and its stack waits for it.
+- **Folding:** click a stack's header to fold its PRs away, leaving the header. It stays folded until you unfold it, even as its bottom PRs are merged and new ones are put on top: this browser remembers the PRs of the stacks you fold (`localStorage`).
 
-The filter shows a whole stack when any of its PRs matches.
+The filter shows a whole stack when any of its PRs matches, unfolded while the filter's text matches it.
 
 ### Tips
 

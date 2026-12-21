@@ -461,7 +461,7 @@ _ICON_STACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 6 3-6 3
 
 def _stack(stack: Stack, rows: _RowContext) -> str:
     """A header with the stack's merge order, then its pull requests, bottom first. Each row says its own
-    section when it isn't the one the stack is shown in."""
+    section when it isn't the one the stack is shown in. The header folds the rows away; app.js remembers it."""
     lane = stack.lane
     steps = "".join(
         f'<li class="step status-{e.item.merge_status.value}" title="{escape(_status_text(e.item))}">'
@@ -481,17 +481,18 @@ def _stack(stack: Stack, rows: _RowContext) -> str:
     summary = _stack_summary(stack)
     status = f"Stack: {summary}"
     return f"""
-        <li class="stack">
-          <div class="stack-head">
+        <li class="stack"><details open>
+          <summary class="stack-head">
             <span class="status status-{stack.merge_status.value}" role="img" aria-label="{escape(status)}" title="{escape(status)}">
               <svg viewBox="0 0 16 16" aria-hidden="true">{_STATUS_GLYPH[stack.merge_status]}</svg></span>
             <span class="stack-title">{_ICON_STACK}Stack of {len(stack.entries)}</span>
             <ol class="merge-order" aria-label="Merge order, bottom first">{steps}</ol>
+            <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
             <span class="stack-summary">{escape(summary)}</span>
-          </div>
+          </summary>
           <ul class="stack-prs">{items}
           </ul>
-        </li>"""
+        </details></li>"""
 
 
 def _stack_summary(stack: Stack) -> str:

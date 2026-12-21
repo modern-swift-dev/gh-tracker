@@ -35,6 +35,22 @@
   const lanes = [...document.querySelectorAll(".lane")];
   let focusedLane = null;
 
+  // Stacks you fold stay folded across reloads. Remembered by each of their pull requests, so a stack stays
+  // folded as its bottom ones are merged and new ones are put on top. Unfolding it forgets them all.
+  let foldedRefs;
+  try { foldedRefs = new Set(JSON.parse(localStorage.getItem("ght-stacks-folded")) || []); } catch { foldedRefs = new Set(); }
+  const stackRefs = (stack) => [...stack.querySelectorAll(".pr")].map((row) => row.dataset.ref);
+  const isFolded = (stack) => stackRefs(stack).some((ref) => foldedRefs.has(ref));
+  for (const stack of document.querySelectorAll(".stack")) {
+    const details = stack.querySelector("details");
+    details.open = !isFolded(stack);
+    // A click on the header, before it toggles: only your own clicks are remembered, not the filter's unfolding.
+    details.querySelector("summary").addEventListener("click", () => {
+      for (const ref of stackRefs(stack)) details.open ? foldedRefs.add(ref) : foldedRefs.delete(ref);
+      try { localStorage.setItem("ght-stacks-folded", JSON.stringify([...foldedRefs])); } catch {}
+    });
+  }
+
   const apply = () => {
     const term = input.value.trim().toLowerCase();
     let anyVisible = false;
@@ -46,6 +62,8 @@
         const rows = group.matches(".stack") ? [...group.querySelectorAll(".pr")] : [group];
         const show = laneMatches && (!term || rows.some((row) => row.dataset.search.includes(term)));
         group.hidden = !show;
+        // A folded stack unfolds while the filter's text matches it, and folds again once it's cleared.
+        if (group.matches(".stack")) group.querySelector("details").open = (show && !!term) || !isFolded(group);
         if (show) visible += rows.length;
       }
       lane.hidden = visible === 0;

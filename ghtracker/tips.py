@@ -94,7 +94,8 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         ".stack-head",
         "A stack",
         "Pull requests built on each other are shown together, bottom first, since they merge in that order. The "
-        "header shows each one's status in merge order, and what holds up the next one.",
+        "header shows each one's status in merge order, and what holds up the next one. Click it to fold the "
+        "stack away: it stays folded until you unfold it.",
     ),
     Tip.SIZE: (
         ".pr .size",

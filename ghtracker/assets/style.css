@@ -328,7 +328,11 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
   padding: 10px 16px 8px 18px;
   background: color-mix(in srgb, var(--lane) 5%, transparent);
   font-size: 12.5px; color: var(--muted);
+  cursor: pointer; list-style: none;
 }
+.stack-head::-webkit-details-marker { display: none; }
+.stack-head:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.stack details:not([open]) > .stack-head .chev { transform: rotate(-90deg); }
 .stack-head .status { margin-top: 0; }
 .stack-title { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-weight: 600; }
 .stack-title svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
