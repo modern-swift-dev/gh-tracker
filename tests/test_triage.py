@@ -225,6 +225,11 @@ class AuthoredLaneTests(unittest.TestCase):
         self.assertEqual(lane_of(make_pr(reviews={"nodes": [asked, commented]})), Lane.CHANGES_REQUESTED)
         self.assertEqual(lane_of(make_pr(reviews={"nodes": [asked, review("alice", "APPROVED"), commented]})), Lane.WAITING)
 
+    def test_optional_checks_only_count_where_approvals_are_required(self) -> None:
+        red = {"mergeStateStatus": "UNSTABLE", "commits": rollup("FAILURE", check_run("lint", "FAILURE"))}
+        self.assertEqual(lane_of(make_pr(reviewDecision="APPROVED", **red)), Lane.READY_TO_MERGE)
+        self.assertEqual(lane_of(make_pr(reviewDecision=None, **red)), Lane.CHECKS_FAILING)  # No rules: every check is optional.
+
     def test_draft_wins_over_everything(self) -> None:
         pr = make_pr(isDraft=True, mergeable="CONFLICTING", commits=rollup("FAILURE", check_run("test", "FAILURE")))
         self.assertEqual(lane_of(pr), Lane.DRAFT)

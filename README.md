@@ -63,9 +63,9 @@ The PRs you opened. Each goes into the first section that matches:
 | --- | --- |
 | Changes requested | a reviewer requested changes and hasn't been asked to re-review |
 | Needs rebase | it has merge conflicts, or branch protection says it's behind its base branch |
-| Checks failing | a CI check run or commit status failed |
+| Checks failing | a CI check run or commit status failed, unless it's approved and GitHub would merge it all the same: then the failing checks are optional, and a badge says so. (Without an approval required, GitHub calls every check optional, so they count.) |
 | Awaiting your reply | someone else spoke last in an unresolved review thread, or a human left a comment after your last commit |
-| Ready to merge | GitHub says it's mergeable (`CLEAN`), it's approved or nobody is still requested to review it, and it isn't [stacked](#stacks) on another open PR |
+| Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it, and it isn't [stacked](#stacks) on another open PR |
 | Waiting on others | none of the above, e.g. reviews pending or checks running |
 | Drafts | it's a draft (checked first) |
 
@@ -77,7 +77,7 @@ Others' PRs. The ones you're only involved in are limited to those updated durin
 
 | Section | When… |
 | --- | --- |
-| Checks failing | its checks are failing: not worth reviewing yet. Collapsed and not counted as needing you |
+| Checks failing | any of its checks is failing, optional ones included: not worth reviewing yet. Collapsed and not counted as needing you |
 | Review requested | your review is requested, for the first time or again |
 | Replies to you | someone replied in a review thread you started, or the latest comment @mentions you |
 | New commits | you reviewed it before, and commits were pushed since |
@@ -110,7 +110,7 @@ Click a comment count to read them; click a comment to open it on GitHub. Click 
 
 The icon in front of each pull request is its merge status. Hover it to see why.
 
-- **Green check**: GitHub would merge it now.
+- **Green check**: GitHub would merge it now, optional checks failing or not.
 - **Red cross**: something is wrong: changes requested, merge conflicts or failing checks.
 - **Gray clock**: something is missing: approval, running checks, an update from the base branch, or it's a draft.
 

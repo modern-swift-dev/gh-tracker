@@ -229,6 +229,7 @@ class _Findings:
     failed_checks: tuple[Check, ...]
     checks_failing: bool  # Can be True with no failed_checks when GitHub didn't list them all.
     checks_pending: bool
+    checks_optional: bool  # GitHub would merge it whatever the checks not passing say.
     ready: bool  # GitHub would merge it now.
     pending_comments: tuple[PendingComment, ...]
     unseen_commits: UnseenCommits | None
@@ -264,6 +265,9 @@ def _findings(pr: PullRequest, role: Role, viewer: str) -> _Findings:
     )
     failed_checks = _unique_by_name([c for c in pr.checks if c.outcome is CheckOutcome.FAILED])
     checks_failing = bool(failed_checks) or pr.rollup in (RollupState.FAILURE, RollupState.ERROR)
+    # UNSTABLE: GitHub would merge it although checks don't pass. Only a repository that requires approvals is taken
+    # at its word: one without rules calls every check optional, and red ones there are still yours to fix.
+    checks_optional = pr.merge_state is MergeState.UNSTABLE and pr.review_decision is ReviewDecision.APPROVED
     return _Findings(
         changes_requested_by=tuple(
             r for r in pr.verdicts if r.state is ReviewState.CHANGES_REQUESTED and r.author not in pending_reviewers
@@ -274,8 +278,9 @@ def _findings(pr: PullRequest, role: Role, viewer: str) -> _Findings:
         failed_checks=tuple(failed_checks),
         checks_failing=checks_failing,
         checks_pending=not checks_failing and pr.rollup in (RollupState.PENDING, RollupState.EXPECTED),
+        checks_optional=checks_optional,
         ready=not pr.is_draft
-        and pr.merge_state in (MergeState.CLEAN, MergeState.HAS_HOOKS)
+        and (pr.merge_state in (MergeState.CLEAN, MergeState.HAS_HOOKS) or checks_optional)
         and (approved or not pr.review_requests),
         pending_comments=tuple(_pending_comments(pr, role, viewer)),
         unseen_commits=None if role is Role.AUTHOR else _unseen_commits(pr, role, viewer),
@@ -293,7 +298,7 @@ def _lane_of_mine(pr: PullRequest, found: _Findings) -> Lane:
         return Lane.CHANGES_REQUESTED
     if found.conflicts or found.behind:
         return Lane.NEEDS_REBASE
-    if found.checks_failing:
+    if found.checks_failing and not found.checks_optional:
         return Lane.CHECKS_FAILING
     if found.pending_comments:
         return Lane.AWAITING_REPLY
@@ -328,6 +333,9 @@ def _badges(pr: PullRequest, role: Role, viewer: str, found: _Findings) -> tuple
         badges.append(Badge("Merge conflicts", Tone.WARNING, pr.url))
     elif found.behind:
         badges.append(Badge("Behind base", Tone.WARNING, pr.url))
+    if found.checks_failing and found.checks_optional:
+        tip = "GitHub would merge it all the same: none of the failing checks is required"
+        badges.append(Badge("Optional checks failing", Tone.WARNING, f"{pr.url}/checks", tip))
     if pr.review_thread_count > len(pr.review_threads):
         # Comments in the threads not read are not counted: say so rather than show a wrong count.
         label = f"Only {len(pr.review_threads)} of {pr.review_thread_count} threads checked"
@@ -343,7 +351,12 @@ def _merge_status(pr: PullRequest, found: _Findings) -> tuple[MergeStatus, tuple
     if blockers := _blockers(pr, found):
         status, reasons = MergeStatus.BLOCKED, blockers
     elif found.ready:
-        status, reasons = MergeStatus.MERGEABLE, ["Ready to merge" + (": approved, checks green" if found.approved else "")]
+        details = ["approved"] if found.approved else []
+        if found.checks_optional:
+            details.append("optional checks not passing")
+        elif found.approved:
+            details.append("checks green")
+        status, reasons = MergeStatus.MERGEABLE, ["Ready to merge" + (f": {', '.join(details)}" if details else "")]
     else:
         status, reasons = MergeStatus.PENDING, _missing(pr, found)
     if pr.stacked_on is not None:
@@ -361,7 +374,7 @@ def _blockers(pr: PullRequest, found: _Findings) -> list[str]:
         blockers.append("Changes requested")
     if found.conflicts:
         blockers.append("Merge conflicts")
-    if found.checks_failing:
+    if found.checks_failing and not found.checks_optional:
         count = len(found.failed_checks)
         text = f"{count} failing check{'s' if count != 1 else ''}" if count else "Checks failing"
         if pr.check_count > len(pr.checks):
