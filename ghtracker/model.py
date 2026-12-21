@@ -69,6 +69,15 @@ class RollupState(_GraphQLEnum):
     UNRECOGNIZED = "UNRECOGNIZED"
 
 
+class MergeQueueState(_GraphQLEnum):
+    QUEUED = "QUEUED"
+    AWAITING_CHECKS = "AWAITING_CHECKS"
+    MERGEABLE = "MERGEABLE"
+    UNMERGEABLE = "UNMERGEABLE"
+    LOCKED = "LOCKED"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
 class ActorKind(_GraphQLEnum):
     USER = "User"
     BOT = "Bot"
@@ -158,6 +167,12 @@ class StackedOn:
 
 
 @dataclass(frozen=True)
+class MergeQueueEntry:
+    position: int
+    state: MergeQueueState
+
+
+@dataclass(frozen=True)
 class PullRequest:
     id: str  # GitHub's, to read it again.
     number: int
@@ -176,6 +191,8 @@ class PullRequest:
     stacked_on: StackedOn | None  # None when its base branch is no open pull request's head branch, or is a long-lived one.
     mergeable: Mergeable
     merge_state: MergeState
+    merge_queue: MergeQueueEntry | None  # None when it isn't queued.
+    auto_merge: bool  # GitHub merges it on its own once it can.
     review_decision: ReviewDecision | None
     author: Actor | None
     labels: tuple[Label, ...]
@@ -299,6 +316,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
     reviews = [_review(n) for n in _nodes(node["reviews"]) if n["submittedAt"]]  # Not submitted yet: only you see it.
     default_branch = node["repository"]["defaultBranchRef"]  # Null in an empty repository.
     long_lived = long_lived_branches | ({default_branch["name"]} if default_branch else set())
+    queue_entry = node["mergeQueueEntry"]
     return PullRequest(
         id=node["id"],
         number=node["number"],
@@ -317,6 +335,8 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         stacked_on=None if node["baseRefName"] in long_lived else _stacked_on(node["baseRef"], node["repository"]["nameWithOwner"]),
         mergeable=Mergeable(node["mergeable"]),
         merge_state=MergeState(node["mergeStateStatus"]),
+        merge_queue=MergeQueueEntry(queue_entry["position"], MergeQueueState(queue_entry["state"])) if queue_entry else None,
+        auto_merge=node["autoMergeRequest"] is not None,
         review_decision=ReviewDecision(node["reviewDecision"]) if node["reviewDecision"] else None,
         author=_actor(node["author"]),
         labels=tuple(Label(name=n["name"], color=n["color"]) for n in _nodes(node["labels"])),

@@ -584,6 +584,8 @@ def _pr_node() -> dict[str, Any]:
         "baseRef": None,
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "BLOCKED",
+        "mergeQueueEntry": None,
+        "autoMergeRequest": None,
         "reviewDecision": None,
         "repository": repository("acme/app"),
         "author": user(ME),

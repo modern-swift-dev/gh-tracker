@@ -13,6 +13,7 @@ from .model import (
     CheckOutcome,
     Comment,
     Mergeable,
+    MergeQueueState,
     MergeState,
     PullRequest,
     PullRequestState,
@@ -230,6 +231,7 @@ class _Findings:
     checks_failing: bool  # Can be True with no failed_checks when GitHub didn't list them all.
     checks_pending: bool
     checks_optional: bool  # GitHub would merge it whatever the checks not passing say.
+    queued: bool  # In a merge queue, which merges it on its own.
     ready: bool  # GitHub would merge it now.
     pending_comments: tuple[PendingComment, ...]
     unseen_commits: UnseenCommits | None
@@ -240,7 +242,7 @@ def triage(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str] = fro
     found = _findings(pr, role, viewer)
     lane = _lane(pr, role, found)
     merge_status, merge_reasons = _merge_status(pr, found)
-    awaits_review = lane in (Lane.REVIEW_REQUESTED, Lane.WAITING) and not pr.is_draft
+    awaits_review = lane in (Lane.REVIEW_REQUESTED, Lane.WAITING) and not pr.is_draft and not found.queued
     return TriagedPR(
         pr=pr,
         role=role,
@@ -279,6 +281,7 @@ def _findings(pr: PullRequest, role: Role, viewer: str) -> _Findings:
         checks_failing=checks_failing,
         checks_pending=not checks_failing and pr.rollup in (RollupState.PENDING, RollupState.EXPECTED),
         checks_optional=checks_optional,
+        queued=pr.merge_queue is not None and pr.merge_queue.state is not MergeQueueState.UNMERGEABLE,
         ready=not pr.is_draft
         and (pr.merge_state in (MergeState.CLEAN, MergeState.HAS_HOOKS) or checks_optional)
         and (approved or not pr.review_requests),
@@ -294,6 +297,8 @@ def _lane(pr: PullRequest, role: Role, found: _Findings) -> Lane:
 def _lane_of_mine(pr: PullRequest, found: _Findings) -> Lane:
     if pr.is_draft:
         return Lane.DRAFT
+    if found.queued:
+        return Lane.WAITING
     if found.changes_requested_by:
         return Lane.CHANGES_REQUESTED
     if found.conflicts or found.behind:
@@ -302,7 +307,8 @@ def _lane_of_mine(pr: PullRequest, found: _Findings) -> Lane:
         return Lane.CHECKS_FAILING
     if found.pending_comments:
         return Lane.AWAITING_REPLY
-    if found.ready and pr.stacked_on is None:  # Stacked: it waits for the pull request under it to be merged.
+    # Stacked: it waits for the pull request under it to be merged. Auto-merge: GitHub is about to merge it.
+    if found.ready and pr.stacked_on is None and not pr.auto_merge:
         return Lane.READY_TO_MERGE
     return Lane.WAITING
 
@@ -329,6 +335,13 @@ def _badges(pr: PullRequest, role: Role, viewer: str, found: _Findings) -> tuple
                 "A guess: GitHub doesn't say how many approvals a branch needs."
             )
             badges.append(Badge("Your approval unblocks it", Tone.SUCCESS, f"{pr.url}/files", tip))
+    if pr.merge_queue is not None:
+        if found.queued:
+            badges.append(Badge(f"In merge queue · {pr.merge_queue.position}", Tone.INFO, pr.url, _queue_text(pr.merge_queue.position)))
+        else:
+            badges.append(Badge("Stuck in merge queue", Tone.DANGER, pr.url, "The merge queue can't merge it"))
+    elif pr.auto_merge:
+        badges.append(Badge("Auto-merge on", Tone.INFO, pr.url, "GitHub merges it on its own once nothing blocks it"))
     if found.conflicts:
         badges.append(Badge("Merge conflicts", Tone.WARNING, pr.url))
     elif found.behind:
@@ -348,7 +361,9 @@ def _merge_status(pr: PullRequest, found: _Findings) -> tuple[MergeStatus, tuple
     blocks on it."""
     status: MergeStatus
     reasons: list[str]
-    if blockers := _blockers(pr, found):
+    if found.queued and pr.merge_queue is not None:
+        status, reasons = MergeStatus.PENDING, [_queue_text(pr.merge_queue.position)]
+    elif blockers := _blockers(pr, found):
         status, reasons = MergeStatus.BLOCKED, blockers
     elif found.ready:
         details = ["approved"] if found.approved else []
@@ -363,6 +378,10 @@ def _merge_status(pr: PullRequest, found: _Findings) -> tuple[MergeStatus, tuple
         # GitHub's status is about merging into the base branch, which is that pull request's head branch.
         reasons.append(f"Stacked on #{pr.stacked_on.number}: merge it first")
     return status, tuple(reasons)
+
+
+def _queue_text(position: int) -> str:
+    return f"In the merge queue, position {position}: it merges on its own"
 
 
 def _blockers(pr: PullRequest, found: _Findings) -> list[str]:

@@ -65,11 +65,11 @@ The PRs you opened. Each goes into the first section that matches:
 | Needs rebase | it has merge conflicts, or branch protection says it's behind its base branch |
 | Checks failing | a CI check run or commit status failed, unless it's approved and GitHub would merge it all the same: then the failing checks are optional, and a badge says so. (Without an approval required, GitHub calls every check optional, so they count.) |
 | Awaiting your reply | someone else spoke last in an unresolved review thread, or the last comment by a person isn't yours and came after your last commit |
-| Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it (bots don't count), and it isn't [stacked](#stacks) on another open PR |
-| Waiting on others | none of the above, e.g. reviews pending or checks running |
+| Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it (bots don't count), it isn't [stacked](#stacks) on another open PR, and auto-merge is off |
+| Waiting on others | none of the above, e.g. reviews pending or checks running. A PR in a **merge queue** is here whatever else it has, unless the queue can't merge it |
 | Drafts | it's a draft (checked first) |
 
-Rows show the **unanswered comments** from others, **failing checks** and the merge status.
+Rows show the **unanswered comments** from others, **failing checks** and the merge status, and a badge when the PR is in a merge queue (with its position) or has auto-merge on.
 
 ### My Reviews
 
@@ -112,7 +112,7 @@ The icon in front of each pull request is its merge status. Hover it to see why.
 
 - **Green check**: GitHub would merge it now, optional checks failing or not.
 - **Red cross**: something is wrong: changes requested, merge conflicts or failing checks.
-- **Gray clock**: something is missing: approval, running checks, an update from the base branch, or it's a draft.
+- **Gray clock**: something is missing: approval, running checks, an update from the base branch, or it's a draft. Also a PR in a merge queue.
 
 GitHub's status is about merging into the PR's base branch. For a stacked PR, that's the branch of the PR under it, so the tooltip also says to merge that one first.
 

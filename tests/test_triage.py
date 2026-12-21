@@ -52,6 +52,8 @@ def make_pr(**overrides: Any) -> PullRequest:
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "BLOCKED",
         "reviewDecision": "REVIEW_REQUIRED",
+        "mergeQueueEntry": None,
+        "autoMergeRequest": None,
         "repository": repository("acme/app"),
         "author": user(ME),
         "labels": {"nodes": []},
@@ -237,6 +239,19 @@ class AuthoredLaneTests(unittest.TestCase):
     def test_a_bot_asked_to_review_does_not_hold_up_the_merge(self) -> None:
         bot = {"nodes": [{"requestedReviewer": user("copilot", "Bot")}]}
         self.assertEqual(lane_of(make_pr(mergeStateStatus="CLEAN", reviewDecision=None, reviewRequests=bot)), Lane.READY_TO_MERGE)
+
+    def test_merge_queue_and_auto_merge(self) -> None:
+        def queued(state: str) -> TriagedPR:
+            pr = make_pr(mergeQueueEntry={"position": 2, "state": state}, reviewDecision="APPROVED", mergeStateStatus="UNKNOWN", mergeable="CONFLICTING")
+            return triage(pr, Role.AUTHOR, ME)
+
+        self.assertEqual(queued("QUEUED").lane, Lane.WAITING)
+        self.assertEqual(queued("QUEUED").merge_reasons, ("In the merge queue, position 2: it merges on its own",))
+        self.assertEqual(queued("UNMERGEABLE").lane, Lane.NEEDS_REBASE)  # The queue won't merge it: back to you.
+        self.assertIn("Stuck in merge queue", [b.label for b in queued("UNMERGEABLE").badges])
+        auto = {"autoMergeRequest": {"enabledAt": "2026-12-02T10:00:00Z"}}
+        self.assertEqual(lane_of(make_pr(mergeStateStatus="CLEAN", reviewDecision="APPROVED", **auto)), Lane.WAITING)
+        self.assertEqual(lane_of(make_pr(mergeable="CONFLICTING", **auto)), Lane.NEEDS_REBASE)  # It still needs you.
 
     def test_draft_wins_over_everything(self) -> None:
         pr = make_pr(isDraft=True, mergeable="CONFLICTING", commits=rollup("FAILURE", check_run("test", "FAILURE")))

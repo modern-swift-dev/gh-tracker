@@ -357,7 +357,8 @@ class Store:
     def _reread_unknown_mergeability(self) -> None:
         """GitHub starts working out whether a pull request can be merged when asked, and answers UNKNOWN meanwhile."""
         nodes = [node for path in self._paths for node in self._cached_nodes(path).values()]
-        ids = {n["id"] for n in nodes if n["mergeable"] == Mergeable.UNKNOWN and n["state"] == PullRequestState.OPEN}
+        open_nodes = [n for n in nodes if n["state"] == PullRequestState.OPEN and not n["mergeQueueEntry"]]  # Queued ones stay UNKNOWN.
+        ids = {n["id"] for n in open_nodes if n["mergeable"] == Mergeable.UNKNOWN}
         if not ids:
             return
         time.sleep(self.mergeability_wait_seconds)
