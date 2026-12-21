@@ -80,9 +80,9 @@ Others' PRs. The ones you're only involved in are limited to those updated durin
 
 | Section | When… |
 | --- | --- |
-| Checks failing | any of its checks is failing, optional ones included: not worth reviewing yet. Collapsed and not counted as needing you. If someone replied to you, it's under **Replies to you** instead |
-| Review requested | your review is requested, for the first time or again |
+| Review requested | your review is requested, for the first time or again. Those with failing checks come last, with a badge |
 | Replies to you | someone replied in a review thread you started, or the latest comment @mentions you |
+| Checks failing | your review isn't requested, and any of its checks is failing, optional ones included. Shown last, collapsed and not counted as needing you |
 | New commits | you reviewed it before, and commits were pushed since |
 | Following | nothing new for you. Collapsed |
 | Snoozed | you [snoozed](#snooze) it. Collapsed |
@@ -105,7 +105,7 @@ Each pull request is three lines:
 
 The **size** chip says how many lines the PR changes, added plus deleted: **S** up to 50, **M** up to 250, **L** up to 1,000, **H** (huge) above. Hover it for the exact figures.
 
-In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to one of your teams (any team asked, until your teams are fetched); a review from you answers it, and asking again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all; with nobody asked and no review yet, the badge says **No reviewer asked** and counts from when the PR was opened or marked ready. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists requests to you before requests to your team, then longest wait first. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
+In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to one of your teams (any team asked, until your teams are fetched); a review from you answers it, and asking again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all; with nobody asked and no review yet, the badge says **No reviewer asked** and counts from when the PR was opened or marked ready. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists requests to you before requests to your team, then longest wait first; drafts come after them, and requests with failing checks last. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
 
 Two badges in **Review requested** say when your review unblocks more than itself:
 

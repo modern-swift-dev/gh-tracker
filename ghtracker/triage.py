@@ -327,12 +327,12 @@ def _lane_of_mine(pr: PullRequest, found: _Findings) -> Lane:
 
 
 def _lane_of_theirs(role: Role, found: _Findings) -> Lane:
-    if found.checks_failing:
-        return Lane.REPLIES if found.pending_comments else Lane.REVIEW_CHECKS_FAILING
     if role is Role.REVIEWER:
         return Lane.REVIEW_REQUESTED
     if found.pending_comments:
         return Lane.REPLIES
+    if found.checks_failing:
+        return Lane.REVIEW_CHECKS_FAILING
     if found.unseen_commits is not None and found.unseen_commits.count:
         return Lane.NEW_COMMITS
     return Lane.FOLLOWING
@@ -362,6 +362,8 @@ def _badges(pr: PullRequest, role: Role, viewer: str, found: _Findings) -> tuple
     if found.checks_failing and found.checks_optional:
         tip = "GitHub would merge it all the same: none of the failing checks is required"
         badges.append(Badge("Optional checks failing", Tone.WARNING, f"{pr.url}/checks", tip))
+    elif found.checks_failing and role is Role.REVIEWER:
+        badges.append(Badge("Checks failing", Tone.DANGER, f"{pr.url}/checks"))
     if pr.review_thread_count > len(pr.review_threads):
         # Comments in the threads not read are not counted: say so rather than show a wrong count.
         label = f"Only {len(pr.review_threads)} of {pr.review_thread_count} threads checked"
@@ -624,7 +626,8 @@ def triage_all(
     """Triage every search's results, keeping the first role a pull request was found with, then sort by
     lane and least recently updated first. List the searches by priority: author, reviewer, participant.
 
-    Review requested is sorted otherwise: requests to you, then to your teams, longest wait first; drafts last.
+    Review requested is sorted otherwise: requests to you, then to your teams, longest wait first; then drafts, and
+    last the ones with failing checks.
 
     GitHub's search index lags behind: a pull request it still finds may have been closed or merged since.
     Those are left out."""
@@ -641,6 +644,8 @@ def triage_all(
     def order(item: TriagedPR) -> tuple[int, int, datetime]:
         if item.lane is not Lane.REVIEW_REQUESTED:
             return lane_order.index(item.lane), 0, item.pr.updated_at
+        if item.checks_failing:
+            return lane_order.index(item.lane), 3, item.wait.since if item.wait else item.pr.updated_at
         if item.wait is None:  # A draft: nobody waits on it yet.
             return lane_order.index(item.lane), 2, item.pr.updated_at
         personal = any(r.user == viewer for r in item.pr.review_requests)

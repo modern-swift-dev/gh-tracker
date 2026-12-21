@@ -372,16 +372,28 @@ class ParticipantTests(unittest.TestCase):
 class MyReviewsTests(unittest.TestCase):
     FAILING = rollup("FAILURE", check_run("test", "FAILURE"))
 
-    def test_failing_checks_go_to_a_quiet_section_unless_someone_replied_to_you(self) -> None:
-        asked = make_pr(author=user("bob"), commits=self.FAILING)
+    def test_failing_checks_go_to_a_quiet_section_unless_you_are_asked_or_answered(self) -> None:
         pushed = make_pr(author=user("bob"), commits=self.FAILING, reviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
-        for pr, role in ((asked, Role.REVIEWER), (pushed, Role.PARTICIPANT)):
-            lane = triage(pr, role, ME).lane
-            self.assertEqual(lane, Lane.REVIEW_CHECKS_FAILING)
-            self.assertFalse(lane.needs_you)
+        self.assertEqual(triage(pushed, Role.PARTICIPANT, ME).lane, Lane.REVIEW_CHECKS_FAILING)
+        self.assertFalse(Lane.REVIEW_CHECKS_FAILING.needs_you)
         replied = make_pr(author=user("bob"), commits=self.FAILING, reviewThreads={"nodes": [thread(comment("bob"), starter=ME)]})
-        for role in (Role.REVIEWER, Role.PARTICIPANT):
-            self.assertEqual(triage(replied, role, ME).lane, Lane.REPLIES)
+        self.assertEqual(triage(replied, Role.PARTICIPANT, ME).lane, Lane.REPLIES)
+        self.assertEqual(triage(replied, Role.REVIEWER, ME).lane, Lane.REVIEW_REQUESTED)
+
+    def test_review_requests_with_failing_checks_come_last_with_a_badge(self) -> None:
+        def asked(number: int, **overrides: Any) -> PullRequest:
+            return make_pr(number=number, url=f"https://x/{number}", author=user("bob"), reviewRequests=asking({"login": ME}), **overrides)
+
+        items = triage_all([(Role.REVIEWER, [
+            asked(1, commits=self.FAILING, createdAt="2026-11-01T10:00:00Z"),  # The longest wait.
+            asked(2, commits=self.FAILING, mergeStateStatus="UNSTABLE", reviewDecision="APPROVED"),
+            asked(3, isDraft=True),
+            asked(4),
+        ])], ME)
+        self.assertEqual([item.pr.number for item in items], [4, 3, 1, 2])
+        self.assertEqual({item.lane for item in items}, {Lane.REVIEW_REQUESTED})
+        badges = {item.pr.number: [b.label for b in item.badges] for item in items}
+        self.assertEqual((badges[1], badges[2], badges[4]), (["Checks failing"], ["Optional checks failing"], []))
 
     def test_reviewed_earlier_with_commits_since_is_new_commits(self) -> None:
         pr = make_pr(author=user("bob"), reviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
@@ -540,7 +552,6 @@ class ReviewRequestWaitTests(unittest.TestCase):
     def test_no_wait_where_nobody_waits_on_a_review(self) -> None:
         asked = {"author": user("bob"), "reviewRequests": asking({"login": ME})}
         self.assertIsNone(wait_of(make_pr(isDraft=True, **asked), Role.REVIEWER))
-        self.assertIsNone(wait_of(make_pr(commits=rollup("FAILURE", check_run("build", "FAILURE")), **asked), Role.REVIEWER))
         self.assertIsNone(wait_of(make_pr(**asked), Role.PARTICIPANT))
         self.assertIsNone(wait_of(make_pr(reviews={"nodes": [review("alice", "COMMENTED")]}), Role.AUTHOR))  # Reviewed, nobody asked again.
 

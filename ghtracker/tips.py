@@ -66,7 +66,7 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.REVIEW_ORDER: (
         "#lane-review > summary h2",
         "Which review first",
-        "Requests to you come before requests to your teams, then the longest wait first. Look out for "
+        "Requests to you come before requests to your teams, then the longest wait first; those with failing checks come last. Look out for "
         "<strong>Your approval unblocks it</strong> and <strong>Unblocks N stacked</strong>: those reviews free up "
         "the most.",
     ),
