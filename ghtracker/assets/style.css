@@ -280,6 +280,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 /* Lanes */
 .lane {
   margin-bottom: 16px;
+  scroll-margin-top: 16px; /* Where a tile scrolls it to (see app.js). */
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;

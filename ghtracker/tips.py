@@ -54,7 +54,7 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         ".tiles",
         "Most urgent first",
         "Each pull request sits in one section only: the first that matches. Click a tile to see just that section, "
-        "and again to see them all. Sections with a gray count don't need you, and start folded.",
+        "unfolded, and again to see them all, the others folded. Sections with a gray count don't need you, and start folded.",
     ),
     Tip.MERGE_STATUS: (
         ".pr > .status",

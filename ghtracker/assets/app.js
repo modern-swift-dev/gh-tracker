@@ -56,10 +56,16 @@
     for (const tile of tiles) tile.setAttribute("aria-pressed", String(tile.dataset.lane === focusedLane));
   };
 
+  // Focusing a lane unfolds it, folds every other one (so they stay folded once you see them all again),
+  // and scrolls to it.
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
   for (const tile of tiles) {
     tile.addEventListener("click", () => {
       focusedLane = focusedLane === tile.dataset.lane ? null : tile.dataset.lane;
+      if (focusedLane) for (const lane of lanes) lane.open = lane.dataset.lane === focusedLane;
       apply();
+      const focused = lanes.find((lane) => lane.dataset.lane === focusedLane && !lane.hidden);
+      focused?.scrollIntoView({ block: "start", behavior: motion.matches ? "auto" : "smooth" });
     });
   }
   input.addEventListener("input", apply);
