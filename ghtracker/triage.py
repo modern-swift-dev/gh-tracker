@@ -309,7 +309,7 @@ def _lane_of_mine(pr: PullRequest, found: _Findings) -> Lane:
 
 def _lane_of_theirs(role: Role, found: _Findings) -> Lane:
     if found.checks_failing:
-        return Lane.REVIEW_CHECKS_FAILING
+        return Lane.REPLIES if found.pending_comments else Lane.REVIEW_CHECKS_FAILING
     if role is Role.REVIEWER:
         return Lane.REVIEW_REQUESTED
     if found.pending_comments:

@@ -343,13 +343,16 @@ class ParticipantTests(unittest.TestCase):
 class MyReviewsTests(unittest.TestCase):
     FAILING = rollup("FAILURE", check_run("test", "FAILURE"))
 
-    def test_failing_checks_go_to_a_quiet_section_whatever_else_is_new(self) -> None:
+    def test_failing_checks_go_to_a_quiet_section_unless_someone_replied_to_you(self) -> None:
         asked = make_pr(author=user("bob"), commits=self.FAILING)
-        replied = make_pr(author=user("bob"), commits=self.FAILING, reviewThreads={"nodes": [thread(comment("bob"), starter=ME)]})
-        for pr, role in ((asked, Role.REVIEWER), (replied, Role.PARTICIPANT)):
+        pushed = make_pr(author=user("bob"), commits=self.FAILING, reviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
+        for pr, role in ((asked, Role.REVIEWER), (pushed, Role.PARTICIPANT)):
             lane = triage(pr, role, ME).lane
             self.assertEqual(lane, Lane.REVIEW_CHECKS_FAILING)
             self.assertFalse(lane.needs_you)
+        replied = make_pr(author=user("bob"), commits=self.FAILING, reviewThreads={"nodes": [thread(comment("bob"), starter=ME)]})
+        for role in (Role.REVIEWER, Role.PARTICIPANT):
+            self.assertEqual(triage(replied, role, ME).lane, Lane.REPLIES)
 
     def test_reviewed_earlier_with_commits_since_is_new_commits(self) -> None:
         pr = make_pr(author=user("bob"), reviews={"nodes": [review(ME, "COMMENTED", on="c1")]})

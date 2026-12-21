@@ -77,7 +77,7 @@ Others' PRs. The ones you're only involved in are limited to those updated durin
 
 | Section | When… |
 | --- | --- |
-| Checks failing | any of its checks is failing, optional ones included: not worth reviewing yet. Collapsed and not counted as needing you |
+| Checks failing | any of its checks is failing, optional ones included: not worth reviewing yet. Collapsed and not counted as needing you. If someone replied to you, it's under **Replies to you** instead |
 | Review requested | your review is requested, for the first time or again |
 | Replies to you | someone replied in a review thread you started, or the latest comment @mentions you |
 | New commits | you reviewed it before, and commits were pushed since |
