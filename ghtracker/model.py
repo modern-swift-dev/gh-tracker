@@ -179,7 +179,7 @@ class PullRequest:
     review_decision: ReviewDecision | None
     author: Actor | None
     labels: tuple[Label, ...]
-    review_requests: tuple[ReviewRequest, ...]
+    review_requests: tuple[ReviewRequest, ...]  # Of people and teams. Bots' are left out: nobody waits on them.
     latest_reviews: tuple[Review, ...]  # Each reviewer's last review, replies to threads included.
     verdicts: tuple[Review, ...]  # Each reviewer's last review that wasn't only comments: those don't change a verdict.
     review_threads: tuple[ReviewThread, ...]  # The first 50.
@@ -320,7 +320,11 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         review_decision=ReviewDecision(node["reviewDecision"]) if node["reviewDecision"] else None,
         author=_actor(node["author"]),
         labels=tuple(Label(name=n["name"], color=n["color"]) for n in _nodes(node["labels"])),
-        review_requests=tuple(_review_request(n["requestedReviewer"]) for n in _nodes(node["reviewRequests"])),
+        review_requests=tuple(
+            _review_request(n["requestedReviewer"])
+            for n in _nodes(node["reviewRequests"])
+            if (n["requestedReviewer"] or {}).get("__typename") != ActorKind.BOT
+        ),
         latest_reviews=_last_by_author(reviews),
         verdicts=_last_by_author(r for r in reviews if r.state is not ReviewState.COMMENTED),
         review_threads=tuple(

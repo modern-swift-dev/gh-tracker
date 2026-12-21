@@ -234,6 +234,10 @@ class AuthoredLaneTests(unittest.TestCase):
         self.assertEqual(lane_of(make_pr(reviewDecision="APPROVED", **red)), Lane.READY_TO_MERGE)
         self.assertEqual(lane_of(make_pr(reviewDecision=None, **red)), Lane.CHECKS_FAILING)  # No rules: every check is optional.
 
+    def test_a_bot_asked_to_review_does_not_hold_up_the_merge(self) -> None:
+        bot = {"nodes": [{"requestedReviewer": user("copilot", "Bot")}]}
+        self.assertEqual(lane_of(make_pr(mergeStateStatus="CLEAN", reviewDecision=None, reviewRequests=bot)), Lane.READY_TO_MERGE)
+
     def test_draft_wins_over_everything(self) -> None:
         pr = make_pr(isDraft=True, mergeable="CONFLICTING", commits=rollup("FAILURE", check_run("test", "FAILURE")))
         self.assertEqual(lane_of(pr), Lane.DRAFT)

@@ -65,7 +65,7 @@ The PRs you opened. Each goes into the first section that matches:
 | Needs rebase | it has merge conflicts, or branch protection says it's behind its base branch |
 | Checks failing | a CI check run or commit status failed, unless it's approved and GitHub would merge it all the same: then the failing checks are optional, and a badge says so. (Without an approval required, GitHub calls every check optional, so they count.) |
 | Awaiting your reply | someone else spoke last in an unresolved review thread, or the last comment by a person isn't yours and came after your last commit |
-| Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it, and it isn't [stacked](#stacks) on another open PR |
+| Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it (bots don't count), and it isn't [stacked](#stacks) on another open PR |
 | Waiting on others | none of the above, e.g. reviews pending or checks running |
 | Drafts | it's a draft (checked first) |
 
