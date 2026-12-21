@@ -220,7 +220,7 @@ class LoadTests(unittest.TestCase):
             },
         }
         teams = [[{"slug": "core", "organization": {"login": "acme"}}], [{"slug": "web", "organization": {"login": "acme"}}]]
-        (pr,) = parse_history(json.dumps([{"data": {"viewer": {"login": ME}, "search": {"nodes": [node, {}]}}}]).encode())
+        (pr,) = parse_history(json.dumps([{"viewer": {"login": ME}, "search": {"nodes": [node, {}]}}]).encode())
         self.assertEqual(parse_teams(json.dumps(teams).encode()), frozenset({"acme/core", "acme/web"}))
         self.assertEqual(pr.merged_at, datetime(2026, 12, 2, 10, tzinfo=UTC))
         self.assertEqual(

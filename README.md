@@ -17,6 +17,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 - **Data from…** under the title is the age of the oldest data on the page, kept current every minute. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
 - **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't fetch.
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. The page waits another `GHT_CACHE_TTL` before trying again on its own.
+- **What could be read is kept:** when GitHub refuses only some PRs of a download, such as one organization's, the others are updated, and those are shown as last fetched. An answer that can't be read never replaces what's cached.
 - **Closed or merged PRs are left out:** GitHub's search can still find a PR for a while after it's closed or merged; each PR's own state is checked.
 - **Cut lists say so:**
   - **Review threads:** only the first 50 of a PR are checked, and a badge says when there are more.

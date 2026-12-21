@@ -21,7 +21,7 @@ from ghtracker.launch import LaunchError, render_prompt, resolve_workdir
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler
 from ghtracker.triage import Role, triage
 
-from .test_triage import ME, make_pr
+from .test_triage import ME, make_pr, user
 
 
 class ConfigTests(unittest.TestCase):
@@ -94,7 +94,7 @@ class ServerTests(unittest.TestCase):
         for name in ("review-requested.json", "involved.json"):
             (cache / name).write_text(json.dumps({"viewer": ME, "pullRequests": []}))
         for name in ("reviewed.json", "authored-history.json"):
-            (cache / name).write_text(json.dumps([_search_page([])]))
+            (cache / name).write_text(json.dumps([_search_data([])]))
         (cache / "teams.json").write_text("[[]]")
 
         self.cache = cache
@@ -156,7 +156,7 @@ class ServerTests(unittest.TestCase):
     def test_author_parameters_filter_my_reviews_and_tick_the_menu(self) -> None:
         def by(login: str, number: int, repo: str = "acme/app") -> dict[str, Any]:
             return _pr_node() | {"number": number, "url": f"https://github.com/{repo}/pull/{number}", "repository": {"nameWithOwner": repo},
-                                 "author": {"__typename": "User", "login": login}}
+                                 "author": user(login)}
         (self.cache / "review-requested.json").write_text(json.dumps({"viewer": ME, "pullRequests": [by("bob", 2), by("carol", 3), by("carol", 4, "acme/web")]}))
         host = {"Host": f"localhost:{self.port}"}
 
@@ -378,6 +378,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(store.batches, [25, 5])
             self.assertEqual(len(store.snapshot().items), 30)
 
+
     def test_an_answer_that_is_not_json_is_an_error_and_is_not_retried_at_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
@@ -392,9 +393,7 @@ class StoreTests(unittest.TestCase):
             store = _FakeGitHub(Path(tmp), Path("unused"), ttl_seconds=60)
             store.refresh()
             broken = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
-            broken.answer = lambda command: (
-                b'{"data": {"nodes": [{"title": "Not all of it"}]}}' if "ids[]=PR_1" in command else json.dumps([_search_page([{"id": "PR_1"}])]).encode()
-            )
+            broken.answer = lambda command: _answer({"nodes": [{"id": "PR_1"}]}) if "ids[]=PR_1" in command else _answer(_search_data([{"id": "PR_1"}]))
             broken.refresh()
             self.assertIn("could not be read (KeyError", broken.last_error or "")
             self.assertEqual([i.pr.number for i in broken.snapshot().items], [1])
@@ -406,6 +405,54 @@ class StoreTests(unittest.TestCase):
                 store.refresh()
             self.assertEqual(store.last_error, "The fetch stopped unexpectedly (OSError: disk full).")
             self.assertFalse(store.refresh_in_background_if_stale())
+
+    def test_what_could_be_read_is_kept_when_some_could_not(self) -> None:
+        """One pull request is refused, as when its organization requires single sign-on: gh fails, yet prints the rest."""
+        def answer(command: tuple[str, ...]) -> bytes:
+            if "user/teams" in command:
+                return b"[[]]"
+            if "ids[]=PR_1" in command:
+                raise FetchError("gh: SAML", _answer({"nodes": [None, _pr_node() | {"id": "PR_2", "number": 2, "url": "https://x/2"}, None]}, ["SAML", "SAML"]))
+            return _answer(_search_data([{"id": "PR_1"}, {"id": "PR_2"}, {"id": "PR_3"}] if any("is:open is:pr archived:false author:@me" in part for part in command) else []))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cached = _pr_node() | {"title": "As last fetched"}  # PR_1; PR_3 was never read.
+            (Path(tmp) / "authored.json").write_text(json.dumps({"viewer": ME, "pullRequests": [cached]}))
+            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
+            store.answer = answer
+            store.refresh()
+            self.assertTrue((store.last_error or "").startswith("Could not fetch all your pull requests: SAML. An organization requires single sign-on"), store.last_error)
+            self.assertEqual({i.pr.number: i.pr.title for i in store.snapshot().items}, {1: "As last fetched", 2: "Add feature"})
+
+    def test_an_error_without_data_fails_the_download(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
+
+            def refuse(command: tuple[str, ...]) -> bytes:
+                raise FetchError("gh: rate limited", b'{"data": {"viewer": {"login": "me"}, "search": null}, "errors": [{"message": "rate limited"}]}')
+
+            store.answer = refuse
+            store.refresh()
+            self.assertIn("Could not fetch your pull requests: gh: rate limited.", store.last_error or "")
+            self.assertFalse(store.has_cache())
+
+    def test_every_page_of_a_search_is_read(self) -> None:
+        def answer(command: tuple[str, ...]) -> bytes:
+            if "user/teams" in command:
+                return b"[[]]"
+            ids = [part.removeprefix("ids[]=") for part in command if part.startswith("ids[]=")]
+            if ids:
+                return _answer({"nodes": [_pr_node() | {"id": i, "url": f"https://x/{i}"} for i in ids]})
+            if not any("is:open" in part for part in command):
+                return _answer(_search_data([]))
+            return _answer(_search_data([{"id": "PR_2"}]) if "endCursor=next" in command else _search_data([{"id": "PR_1"}], next_page="next"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
+            store.answer = answer
+            store.refresh()
+            self.assertIsNone(store.last_error)
+            self.assertEqual(len(store.snapshot().items), 2)
 
 
 class _Answering(Store):
@@ -430,10 +477,10 @@ class _ManyPullRequests(Store):
         ids = [int(part.removeprefix("ids[]=PR_")) for part in command if part.startswith("ids[]=")]
         if ids:
             self.batches.append(len(ids))
-            nodes = [_pr_node() | {"number": n, "url": f"https://github.com/acme/app/pull/{n}"} for n in ids]
-            return json.dumps({"data": {"nodes": nodes}}).encode()
+            nodes = [_pr_node() | {"id": f"PR_{n}", "number": n, "url": f"https://github.com/acme/app/pull/{n}"} for n in ids]
+            return _answer({"nodes": nodes})
         mine = any(" author:@me" in part and "is:open" in part for part in command)  # Not -author:@me.
-        return json.dumps([_search_page([{"id": f"PR_{n}"} for n in range(1, 31)] if mine else [])]).encode()
+        return _answer(_search_data([{"id": f"PR_{n}"} for n in range(1, 31)] if mine else []))
 
 
 class _FakeGitHub(Store):
@@ -449,9 +496,9 @@ class _FakeGitHub(Store):
             return b"[[]]"
         if "-f" in command and command[command.index("-f") + 1].startswith("ids[]="):  # Pull requests read by id.
             ids = [part.removeprefix("ids[]=") for part in command if part.startswith("ids[]=")]
-            return json.dumps({"data": {"nodes": [_pr_node() if pr_id == "PR_1" else None for pr_id in ids]}}).encode()
-        nodes = [{"id": "PR_1"}, {}] if any("author:@me" in part and "is:open" in part for part in command) else []
-        return json.dumps([_search_page(nodes)]).encode()
+            return _answer({"nodes": [_pr_node() if pr_id == "PR_1" else None for pr_id in ids]})
+        nodes: list[dict[str, Any] | None] = [{"id": "PR_1"}, {}] if any("author:@me" in part and "is:open" in part for part in command) else []
+        return _answer(_search_data(nodes))
 
 
 class _SlowStatistics(_FakeGitHub):
@@ -483,12 +530,17 @@ class _SlowStore(Store):
         return "Could not fetch your review requests: rate limited." if self.fail else None
 
 
-def _search_page(nodes: list[dict[str, Any]]) -> dict[str, Any]:
-    return {"data": {"viewer": {"login": ME}, "search": {"nodes": nodes}}}
+def _search_data(nodes: list[dict[str, Any] | None], next_page: str | None = None) -> dict[str, Any]:
+    return {"viewer": {"login": ME}, "search": {"pageInfo": {"hasNextPage": next_page is not None, "endCursor": next_page}, "nodes": nodes}}
+
+
+def _answer(data: dict[str, Any], errors: list[str] | None = None) -> bytes:
+    return json.dumps({"data": data} | ({"errors": [{"message": e} for e in errors]} if errors else {})).encode()
 
 
 def _pr_node() -> dict[str, Any]:
     return {
+        "id": "PR_1",
         "number": 1,
         "title": "Add feature",
         "url": "https://github.com/acme/app/pull/1",
@@ -506,7 +558,7 @@ def _pr_node() -> dict[str, Any]:
         "mergeStateStatus": "BLOCKED",
         "reviewDecision": None,
         "repository": {"nameWithOwner": "acme/app"},
-        "author": {"__typename": "User", "login": ME},
+        "author": user(ME),
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},
         "latestReviews": {"nodes": []},

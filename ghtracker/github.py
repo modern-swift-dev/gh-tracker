@@ -8,7 +8,7 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -37,7 +37,9 @@ _BATCH = 25
 
 
 class FetchError(Exception):
-    pass
+    def __init__(self, message: str, output: bytes = b"") -> None:
+        super().__init__(message)
+        self.output = output  # What gh printed all the same: GitHub can answer in part.
 
 
 # What reading an answer of another shape than expected raises, such as an error page instead of JSON.
@@ -78,19 +80,25 @@ _SSO_HINT = (
 
 
 @dataclass(frozen=True)
+class _Fetched:
+    content: bytes
+    problem: str | None = None  # Why GitHub left some of it out, if it did.
+
+
+@dataclass(frozen=True)
 class _Download:
     path: Path
-    fetch: Callable[[], bytes]
+    fetch: Callable[[], _Fetched]
     parse: Callable[[bytes], object]  # How the file is read later: an answer it can't read isn't saved.
     query_digest: str | None  # Of the query it runs, saved next to its file; None for a download without a query.
 
-    def run(self) -> bytes:
+    def run(self) -> _Fetched:
         try:
-            output = self.fetch()
-            self.parse(output)
+            fetched = self.fetch()
+            self.parse(fetched.content)
         except _UNREADABLE as error:
-            raise FetchError(f"GitHub's answer could not be read ({type(error).__name__}: {error})") from error
-        return output
+            raise _unreadable(error) from error
+        return fetched
 
 
 @dataclass(frozen=True)
@@ -253,13 +261,18 @@ class Store:
         pulls = _digest(self._pulls_query) if self._pulls_query.exists() else None
         history = _digest(self._history_query) if self._history_query.exists() else None
         downloads = [
-            _Download(path, partial(self._pulls, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")), parse_search, pulls)
+            _Download(
+                path,
+                partial(self._pulls, path, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")),
+                parse_search,
+                pulls,
+            )
             for path, (_, qualifiers, role) in zip(self._paths, _SEARCHES, strict=True)
         ]
         downloads += [
-            _Download(self._reviewed_path, partial(self._download, self._graphql(self._history_query, f"{_REVIEWED[1]} updated:>={since}")), parse_history, history),
-            _Download(self._authored_path, partial(self._download, self._graphql(self._history_query, f"{_AUTHORED_HISTORY[1]} updated:>={since}")), parse_history, history),
-            _Download(self._teams_path, partial(self._download, ("gh", "api", "user/teams", "--paginate", "--slurp")), parse_teams, None),
+            _Download(self._reviewed_path, partial(self._history, f"{_REVIEWED[1]} updated:>={since}"), parse_history, history),
+            _Download(self._authored_path, partial(self._history, f"{_AUTHORED_HISTORY[1]} updated:>={since}"), parse_history, history),
+            _Download(self._teams_path, self._teams, parse_teams, None),
         ]
         page = len(self._paths)
         with ThreadPoolExecutor(max_workers=len(downloads)) as pool:
@@ -272,43 +285,95 @@ class Store:
         message = " ".join(e if e.endswith(".") else e + "." for e in errors)
         return message + (_SSO_HINT if "SAML" in message or "single sign-on" in message.lower() else "")
 
-    def _save(self, downloads: list[_Download], futures: list[Future[bytes]]) -> list[str]:
+    def _save(self, downloads: list[_Download], futures: list[Future[_Fetched]]) -> list[str]:
         """Waits for the downloads and saves those that succeed, with their query's digest. Returns what failed."""
-        outputs: list[bytes] = []
+        results: list[_Fetched | None] = []
         errors: list[str] = []
         for download, future in zip(downloads, futures, strict=True):
+            name = _NAMES[download.path.name]
             try:
-                outputs.append(future.result())
+                fetched = future.result()
             except FetchError as error:
-                outputs.append(b"")
-                errors.append(f"Could not fetch {_NAMES[download.path.name]}: {error}")
+                results.append(None)
+                errors.append(f"Could not fetch {name}: {error}")
+            else:
+                results.append(fetched)
+                if fetched.problem:
+                    errors.append(f"Could not fetch all {name}: {fetched.problem}")
         with self._files_lock:
-            for download, output in zip(downloads, outputs, strict=True):
-                if output:
-                    tmp = download.path.with_suffix(".json.tmp")
-                    tmp.write_bytes(output)
-                    tmp.replace(download.path)
+            for download, result in zip(downloads, results, strict=True):
+                if result is not None:
+                    _write(download.path, result.content)
                     if download.query_digest is not None:
                         _digest_path(download.path).write_text(download.query_digest)
                 elif self._outdated(download.path):
                     download.path.unlink()  # Can't be read anymore: better shown as missing, with the error.
         return errors
 
-    def _pulls(self, search: str) -> bytes:
+    def _pulls(self, path: Path, search: str) -> _Fetched:
         """Finds the pull requests, then reads them by id, as JSON for parse_search. GitHub charges a search for all
-        it could return for each of its results, found or not; reading by id is charged only for those found."""
-        pages: list[dict[str, Any]] = json.loads(self._download(self._graphql(self._search_query, search)))
-        ids = [node["id"] for page in pages for node in page["data"]["search"]["nodes"] if node]  # Non-PR hits are empty.
-        pull_requests: list[dict[str, Any]] = []
-        for start in range(0, len(ids), _BATCH):
-            ids_args = (arg for pr_id in ids[start : start + _BATCH] for arg in ("-f", f"ids[]={pr_id}"))
-            response = json.loads(self._download(("gh", "api", "graphql", "-F", f"query=@{self._pulls_query}", *ids_args)))
-            pull_requests += (node for node in response["data"]["nodes"] if node)  # Null when deleted since the search.
-        return json.dumps({"viewer": pages[0]["data"]["viewer"]["login"], "pullRequests": pull_requests}).encode()
+        it could return for each of its results, found or not; reading by id is charged only for those found.
+        One that is found but can't be read is kept as last fetched."""
+        pages, problems = self._search(self._search_query, search)
+        ids = [node["id"] for page in pages for node in page["search"]["nodes"] if node]  # Non-PR hits are empty.
+        nodes, more_problems = self._read(ids)
+        if len(nodes) < len(ids):
+            nodes = self._cached_nodes(path) | nodes
+        content = {"viewer": pages[0]["viewer"]["login"], "pullRequests": [nodes[pr_id] for pr_id in ids if pr_id in nodes]}
+        return _Fetched(json.dumps(content).encode(), _joined(problems + more_problems))
 
-    @staticmethod
-    def _graphql(query: Path, search: str) -> tuple[str, ...]:
-        return ("gh", "api", "graphql", "--paginate", "--slurp", "-F", f"query=@{query}", "-f", f"q={search}")
+    def _history(self, search: str) -> _Fetched:
+        pages, problems = self._search(self._history_query, search)
+        return _Fetched(json.dumps(pages).encode(), _joined(problems))
+
+    def _teams(self) -> _Fetched:
+        return _Fetched(self._download(("gh", "api", "user/teams", "--paginate", "--slurp")))
+
+    def _cached_nodes(self, path: Path) -> dict[str, dict[str, Any]]:
+        """A page's search's pull requests as last fetched, by id."""
+        return {node["id"]: node for node in json.loads(path.read_bytes())["pullRequests"]} if self._usable(path) else {}
+
+    def _read(self, ids: Sequence[str]) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        """The pull requests that could be read, by id, and why others couldn't."""
+        nodes: dict[str, dict[str, Any]] = {}
+        problems: list[str] = []
+        for start in range(0, len(ids), _BATCH):
+            batch = ids[start : start + _BATCH]
+            data, batch_problems = self._graphql(self._pulls_query, *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")))
+            nodes |= {pr_id: node for pr_id, node in zip(batch, data["nodes"], strict=True) if node}
+            problems += batch_problems
+        return nodes, problems
+
+    def _search(self, query: Path, search: str) -> tuple[list[dict[str, Any]], list[str]]:
+        """Every page of the search's results, and why some are missing."""
+        pages: list[dict[str, Any]] = []
+        problems: list[str] = []
+        cursor: tuple[str, ...] = ()
+        while True:
+            data, page_problems = self._graphql(query, "-f", f"q={search}", *cursor)
+            pages.append(data)
+            problems += page_problems
+            page_info = data["search"]["pageInfo"]
+            if not page_info["hasNextPage"]:
+                return pages, problems
+            cursor = ("-f", f"endCursor={page_info['endCursor']}")
+
+    def _graphql(self, query: Path, *variables: str) -> tuple[dict[str, Any], list[str]]:
+        """The query's data, and GitHub's errors about what it left out: one organization requiring single sign-on
+        doesn't hide the others' pull requests. Raises FetchError when there is nothing to use."""
+        try:
+            output = self._download(("gh", "api", "graphql", "-F", f"query=@{query}", *variables))
+        except FetchError as error:
+            try:
+                answer = json.loads(error.output)
+                data, problems = answer["data"], [str(e["message"]) for e in answer["errors"]]
+            except _UNREADABLE:
+                raise error from None
+            if not data or None in data.values():
+                raise
+            return data, problems
+        data = json.loads(output)["data"]
+        return data, []
 
     @staticmethod
     def _download(command: tuple[str, ...]) -> bytes:
@@ -317,8 +382,25 @@ class Store:
         except (OSError, subprocess.TimeoutExpired) as error:
             raise FetchError(f"Could not run gh: {error}") from error
         if result.returncode != 0:
-            raise FetchError(result.stderr.decode(errors="replace").strip() or f"gh exited with {result.returncode}")
+            message = result.stderr.decode(errors="replace").strip() or f"gh exited with {result.returncode}"
+            raise FetchError(message, result.stdout)
         return result.stdout
+
+
+def _unreadable(error: Exception) -> FetchError:
+    return FetchError(f"GitHub's answer could not be read ({type(error).__name__}: {error})")
+
+
+def _joined(problems: list[str]) -> str | None:
+    """Each problem once, and only the first few: a whole batch can fail for the same reason."""
+    return "; ".join(list(dict.fromkeys(problems))[:3]) or None
+
+
+def _write(path: Path, content: bytes) -> None:
+    """Replaces the file at once, so it's never seen half-written."""
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_bytes(content)
+    tmp.replace(path)
 
 
 def _digest(query: Path) -> str:

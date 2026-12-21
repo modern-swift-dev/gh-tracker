@@ -2,6 +2,7 @@
 query($ids: [ID!]!) {
   nodes(ids: $ids) {
     ... on PullRequest {
+      id
       number
       title
       url

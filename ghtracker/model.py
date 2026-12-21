@@ -158,6 +158,7 @@ class StackedOn:
 
 @dataclass(frozen=True)
 class PullRequest:
+    id: str  # GitHub's, to read it again.
     number: int
     title: str
     url: str
@@ -239,7 +240,7 @@ class PullRequestHistory:
 
 
 def parse_history(content: bytes) -> tuple[PullRequestHistory, ...]:
-    """Reads the output of `gh api graphql --paginate --slurp` run with queries/history.graphql."""
+    """Reads what Store saves for the statistics: the pages of a search run with queries/history.graphql."""
     pages: list[dict[str, Any]] = json.loads(content)
     return tuple(
         PullRequestHistory(
@@ -251,7 +252,7 @@ def parse_history(content: bytes) -> tuple[PullRequestHistory, ...]:
             events_cut=node["timelineItems"]["pageInfo"]["hasNextPage"],
         )
         for page in pages
-        for node in page["data"]["search"]["nodes"]
+        for node in page["search"]["nodes"]
         if node
     )
 
@@ -291,6 +292,7 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
     rollup = head_commit["statusCheckRollup"] if head_commit else None
     last_comments = _nodes(node["comments"])
     return PullRequest(
+        id=node["id"],
         number=node["number"],
         title=node["title"],
         url=node["url"],

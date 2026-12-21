@@ -35,6 +35,7 @@ NO_STATS = review_stats([], [], ME, frozenset(), Goals(per_workday=5, per_workwe
 def make_pr(**overrides: Any) -> PullRequest:
     """A mergeable, unreviewed pull request with no checks; override any GraphQL field."""
     node: dict[str, Any] = {
+        "id": "PR_1",
         "number": 1,
         "title": "Add feature",
         "url": "https://github.com/acme/app/pull/1",
