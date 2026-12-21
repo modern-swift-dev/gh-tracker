@@ -254,7 +254,8 @@
       for (;;) {
         const status = await (await fetch("/status")).json();
         if (!status.refreshing) {
-          if (waiting || status.fetched_at !== generated.dateTime) showNewData();
+          // Newer data, or an agent that started or ended since the page was made.
+          if (waiting || status.fetched_at !== generated.dateTime || status.running !== document.body.dataset.running) showNewData();
           return;
         }
         waiting = true;
@@ -419,6 +420,7 @@
     try {
       const { message } = await post("/launch", { action: item.dataset.action, agent: agent.value, url: row.dataset.url });
       notify(message);
+      setTimeout(check, 6000); // Shows it running on its row, once the message is gone.
     } catch (error) {
       notify(error.message, true);
     }

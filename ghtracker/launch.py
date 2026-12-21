@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 import shlex
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import Action, Agent
+from .runs import record_run
 from .triage import TriagedPR
 
 
@@ -22,8 +23,9 @@ def launch(action: Action, agent: Agent, item: TriagedPR, workdir_template: str,
     workdir = resolve_workdir(workdir_template, pr.repo)
     prompt = render_prompt(action.path.read_text(), item, workdir)
 
+    now = datetime.now(UTC)
     runs_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
     base = runs_dir / f"{stamp}-{action.id}-{pr.repo.replace('/', '-')}-{pr.number}"
     prompt_file = base.with_suffix(".md")
     script = base.with_suffix(".command")
@@ -44,6 +46,7 @@ def launch(action: Action, agent: Agent, item: TriagedPR, workdir_template: str,
     result = subprocess.run(["open", str(script)], capture_output=True, text=True)
     if result.returncode != 0:
         raise LaunchError(f"Could not open a terminal: {result.stderr.strip()}")
+    record_run(script, pr.url, action.label, agent.name, now)
     return workdir
 
 

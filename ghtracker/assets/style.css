@@ -422,6 +422,7 @@ a.stat.unseen:hover { text-decoration: underline; text-underline-offset: 2px; }
   background: color-mix(in srgb, var(--tone) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--tone) 24%, transparent);
 }
+.agent-run { max-width: none; } /* Its time comes last, where it would be cut. */
 a.badge:hover { background: color-mix(in srgb, var(--tone) 20%, transparent); }
 .tone-danger { --tone: var(--danger); }
 .tone-warning { --tone: var(--warning); }

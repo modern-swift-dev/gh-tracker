@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,6 +22,7 @@ from .config import ROOT, Config, load_actions
 from .github import FetchError, Snapshot, Store
 from .launch import LaunchError, launch
 from .render import Controls, render_page
+from .runs import recent_runs
 from .stats import Goals, ReviewStats, review_stats
 from .triage import FollowWindow, TriagedPR, View, by_authors, in_repositories, within_window
 
@@ -32,6 +34,7 @@ TOKEN_HEADER = "X-GHT-Token"
 class App:
     config: Config
     store: Store
+    runs_dir: Path
     # Sent with every POST. Other web pages cannot read it or set the header, so they
     # cannot make this server refresh or launch agents on your behalf.
     token: str
@@ -46,7 +49,7 @@ class LocalServer(ThreadingHTTPServer):
 
 def serve(config: Config) -> None:
     store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds, config.long_lived_branches)
-    app = App(config=config, store=store, token=secrets.token_urlsafe(24))
+    app = App(config=config, store=store, runs_dir=BUILD_DIR / "runs", token=secrets.token_urlsafe(24))
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
     print(f"Serving on http://127.0.0.1:{config.port} (Ctrl-C to stop)", file=sys.stderr)
     try:
@@ -120,6 +123,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         review_target=timedelta(hours=app.config.review_target_hours),
         now=now,
         needs_you=dict(Counter(item.lane.view for item in picked if item.lane.needs_you)),
+        runs=recent_runs(app.runs_dir, now),
     )
     items = [item for item in picked if item.lane.view is query.view]
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
@@ -158,7 +162,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             # Open pages ask every minute: this is also what keeps a page left open up to date.
             refreshing = app.store.refresh_in_background_if_stale()
             fetched_at = app.store.fetched_at()
-            self._json(HTTPStatus.OK, {"refreshing": refreshing, "fetched_at": fetched_at.isoformat() if fetched_at else None})
+            running = [run.id for run in recent_runs(app.runs_dir, datetime.now(UTC)) if run.is_running]
+            self._json(
+                HTTPStatus.OK,
+                {"refreshing": refreshing, "fetched_at": fetched_at.isoformat() if fetched_at else None, "running": " ".join(running)},
+            )
 
         def _serve_page(self, query: PageQuery) -> None:
             if not app.store.has_cache():
@@ -203,7 +211,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {'action' if action is None else 'agent'}: reload the page."})
                 return
             try:
-                workdir = launch(action, agent, item, app.config.workdir_template, BUILD_DIR / "runs")
+                workdir = launch(action, agent, item, app.config.workdir_template, app.runs_dir)
             except LaunchError as e:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
                 return

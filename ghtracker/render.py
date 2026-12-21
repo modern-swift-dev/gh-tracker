@@ -10,6 +10,7 @@ from urllib.parse import urlencode, urlsplit
 from pathlib import Path
 
 from .config import Action
+from .runs import Run
 from .tips import Tip
 from .stats import WORKDAY_END, WORKDAY_START, Outcome, ReviewStats, Turnaround, p95, working_time
 from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks
@@ -37,6 +38,7 @@ class Controls:
     review_target: timedelta  # Working time a review should wait at most: waits past it are coloured.
     now: datetime  # What waits are measured to.
     needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
+    runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request, oldest first.
 
 
 def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats | None) -> str:
@@ -54,7 +56,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         else "<strong>You're all caught up.</strong> Nothing needs you right now"
     )
     tiles = "".join(_tile(lane, _row_count(by_lane[lane])) for lane in lanes_in_view)
-    rows = _RowContext(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now)
+    rows = _RowContext(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs)
     lanes = "".join(_lane(lane, by_lane[lane], rows) for lane in lanes_in_view if by_lane[lane])
     error = (
         f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
@@ -71,7 +73,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
 <title>PR tracker</title>
 <style>{(_ASSETS / "style.css").read_text()}</style>
 </head>
-<body{" data-refreshing" if controls.refreshing else ""}>
+<body{" data-refreshing" if controls.refreshing else ""} data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}">
 <div class="wrap">
   <header class="top">
     <div>
@@ -435,6 +437,7 @@ class _RowContext:
     show_repo: bool  # With one repository picked, every row would repeat it.
     review_target: timedelta
     now: datetime
+    runs: tuple[Run, ...]
 
 
 def _lane(lane: Lane, groups: list[TriagedPR | Stack], rows: _RowContext) -> str:
@@ -535,6 +538,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             labels,
             _checks_toggle(item, panel_id) if mine else "",
             _ask_again(item),
+            _run_badges(item, rows),
             _wait(item, item.wait, rows) if item.wait else "",
             extras,
             *(_badge(b) for b in item.badges),
@@ -571,6 +575,17 @@ def _ask_again(item: TriagedPR) -> str:
     names = ", ".join(f"@{login}" for login in item.ask_again)
     tip = f"You pushed commits since {names} requested changes. Requests another review on GitHub"
     return f'<button type="button" class="toggle ask-again" data-names="{escape(names)}" title="{escape(tip)}">{_ICON_AGAIN}Ask {escape(names)} to review again</button>'
+
+
+def _run_badges(item: TriagedPR, rows: _RowContext) -> str:
+    """Every agent still running on the pull request, or failing that the last one that ended."""
+    runs = [run for run in rows.runs if run.url == item.pr.url]
+    shown = [run for run in runs if run.is_running] or runs[-1:]
+    return "".join(
+        f'<span class="badge agent-run tone-{(Tone.INFO if run.is_running else Tone.NEUTRAL).value}" title="{escape(run.agent)}, in a terminal window">'
+        f'{escape(run.action)} {"running" if run.is_running else "ended"} · started {_time(run.started_at)}</span>'
+        for run in shown
+    )
 
 
 def _wait(item: TriagedPR, wait: Wait, rows: _RowContext) -> str:

@@ -11,13 +11,14 @@ import unittest
 from collections.abc import Callable
 from http.client import HTTPConnection
 from pathlib import Path
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
 from ghtracker.config import Config, load_actions, load_config
 from ghtracker.github import FetchError, Store
 from ghtracker.launch import LaunchError, render_prompt, resolve_workdir
+from ghtracker.runs import recent_runs, record_run
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler
 from ghtracker.triage import Lane, Role, triage
 
@@ -109,7 +110,7 @@ class ServerTests(unittest.TestCase):
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
-        self.app = App(config=config, store=store, token="secret")
+        self.app = App(config=config, store=store, runs_dir=self.cache / "runs", token="secret")
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -200,7 +201,7 @@ class ServerTests(unittest.TestCase):
         host = {"Host": f"localhost:{self.port}"}
         status, body = self.request("GET", "/", host)
         self.assertEqual(status, 200)
-        self.assertIn("<body data-refreshing>", body)
+        self.assertIn("<body data-refreshing ", body)
         self.assertIn("https://github.com/acme/app/pull/1", body)  # The cached data.
         self.assertEqual(json.loads(self.request("GET", "/status", host)[1])["refreshing"], True)
         self.request("GET", "/", host)  # Still running: no second fetch.
@@ -224,7 +225,7 @@ class ServerTests(unittest.TestCase):
         for path in self.cache.iterdir():
             os.utime(path, (0, 0))  # The page stayed open: its data got older than the TTL.
         status = json.loads(self.request("GET", "/status", host)[1])
-        self.assertEqual(status, {"refreshing": True, "fetched_at": "1970-01-01T00:00:00+00:00"})
+        self.assertEqual(status, {"refreshing": True, "fetched_at": "1970-01-01T00:00:00+00:00", "running": ""})
         store.done.wait(5)
         self.assertEqual(store.fetches, 1)
 
@@ -244,7 +245,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Some data could not be refreshed: it is shown as last fetched.</strong> Could not fetch your review requests: rate limited.", body)
         self.assertIn("data-failed", body)  # The data's age shows red.
-        self.assertIn("<body>", body)  # Waits a TTL before trying again on its own.
+        self.assertNotIn("<body data-refreshing", body)  # Waits a TTL before trying again on its own.
         self.assertEqual(store.fetches, 1)
 
     def test_page_is_served_while_the_statistics_are_fetched(self) -> None:
@@ -255,7 +256,7 @@ class ServerTests(unittest.TestCase):
         host = {"Host": f"localhost:{self.port}"}
         status, body = self.request("GET", "/", host)
         self.assertEqual(status, 200)
-        self.assertIn("<body data-refreshing>", body)
+        self.assertIn("<body data-refreshing ", body)
         self.assertIn("Fetching your review statistics…", body)
         store.release.set()
         store.refresh()
@@ -490,6 +491,27 @@ class StoreTests(unittest.TestCase):
             store.nodes = [_pr_node() | {"title": "Renamed"}]
             store.reread(["PR_1"])
             self.assertEqual((store.snapshot().items[0].pr.title, path.stat().st_mtime), ("Renamed", 1_000_000))
+
+
+class RunTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 20, 12, tzinfo=UTC)
+
+    def test_a_run_is_running_until_its_script_ends(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "with space.command"
+            script.write_text("#!/bin/zsh\nread\n")
+            script.chmod(0o755)
+            record_run(script, "https://x/1", "Babysit PR", "claude", self.NOW)
+            process = subprocess.Popen([str(script)], stdin=subprocess.PIPE)
+            try:
+                (run,) = recent_runs(Path(tmp), self.NOW)
+                self.assertTrue(run.is_running)
+                self.assertEqual((run.url, run.action, run.agent, run.started_at), ("https://x/1", "Babysit PR", "claude", self.NOW))
+                self.assertTrue(recent_runs(Path(tmp), self.NOW + timedelta(days=3)))  # Shown as long as it runs.
+            finally:
+                process.communicate(b"\n")
+            self.assertFalse(recent_runs(Path(tmp), self.NOW)[0].is_running)
+            self.assertEqual(recent_runs(Path(tmp), self.NOW + timedelta(days=3)), ())
 
 
 class _Answering(Store):
