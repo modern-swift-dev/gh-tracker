@@ -260,13 +260,13 @@ def triage(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str] = fro
 def _findings(pr: PullRequest, role: Role, viewer: str) -> _Findings:
     pending_reviewers = {r.user for r in pr.review_requests if r.user}
     approved = pr.review_decision is ReviewDecision.APPROVED or (
-        pr.review_decision is None and any(r.state is ReviewState.APPROVED for r in pr.latest_reviews)
+        pr.review_decision is None and any(r.state is ReviewState.APPROVED for r in pr.verdicts)
     )
     failed_checks = _unique_by_name([c for c in pr.checks if c.outcome is CheckOutcome.FAILED])
     checks_failing = bool(failed_checks) or pr.rollup in (RollupState.FAILURE, RollupState.ERROR)
     return _Findings(
         changes_requested_by=tuple(
-            r for r in pr.latest_reviews if r.state is ReviewState.CHANGES_REQUESTED and r.author not in pending_reviewers
+            r for r in pr.verdicts if r.state is ReviewState.CHANGES_REQUESTED and r.author not in pending_reviewers
         ),
         approved=approved,
         conflicts=pr.mergeable is Mergeable.CONFLICTING,
@@ -354,7 +354,7 @@ def _merge_status(pr: PullRequest, found: _Findings) -> tuple[MergeStatus, tuple
 
 def _blockers(pr: PullRequest, found: _Findings) -> list[str]:
     blockers: list[str] = []
-    requesters = [r.author or "ghost" for r in pr.latest_reviews if r.state is ReviewState.CHANGES_REQUESTED]
+    requesters = [r.author or "ghost" for r in pr.verdicts if r.state is ReviewState.CHANGES_REQUESTED]
     if requesters:
         blockers.append("Changes requested by " + ", ".join(f"@{name}" for name in requesters))
     elif pr.review_decision is ReviewDecision.CHANGES_REQUESTED:
@@ -647,7 +647,7 @@ def _with_stacked_counts(items: list[TriagedPR]) -> list[TriagedPR]:
 def _approval_unblocks(pr: PullRequest, viewer: str, found: _Findings) -> bool:
     """Whether only a review stands between the pull request and the merge, and others approved already: the
     approval missing is likely yours. Branch protection's required count isn't readable, so this is a guess."""
-    others = [r for r in pr.latest_reviews if r.author != viewer]
+    others = [r for r in pr.verdicts if r.author != viewer]
     return (
         pr.review_decision is ReviewDecision.REVIEW_REQUIRED
         and any(r.state is ReviewState.APPROVED for r in others)

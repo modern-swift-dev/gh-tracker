@@ -37,7 +37,8 @@ query($ids: [ID!]!) {
           }
         }
       }
-      # Oldest first. Not latestReviews: it leaves out whoever is asked to review again.
+      # Oldest first. Not latestReviews: it leaves out whoever is asked to review again, and a comment made after a
+      # verdict hides the verdict.
       reviews(last: 100) {
         nodes { author { __typename login } state submittedAt url commit { oid } }
       }

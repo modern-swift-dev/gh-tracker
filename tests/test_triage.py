@@ -216,6 +216,11 @@ class AuthoredLaneTests(unittest.TestCase):
         self.assertEqual(lane_of(make_pr(comments={"nodes": [old]})), Lane.WAITING)
         self.assertEqual(lane_of(make_pr(comments={"nodes": [bot]})), Lane.WAITING)
 
+    def test_a_requested_change_outlasts_comments_but_not_an_approval(self) -> None:
+        asked, commented = review("alice", "CHANGES_REQUESTED"), review("alice", "COMMENTED")
+        self.assertEqual(lane_of(make_pr(reviews={"nodes": [asked, commented]})), Lane.CHANGES_REQUESTED)
+        self.assertEqual(lane_of(make_pr(reviews={"nodes": [asked, review("alice", "APPROVED"), commented]})), Lane.WAITING)
+
     def test_draft_wins_over_everything(self) -> None:
         pr = make_pr(isDraft=True, mergeable="CONFLICTING", commits=rollup("FAILURE", check_run("test", "FAILURE")))
         self.assertEqual(lane_of(pr), Lane.DRAFT)

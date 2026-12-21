@@ -181,6 +181,7 @@ class PullRequest:
     labels: tuple[Label, ...]
     review_requests: tuple[ReviewRequest, ...]
     latest_reviews: tuple[Review, ...]  # Each reviewer's last review, replies to threads included.
+    verdicts: tuple[Review, ...]  # Each reviewer's last review that wasn't only comments: those don't change a verdict.
     review_threads: tuple[ReviewThread, ...]  # The first 50.
     review_thread_count: int  # All of them.
     last_comment: Comment | None
@@ -316,6 +317,7 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
         labels=tuple(Label(name=n["name"], color=n["color"]) for n in _nodes(node["labels"])),
         review_requests=tuple(_review_request(n["requestedReviewer"]) for n in _nodes(node["reviewRequests"])),
         latest_reviews=_last_by_author(reviews),
+        verdicts=_last_by_author(r for r in reviews if r.state is not ReviewState.COMMENTED),
         review_threads=tuple(
             ReviewThread(
                 is_resolved=n["isResolved"],
