@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import threading
 import time
@@ -16,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .model import PullRequestHistory, parse_history, parse_search, parse_teams
+from .model import Mergeable, PullRequestHistory, PullRequestState, parse_history, parse_pull_request, parse_search, parse_teams
 from .triage import FollowWindow, Role, TriagedPR, triage_all
 
 _SEARCH = "is:open is:pr archived:false"
@@ -115,6 +116,8 @@ class Store:
 
     Each file is saved with a digest of the query that fetched it. One fetched with another version of its query
     may lack fields the code now reads, so it is not used until fetched again."""
+
+    mergeability_wait_seconds = 3.0  # GitHub works out whether a pull request can be merged once asked, in a few seconds.
 
     def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int) -> None:
         self._paths = tuple(cache_dir / name for name, _, _ in _SEARCHES)
@@ -254,7 +257,9 @@ class Store:
 
     def _fetch(self, page_saved: threading.Event) -> str | None:
         """Runs every download at once and saves those that succeed: the page's searches as soon as they are all
-        done, then sets page_saved, then the statistics' downloads. Returns what failed, if anything."""
+        done, then sets page_saved, then the statistics' downloads. Returns what failed, if anything.
+
+        Last, it reads again the pull requests GitHub was still working out the mergeability of."""
         self._paths[0].parent.mkdir(parents=True, exist_ok=True)
         # Others' pull requests you only took part in, and the statistics' history: the widest period; the page narrows it.
         since = (datetime.now(UTC) - timedelta(days=FollowWindow.widest())).date().isoformat()
@@ -280,6 +285,7 @@ class Store:
             errors = self._save(downloads[:page], futures[:page])
             page_saved.set()
             errors += self._save(downloads[page:], futures[page:])
+        self._reread_unknown_mergeability()
         if not errors:
             return None
         message = " ".join(e if e.endswith(".") else e + "." for e in errors)
@@ -328,6 +334,36 @@ class Store:
 
     def _teams(self) -> _Fetched:
         return _Fetched(self._download(("gh", "api", "user/teams", "--paginate", "--slurp")))
+
+    def reread(self, ids: Sequence[str]) -> None:
+        """Reads those pull requests again and puts them in place of their cached copies. The cache's age stays that
+        of its last fetch. Raises FetchError."""
+        try:
+            nodes, _ = self._read(ids)
+            for node in nodes.values():
+                parse_pull_request(node)
+        except _UNREADABLE as error:
+            raise _unreadable(error) from error
+        with self._files_lock:
+            for path in self._paths:
+                if not self._usable(path):
+                    continue
+                data = json.loads(path.read_bytes())
+                if any(node["id"] in nodes for node in data["pullRequests"]):
+                    data["pullRequests"] = [nodes.get(node["id"], node) for node in data["pullRequests"]]
+                    _write(path, json.dumps(data).encode(), modified_at=path.stat().st_mtime)
+
+    def _reread_unknown_mergeability(self) -> None:
+        """GitHub starts working out whether a pull request can be merged when asked, and answers UNKNOWN meanwhile."""
+        nodes = [node for path in self._paths for node in self._cached_nodes(path).values()]
+        ids = {n["id"] for n in nodes if n["mergeable"] == Mergeable.UNKNOWN and n["state"] == PullRequestState.OPEN}
+        if not ids:
+            return
+        time.sleep(self.mergeability_wait_seconds)
+        try:
+            self.reread(sorted(ids))
+        except FetchError:
+            pass  # Their merge status says it isn't known yet; the next fetch asks again.
 
     def _cached_nodes(self, path: Path) -> dict[str, dict[str, Any]]:
         """A page's search's pull requests as last fetched, by id."""
@@ -396,10 +432,12 @@ def _joined(problems: list[str]) -> str | None:
     return "; ".join(list(dict.fromkeys(problems))[:3]) or None
 
 
-def _write(path: Path, content: bytes) -> None:
+def _write(path: Path, content: bytes, modified_at: float | None = None) -> None:
     """Replaces the file at once, so it's never seen half-written."""
     tmp = path.with_suffix(".json.tmp")
     tmp.write_bytes(content)
+    if modified_at is not None:
+        os.utime(tmp, (modified_at, modified_at))
     tmp.replace(path)
 
 

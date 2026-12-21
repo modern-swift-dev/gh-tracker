@@ -19,7 +19,7 @@ from ghtracker.config import Config, load_actions, load_config
 from ghtracker.github import FetchError, Store
 from ghtracker.launch import LaunchError, render_prompt, resolve_workdir
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler
-from ghtracker.triage import Role, triage
+from ghtracker.triage import Lane, Role, triage
 
 from .test_triage import ME, make_pr, user
 
@@ -454,6 +454,21 @@ class StoreTests(unittest.TestCase):
             self.assertIsNone(store.last_error)
             self.assertEqual(len(store.snapshot().items), 2)
 
+    def test_unknown_mergeability_is_read_again_without_making_the_data_look_newer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _Rereading(Path(tmp), Path("unused"), ttl_seconds=60)
+            store.mergeability_wait_seconds = 0
+            store.nodes = [_pr_node() | {"mergeable": "UNKNOWN"}, _pr_node() | {"mergeable": "CONFLICTING"}]
+            store.refresh()
+            self.assertEqual(store.nodes, [])  # Read twice.
+            self.assertEqual([i.lane for i in store.snapshot().items], [Lane.NEEDS_REBASE])
+
+            path = Path(tmp) / "authored.json"
+            os.utime(path, (1_000_000, 1_000_000))
+            store.nodes = [_pr_node() | {"title": "Renamed"}]
+            store.reread(["PR_1"])
+            self.assertEqual((store.snapshot().items[0].pr.title, path.stat().st_mtime), ("Renamed", 1_000_000))
+
 
 class _Answering(Store):
     """Answers every gh command with `answer`."""
@@ -499,6 +514,19 @@ class _FakeGitHub(Store):
             return _answer({"nodes": [_pr_node() if pr_id == "PR_1" else None for pr_id in ids]})
         nodes: list[dict[str, Any] | None] = [{"id": "PR_1"}, {}] if any("author:@me" in part and "is:open" in part for part in command) else []
         return _answer(_search_data(nodes))
+
+
+class _Rereading(_FakeGitHub):
+    """PR_1 reads as each of `nodes` in turn."""
+
+    def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int) -> None:
+        super().__init__(cache_dir, queries_dir, ttl_seconds)
+        self.nodes: list[dict[str, Any]] = []
+
+    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+        if "ids[]=PR_1" in command and self.nodes:
+            return _answer({"nodes": [self.nodes.pop(0)]})
+        return super()._download(command)
 
 
 class _SlowStatistics(_FakeGitHub):
