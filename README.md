@@ -22,7 +22,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 - **Closed or merged PRs are left out:** GitHub's search can still find a PR for a while after it's closed or merged; each PR's own state is checked.
 - **Cut lists say so:**
   - **Review threads:** only the first 50 of a PR are checked, and a badge says when there are more.
-  - **Reviews:** the last 100 of a PR are read.
+  - **Reviews and comments:** the last 100 reviews and the last 10 comments of a PR are read.
   - **Commits:** only the last 100 are read, so the count shows `100+` when your last review is older than those.
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
@@ -64,7 +64,7 @@ The PRs you opened. Each goes into the first section that matches:
 | Changes requested | a reviewer requested changes and hasn't been asked to re-review |
 | Needs rebase | it has merge conflicts, or branch protection says it's behind its base branch |
 | Checks failing | a CI check run or commit status failed, unless it's approved and GitHub would merge it all the same: then the failing checks are optional, and a badge says so. (Without an approval required, GitHub calls every check optional, so they count.) |
-| Awaiting your reply | someone else spoke last in an unresolved review thread, or a human left a comment after your last commit |
+| Awaiting your reply | someone else spoke last in an unresolved review thread, or the last comment by a person isn't yours and came after your last commit |
 | Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it, and it isn't [stacked](#stacks) on another open PR |
 | Waiting on others | none of the above, e.g. reviews pending or checks running |
 | Drafts | it's a draft (checked first) |

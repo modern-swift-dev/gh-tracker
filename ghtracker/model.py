@@ -184,7 +184,7 @@ class PullRequest:
     verdicts: tuple[Review, ...]  # Each reviewer's last review that wasn't only comments: those don't change a verdict.
     review_threads: tuple[ReviewThread, ...]  # The first 50.
     review_thread_count: int  # All of them.
-    last_comment: Comment | None
+    last_comment: Comment | None  # The last by a person, among the last 10 comments.
     last_commit_at: datetime | None
     commit_count: int
     commit_oids: tuple[str, ...]  # The last 100 commits, oldest first.
@@ -295,7 +295,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
     """Nothing is stacked on a pull request from one of `long_lived_branches`, or from the repository's default branch."""
     head_commit = _nodes(node["commits"])[0]["commit"] if _nodes(node["commits"]) else None
     rollup = head_commit["statusCheckRollup"] if head_commit else None
-    last_comments = _nodes(node["comments"])
+    comments = [_comment(n) for n in _nodes(node["comments"])]
     reviews = [_review(n) for n in _nodes(node["reviews"]) if n["submittedAt"]]  # Not submitted yet: only you see it.
     default_branch = node["repository"]["defaultBranchRef"]  # Null in an empty repository.
     long_lived = long_lived_branches | ({default_branch["name"]} if default_branch else set())
@@ -334,7 +334,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
             for n in _nodes(node["reviewThreads"])
         ),
         review_thread_count=node["reviewThreads"]["totalCount"],
-        last_comment=_comment(last_comments[-1]) if last_comments else None,
+        last_comment=next((c for c in reversed(comments) if c.author is None or not c.author.is_bot), None),
         last_commit_at=_date(head_commit["committedDate"]) if head_commit else None,
         commit_count=node["allCommits"]["totalCount"],
         commit_oids=tuple(n["commit"]["oid"] for n in _nodes(node["allCommits"])),

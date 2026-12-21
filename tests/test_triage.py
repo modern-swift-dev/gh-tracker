@@ -220,6 +220,10 @@ class AuthoredLaneTests(unittest.TestCase):
         self.assertEqual(lane_of(make_pr(comments={"nodes": [old]})), Lane.WAITING)
         self.assertEqual(lane_of(make_pr(comments={"nodes": [bot]})), Lane.WAITING)
 
+    def test_a_bot_s_comment_does_not_hide_a_person_s_before_it(self) -> None:
+        result = triage(make_pr(comments={"nodes": [comment("alice"), comment("codecov", kind="Bot")]}), Role.AUTHOR, ME)
+        self.assertEqual([c.author for c in result.pending_comments], ["alice"])
+
     def test_a_requested_change_outlasts_comments_but_not_an_approval(self) -> None:
         asked, commented = review("alice", "CHANGES_REQUESTED"), review("alice", "COMMENTED")
         self.assertEqual(lane_of(make_pr(reviews={"nodes": [asked, commented]})), Lane.CHANGES_REQUESTED)

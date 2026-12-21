@@ -56,7 +56,8 @@ query($ids: [ID!]!) {
           }
         }
       }
-      comments(last: 1) {
+      # Several, to find the last one by a person: bots often comment after them.
+      comments(last: 10) {
         nodes { author { __typename login } bodyText createdAt url }
       }
       # Oldest first: when a review was asked of whom, and when it was marked ready, for how long reviews have waited.

@@ -543,7 +543,7 @@ def _pending_comments(pr: PullRequest, role: Role, viewer: str) -> list[PendingC
     """Comments where someone else spoke last and you haven't answered.
 
     Review threads: any unresolved one on your own pull request, only the ones you started on others'.
-    Conversation: the latest comment, if a human other than you wrote it, and either it's on your own pull
+    Conversation: the latest comment by a person, if it isn't you, and either it's on your own pull
     request and newer than your last commit, or it's on someone else's and @mentions you.
     """
     result: list[PendingComment] = []
@@ -557,7 +557,7 @@ def _pending_comments(pr: PullRequest, role: Role, viewer: str) -> list[PendingC
         result.append(_pending(last, location))
 
     last = pr.last_comment
-    if last is None or last.author is None or last.author.login == viewer or last.author.is_bot:
+    if last is None or last.author is None or last.author.login == viewer:
         return result
     if role is Role.AUTHOR:
         if pr.last_commit_at is None or last.created_at >= pr.last_commit_at:
