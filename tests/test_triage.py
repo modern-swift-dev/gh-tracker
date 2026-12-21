@@ -56,7 +56,7 @@ def make_pr(**overrides: Any) -> PullRequest:
         "author": user(ME),
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},
-        "latestReviews": {"nodes": []},
+        "reviews": {"nodes": []},
         "reviewThreads": {"nodes": []},
         "comments": {"nodes": []},
         "allCommits": {"totalCount": 3, "nodes": [{"commit": {"oid": oid}} for oid in ("c1", "c2", "c3")]},
@@ -86,8 +86,8 @@ def thread(*comments: dict[str, Any], resolved: bool = False, line: int | None =
     }
 
 
-def review(login: str, state: str, on: str = "c3", at: str = "2026-12-02T11:00:00Z") -> dict[str, Any]:
-    return {"author": {"login": login}, "state": state, "submittedAt": at, "url": "https://example.com/r", "commit": {"oid": on}}
+def review(login: str, state: str, on: str = "c3", at: str = "2026-12-02T11:00:00Z", kind: str = "User") -> dict[str, Any]:
+    return {"author": user(login, kind), "state": state, "submittedAt": at, "url": "https://example.com/r", "commit": {"oid": on}}
 
 
 def requested(at: str, login: str | None = None, team: str | None = None) -> dict[str, Any]:
@@ -156,7 +156,7 @@ class AuthoredLaneTests(unittest.TestCase):
         self.assertEqual(lane_of(make_pr()), Lane.WAITING)
 
     def test_changes_requested(self) -> None:
-        pr = make_pr(reviewDecision="CHANGES_REQUESTED", latestReviews={"nodes": [review("alice", "CHANGES_REQUESTED")]})
+        pr = make_pr(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("alice", "CHANGES_REQUESTED")]})
         result = triage(pr, Role.AUTHOR, ME)
         self.assertEqual(result.lane, Lane.CHANGES_REQUESTED)
         self.assertIs(result.merge_status, MergeStatus.BLOCKED)
@@ -165,7 +165,7 @@ class AuthoredLaneTests(unittest.TestCase):
     def test_changes_requested_then_re_requested_is_waiting(self) -> None:
         pr = make_pr(
             reviewDecision="CHANGES_REQUESTED",
-            latestReviews={"nodes": [review("alice", "CHANGES_REQUESTED")]},
+            reviews={"nodes": [review("alice", "CHANGES_REQUESTED")]},
             reviewRequests={"nodes": [{"requestedReviewer": user("alice")}]},
         )
         result = triage(pr, Role.AUTHOR, ME)
@@ -245,7 +245,7 @@ class UnseenCommitsTests(unittest.TestCase):
     URL = "https://github.com/acme/app/pull/1"
 
     def test_reviewer_counts_commits_since_their_last_review(self) -> None:
-        pr = make_pr(latestReviews={"nodes": [review(ME, "COMMENTED", on="c1"), review("alice", "APPROVED", on="c3")]})
+        pr = make_pr(reviews={"nodes": [review(ME, "COMMENTED", on="c1"), review("alice", "APPROVED", on="c3")]})
         unseen = unseen_of(pr, Role.REVIEWER)
         self.assertEqual((unseen.count, unseen.url), (2, f"{self.URL}/files/c1..c3"))
 
@@ -254,15 +254,15 @@ class UnseenCommitsTests(unittest.TestCase):
         self.assertEqual((unseen.count, unseen.url), (3, f"{self.URL}/commits"))
 
     def test_not_counted_on_your_own(self) -> None:
-        pr = make_pr(latestReviews={"nodes": [review("bob", "APPROVED", on="c2")]})
+        pr = make_pr(reviews={"nodes": [review("bob", "APPROVED", on="c2")]})
         self.assertIsNone(triage(pr, Role.AUTHOR, ME).unseen_commits)
 
     def test_up_to_date_review_leaves_nothing_unseen(self) -> None:
-        pr = make_pr(author=user("bob"), latestReviews={"nodes": [review(ME, "APPROVED", on="c3")]})
+        pr = make_pr(author=user("bob"), reviews={"nodes": [review(ME, "APPROVED", on="c1"), review(ME, "COMMENTED", on="c3")]})
         self.assertEqual(unseen_of(pr, Role.REVIEWER).count, 0)
 
     def test_force_push_makes_every_commit_unseen(self) -> None:
-        pr = make_pr(latestReviews={"nodes": [review(ME, "APPROVED", on="gone")]})
+        pr = make_pr(reviews={"nodes": [review(ME, "APPROVED", on="gone")]})
         unseen = unseen_of(pr, Role.REVIEWER)
         self.assertEqual((unseen.count, unseen.url), (3, f"{self.URL}/commits"))
 
@@ -301,9 +301,9 @@ class ParticipantTests(unittest.TestCase):
         self.assertEqual(triage(pr, Role.PARTICIPANT, ME).lane, Lane.REPLIES)
 
     def test_unseen_commits_hidden_until_you_review(self) -> None:
-        others = make_pr(author=user("bob"), latestReviews={"nodes": [review("alice", "APPROVED", on="c1")]})
+        others = make_pr(author=user("bob"), reviews={"nodes": [review("alice", "APPROVED", on="c1")]})
         self.assertIsNone(triage(others, Role.PARTICIPANT, ME).unseen_commits)
-        reviewed = make_pr(author=user("bob"), latestReviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
+        reviewed = make_pr(author=user("bob"), reviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
         self.assertEqual(unseen_of(reviewed, Role.PARTICIPANT).count, 2)
 
     def test_window_drops_only_stale_participant_prs(self) -> None:
@@ -334,13 +334,13 @@ class MyReviewsTests(unittest.TestCase):
             self.assertFalse(lane.needs_you)
 
     def test_reviewed_earlier_with_commits_since_is_new_commits(self) -> None:
-        pr = make_pr(author=user("bob"), latestReviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
+        pr = make_pr(author=user("bob"), reviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
         self.assertEqual(triage(pr, Role.PARTICIPANT, ME).lane, Lane.NEW_COMMITS)
 
     def test_replies_win_over_new_commits(self) -> None:
         pr = make_pr(
             author=user("bob"),
-            latestReviews={"nodes": [review(ME, "COMMENTED", on="c1")]},
+            reviews={"nodes": [review(ME, "COMMENTED", on="c1")]},
             reviewThreads={"nodes": [thread(comment("bob"), starter=ME)]},
         )
         self.assertEqual(triage(pr, Role.PARTICIPANT, ME).lane, Lane.REPLIES)
@@ -384,7 +384,7 @@ class ReviewerLaneTests(unittest.TestCase):
     def test_re_review_and_team_requests(self) -> None:
         again = make_pr(
             reviewRequests={"nodes": [{"requestedReviewer": user(ME)}]},
-            latestReviews={"nodes": [review(ME, "COMMENTED")]},
+            reviews={"nodes": [review(ME, "COMMENTED")]},
         )
         team = make_pr(reviewRequests={"nodes": [{"requestedReviewer": {"__typename": "Team", "slug": "ios"}}]})
         self.assertEqual(triage(again, Role.REVIEWER, ME).badges[0].label, "Re-review requested")
@@ -424,9 +424,9 @@ class CompletenessTests(unittest.TestCase):
 
     def test_a_review_older_than_the_commits_read_shows_at_least(self) -> None:
         many = {"totalCount": 250, "nodes": [{"commit": {"oid": f"c{n}"}} for n in range(150, 251)]}
-        unseen = unseen_of(make_pr(allCommits=many, headRefOid="c250", latestReviews={"nodes": [review(ME, "COMMENTED", on="c3")]}, author=user("bob")), Role.REVIEWER)
+        unseen = unseen_of(make_pr(allCommits=many, headRefOid="c250", reviews={"nodes": [review(ME, "COMMENTED", on="c3")]}, author=user("bob")), Role.REVIEWER)
         self.assertEqual((unseen.count, unseen.at_least), (101, True))
-        rewritten = unseen_of(make_pr(latestReviews={"nodes": [review(ME, "COMMENTED", on="gone")]}, author=user("bob")), Role.REVIEWER)
+        rewritten = unseen_of(make_pr(reviews={"nodes": [review(ME, "COMMENTED", on="gone")]}, author=user("bob")), Role.REVIEWER)
         self.assertEqual((rewritten.count, rewritten.at_least), (3, False))
 
     def test_checks_not_read_are_flagged(self) -> None:
@@ -466,7 +466,7 @@ class ReviewRequestWaitTests(unittest.TestCase):
         pr = make_pr(
             author=user("bob"),
             reviewRequests=asking({"login": ME}),
-            latestReviews={"nodes": [review(ME, "COMMENTED", at="2026-12-03T10:00:00Z")]},
+            reviews={"nodes": [review(ME, "COMMENTED", at="2026-12-03T10:00:00Z")]},
             timelineItems={"nodes": [
                 requested("2026-12-02T10:00:00Z", login=ME),  # Answered by your review.
                 requested("2026-12-04T10:00:00Z", login="alice"),  # Not you.
@@ -492,7 +492,7 @@ class ReviewRequestWaitTests(unittest.TestCase):
         self.assertIsNone(wait_of(make_pr(isDraft=True, **asked), Role.REVIEWER))
         self.assertIsNone(wait_of(make_pr(commits=rollup("FAILURE", check_run("build", "FAILURE")), **asked), Role.REVIEWER))
         self.assertIsNone(wait_of(make_pr(**asked), Role.PARTICIPANT))
-        self.assertIsNone(wait_of(make_pr(latestReviews={"nodes": [review("alice", "COMMENTED")]}), Role.AUTHOR))  # Reviewed, nobody asked again.
+        self.assertIsNone(wait_of(make_pr(reviews={"nodes": [review("alice", "COMMENTED")]}), Role.AUTHOR))  # Reviewed, nobody asked again.
 
     def test_longest_wait_first_and_requests_to_you_before_your_team_s(self) -> None:
         def asked(number: int, since: str, **reviewer: str) -> PullRequest:
@@ -519,7 +519,7 @@ class ReviewRequestWaitTests(unittest.TestCase):
         pr = make_pr(
             author=user("bob"),
             reviewRequests=asking({"slug": "web"}, {"slug": "ios"}),
-            latestReviews={"nodes": [review(ME, "COMMENTED", at="2026-12-03T10:00:00Z")]},
+            reviews={"nodes": [review(ME, "COMMENTED", at="2026-12-03T10:00:00Z")]},
             timelineItems={"nodes": [
                 requested("2026-12-01T10:00:00Z", team="acme/web"),  # Not your team.
                 requested("2026-12-02T10:00:00Z", team="acme/ios"),  # Answered by your review.
@@ -533,7 +533,7 @@ class ReviewRequestWaitTests(unittest.TestCase):
     def test_your_pull_request_waits_on_each_reviewer_asked_since_the_longest_standing_request(self) -> None:
         pr = make_pr(
             reviewRequests=asking({"login": "alice"}, {"slug": "ios"}),
-            latestReviews={"nodes": [review("alice", "CHANGES_REQUESTED", at="2026-12-03T10:00:00Z"), review("bob", "APPROVED", at="2026-12-04T10:00:00Z")]},
+            reviews={"nodes": [review("alice", "CHANGES_REQUESTED", at="2026-12-03T10:00:00Z"), review("bob", "APPROVED", at="2026-12-04T10:00:00Z")]},
             timelineItems={"nodes": [
                 requested("2026-12-02T10:00:00Z", login="alice"),  # Answered by her review.
                 requested("2026-12-02T11:00:00Z", login="bob"),  # Not asked anymore.
@@ -549,7 +549,7 @@ class ReviewRequestWaitTests(unittest.TestCase):
         self.assertEqual(wait_of(make_pr(), Role.AUTHOR), Wait(since=at("2026-12-01T10:00:00Z"), on=()))  # Since it was opened...
         ready = make_pr(timelineItems={"nodes": [ready_for_review("2026-12-03T10:00:00Z")]})
         self.assertEqual(wait_of(ready, Role.AUTHOR), Wait(since=at("2026-12-03T10:00:00Z"), on=()))  # ...or marked ready.
-        self.assertEqual(wait_of(make_pr(latestReviews={"nodes": [review(ME, "COMMENTED")]}), Role.AUTHOR),  # Your replies aren't reviews.
+        self.assertEqual(wait_of(make_pr(reviews={"nodes": [review(ME, "COMMENTED")]}), Role.AUTHOR),  # Your replies aren't reviews.
                          Wait(since=at("2026-12-01T10:00:00Z"), on=()))
 
     def test_rows_show_the_wait_coloured_against_the_review_target(self) -> None:
@@ -578,14 +578,14 @@ class UnblockTests(unittest.TestCase):
 
     def test_flags_when_your_approval_is_the_one_missing(self) -> None:
         asked = {"author": user("bob"), "reviewRequests": asking({"login": ME})}
-        approved = {"latestReviews": {"nodes": [review("alice", "APPROVED")]}}
+        approved = {"reviews": {"nodes": [review("alice", "APPROVED")]}}
         self.assertIn("Your approval unblocks it", self.labels(make_pr(**asked, **approved)))
         self.assertIn("Your approval unblocks it", self.labels(make_pr(commits=rollup("SUCCESS", check_run("build", "SUCCESS")), **asked, **approved)))
         self.assertNotIn("Your approval unblocks it", self.labels(make_pr(**asked)))  # Nobody approved yet.
         self.assertNotIn("Your approval unblocks it", self.labels(make_pr(commits=rollup("PENDING", check_run("build", None, "IN_PROGRESS")), **asked, **approved)))
         self.assertNotIn("Your approval unblocks it", self.labels(make_pr(mergeable="CONFLICTING", **asked, **approved)))
         self.assertNotIn("Your approval unblocks it", self.labels(make_pr(reviewDecision="APPROVED", **asked, **approved)))  # Already enough.
-        both = {"latestReviews": {"nodes": [review("alice", "APPROVED"), review("carol", "CHANGES_REQUESTED")]}}
+        both = {"reviews": {"nodes": [review("alice", "APPROVED"), review("carol", "CHANGES_REQUESTED")]}}
         self.assertNotIn("Your approval unblocks it", self.labels(make_pr(**asked, **both)))
 
     def test_counts_the_pull_requests_stacked_on_a_review_request(self) -> None:
@@ -599,7 +599,7 @@ class UnblockTests(unittest.TestCase):
 
 
 READY = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
-CHANGES = {"reviewDecision": "CHANGES_REQUESTED", "latestReviews": {"nodes": [review("alice", "CHANGES_REQUESTED")]}}
+CHANGES = {"reviewDecision": "CHANGES_REQUESTED", "reviews": {"nodes": [review("alice", "CHANGES_REQUESTED")]}}
 
 
 def stacked(number: int, on: int | None, **overrides: Any) -> PullRequest:
@@ -737,7 +737,7 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("unseen commit", mine)
         self.assertIn('id="days"', mine)  # The period also applies to the statistics, in both views.
 
-        reviewed = make_pr(author=user("bob"), commits=failing, latestReviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
+        reviewed = make_pr(author=user("bob"), commits=failing, reviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
         theirs = render_page(
             triage_all([(Role.REVIEWER, [reviewed])], ME), ME, datetime.now(UTC),
             Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,

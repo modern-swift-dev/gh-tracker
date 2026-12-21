@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -121,7 +122,7 @@ class Review:
     author: str | None
     state: ReviewState
     url: str
-    submitted_at: datetime | None  # None while the review is pending.
+    submitted_at: datetime
     commit_oid: str | None  # The commit the review was made on.
 
 
@@ -179,7 +180,7 @@ class PullRequest:
     author: Actor | None
     labels: tuple[Label, ...]
     review_requests: tuple[ReviewRequest, ...]
-    latest_reviews: tuple[Review, ...]
+    latest_reviews: tuple[Review, ...]  # Each reviewer's last review, replies to threads included.
     review_threads: tuple[ReviewThread, ...]  # The first 50.
     review_thread_count: int  # All of them.
     last_comment: Comment | None
@@ -291,6 +292,7 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
     head_commit = _nodes(node["commits"])[0]["commit"] if _nodes(node["commits"]) else None
     rollup = head_commit["statusCheckRollup"] if head_commit else None
     last_comments = _nodes(node["comments"])
+    reviews = [_review(n) for n in _nodes(node["reviews"]) if n["submittedAt"]]  # Not submitted yet: only you see it.
     return PullRequest(
         id=node["id"],
         number=node["number"],
@@ -313,16 +315,7 @@ def parse_pull_request(node: dict[str, Any]) -> PullRequest:
         author=_actor(node["author"]),
         labels=tuple(Label(name=n["name"], color=n["color"]) for n in _nodes(node["labels"])),
         review_requests=tuple(_review_request(n["requestedReviewer"]) for n in _nodes(node["reviewRequests"])),
-        latest_reviews=tuple(
-            Review(
-                author=n["author"]["login"] if n["author"] else None,
-                state=ReviewState(n["state"]),
-                url=n["url"],
-                submitted_at=_date(n["submittedAt"]) if n["submittedAt"] else None,
-                commit_oid=n["commit"]["oid"] if n["commit"] else None,
-            )
-            for n in _nodes(node["latestReviews"])
-        ),
+        latest_reviews=_last_by_author(reviews),
         review_threads=tuple(
             ReviewThread(
                 is_resolved=n["isResolved"],
@@ -368,6 +361,22 @@ def _comment(node: dict[str, Any]) -> Comment:
     return Comment(
         author=_actor(node["author"]), body=node["bodyText"], created_at=_date(node["createdAt"]), url=node["url"]
     )
+
+
+def _review(node: dict[str, Any]) -> Review:
+    author = _actor(node["author"])
+    return Review(
+        author=author.login if author else None,
+        state=ReviewState(node["state"]),
+        url=node["url"],
+        submitted_at=_date(node["submittedAt"]),
+        commit_oid=node["commit"]["oid"] if node["commit"] else None,
+    )
+
+
+def _last_by_author(reviews: Iterable[Review]) -> tuple[Review, ...]:
+    """Each author's last review; `reviews` are oldest first."""
+    return tuple({review.author: review for review in reviews}.values())
 
 
 def _thread_starter(last_comment: dict[str, Any]) -> str | None:

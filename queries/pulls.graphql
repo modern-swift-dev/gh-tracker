@@ -37,8 +37,9 @@ query($ids: [ID!]!) {
           }
         }
       }
-      latestReviews(first: 20) {
-        nodes { author { login } state submittedAt url commit { oid } }
+      # Oldest first. Not latestReviews: it leaves out whoever is asked to review again.
+      reviews(last: 100) {
+        nodes { author { __typename login } state submittedAt url commit { oid } }
       }
       # GitHub charges for the most nodes a query could return: these threads are most of its cost.
       reviewThreads(first: 50) {

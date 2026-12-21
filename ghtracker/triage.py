@@ -458,10 +458,9 @@ def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits |
     mentioned in, until you review it."""
     since = "your last review"
     commits_url = f"{pr.url}/commits"
-    submitted = [r for r in pr.latest_reviews if r.author == viewer and r.submitted_at is not None]
-    if not submitted:
+    latest = next((r for r in pr.latest_reviews if r.author == viewer), None)
+    if latest is None:
         return None if role is Role.PARTICIPANT else UnseenCommits(pr.commit_count, commits_url, "You haven't reviewed it yet")
-    latest = max(submitted, key=lambda r: r.submitted_at or datetime.min)
     if latest.commit_oid not in pr.commit_oids:
         if pr.commit_count > len(pr.commit_oids):
             # The reviewed commit may simply be older than the commits read.
@@ -480,7 +479,7 @@ def _wait(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str]) -> Wa
     first review. None when no review is awaited."""
     if role is Role.AUTHOR:
         asked = [(r, r.user) for r in pr.review_requests if r.user or r.team]
-        if not asked and any(r.author != viewer and r.submitted_at for r in pr.latest_reviews):
+        if not asked and any(r.author != viewer for r in pr.latest_reviews):
             return None  # Reviewed, and nobody asked again.
         names = tuple(r.user or r.team or "" for r, _ in asked)
     else:
@@ -499,7 +498,7 @@ def _wait(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str]) -> Wa
 def _asked_since(pr: PullRequest, request: ReviewRequest, answered_by: str | None, ready: datetime) -> datetime:
     """When the reviewer was first asked since `answered_by`'s last review (any time, for a team whose members
     aren't known); when it was opened or marked ready if no such request was read."""
-    reviewed = [r.submitted_at for r in pr.latest_reviews if answered_by and r.author == answered_by and r.submitted_at]
+    reviewed = [r.submitted_at for r in pr.latest_reviews if answered_by and r.author == answered_by]
     last_review = max(reviewed, default=None)
     for event in pr.review_timeline:
         if (
