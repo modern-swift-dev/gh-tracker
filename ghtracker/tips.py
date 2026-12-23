@@ -136,8 +136,8 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.STATS: (
         "#stats > summary h2",
         "Your reviews",
-        "Your daily and weekly review goals, your streak, and how long reviews take. Hover a figure for what it "
-        "counts. Click the heading to fold it away: it stays folded.",
+        "Your review goals (your share of the reviews your repositories need), your streak, and how long reviews take. "
+        "Hover a figure for what it counts. Click the heading to fold it away: it stays folded.",
     ),
     Tip.FRESHNESS: (
         "[data-generated]",

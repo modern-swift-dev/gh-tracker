@@ -42,8 +42,9 @@ class Config:
     workdir_template: str
     agents: tuple[Agent, ...]
     default_agent: str
-    daily_review_goal: int
-    weekly_review_goal: int
+    daily_review_goal: int | None  # None: worked out, see stats.review_goals. 0: no goal.
+    weekly_review_goal: int | None
+    reviews_per_pr: int  # Reviews a pull request needs, to work out the goals.
     review_target_hours: int  # Working hours a review should wait at most.
     long_lived_branches: frozenset[str]  # Nothing is stacked on a pull request from one of them.
 
@@ -71,8 +72,9 @@ def load_config(env_file: Path = ROOT / ".env") -> Config:
         workdir_template=values.get("GHT_WORKDIR", "~/dev/{owner}/{name}"),
         agents=agents,
         default_agent=default_agent,
-        daily_review_goal=int(values.get("GHT_DAILY_REVIEW_GOAL", "5")),
-        weekly_review_goal=int(values.get("GHT_WEEKLY_REVIEW_GOAL", "25")),
+        daily_review_goal=_optional_int(values.get("GHT_DAILY_REVIEW_GOAL")),
+        weekly_review_goal=_optional_int(values.get("GHT_WEEKLY_REVIEW_GOAL")),
+        reviews_per_pr=int(values.get("GHT_REVIEWS_PER_PR", "2")),
         review_target_hours=int(values.get("GHT_REVIEW_TARGET_HOURS", "8")),
         long_lived_branches=frozenset(
             name for part in values.get("GHT_LONG_LIVED_BRANCHES", "main,master,develop").split(",") if (name := part.strip())
@@ -87,6 +89,10 @@ def load_actions(prompts_dir: Path = PROMPTS_DIR) -> tuple[Action, ...]:
         heading = next((line[2:].strip() for line in path.read_text().splitlines() if line.startswith("# ")), "")
         actions.append(Action(id=path.stem, label=heading or path.stem, path=path))
     return tuple(actions)
+
+
+def _optional_int(value: str | None) -> int | None:
+    return int(value) if value else None
 
 
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")

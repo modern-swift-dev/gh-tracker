@@ -40,6 +40,7 @@ class ConfigTests(unittest.TestCase):
             config = load_config(env)
         self.assertEqual(config.port, 9000)
         self.assertEqual(config.review_target_hours, 8)  # The default.
+        self.assertEqual((config.daily_review_goal, config.weekly_review_goal, config.reviews_per_pr), (None, None, 2))  # The defaults.
         self.assertEqual(config.default_agent, "mytool")
         self.assertEqual(config.agent("mytool"), config.agents[-1])
         self.assertEqual(config.agents[-1].command, 'my-tool --file "$GHT_PROMPT_FILE"')
@@ -51,6 +52,13 @@ class ConfigTests(unittest.TestCase):
             env.write_text("GHT_AGENT=nope\n")
             with self.assertRaises(ValueError):
                 load_config(env)
+
+    def test_review_goals_can_be_set(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / ".env"
+            env.write_text("GHT_DAILY_REVIEW_GOAL=0\nGHT_WEEKLY_REVIEW_GOAL=8\nGHT_REVIEWS_PER_PR=1\n")
+            config = load_config(env)
+        self.assertEqual((config.daily_review_goal, config.weekly_review_goal, config.reviews_per_pr), (0, 8, 1))
 
     def test_actions_are_prompt_files_labelled_by_heading(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -95,14 +103,14 @@ class ServerTests(unittest.TestCase):
         (cache / "authored.json").write_text(json.dumps({"viewer": ME, "pullRequests": [_pr_node()]}))
         for name in ("review-requested.json", "involved.json"):
             (cache / name).write_text(json.dumps({"viewer": ME, "pullRequests": []}))
-        for name in ("reviewed.json", "authored-history.json"):
+        for name in ("reviewed.json", "authored-history.json", "opened.json"):
             (cache / name).write_text(json.dumps([_search_data([])]))
         (cache / "teams.json").write_text("[[]]")
 
         self.cache = cache
         self.port = _free_port()
         config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template="/nonexistent/{owner}/{name}", agents=(), default_agent="claude",
-                        daily_review_goal=5, weekly_review_goal=25, review_target_hours=8, long_lived_branches=frozenset())
+                        daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset())
         self.serve(Store(cache, Path("unused"), config.cache_ttl_seconds), config)
 
     def serve(self, store: Store, config: Config | None = None) -> None:
@@ -268,7 +276,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(store.fetches, 1)
 
     def test_page_is_served_while_the_statistics_are_fetched(self) -> None:
-        for name in ("reviewed.json", "authored-history.json", "teams.json"):
+        for name in ("reviewed.json", "authored-history.json", "opened.json", "teams.json"):
             (self.cache / name).unlink()
         store = _SlowStatistics(self.cache, Path("unused"), ttl_seconds=60)
         self.serve(store)
@@ -438,6 +446,39 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(store.batches, [25, 5])
             self.assertEqual(len(store.snapshot().items), 30)
 
+
+    def test_reads_what_is_opened_in_the_repositories_you_review(self) -> None:
+        def opened(repo: str) -> dict[str, Any]:
+            return {"url": f"https://github.com/{repo}/pull/7", "createdAt": "2026-12-01T10:00:00Z", "mergedAt": None, "author": user("bob"),
+                    "timelineItems": {"pageInfo": {"hasNextPage": False}, "nodes": []}}
+
+        asked = _pr_node() | {"id": "PR_9", "repository": repository("acme/web")}
+
+        def answer(command: tuple[str, ...]) -> bytes:
+            search = next((part for part in command if part.startswith("q=")), "")
+            if "user/teams" in command:
+                return b"[[]]"
+            if "ids[]=PR_9" in command:
+                return _answer({"nodes": [asked]})
+            if "review-requested:@me" in search:
+                return _answer(_search_data([{"id": "PR_9"}]))
+            if "reviewed-by:@me" in search:
+                return _answer(_search_data([opened("acme/app"), opened("acme/app")]))
+            if "repo:" in search:
+                searched.append(search.split("repo:")[1].split()[0])
+                return _answer(_search_data([opened(searched[-1])]))
+            return _answer(_search_data([]))
+
+        searched: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
+            store.answer = answer
+            store.refresh()
+            self.assertIsNone(store.last_error)
+            history = store.snapshot().history
+        self.assertEqual(searched, ["acme/app", "acme/web"])
+        assert history is not None
+        self.assertEqual([pr.repo for pr in history.opened], ["acme/app", "acme/web"])
 
     def test_an_answer_that_is_not_json_is_an_error_and_is_not_retried_at_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

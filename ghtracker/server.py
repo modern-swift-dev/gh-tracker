@@ -24,7 +24,7 @@ from .launch import LaunchError, launch
 from .render import Controls, render_page
 from .runs import recent_runs
 from .snooze import Snoozes
-from .stats import Goals, ReviewStats, review_stats
+from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, TriagedPR, View, by_authors, in_repositories, within_window, without_failing_checks
 
 BUILD_DIR = ROOT / "build"
@@ -146,7 +146,8 @@ def _stats(config: Config, snapshot: Snapshot, window: FollowWindow, now: dateti
     history = snapshot.history
     if history is None:
         return None
-    goals = Goals(per_workday=config.daily_review_goal, per_workweek=config.weekly_review_goal)
+    share = weekly_share(history.opened, snapshot.viewer, config.reviews_per_pr, now)
+    goals = review_goals(config.daily_review_goal, config.weekly_review_goal, share)
     return review_stats(history.reviewed, history.authored, snapshot.viewer, history.teams, goals, days=window.value, now=now)
 
 

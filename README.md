@@ -27,7 +27,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 15 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 70 (a hundred open review requests).
+Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once, then one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 15 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 70 (a hundred open review requests), plus at least 1 per repository you review.
 
 ## What you see
 
@@ -39,7 +39,7 @@ A collapsible block at the top of both views, over the **Period** picked in the 
 
 | | |
 | --- | --- |
-| Reviewed today / this week | Others' PRs you reviewed, against goals of 5 per workday and 25 per workweek (`GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL`). A PR counts once per day, however many times you reviewed or replied on it that day. The week starts on Monday. Under today's goal, your **streak**: workdays in a row, back from today, you met the daily goal. Weekends neither break nor extend it, and today counts once met without breaking it before. It can't go further back than the period, and shows a `+` (`22+ workdays`) when it reaches its start. |
+| Reviewed today / this week | Others' PRs you reviewed, against your [review goals](#review-goals). A PR counts once per day, however many times you reviewed or replied on it that day. Bots' PRs (Dependabot's, say) don't count, here and in the figures and charts of reviews given. The week starts on Monday. Under today's goal, your **streak**: workdays in a row, back from today, you met the daily goal. Weekends neither break nor extend it, and today counts once met without breaking it before. It can't go further back than the period, and shows a `+` (`22+ workdays`) when it reaches its start. |
 | Your PRs wait for a first review | P95 of the time from when you asked for a review (or opened the PR, or marked it ready, if you never asked) to its first review by someone else. Bots don't count. |
 | You take to review, once asked | P95 of the time from when you, or one of your teams, were asked to review until your next review. Reviews nobody asked of you don't count. |
 | Reviews given and received | Reviews you gave others' PRs (as counted above), and reviews others gave yours, once per PR, reviewer and day. Bots and your own replies don't count. |
@@ -49,7 +49,19 @@ A collapsible block at the top of both views, over the **Period** picked in the 
 
 Times count working hours only, 9:00 to 17:00 Monday to Friday in your local time zone (public holidays are not known), and show `1d` for 8 working hours. P95 uses the nearest rank: with fewer than 20 samples it is the slowest one. Only the first 100 review requests and reviews of each PR are read. The statistics ignore the Repositories filter.
 
-Three more downloads feed them: PRs you reviewed and PRs you authored, open or closed, updated in the last 90 days (`queries/history.graphql`), and your teams (`gh api user/teams`).
+Four more downloads feed them: PRs you reviewed and PRs you authored, open or closed, updated in the last 90 days (`queries/history.graphql`), your teams (`gh api user/teams`) and, once those are in, every PR opened in the last 5 weeks in the repositories you review, for the goals (at most the latest 1,000 per repository).
+
+#### Review goals
+
+The weekly goal is your fair share of the reviews your repositories need:
+
+- **Repositories:** those of the PRs you reviewed (updated in the last 90 days), and of the open PRs you're asked to review.
+- **PRs:** those other people opened there over the last 4 full weeks. The current week isn't counted, so the goal holds still all week, and the Period doesn't change it. Bots' PRs don't count.
+- **Your share:** each PR needs 2 reviews (`GHT_REVIEWS_PER_PR`), split evenly between the people who reviewed in its repository since those 4 weeks began, you included and its author aside. You're never expected to review a PR more than once. For example, with 30 PRs a week and 5 people to review each, your goal is 30 × 2 ÷ 5 = 12 a week.
+
+The daily goal is a fifth of the weekly one, rounded up. Under 5 a week there is no daily goal, and no streak; when others open next to nothing, there is no weekly goal either.
+
+To pick the goals yourself, set `GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL` or both (0 for no goal). With only one set, the other follows from it, at 5 workdays a week. An even split can ask too much where you only review a small part of a large repository: set the goals there.
 
 ### Views
 

@@ -258,6 +258,14 @@ class PullRequestHistory:
     events: tuple[TimelineEvent, ...]
     events_cut: bool  # More events than were read: its statistics may miss some.
 
+    @property
+    def repo(self) -> str:
+        return "/".join(self.url.split("/")[3:5])
+
+    @property
+    def is_by_bot(self) -> bool:
+        return self.author is not None and self.author.is_bot
+
 
 def parse_history(content: bytes) -> tuple[PullRequestHistory, ...]:
     """Reads what Store saves for the statistics: the pages of a search run with queries/history.graphql."""

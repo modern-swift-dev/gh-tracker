@@ -14,7 +14,10 @@ from .model import PullRequestHistory, ReadyForReview, ReviewRequested, ReviewSt
 # Working hours, in the local time zone. Only these count towards a review's waiting time.
 WORKDAY_START = time(9)
 WORKDAY_END = time(17)
-_WORKDAYS = range(5)  # Monday to Friday, as date.weekday() numbers them.
+WORKDAYS = range(5)  # Monday to Friday, as date.weekday() numbers them.
+
+# The full weeks before this one whose pull requests the review goals are worked out from.
+GOAL_WEEKS = 4
 
 
 class Outcome(StrEnum):
@@ -40,8 +43,11 @@ _OUTCOME_LABELS: dict[Outcome, str] = {
 
 @dataclass(frozen=True)
 class Goals:
+    """0 means no goal."""
+
     per_workday: int
     per_workweek: int
+    is_share: bool = False  # Worked out from the pull requests others open, rather than set in .env.
 
 
 @dataclass(frozen=True)
@@ -75,6 +81,43 @@ class ReviewStats:
         return sum(count for _, count in self.per_day)
 
 
+def review_goals(daily: int | None, weekly: int | None, share: int) -> Goals:
+    """The goals set in .env, and for those that aren't (None), ones that match: a week is 5 workdays, and with no
+    goal set at all, it's your weekly share. Under 5 a week there is no daily goal: one a day would overstate it."""
+    workdays = len(WORKDAYS)
+    is_share = daily is None and weekly is None
+    if weekly is None:
+        weekly = share if daily is None else daily * workdays
+    if daily is None:
+        daily = math.ceil(weekly / workdays) if weekly >= workdays else 0
+    return Goals(per_workday=daily, per_workweek=weekly, is_share=is_share)
+
+
+def weekly_share(
+    opened: Sequence[PullRequestHistory], viewer: str, reviews_per_pr: int, now: datetime, tz: tzinfo | None = None
+) -> int:
+    """Your fair share of a week's reviews: what the pull requests other people opened over the last GOAL_WEEKS full
+    weeks need, split evenly between the people who review in each one's repository, its author aside.
+
+    `opened` is every pull request recently opened in the repositories you review, yours included: they tell who
+    reviews there. Bots' pull requests don't count."""
+    reviewers: dict[str, set[str]] = {}
+    for pr in opened:
+        if not pr.is_by_bot:
+            reviewers.setdefault(pr.repo, {viewer.lower()}).update(
+                e.author.login.lower() for e in pr.events if isinstance(e, SubmittedReview) and e.author and not e.author.is_bot
+            )
+    today = _day(now, tz)
+    monday = today - timedelta(days=today.weekday())
+    share = 0.0
+    for pr in opened:
+        author = pr.author.login.lower() if pr.author else None
+        if pr.is_by_bot or author == viewer.lower() or not monday - timedelta(weeks=GOAL_WEEKS) <= _day(pr.created_at, tz) < monday:
+            continue
+        share += min(reviews_per_pr / len(reviewers[pr.repo] - {author}), 1)  # You review each one once.
+    return round(share / GOAL_WEEKS)
+
+
 def review_stats(
     reviewed: Sequence[PullRequestHistory],
     authored: Sequence[PullRequestHistory],
@@ -89,6 +132,7 @@ def review_stats(
 
     A review counts once per pull request and day: several submissions (or replies to threads,
     which GitHub records as reviews) on the same pull request that day are one review.
+    Reviews of bots' pull requests don't count, as those don't count towards the goals either.
     """
     today = _day(now, tz)
     first_day = today - timedelta(days=days - 1)
@@ -97,6 +141,8 @@ def review_stats(
     # Per pull request and day, the most telling outcome of your reviews that day.
     outcomes: dict[tuple[str, date], Outcome] = {}
     for pr in reviewed:
+        if pr.is_by_bot:
+            continue
         for event in pr.events:
             if isinstance(event, SubmittedReview) and _by_viewer(event, viewer):
                 key = (pr.url, _day(event.at, tz))
@@ -104,9 +150,9 @@ def review_stats(
 
     per_date = Counter(day for _, day in outcomes)
     monday = today - timedelta(days=today.weekday())
-    days_shown = [day for day in _dates(first_day, today) if day.weekday() in _WORKDAYS or per_date[day]]
+    days_shown = [day for day in _dates(first_day, today) if day.weekday() in WORKDAYS or per_date[day]]
     in_period = Counter(outcome for (_, day), outcome in outcomes.items() if first_day <= day <= today)
-    workdays = [day for day in reversed(_dates(first_day, today)) if day.weekday() in _WORKDAYS]
+    workdays = [day for day in reversed(_dates(first_day, today)) if day.weekday() in WORKDAYS and goals.per_workday > 0]
     if workdays and workdays[0] == today and per_date[today] < goals.per_workday:
         workdays = workdays[1:]  # Today isn't over.
     streak = next((n for n, day in enumerate(workdays) if per_date[day] < goals.per_workday), len(workdays))
@@ -152,7 +198,7 @@ def working_time(start: datetime, end: datetime, tz: tzinfo | None = None) -> ti
     """Time between start and end that falls within working hours, Monday to Friday."""
     total = timedelta()
     for day in _dates(_day(start, tz), _day(end, tz)):
-        if day.weekday() not in _WORKDAYS:
+        if day.weekday() not in WORKDAYS:
             continue
         overlap = min(end, _at(day, WORKDAY_END, tz)) - max(start, _at(day, WORKDAY_START, tz))
         total += max(overlap, timedelta())

@@ -19,7 +19,7 @@ from ghtracker.model import (
     parse_teams,
 )
 from ghtracker.render import Controls, render_page
-from ghtracker.stats import Goals, Outcome, ReviewStats, Turnaround, p95, review_stats, working_time
+from ghtracker.stats import Goals, Outcome, ReviewStats, Turnaround, p95, review_goals, review_stats, weekly_share, working_time
 
 ME = "me"
 GOALS = Goals(per_workday=5, per_workweek=25)
@@ -46,8 +46,8 @@ def asked(when: datetime, user: str | None = None, team: str | None = None) -> R
 
 
 def history(*events: TimelineEvent, url: str = "https://github.com/acme/app/pull/1", created: datetime = at(1), cut: bool = False,
-            merged: datetime | None = None) -> PullRequestHistory:
-    return PullRequestHistory(url=url, created_at=created, merged_at=merged, author=person("bob"), events=events, events_cut=cut)
+            merged: datetime | None = None, author: Actor = Actor("bob", ActorKind.USER)) -> PullRequestHistory:
+    return PullRequestHistory(url=url, created_at=created, merged_at=merged, author=author, events=events, events_cut=cut)
 
 
 def stats(
@@ -55,8 +55,9 @@ def stats(
     authored: list[PullRequestHistory] | None = None,
     teams: frozenset[str] = frozenset(),
     days: int = 30,
+    goals: Goals = GOALS,
 ) -> ReviewStats:
-    return review_stats(reviewed or [], authored or [], ME, teams, GOALS, days=days, now=NOW, tz=UTC)
+    return review_stats(reviewed or [], authored or [], ME, teams, goals, days=days, now=NOW, tz=UTC)
 
 
 def hours(turnarounds: tuple[Turnaround, ...]) -> list[float]:
@@ -113,6 +114,54 @@ class GoalTests(unittest.TestCase):
         changes = history(reviewed_by(ME, at(14), ReviewState.CHANGES_REQUESTED), url="https://github.com/acme/app/pull/3")
         result = stats([approved_then_replied, commented, changes])
         self.assertEqual(result.outcomes, ((Outcome.APPROVED, 1), (Outcome.CHANGES_REQUESTED, 1), (Outcome.COMMENTED, 1)))
+
+
+    def test_reviews_of_bots_pull_requests_do_not_count(self) -> None:
+        bot = history(reviewed_by(ME, at(16)), author=person("dependabot", ActorKind.BOT))
+        result = stats([bot, history(reviewed_by(ME, at(16)), url="https://github.com/acme/app/pull/2")])
+        self.assertEqual((result.today, result.this_week, result.reviews, result.outcomes), (1, 1, 1, ((Outcome.COMMENTED, 1),)))
+
+
+class WeeklyShareTests(unittest.TestCase):
+    """The 4 full weeks before NOW's are from Monday, November 16th to Sunday, December 13th."""
+
+    def share(self, opened: list[PullRequestHistory], reviews_per_pr: int = 2) -> int:
+        return weekly_share(opened, ME, reviews_per_pr, NOW, UTC)
+
+    def opened(self, count: int, *reviewers: str, repo: str = "acme/app", created: datetime = at(8), author: Actor = Actor("bob", ActorKind.USER)) -> list[PullRequestHistory]:
+        events = [reviewed_by(login, created) for login in reviewers]
+        return [history(*events, url=f"https://github.com/{repo}/pull/{n}", created=created, author=author) for n in range(count)]
+
+    def test_splits_the_reviews_needed_between_the_people_who_review_there(self) -> None:
+        # 10 a week, 2 reviews each, between me, alice, carol and dave: bob is the author, whatever he replies, and bots don't review.
+        prs = self.opened(40, "Alice", "alice", "carol", "dave", "bob", "copilot[bot]")
+        self.assertEqual(self.share(prs), 5)
+        self.assertEqual(self.share(prs, reviews_per_pr=1), 2)  # 2.5, rounded to even.
+
+    def test_you_review_a_pull_request_only_once(self) -> None:
+        self.assertEqual(self.share(self.opened(40)), 10)  # Nobody else reviews: not 20.
+
+    def test_each_repository_has_its_own_reviewers(self) -> None:
+        self.assertEqual(self.share(self.opened(40, "alice", "carol", "dave") + self.opened(8, "alice", repo="acme/web")), 7)
+
+    def test_your_own_pull_requests_only_tell_who_reviews(self) -> None:
+        mine = self.opened(40, "alice", "carol", "dave", author=person(ME))
+        self.assertEqual(self.share(mine), 0)
+        self.assertEqual(self.share(mine + self.opened(40)), 5)
+
+    def test_leaves_out_bots_pull_requests_and_other_weeks(self) -> None:
+        self.assertEqual(self.share(self.opened(40, author=person("dependabot", ActorKind.BOT))), 0)
+        self.assertEqual(self.share(self.opened(40, created=at(14, 0))), 0)  # This week.
+        self.assertEqual(self.share(self.opened(40, created=at(13, 23))), 10)
+        self.assertEqual(self.share(self.opened(40, created=datetime(2026, 11, 16, tzinfo=UTC))), 10)
+        self.assertEqual(self.share(self.opened(40, created=datetime(2026, 11, 15, 23, tzinfo=UTC))), 0)
+
+    def test_goals_follow_from_the_share_or_from_those_set(self) -> None:
+        self.assertEqual(review_goals(None, None, share=12), Goals(per_workday=3, per_workweek=12, is_share=True))
+        self.assertEqual(review_goals(None, None, share=4), Goals(per_workday=0, per_workweek=4, is_share=True))
+        self.assertEqual(review_goals(None, 25, share=12), Goals(per_workday=5, per_workweek=25))
+        self.assertEqual(review_goals(3, None, share=12), Goals(per_workday=3, per_workweek=15))
+        self.assertEqual(review_goals(0, 8, share=12), Goals(per_workday=0, per_workweek=8))
 
 
 class TurnaroundTests(unittest.TestCase):
@@ -198,6 +247,16 @@ class StreakTests(unittest.TestCase):
         result = stats(reviewed_on((11, 5), (14, 5), (15, 5), (16, 5)), days=3)
         self.assertEqual((result.streak, result.streak_capped), (3, True))
         self.assertIn("3+ workdays meeting the goal", RenderTests().page(result))
+
+
+    def test_no_daily_goal_means_no_streak(self) -> None:
+        result = stats(reviewed_on((15, 1), (16, 1)), goals=Goals(per_workday=0, per_workweek=4, is_share=True))
+        self.assertEqual((result.streak, result.streak_capped), (0, False))
+        page = RenderTests().page(result)
+        self.assertIn("No daily goal", page)
+        self.assertIn("<strong>2</strong><span>/ 4</span>", page)
+        self.assertNotIn("Goal met", page)
+        self.assertNotIn('class="goal-line"', page)
 
 
 class LoadTests(unittest.TestCase):

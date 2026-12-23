@@ -12,7 +12,7 @@ from pathlib import Path
 from .config import Action
 from .runs import Run
 from .tips import Tip
-from .stats import WORKDAY_END, WORKDAY_START, Outcome, ReviewStats, Turnaround, p95, working_time
+from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
 from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks
 
 _ASSETS = Path(__file__).parent / "assets"
@@ -219,8 +219,8 @@ def _stats(stats: ReviewStats) -> str:
       <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </summary>
     <div class="kpis">
-      {_goal("Reviewed today", stats.today, stats.goals.per_workday, "today", _streak(stats))}
-      {_goal("Reviewed this week", stats.this_week, stats.goals.per_workweek, "this week")}
+      {_goal("Reviewed today", stats.today, stats.goals.per_workday, "today", "daily", stats.goals.is_share, _streak(stats))}
+      {_goal("Reviewed this week", stats.this_week, stats.goals.per_workweek, "this week", "weekly", stats.goals.is_share)}
       {_turnaround("Your PRs wait for a first review", stats.my_prs, "pull request")}
       {_turnaround("You take to review, once asked", stats.my_reviews, "review")}
       {_given_and_received(stats)}
@@ -265,14 +265,27 @@ def _streak(stats: ReviewStats) -> str:
     return f'<p class="kpi-note streak" title="{escape(tip)}">{days} meeting the goal</p>'
 
 
-def _goal(title: str, done: int, goal: int, when: str, extra: str = "") -> str:
-    share = min(done / goal, 1) if goal > 0 else 1
+_SHARE_TIP = (
+    f"Your goals are your share of the reviews needed by the pull requests other people opened in the repositories you review, "
+    f"over the last {GOAL_WEEKS} full weeks. Under {len(WORKDAYS)} a week, there is no daily goal."
+)
+
+
+def _goal(title: str, done: int, goal: int, when: str, kind: str, is_share: bool, extra: str = "") -> str:
+    tip = f' title="{escape(_SHARE_TIP)}"' if is_share else ""
+    if goal <= 0:
+        return f"""<section class="kpi"{tip}>
+        <h3>{escape(title)}</h3>
+        <p class="kpi-value"><strong>{done}</strong></p>
+        <p class="kpi-note">No {kind} goal</p>
+      </section>"""
+    share = min(done / goal, 1)
     note = (
         f'<span class="met">{_ICON_CHECK}Goal met</span>'
         if done >= goal
         else f"{goal - done} more to reach the goal"
     )
-    return f"""<section class="kpi">
+    return f"""<section class="kpi"{tip}>
         <h3>{escape(title)}</h3>
         <p class="kpi-value"><strong>{done}</strong><span>/ {goal}</span></p>
         <div class="meter" role="meter" aria-label="Pull requests reviewed {when}" aria-valuemin="0" aria-valuemax="{goal}" aria-valuenow="{done}"><span style="width:{share * 100:.1f}%"></span></div>

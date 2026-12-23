@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, parse_history, parse_pull_request, parse_search, parse_teams
+from .stats import GOAL_WEEKS
 from .triage import FollowWindow, Role, TriagedPR, triage_all
 
 _SEARCH = "is:open is:pr archived:false"
@@ -32,6 +33,8 @@ _SEARCHES: tuple[tuple[str, str, Role], ...] = (
 # For the review statistics: open and closed pull requests, over the widest period the page offers.
 _REVIEWED = ("reviewed.json", "is:pr reviewed-by:@me -author:@me")
 _AUTHORED_HISTORY = ("authored-history.json", "is:pr author:@me")
+# For the review goals: everyone's recently opened pull requests in the repositories you review.
+_OPENED = "opened.json"
 _TEAMS = "teams.json"
 # Pull requests read per request, by id. GitHub may time out on a request reading many more.
 _BATCH = 25
@@ -51,6 +54,7 @@ _UNREADABLE = (ValueError, KeyError, TypeError, IndexError, AttributeError)
 class History:
     reviewed: tuple[PullRequestHistory, ...]  # Others' pull requests you reviewed.
     authored: tuple[PullRequestHistory, ...]  # Yours.
+    opened: tuple[PullRequestHistory, ...]  # Everyone's, recently opened in the repositories you review.
     teams: frozenset[str]  # Your teams, as `org/slug`.
 
 
@@ -72,6 +76,7 @@ _NAMES = {
     "involved.json": "pull requests you're involved in",
     _REVIEWED[0]: "your reviews (for the statistics)",
     _AUTHORED_HISTORY[0]: "your pull requests' reviews (for the statistics)",
+    _OPENED: "the pull requests opened in the repositories you review (for the goals)",
     _TEAMS: "your teams",
 }
 _SSO_HINT = (
@@ -123,6 +128,7 @@ class Store:
         self._paths = tuple(cache_dir / name for name, _, _ in _SEARCHES)
         self._reviewed_path = cache_dir / _REVIEWED[0]
         self._authored_path = cache_dir / _AUTHORED_HISTORY[0]
+        self._opened_path = cache_dir / _OPENED
         self._teams_path = cache_dir / _TEAMS
         self._search_query = queries_dir / "search.graphql"
         self._pulls_query = queries_dir / "pulls.graphql"
@@ -205,6 +211,7 @@ class Store:
                 History(
                     reviewed=parse_history(self._reviewed_path.read_bytes()) if self._usable(self._reviewed_path) else (),
                     authored=parse_history(self._authored_path.read_bytes()) if self._usable(self._authored_path) else (),
+                    opened=parse_history(self._opened_path.read_bytes()) if self._usable(self._opened_path) else (),
                     teams=teams,
                 )
                 if self._ready(self._history_paths())
@@ -234,7 +241,7 @@ class Store:
         return (*self._paths, *self._history_paths())
 
     def _history_paths(self) -> tuple[Path, ...]:
-        return (self._reviewed_path, self._authored_path, self._teams_path)
+        return (self._reviewed_path, self._authored_path, self._opened_path, self._teams_path)
 
     def _usable(self, path: Path) -> bool:
         return path.exists() and not self._outdated(path)
@@ -258,7 +265,8 @@ class Store:
 
     def _fetch(self, page_saved: threading.Event) -> str | None:
         """Runs every download at once and saves those that succeed: the page's searches as soon as they are all
-        done, then sets page_saved, then the statistics' downloads. Returns what failed, if anything.
+        done, then sets page_saved, then the statistics' downloads, then the one for the goals: the others say in
+        which repositories you review. Returns what failed, if anything.
 
         Last, it reads again the pull requests GitHub was still working out the mergeability of."""
         self._paths[0].parent.mkdir(parents=True, exist_ok=True)
@@ -286,6 +294,9 @@ class Store:
             errors = self._save(downloads[:page], futures[:page])
             page_saved.set()
             errors += self._save(downloads[page:], futures[page:])
+            if self._usable(self._reviewed_path):
+                opened = _Download(self._opened_path, self._opened, parse_history, history)
+                errors += self._save([opened], [pool.submit(opened.run)])
         self._reread_unknown_mergeability()
         if not errors:
             return None
@@ -331,6 +342,22 @@ class Store:
 
     def _history(self, search: str) -> _Fetched:
         pages, problems = self._search(self._history_query, search)
+        return _Fetched(json.dumps(pages).encode(), _joined(problems))
+
+    def _opened(self) -> _Fetched:
+        """The pull requests opened in the repositories you reviewed in, or are asked to, since the first of the goals'
+        weeks. One search per repository: GitHub finds at most 1,000 pull requests per search."""
+        repos = {pr.repo for pr in parse_history(self._reviewed_path.read_bytes())}
+        for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
+            if role is Role.REVIEWER:
+                repos |= {node["repository"]["nameWithOwner"] for node in self._cached_nodes(path).values()}
+        since = (datetime.now(UTC) - timedelta(weeks=GOAL_WEEKS + 1)).date().isoformat()  # This week began up to a week ago.
+        pages: list[dict[str, Any]] = []
+        problems: list[str] = []
+        for repo in sorted(repos):
+            repo_pages, repo_problems = self._search(self._history_query, f"is:pr repo:{repo} created:>={since}")
+            pages += repo_pages
+            problems += repo_problems
         return _Fetched(json.dumps(pages).encode(), _joined(problems))
 
     def _teams(self) -> _Fetched:
