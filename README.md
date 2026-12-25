@@ -183,7 +183,7 @@ Changed images are never folded. `e` unfolds a file, or folds any other.
 
 | Language | Spacing and indentation | Blank lines |
 | --- | --- | --- |
-| Python, YAML, Makefile, Haskell, F#, Nim, Pug, Sass (`.sass`, not `.scss`) | Shown | Hidden |
+| Python, YAML, Makefile, Haskell, F#, Nim, Pug, Sass (`.sass`, not `.scss`), CoffeeScript, Elm, Starlark (Bazel) | Shown | Hidden |
 | Markdown | Shown | Shown |
 | Everything else, unknown languages included | Hidden | Hidden |
 

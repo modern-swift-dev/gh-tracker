@@ -66,7 +66,7 @@ class Language(Enum):
     SCALA = "Scala", ".scala .sbt .sc"
     SCSS = "SCSS", ".scss"
     SQL = "SQL", ".sql"
-    STARLARK = "Starlark", ".bzl .bazel .star"
+    STARLARK = "Starlark", ".bzl .bazel .star BUILD WORKSPACE"  # In capitals: `build` is often a script.
     SVELTE = "Svelte", ".svelte"
     SWIFT = "Swift", ".swift"
     TEXT = "Text", ".txt"
@@ -85,9 +85,10 @@ class Language(Enum):
 
     @classmethod
     def of(cls, path: str) -> Language:
-        name = path.rpartition("/")[2].lower()
+        exact = path.rpartition("/")[2]
+        name = exact.lower()
         extension = f".{name.rpartition('.')[2]}" if "." in name else ""
-        candidates = (name, extension, name.partition(".")[0])  # The last one for Dockerfile.dev.
+        candidates = (exact, name, extension, name.partition(".")[0])  # The last one for Dockerfile.dev.
         return next((_BY_FILE[candidate] for candidate in candidates if candidate in _BY_FILE), cls.OTHER)
 
     @property
@@ -106,7 +107,9 @@ class Language(Enum):
 _BY_KEY = {language.key: language for language in Language}
 _BY_FILE = {file: language for language in Language for file in language.files.split()}
 # Where indentation is part of the code.
-_INDENTED = frozenset({Language.PYTHON, Language.YAML, Language.MAKEFILE, Language.HASKELL, Language.F_SHARP, Language.NIM, Language.PUG, Language.SASS})
+_INDENTED = frozenset({
+    Language.PYTHON, Language.YAML, Language.MAKEFILE, Language.HASKELL, Language.F_SHARP, Language.NIM, Language.PUG, Language.SASS, Language.COFFEESCRIPT, Language.ELM, Language.STARLARK,
+})
 
 
 @dataclass(frozen=True)
