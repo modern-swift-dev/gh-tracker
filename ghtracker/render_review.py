@@ -14,7 +14,7 @@ from .git import ChangeKind, FileChange, Hunk, Line, LineKind, shown_path
 from .github import DetailedPR
 from .model import CheckOutcome, PullRequestState
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
-from .review import CommitStrip, Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, changed_words
+from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, changed_words
 from .triage import TriagedPR
 
 
@@ -134,10 +134,10 @@ def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bod
     if not files:
         return f'{above}<p class="loading">{"They change" if len(strip.picked) > 1 else "It changes"} no file.</p>'
     articles = "".join(_file(file, bodies.get(file.change.path)) for file in files)
-    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + ("&space=hide" if shown.ignore_space else "") + ("&view=split" if shown.split else "")
+    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + ("&space=hide" if shown.ignore_space else "") + ("&view=split" if shown.split else "") + ("&files=tree" if shown.tree else "")
     space = '<p class="space">Whitespace-only changes are hidden (<kbd>w</kbd>).</p>' if shown.ignore_space else ""
-    return f"""{above}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}</h2>
-<input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{space}{_file_list(files)}</nav>
+    return f"""{above}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}<button type="button" class="link" id="switch-files" title="Switch between list and tree (t)">{"List" if shown.tree else "Tree"}</button></h2>
+<input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{space}{_file_tree(Folder.tree(files)) if shown.tree else _file_list(files)}</nav>
 <main class="diffs" data-layout="{layout.value}" data-query="{escape(query)}">{articles}</main>"""
 
 
@@ -168,17 +168,29 @@ def _file_list(files: Sequence[ReviewedFile]) -> str:
     """By folder. A test listed beside its source keeps its own folder's name in front."""
     groups: list[tuple[str, list[str]]] = []
     for file in files:
-        path = shown_path(file.change.path)
-        folder, _, name = path.rpartition("/")
-        shown = f'<span class="folder">{escape(folder)}/</span>{escape(name)}' if file.beside_source else escape(name)
-        link = (
-            f'<li{" class=beside" if file.beside_source else ""}><a href="#{file_key(file.change.path)}" title="{escape(path)}"{" class=noise" if file.noise else ""}>{shown}</a>'
-            f"{_line_counts(file.change)}</li>"
-        )
+        folder = shown_path(file.change.path).rpartition("/")[0]
         if not groups or (groups[-1][0] != folder and not file.beside_source):
             groups.append((folder, []))
-        groups[-1][1].append(link)
+        groups[-1][1].append(_file_link(file))
     return "".join(f'<section>{f"<h3>{escape(folder)}/</h3>" if folder else ""}<ul>{"".join(links)}</ul></section>' for folder, links in groups)
+
+
+def _file_tree(folder: Folder) -> str:
+    """Folders first, each with what is in it."""
+    folders = "".join(
+        f"<details open><summary>{escape(shown_path(inner.name)).replace('/', '/<wbr>')}/</summary>{_file_tree(inner)}</details>" for inner in folder.folders
+    )
+    return folders + (f'<ul>{"".join(_file_link(file) for file in folder.files)}</ul>' if folder.files else "")
+
+
+def _file_link(file: ReviewedFile) -> str:
+    path = shown_path(file.change.path)
+    folder, _, name = path.rpartition("/")
+    shown = f'<span class="folder">{escape(folder)}/</span>{escape(name)}' if file.beside_source else escape(name)
+    return (
+        f'<li{" class=beside" if file.beside_source else ""}><a href="#{file_key(file.change.path)}" title="{escape(path)}"{" class=noise" if file.noise else ""}>{shown}</a>'
+        f"{_line_counts(file.change)}</li>"
+    )
 
 
 def file_key(path: str) -> str:

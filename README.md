@@ -164,7 +164,7 @@ The diff comes from Git on your Mac, not from GitHub. It runs from where the pul
 
 **How much a diff changes picks its layout,** never how many commits it has. Up to 1,000 lines, every file is on one page. Above, you see the list of files and one file at a time, with the next one loaded ahead. `l` switches, for that review in that tab.
 
-**Files are grouped by folder,** and a test comes right after the source file it's named after (`FooTests.swift`, `foo.test.ts`, `foo_test.go`, `test_foo.py`), even from another folder.
+**Files are grouped by folder,** and a test comes right after the source file it's named after (`FooTests.swift`, `foo.test.ts`, `foo_test.go`, `test_foo.py`), even from another folder. `t`, or the button above them, shows them as a tree instead, and this browser remembers it. A folder that only holds another one shares its row, like `src/main/java/com/acme/`, so there are no empty branches to go through. In the tree, a test stays in its own folder. The diffs, `j` and `k` follow the order shown.
 
 **Noise is folded,** with how many lines it changes, and doesn't count towards the layout:
 
@@ -209,6 +209,7 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `e` | Fold or unfold the file |
 | `m` | Show more lines around the change |
 | `o` | Open or close the list of commits |
+| `t` | Switch the files between list and tree |
 | `f` | Filter the list of files |
 | `/` | Search the whole pull request |
 | `h` | Description |

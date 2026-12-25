@@ -80,6 +80,7 @@
     file.classList.add("current");
     const link = linkOf(file);
     link.setAttribute("aria-current", "true");
+    for (let folder = link.closest("details"); folder; folder = folder.parentElement.closest("details")) folder.open = true;
     link.scrollIntoView({ block: "nearest" });
     history.replaceState(null, "", `#${file.dataset.file}`);
   };
@@ -216,7 +217,7 @@
   const filterFiles = () => {
     const term = $("file-filter").value.trim().toLowerCase();
     for (const link of diff.querySelectorAll(".files a")) link.parentElement.hidden = !link.title.toLowerCase().includes(term);
-    for (const folder of diff.querySelectorAll(".files section")) folder.hidden = !folder.querySelector("li:not([hidden])");
+    for (const folder of diff.querySelectorAll(".files section, .files details")) folder.hidden = !folder.querySelector("li:not([hidden])");
   };
 
   const toggleFold = (file) => {
@@ -351,10 +352,14 @@
     goToResult(link);
   });
 
-  const switchView = () => {
-    remember(localStorage, "ght-review-view", recall(localStorage, "ght-review-view") === "split" ? null : "split");
+  // How this browser likes its diffs: each choice is there or not, and goes with every request for a diff.
+  const VIEWS = [["ght-review-view", "view", "split"], ["ght-review-files", "files", "tree"]];
+  const switchView = (key, value) => {
+    remember(localStorage, key, recall(localStorage, key) === value ? null : value);
     return loadDiff(headShown());
   };
+  const switchFiles = () => switchView("ght-review-files", "tree");
+  diff.addEventListener("click", (event) => event.target.closest("#switch-files") && switchFiles());
 
   // What the diff is narrowed to is in the page's address, and in every request for it.
   const query = () => new URLSearchParams(location.search);
@@ -428,7 +433,7 @@
   const loadDiff = async (head) => {
     const wanted = query();
     if (head) wanted.set("head", head);
-    if (recall(localStorage, "ght-review-view") === "split") wanted.set("view", "split");
+    for (const [key, name, value] of VIEWS) if (recall(localStorage, key) === value) wanted.set(name, value);
     const started = Date.now();
     const elapsed = setInterval(() => {
       if (Date.now() - started > 3000 && $("elapsed")) $("elapsed").textContent = ` ${Math.round((Date.now() - started) / 1000)} s`;
@@ -510,11 +515,12 @@
     { keys: ["ArrowDown", "ArrowUp"], text: "↓ / ↑", does: "Move the current line, once n or p has set one; with Shift, select a range", run: (key, event) => stepLine(key === "ArrowDown" ? 1 : -1, event.shiftKey) },
     { keys: ["J", "K"], text: "J / K", does: "Next / previous commit", run: (key) => stepCommit(key === "J" ? 1 : -1) },
     { keys: ["l"], text: "l", does: "Switch between a single diff and one file at a time", run: () => switchLayout() },
-    { keys: ["s"], text: "s", does: "Switch between unified and side by side", run: () => switchView() },
+    { keys: ["s"], text: "s", does: "Switch between unified and side by side", run: () => switchView("ght-review-view", "split") },
     { keys: ["w"], text: "w", does: "Hide or show whitespace-only changes", run: () => narrow({ space: query().has("space") ? null : "hide" }) },
     { keys: ["e"], text: "e", does: "Fold or unfold the file", run: () => toggleFold(currentFile()) },
     { keys: ["m"], text: "m", does: "Show more lines around the change", run: () => showAround() },
     { keys: ["o"], text: "o", does: "Open or close the list of commits", run: () => listCommits(!commitsOpen) },
+    { keys: ["t"], text: "t", does: "Switch the files between list and tree", run: () => switchFiles() },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },
     { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },

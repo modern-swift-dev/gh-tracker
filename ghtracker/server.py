@@ -120,7 +120,7 @@ def _commit(query: dict[str, list[str]], name: str) -> str | None:
 
 def _shown(query: dict[str, list[str]]) -> Shown | None:
     base, old, new = (_commit(query, name) for name in ("base", "old", "new"))
-    return Shown(base, old, new, _ignores_space(query), _is_split(query)) if base and old and new else None
+    return Shown(base, old, new, _ignores_space(query), _is_split(query), _is_tree(query)) if base and old and new else None
 
 
 def _picked(query: dict[str, list[str]]) -> tuple[str, str] | None:
@@ -144,6 +144,10 @@ def _ignores_space(query: dict[str, list[str]]) -> bool:
 
 def _is_split(query: dict[str, list[str]]) -> bool:
     return query.get("view") == ["split"]
+
+
+def _is_tree(query: dict[str, list[str]]) -> bool:
+    return query.get("files") == ["tree"]
 
 
 def _number(query: dict[str, list[str]], name: str) -> int:
@@ -286,7 +290,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
                 case "diff":
-                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), _ignores_space(query), _is_split(query)))
+                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), _ignores_space(query), _is_split(query), _is_tree(query)))
                 case "file" if (shown := _shown(query)) and "path" in query:
                     self._found(key, partial(app.reviews.file, key, shown, _path(query)))
                 case "lines" if (shown := _shown(query)) and "path" in query:

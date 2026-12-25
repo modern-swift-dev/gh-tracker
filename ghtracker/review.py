@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from enum import Enum
 from itertools import accumulate
+from posixpath import commonpath
 
 from .git import ChangeKind, Commit, FileChange, Hunk, LineKind, Match
 from .triage import Size
@@ -22,6 +23,7 @@ class Shown:
     new: str
     ignore_space: bool = False
     split: bool = False  # Old and new versions side by side.
+    tree: bool = False  # Files in a tree of folders, not in a list.
 
     @property
     def is_whole(self) -> bool:
@@ -130,6 +132,38 @@ def in_reading_order(files: Sequence[ReviewedFile]) -> list[ReviewedFile]:
         replace(file, beside_source=(source := _source_of(file.change.path, sources)) is not None and _folder(source) != _folder(file.change.path))
         for file in sorted(files, key=order)
     ]
+
+
+@dataclass(frozen=True)
+class Folder:
+    name: str  # From the folder it is in: `src/main/java` when nothing else is in `src` and `main`.
+    folders: tuple[Folder, ...]
+    files: tuple[ReviewedFile, ...]
+
+    @classmethod
+    def tree(cls, files: Sequence[ReviewedFile]) -> Folder:
+        """The top folder, whose name is empty."""
+        return cls._of("", [(file.change.path, file) for file in files], depth=0)
+
+    @classmethod
+    def _of(cls, name: str, files: Sequence[tuple[str, ReviewedFile]], depth: int) -> Folder:
+        """The files come with their paths from this folder."""
+        below: dict[str, list[tuple[str, ReviewedFile]]] = {}
+        for path, file in files:
+            if folder := _folder(path):
+                below.setdefault(folder.split("/")[0] if depth < _DEEPEST else folder, []).append((path, file))
+        folders = []
+        for its_files in below.values():
+            shared = commonpath([_folder(path) for path, _ in its_files])
+            folders.append(cls._of(shared, [(path[len(shared) + 1 :], file) for path, file in its_files], depth + 1))
+        here = [file for path, file in files if not _folder(path)]
+        return cls(name, tuple(sorted(folders, key=lambda folder: folder.name.lower())), tuple(sorted(here, key=lambda file: file.change.path.lower())))
+
+    def in_order(self) -> list[ReviewedFile]:
+        return [file for folder in self.folders for file in folder.in_order()] + list(self.files)
+
+
+_DEEPEST = 50  # A pull request can have thousands of folders in each other: below, they aren't split.
 
 
 def _source_of(path: str, sources: Mapping[str, Sequence[str]]) -> str | None:

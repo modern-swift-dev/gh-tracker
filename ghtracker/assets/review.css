@@ -71,6 +71,10 @@
 .files section { margin-bottom: 8px; }
 .files section h3 { margin: 0; color: var(--faint); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
 .files section h3 + ul { padding-left: 10px; }
+.files h2 { display: flex; justify-content: space-between; }
+.files details[hidden] { display: none; }
+.files details > :not(summary) { margin-left: 5px; padding-left: 9px; border-left: 1px solid var(--border); }
+.files summary { padding: 3px 0; color: var(--muted); overflow-wrap: anywhere; cursor: pointer; }
 .files .beside { padding-left: 10px; }
 .files .noise { color: var(--faint); }
 .space { margin: 0 0 8px; color: var(--warning); font-size: 12px; }

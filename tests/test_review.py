@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import quote, unquote
 
-from .review_case import ReviewCase, file_part, git, repository, shown_query
+from .review_case import Files, ReviewCase, file_part, git, repository, shown_query
 
 
 class SingleDiffTests(ReviewCase):
@@ -424,6 +424,66 @@ class SearchTests(ReviewCase):
         self.assertEqual(len(self.search("<needle>")), 1)
         self.assertEqual(self.get(f"/review/acme/app/1/search?{self.shown}&q=a%0Ab")[0], 404)
         self.assertEqual(self.get(f"/review/acme/app/1/search?{self.shown}&q=")[0], 404)
+
+
+class TreeTests(ReviewCase):
+    def tree(self, files: Files) -> str:
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside(files)))
+        self.refresh()
+        html = self.diff(1, "?files=tree")
+        return html[html.index("<nav") : html.index("</nav>")]
+
+    def outline(self, nav: str) -> list[str]:
+        """Each folder and file of the tree, indented by depth."""
+        rows, depth = [], 0
+        for folder, closing, file in re.findall(r"<summary>([^<]*)</summary>|(</details>)|<li><a [^>]*>([^<]*)</a>", nav.replace("<wbr>", "")):
+            if closing:
+                depth -= 1
+            else:
+                rows.append("  " * depth + (folder or file))
+                depth += bool(folder)
+        return rows
+
+    def test_folders_that_only_hold_another_share_its_row(self) -> None:
+        nav = self.tree({name: "x\n" for name in (
+            "build.gradle", "app/src/main/java/com/acme/pay/Card.java", "app/src/main/java/com/acme/pay/api/v1/Api.java", "app/src/main/java/com/acme/App.java",
+            "app/src/test/java/com/acme/pay/CardTest.java", "docs/guide/intro.md", "docs/guide/Setup.md",
+        )})
+        self.assertEqual(self.outline(nav), [
+            "app/src/",
+            "  main/java/com/acme/",
+            "    pay/",
+            "      api/v1/",
+            "        Api.java",
+            "      Card.java",
+            "    App.java",
+            "  test/java/com/acme/pay/",
+            "    CardTest.java",
+            "docs/guide/",
+            "  intro.md",
+            "  Setup.md",
+            "build.gradle",
+        ])
+
+    def test_the_diffs_follow_the_order_shown(self) -> None:
+        self.tree({"a.txt": "x\n", "src/Foo.kt": "x\n", "test/FooTest.kt": "x\n", "src/Zoo.kt": "x\n"})
+        names = {query: re.findall(r'<article [^>]*data-file="([^"]+)"', self.diff(1, query)) for query in ("", "?files=tree")}
+        self.assertEqual(names[""], ["a.txt", "src%2FFoo.kt", "test%2FFooTest.kt", "src%2FZoo.kt"])
+        self.assertEqual(names["?files=tree"], ["src%2FFoo.kt", "src%2FZoo.kt", "test%2FFooTest.kt", "a.txt"])
+
+    def test_folder_names_are_text(self) -> None:
+        self.assertEqual(self.outline(self.tree({"<b>/a.txt": "x\n", "c/a.txt": "x\n"}))[0], "&lt;b&gt;/")
+
+    def test_very_deep_folders(self) -> None:
+        # Too deep for the file system, which is no limit to Git.
+        blob = self.origin.git("hash-object", "-w", "--stdin", stdin=b"x\n")
+        entries = "".join(f"100644 {blob}\t{'d/' * depth}f\n" for depth in range(1500))
+        self.origin.git("read-tree", "HEAD")
+        self.origin.git("update-index", "--index-info", stdin=entries.encode())
+        commit = self.origin.git("commit-tree", self.origin.git("write-tree"), "-p", "HEAD", "-m", "Deep")
+        self.origin.git("reset", "-q")
+        self.add_pull(1, self.origin.open_pull(1, commit))
+        self.assertEqual(self.diff(1, "?files=tree").count("<article"), 1500)
 
 
 class CommitTests(ReviewCase):

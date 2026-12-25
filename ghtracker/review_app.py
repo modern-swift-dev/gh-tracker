@@ -13,7 +13,7 @@ from .git import Clone, Clones, FileChange, GitError, PullRef, changes, commits,
 from .github import DetailedPR, FetchError, Store
 from .model import PullRequestState
 from .render_review import Notice, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_unchanged
-from .review import CommitStrip, Layout, ReviewedFile, Shown, Side, found_lines, in_reading_order, noise_of, with_gaps, within_gap
+from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, Side, found_lines, in_reading_order, noise_of, with_gaps, within_gap
 from .triage import TriagedPR
 
 
@@ -101,7 +101,7 @@ class Reviews:
         except GitError:
             return {"head": head, "count": None}
 
-    def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, ignore_space: bool = False, split: bool = False) -> str:
+    def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, ignore_space: bool = False, split: bool = False, tree: bool = False) -> str:
         """The files, as HTML, and their diffs unless there is too much to read on one page: the page then asks for
         them one at a time. `wanted` is a commit it must at least have, when GitHub gave a later one than the list, and
         `picked` the first and last commits to narrow it to. Raises ReviewError."""
@@ -109,7 +109,7 @@ class Reviews:
             clone, whole, problem = self._shown(key, wanted)
             notices = [Notice("Its latest commits could not be fetched: this is as last fetched.", problem)] if problem else []
             strip = CommitStrip.of(commits(clone, (whole.base,), whole.new))
-            shown = replace(whole, ignore_space=ignore_space, split=split)
+            shown = replace(whole, ignore_space=ignore_space, split=split, tree=tree)
             if picked:
                 try:
                     strip, shown = _narrowed(clone, shown, strip.pick(*picked))
@@ -249,7 +249,8 @@ def _changes(clone: Clone, shown: Shown) -> tuple[FileChange, ...]:
 def _files(clone: Clone, shown: Shown) -> list[ReviewedFile]:
     files = _changes(clone, shown)
     marked = generated(clone, tuple(file.path for file in files), attributes=shown.base)
-    return in_reading_order([ReviewedFile(file, noise_of(file, marked.get(file.path))) for file in files])
+    reviewed = [ReviewedFile(file, noise_of(file, marked.get(file.path))) for file in files]
+    return Folder.tree(reviewed).in_order() if shown.tree else in_reading_order(reviewed)
 
 
 def _bodies(clone: Clone, shown: Shown, files: Sequence[FileChange]) -> dict[str, str]:
