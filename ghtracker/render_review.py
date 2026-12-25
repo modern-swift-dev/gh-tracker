@@ -18,10 +18,11 @@ from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFil
 from .triage import TriagedPR
 
 
-def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: DetailedPR | None, token: str) -> str:
+def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: DetailedPR | None, token: str, is_cloning: bool) -> str:
     """The page at once, before its code is read: review.js asks for it, and for its description again. `item` is None
     when nothing is known of the pull request yet, `cached` when its description wasn't read yet."""
     details = render_details(cached) if cached else '<p class="loading" role="status">Reading the description…</p>'
+    fetching = f"You have no full clone of {repo}, so gh-tracker is making its own, once…" if is_cloning else "Fetching the code…"
     title = f"{item.pr.title} · {repo}#{number}" if item else f"{repo}#{number}"
     return f"""<!doctype html>
 <html lang="en">
@@ -37,7 +38,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
 <header id="header">{render_header(repo, number, item, cached.details.state if cached else None)}</header>
 <div id="news" class="news" role="status" hidden><span></span><button type="button" class="button">Show them</button></div>
 <div class="columns-3">
-  <div id="diff" class="diff"><p class="loading" role="status">Fetching the code…<span id="elapsed"></span></p></div>
+  <div id="diff" class="diff"><p class="loading" role="status">{escape(fetching)}<span id="elapsed"></span></p></div>
   <aside id="details" class="details" aria-label="Description">{details}</aside>
 </div>
 <p id="writer" class="writer" role="status" hidden></p>

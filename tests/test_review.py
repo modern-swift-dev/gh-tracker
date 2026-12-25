@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import time
 from pathlib import Path
 from unittest import mock
 from urllib.parse import quote, unquote
@@ -179,12 +181,6 @@ class SingleDiffTests(ReviewCase):
         self.assertEqual(status, 502)
         self.assertIn("refs/pull/1/head", body)
         self.assertIn('href="https://github.com/acme/app/pull/1"', body)
-
-        (self.clone / ".git" / "shallow").write_text(git(self.clone, "rev-parse", "HEAD") + "\n")
-        self.assertIn("is shallow", self.get("/review/acme/app/1/diff")[1])
-        self.clone.rename(self.tmp / "elsewhere")
-        self.assertIn("No local clone of acme/app", self.get("/review/acme/app/1/diff")[1])
-        self.assertEqual(self.get("/review/acme/app/1")[0], 200)
 
     def test_the_description_is_read_when_opened_as_github_rendered_it(self) -> None:
         self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})), details={"bodyHTML": '<p>See <img src="https://private-user-images.githubusercontent.com/1.png"></p>'})
@@ -682,6 +678,98 @@ class SinceReviewTests(ReviewCase):
         self.review(self.origin.commit({"one.txt": "2\n"}))
         self.assertIn('data-layout="files"', self.diff(1))
         self.assertIn('data-layout="single"', self.diff(1, "?since=review"))
+
+
+class OwnCloneTests(ReviewCase):
+    """Reviews of repositories you have no full clone of."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.own = self.build / "clones" / "acme" / "app.git"
+        self.origin.commit({"big.txt": "not needed\n", ".gitattributes": "made.txt linguist-generated\n", "a.txt": "1\n", "b.txt": "x\n" * 9})
+        self.origin.git("switch", "-qc", "feature")
+        self.first = self.origin.commit({"a.txt": "2\n", "made.txt": "x\n"}, "First")
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"other.txt": "from main\n"})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.origin.git("mv", "b.txt", "c.txt")
+        self.head = self.origin.commit({"a.txt": "3\n"}, "Second")
+        self.add_pull(1, self.origin.open_pull(1))
+
+    def parts(self) -> list[str]:
+        """Everything a review shows of the code."""
+        whole = self.diff(1)
+        path = f"/review/acme/app/1/{{}}?{shown_query(whole)}&path=a.txt"
+        return [whole, *(self.diff(1, f"?commits={commits}") for commits in (self.first, self.head, f"{self.first}..{self.head}")), self.file(1, whole, "made.txt"),
+                self.get(path.format("commits"))[1], self.get(path.format("writer") + "&side=RIGHT&line=1")[1], self.get(path.format("search") + "&q=x")[1]]
+
+    def test_the_same_as_from_a_full_clone(self) -> None:
+        self.refresh()
+        yours = self.parts()
+        self.assertFalse(self.own.exists())
+        self.clone.rename(self.tmp / "elsewhere")
+        self.assertEqual(self.parts(), yours)
+        self.assertEqual(git(self.own, "rev-parse", "--is-bare-repository", "--is-shallow-repository").split(), ["true", "false"])
+
+    def test_the_contents_needed_come_in_one_request(self) -> None:
+        self.clone.rename(self.tmp / "elsewhere")
+        trace = self.tmp / "trace"
+        with mock.patch.dict(os.environ, {"GIT_TRACE": str(trace)}):
+            self.refresh()
+            self.assertEqual(sum("built-in: git fetch " in line for line in trace.read_text().splitlines()), 2)  # Commits, then contents.
+            self.parts()
+            self.assertEqual(sum("built-in: git fetch " in line for line in trace.read_text().splitlines()), 2)
+        missing = {line for line in git(self.own, "rev-list", "--objects", "--all", "--missing=print").splitlines() if line.startswith("?")}
+        self.assertIn("?" + self.origin.git("rev-parse", "main:big.txt"), missing)
+
+    def test_a_shallow_clone_is_not_used(self) -> None:
+        (self.clone / ".git" / "shallow").write_text(git(self.clone, "rev-parse", "HEAD") + "\n")
+        self.refresh()
+        self.assertIn("Second", self.diff(1))
+        self.assertTrue(self.own.exists())
+        self.assertNotIn("gh-tracker", git(self.clone, "for-each-ref"))
+
+    def test_the_page_says_a_clone_is_being_made(self) -> None:
+        self.github.refresh()
+        self.assertIn("Fetching the code", self.get("/review/acme/app/1")[1])
+        self.clone.rename(self.tmp / "elsewhere")
+        self.add_pull(2, "f" * 40, url="https://github.com/acme/gone/pull/2", repository=repository("acme/gone"))
+        self.refresh()
+        self.assertIn("Fetching the code", self.get("/review/acme/app/1")[1])
+        self.assertIn("You have no full clone of acme/gone", self.get("/review/acme/gone/2")[1])
+        status, body = self.get("/review/acme/gone/2/diff")
+        self.assertEqual(status, 502)
+        self.assertIn("does not appear to be a git repository", body)
+
+    def test_unused_ones_are_deleted_after_two_weeks(self) -> None:
+        self.clone.rename(yours := self.tmp / "elsewhere")
+        self.refresh()
+        long_ago = time.time() - 15 * 24 * 60 * 60
+        os.utime(self.own / "HEAD", (long_ago, long_ago))
+        self.refresh()
+        self.assertTrue(self.own.exists())  # Its pull request is still on the page.
+        self.github.listed["review-requested:@me"].clear()
+        self.refresh()
+        self.assertTrue(self.own.exists())
+        os.utime(self.own / "HEAD", (long_ago, long_ago))
+        yours.rename(self.clone)
+        self.refresh()
+        self.assertFalse(self.own.exists())
+        self.assertTrue(self.clone.exists())
+
+    def test_your_own_partial_clone_over_ssh(self) -> None:
+        self.refresh()
+        yours = self.parts()
+        shutil.rmtree(self.clone)
+        git(self.tmp, "clone", "-q", "--filter=blob:none", "--no-checkout", "https://github.com/acme/app.git", str(self.clone))
+        git(self.clone, "remote", "set-url", "origin", "git@github.com:acme/app.git")  # Can't be reached.
+        before = git(self.clone, "for-each-ref"), git(self.clone, "config", "--list", "--local")
+        self.serve()
+        self.assertEqual(self.parts(), yours)
+        self.assertFalse(self.own.exists())
+        self.assertEqual("\n".join(line for line in git(self.clone, "for-each-ref").splitlines() if "gh-tracker" not in line), before[0])
+        self.assertEqual(git(self.clone, "config", "--list", "--local"), before[1])
 
 
 class PrefetchTests(ReviewCase):

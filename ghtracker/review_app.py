@@ -56,7 +56,7 @@ class Reviews:
                     pool.submit(self._prefetch_code, repo, its_pulls)
                 for item in items:
                     pool.submit(self._prefetch_details, item)
-            self._clones.forget_others(pulls)
+            self._clones.forget_others(pulls, time.time())
             self._store.prune_details({item.pr.url for item in items}, time.time())
 
     def _prefetch_code(self, repo: str, pulls: list[PullRef]) -> None:
@@ -77,7 +77,7 @@ class Reviews:
         """The page without its diff, which it asks for next: it shows at once. Its description is as last read."""
         cached = self._store.cached_details(key.repo, key.number)
         item = cached.item if cached else self._store.snapshot().find(key.url)
-        return render_review_page(key.repo, key.number, item, cached, token)
+        return render_review_page(key.repo, key.number, item, cached, token, is_cloning=self._clones.is_new(key.repo))
 
     def details(self, key: PullKey) -> dict[str, str]:
         """The header, and the description, checks and merge status, as HTML. Raises ReviewError."""
@@ -220,13 +220,13 @@ class Reviews:
 
     def _opened(self, key: PullKey, wanted: str | None) -> tuple[Clone, TriagedPR, Tips, str]:
         """The clone it is in, its commits, and where it starts from its base branch."""
-        clone = self._clones.find(key.repo)
         item = self._store.snapshot().find(key.url)
         if item:
             pull = _pull_ref(item)
         else:
             unlisted = self._unlisted(key)
             item, pull = unlisted.item, _detailed_ref(unlisted)
+        clone = self._clones.find_or_make(key.repo)
         tips = self._clones.pull(clone, replace(pull, head_oid=wanted) if wanted else pull)
         base = merge_base(clone, tips.head, tips.base)
         if base == tips.head and pull.base_oid is None:
@@ -263,14 +263,12 @@ def _narrowed(clone: Clone, shown: Shown, strip: CommitStrip) -> tuple[CommitStr
 
 def _changes(clone: Clone, shown: Shown) -> tuple[FileChange, ...]:
     """The files that differ. Between two of its commits, those only changed by merging the base branch are left out."""
-    files = changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space)
     if shown.is_whole:
-        return files
+        return changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space)
     if shown.old_base:
         return _changed_since(clone, shown, shown.old_base)
     by_commit = touched(clone, tuple(commit.oid for commit in commits(clone, (shown.old, shown.base), shown.new)))
-    names = frozenset[str]().union(*by_commit.values())
-    return tuple(file for file in files if file.path in names or file.old_path in names)
+    return changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space, among=frozenset[str]().union(*by_commit.values()))
 
 
 @lru_cache(maxsize=16)
@@ -278,7 +276,8 @@ def _changed_since(clone: Clone, shown: Shown, old_base: str) -> tuple[FileChang
     """The files that differ because the pull request changes them otherwise than it did, not because its base branch did."""
     then, now = (changes(clone, base, commit, attributes=shown.base) for base, commit in ((old_base, shown.old), (shown.base, shown.new)))
     by_path_then, by_path_now = ({file.path: file for file in files} for files in (then, now))
-    differing = changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space)
+    names = frozenset(path for file in (*then, *now) for path in (file.path, file.old_path))
+    differing = changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space, among=names)
     hunks_then = hunks(clone, old_base, shown.old, [by_path_then[file.old_path] for file in differing if file.old_path in by_path_then])
     hunks_now = hunks(clone, shown.base, shown.new, [by_path_now[file.path] for file in differing if file.path in by_path_now])
     return tuple(

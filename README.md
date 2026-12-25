@@ -8,7 +8,7 @@ make                   # serve http://127.0.0.1:8765
 make open              # ...and open it in your browser
 ```
 
-Requires `gh` (logged in with `gh auth login`), Git 2.41+, macOS and Python 3.12+. There are no other dependencies.
+Requires `gh` (logged in with `gh auth login`), Git 2.45+, macOS and Python 3.12+. There are no other dependencies.
 
 The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. If you're filtering or have a menu open then, the button says **Show new data** instead. **Refresh** always fetches again.
 
@@ -229,9 +229,9 @@ After each refresh, the code of every open pull request on the page is fetched i
 
 A refresh never reloads an open review. When new commits arrive, a line at the top says so, and shows them when you ask. The description is read again each time a review is opened, as the addresses of images in private repositories expire.
 
-### Your clones
+### Clones
 
-The code is read from your clone of the repository, found through `GHT_WORKDIR` as for [actions](#actions). When there is none, when it is shallow, or when the fetch fails, the page says why and links to the pull request on GitHub.
+The code is read from your clone of the repository, found through `GHT_WORKDIR` as for [actions](#actions). When there is none, or a shallow one, gh-tracker makes its own in `build/clones/`: bare, with every commit but only the file contents that the pull requests need, all downloaded in one request. It is deleted once the page had no open pull request of that repository for two weeks; your clones never are. The page says when a clone is being made. When that or a fetch fails, it says why and links to the pull request on GitHub.
 
 - **Your clone is left as it is:** only objects and refs under `refs/gh-tracker/` are added to it, and the refs are deleted once their pull request leaves the page. Its branches, tags, index, working files, stashes and `FETCH_HEAD` don't change, and no maintenance is started.
 - **Fetches use HTTPS and your `gh` login,** whatever the clone's remote, and never ask for a password: they fail with a message instead.
@@ -263,7 +263,7 @@ A badge on the PR says which agents are **running** on it and since when, so you
 | --- | --- |
 | `make test` | Unit tests (`unittest`) |
 | `make check` | `mypy --strict`, run through `uvx` |
-| `make clean` | Delete `build/`: the cache, past runs and snoozes |
+| `make clean` | Delete `build/`: the cache, gh-tracker's own clones, past runs and snoozes |
 
 ## Layout
 

@@ -56,7 +56,7 @@ class App:
 
 
 def make_app(config: Config, store: Store, build_dir: Path, token: str) -> App:
-    clones = Clones(config.workdir_template, build_dir / "fetched.json")
+    clones = Clones(config.workdir_template, build_dir)
     reviews = Reviews(store, clones)
     store.on_page_saved = reviews.prefetch_in_background
     return App(
