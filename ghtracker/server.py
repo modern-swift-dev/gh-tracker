@@ -62,7 +62,7 @@ class App:
 def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, token: str) -> App:
     clones = Clones(config.workdir_template, build_dir)
     drafts = Drafts(drafts_dir)
-    reviews = Reviews(store, clones, drafts)
+    reviews = Reviews(store, clones, drafts, build_dir / "runs")
     store.on_page_saved = reviews.prefetch_in_background
     return App(
         config=config,
@@ -331,6 +331,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._answer(partial(app.reviews.commits, key, shown, _path(query)))
                 case "writer" if (shown := _shown(query)) and "path" in query and (side := _side(query)):
                     self._answer(partial(app.reviews.writer, key, shown, _path(query), side, _number(query, "line")))
+                case "findings" if shown := _shown(query):
+                    self._json(HTTPStatus.OK, app.reviews.findings(key, shown, query.get("seen", [""])[0]))
                 case "viewed":
                     self._answer(partial(app.reviews.viewed, key))
                 case "drafts":
@@ -433,6 +435,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._save_draft, key, _hex(request["id"], 32), _whole(request), _file(request), span_from(request["lines"]), str(request["body"]))
                 case "text":
                     return partial(self._save_text, key, _id(request["about"]), str(request["body"]))
+                case "finding":
+                    return partial(self._change, partial(app.reviews.handle_finding, key, _hex(request["handled"], 32)))
                 case "reply":
                     return partial(self._change, partial(app.reviews.reply, key, _id(request["thread"]), int(request["comment"]), str(request["body"])))
                 case "viewed":
@@ -455,7 +459,6 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._json(HTTPStatus.OK, {})
 
         def _change(self, change: Callable[[], None]) -> None:
-            """Changes something on GitHub."""
             try:
                 change()
             except NotSent as error:

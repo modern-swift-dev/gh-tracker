@@ -1,4 +1,5 @@
-"""The agents started from the page. Each run is three files in build/runs/: its script, its prompt and a record of it."""
+"""The agents started from the page. Each run is a few files in build/runs/: its script, its prompt, a record of it, and
+what it found."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ class Run:
     agent: str
     started_at: datetime
     is_running: bool  # Its script still runs, in a terminal somewhere.
+    findings: Path  # Where its prompt asks for what it finds, if it does.
 
 
 def record_run(script: Path, url: str, action: str, agent: str, started_at: datetime) -> None:
@@ -31,6 +33,16 @@ def recent_runs(runs_dir: Path, now: datetime) -> tuple[Run, ...]:
     """The runs still going, and the ones started within a day, oldest first."""
     runs = _all_runs(runs_dir)
     return tuple(run for run in runs if run.is_running or now - run.started_at <= _SHOWN)
+
+
+def runs_on(runs_dir: Path, url: str) -> tuple[Run, ...]:
+    """Every run on that pull request whose files are still there, oldest first."""
+    return tuple(run for run in _all_runs(runs_dir) if run.url == url)
+
+
+def findings_path(base: Path) -> Path:
+    """`base` is any of the run's files."""
+    return base.with_suffix(".findings")
 
 
 def prune_runs(runs_dir: Path, now: datetime) -> None:
@@ -58,6 +70,7 @@ def _all_runs(runs_dir: Path) -> list[Run]:
                     agent=record["agent"],
                     started_at=datetime.fromisoformat(record["started_at"]),
                     is_running=any(command.endswith(str(path.with_suffix(".command"))) for command in commands),
+                    findings=findings_path(path),
                 )
             )
         except (ValueError, KeyError, TypeError):

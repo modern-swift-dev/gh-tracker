@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import Action, Agent
-from .runs import prune_runs, record_run
+from .runs import findings_path, prune_runs, record_run
 from .triage import TriagedPR
 
 
@@ -19,7 +19,6 @@ class LaunchError(Exception):
 def launch(action: Action, agent: Agent, item: TriagedPR, workdir: Path, runs_dir: Path) -> None:
     """Starts the agent in `workdir`."""
     pr = item.pr
-    prompt = render_prompt(action.path.read_text(), item, workdir)
 
     now = datetime.now(UTC)
     prune_runs(runs_dir, now)
@@ -28,7 +27,7 @@ def launch(action: Action, agent: Agent, item: TriagedPR, workdir: Path, runs_di
     base = runs_dir / f"{stamp}-{action.id}-{pr.repo.replace('/', '-')}-{pr.number}"
     prompt_file = base.with_suffix(".md")
     script = base.with_suffix(".command")
-    prompt_file.write_text(prompt)
+    prompt_file.write_text(render_prompt(action.path.read_text(), item, workdir, findings_path(script)))
     # The prompt reaches the agent through an environment variable, so text from GitHub
     # (titles, branch names) is never parsed by the shell.
     script.write_text(
@@ -48,7 +47,7 @@ def launch(action: Action, agent: Agent, item: TriagedPR, workdir: Path, runs_di
     record_run(script, pr.url, action.label, agent.name, now)
 
 
-def render_prompt(template: str, item: TriagedPR, workdir: Path) -> str:
+def render_prompt(template: str, item: TriagedPR, workdir: Path, findings: Path) -> str:
     pr = item.pr
     values = {
         "url": pr.url,
@@ -59,6 +58,7 @@ def render_prompt(template: str, item: TriagedPR, workdir: Path) -> str:
         "base_ref": pr.base_ref,
         "lane": item.lane.title,
         "workdir": str(workdir),
+        "findings": str(findings),
     }
     for key, value in values.items():
         template = template.replace("{{" + key + "}}", value)

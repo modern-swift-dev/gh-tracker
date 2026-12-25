@@ -579,6 +579,7 @@
     if (draftsAt !== `${base} ${latest}`) {
       loadDrafts();
       loadViewed();
+      loadFindings();
     }
     updateTimes();
     filterCommits();
@@ -695,9 +696,7 @@
     const forLost = [
       button("Place it again", () => {
         $("drafts").close();
-        place(draft);
-        if (fileNamed(draft.file)) show(fileNamed(draft.file));
-        say("Go to the line it is about now, or select a range, then press c or “Place it here”. Esc cancels.");
+        pickPlace(draft);
       }),
       button("Move it to the summary", () => moveToSummary(draft)),
     ];
@@ -742,29 +741,36 @@
     countDrafts();
     if (!written().length) $("drafts").close();
   };
-  let placing = null; // The lost comment that goes on the next line picked.
+  let placing = null; // The lost comment, or finding, that goes on the next line picked.
+  const pickPlace = (lost) => {
+    place(lost);
+    if (fileNamed(lost.file)) show(fileNamed(lost.file));
+    say("Go to the line it is about now, or select a range, then press c or “Place it here”. Esc cancels.");
+  };
   const place = (draft) => {
     placing = draft;
     commentHere.textContent = draft ? "Place it here" : "Comment";
   };
   const fenceFor = (code) => "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
-  const moveToSummary = async (draft) => {
-    const code = draft.code.join("\n");
+  const moveToSummary = async (draft) => (await addToSummary(`\`${draft.name}\``, draft.code.join("\n"), draft.body)) && dropDraft(draft);
+  const addToSummary = async (about, code, body) => {
     const fence = fenceFor(code);
-    const about = `\`${draft.name}\`:\n${code && `${fence}\n${code}\n${fence}\n`}`;
+    const quoted = code && `${fence}\n${code}\n${fence}\n`;
     const { summary } = finishForm.elements;
-    summary.value = `${summary.value.trim()}\n\n${about}${draft.body}`.trim();
+    summary.value = `${summary.value.trim()}\n\n${about}:\n${quoted}${body}`.trim();
     summarySaving.change(summary.value);
     await summarySaving.now();
-    if (!summarySaving.problem) dropDraft(draft);
+    if (summarySaving.problem) say(summarySaving.problem);
+    return !summarySaving.problem;
   };
   const isPlaced = ({ end, commit }) => {
     const shown = new URLSearchParams(main()?.dataset.query);
     return !!end && shown.get("new") === commit && (end.side === "RIGHT" || shown.get("old") === shown.get("base"));
   };
-  // Your comments and the threads go on their lines, in one file or in all of them.
+  // Your comments, the threads and what agents found go on their lines, in one file or in all of them.
+  const BOXES = ".draft, .thread, .finding";
   const placeBoxes = (only) => {
-    const boxes = [...threads.values()];
+    const boxes = [...threads.values(), ...[...findings.values()].filter((finding) => !finding.isLost)];
     if (!$("drafts").open) boxes.push(...drafts.values()); // It has them, until it closes.
     for (const { file: name, end, commit, box } of boxes) {
       const file = fileNamed(name);
@@ -774,14 +780,15 @@
       const row = isPlaced({ end, commit }) && rowAt(file, end.side, end.line);
       if (row) {
         let last = row;
-        while (last.nextElementSibling?.matches(".draft, .thread")) last = last.nextElementSibling;
+        while (last.nextElementSibling?.matches(BOXES)) last = last.nextElementSibling;
         last.after(box);
       } else {
-        const others = [...bodyOf(file).children].filter((child) => child.matches(".draft, .thread"));
+        const others = [...bodyOf(file).children].filter((child) => child.matches(BOXES));
         others.length ? others.at(-1).after(box) : bodyOf(file).prepend(box);
       }
     }
     listLeftThreads();
+    listLostFindings();
   };
   const countDrafts = () => {
     const count = written().length;
@@ -832,19 +839,30 @@
     const at = JSON.stringify([start, end]);
     const there = [...drafts.values()].find((draft) => draft.file === file.dataset.file && JSON.stringify([draft.start, draft.end]) === at);
     if (there && !placing) return there.box.querySelector("textarea").focus();
-    const draft = { id: crypto.randomUUID().replaceAll("-", ""), file: file.dataset.file, name: file.querySelector(".name").textContent, start, end, body: placing?.body ?? "", commit: headShown(), code: [], isLost: false };
+    const where = { file: file.dataset.file, name: file.querySelector(".name").textContent, start, end };
+    const replaced = placing;
+    if (!replaced) return writeComment(where, "");
+    if (!(await writeComment(where, replaced.body))) return;
+    place(null);
+    findings.has(replaced.id) ? handled(replaced) : dropDraft(replaced);
+  };
+  // Opens a comment there. One that comes with a text is dropped when it can't be saved. Returns whether it was saved.
+  const writeComment = async ({ file, name, start, end }, body) => {
+    const draft = { id: crypto.randomUUID().replaceAll("-", ""), file, name, start, end, body, commit: headShown(), code: [], isLost: false };
     const area = addDraft(draft);
-    draft.saving.change(draft.body); // Says whether GitHub takes a comment there, and gives the code to suggest.
+    draft.saving.change(body); // Says whether GitHub takes a comment there, and gives the code to suggest.
     const saved = draft.saving.now();
-    placeBoxes(file);
+    placeBoxes(fileNamed(file));
     area.focus({ preventScroll: true });
     draft.box.scrollIntoView({ block: "nearest" });
-    if (!placing) return;
-    const replaced = placing;
+    countDrafts();
     await saved;
     const { problem } = draft.saving;
-    dropDraft(problem ? draft : replaced);
-    problem ? say(problem) : place(null);
+    if (problem && body) {
+      dropDraft(draft);
+      say(problem);
+    }
+    return !problem;
   };
   const showLatest = () => {
     $("said").hidden = true;
@@ -936,7 +954,7 @@
     if (!left.length) return;
     const title = make("summary", { textContent: `${plural(left.length, "thread")} on files it doesn’t change anymore` });
     const items = left.flatMap((thread) => [make("p", { className: "name", textContent: decodeURIComponent(thread.file) }), thread.box]);
-    diff.querySelector(".above").append(make("details", { className: "left-threads" }, title, ...items));
+    diff.querySelector(".above").append(make("details", { className: "left-threads apart" }, title, ...items));
   };
   let threadSeen = null; // The last one gone to.
   const goToThread = async (id) => {
@@ -992,7 +1010,7 @@
     const byPlace = [...threads.values()].filter((thread) => isOnScreen(thread) && thread.box.querySelector("form")).sort((a, b) => a.box.getBoundingClientRect().top - b.box.getBoundingClientRect().top);
     const isAfterLine = ({ box }) => {
       let row = box.previousElementSibling;
-      while (row?.matches(".draft, .thread")) row = row.previousElementSibling;
+      while (row?.matches(BOXES)) row = row.previousElementSibling;
       return row && row === line;
     };
     const thread = byPlace.find(isAfterLine) ?? byPlace.find(({ id }) => id === threadSeen) ?? byPlace[0];
@@ -1061,6 +1079,58 @@
     event.preventDefault();
     sendReply(threadOf(event.target));
   });
+
+  // What agents found: only you see it, until you keep one, which makes it a comment of yours.
+  const findings = new Map(); // By id.
+  let findingsAt = ""; // What was last read, for the version of the pull request it was placed on.
+  const loadFindings = async () => {
+    const { base, head } = diff.querySelector(".above")?.dataset ?? {};
+    if (!head) return;
+    const [version, seen] = findingsAt.split("|");
+    const answer = await (await fetch(`${review}/findings?base=${base}&old=${base}&new=${head}&seen=${version === `${base} ${head}` ? encodeURIComponent(seen) : ""}`)).json();
+    if (!answer.findings || head !== headShown()) return;
+    findingsAt = `${base} ${head}|${answer.stamp}`;
+    for (const { box } of findings.values()) box.remove();
+    findings.clear();
+    for (const finding of answer.findings) findings.set(finding.id, Object.assign(finding, { box: findingBox(finding, head) }));
+    problems = answer.problems;
+    placeBoxes();
+  };
+  let problems = [];
+  const findingBox = (finding, head) => {
+    const { id, body, severity, agent, line: number, madeOn, isLost } = finding;
+    const where = isLost ? (number === null ? "" : `Line ${number}`) : whereText(finding);
+    const stale = madeOn === head ? [] : [make("span", { className: "tag", textContent: `Made on ${madeOn.slice(0, 7)}, there are new commits since` })];
+    const keep = isLost
+      ? [button("Place it", () => pickPlace(finding)), button("Move it to the summary", async () => (await addToSummary(`\`${finding.name}\`${number === null ? "" : `, line ${number}`}`, "", finding.body)) && handled(finding))]
+      : [button("Keep", async () => (await writeComment(finding, body)) && handled(finding), { title: "Makes it a comment of yours, to edit and send with your review" })];
+    return make("section", { className: "finding" },
+      make("p", { className: "where" }, make("span", { className: `severity severity-${severity}`, textContent: severity }), `Found by ${agent}`, make("span", { className: "by", textContent: where }), ...stale),
+      make("p", { className: "text", textContent: body }),
+      make("p", {}, ...keep, button("Discard", () => handled(finding))));
+  };
+  const handled = async (finding) => {
+    try {
+      const answer = await post("finding", { handled: finding.id });
+      if (!answer.ok) return say(answer.error);
+    } catch {
+      return say(SILENT);
+    }
+    finding.box.remove();
+    findings.delete(finding.id);
+    listLostFindings();
+  };
+  // Those the diff has no line for, and files that can't be read, are above it.
+  const listLostFindings = () => {
+    const wasOpen = diff.querySelector(".lost-findings")?.open ?? true;
+    diff.querySelector(".lost-findings")?.remove();
+    const lost = [...findings.values()].filter((finding) => finding.isLost);
+    if (!diff.querySelector(".above") || (!lost.length && !problems.length)) return;
+    const title = lost.length ? `${plural(lost.length, "finding")} on code that isn’t in the diff` : "Findings that can’t be read";
+    const items = lost.flatMap(({ name, box }) => [make("p", { className: "name", textContent: name }), box]);
+    const unread = problems.map(({ agent, path, reason }) => make("p", { className: "reason" }, `What ${agent} found can’t be read. ${reason} It is in ${path}`));
+    diff.querySelector(".above").append(make("details", { className: "lost-findings apart", open: wasOpen }, make("summary", { textContent: title }), ...unread, ...items));
+  };
 
   // Files you marked as viewed: GitHub knows, and nothing else does. They are folded.
   let viewed = new Set();
@@ -1210,6 +1280,7 @@
     const shown = headShown();
     if (!shown) return;
     try {
+      loadFindings(); // An agent can have written some.
       const { head, count } = await (await fetch(`${review}/news?shown=${shown}`)).json();
       news.hidden = head === shown;
       news.dataset.head = head;

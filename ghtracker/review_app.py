@@ -8,17 +8,20 @@ from collections import defaultdict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import accumulate
+from pathlib import Path
 from typing import Any
 
 from .drafts import Draft, Drafts, place_json
+from .findings import Finding, FindingsError, mark_handled, read_findings, stamp
 from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, writers
 from .github import DetailedPR, FetchError, Store
 from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState
 from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, is_image, moved_line, noise_of, with_gaps, within_gap
+from .runs import runs_on
 from .triage import Role, TriagedPR
 
 
@@ -50,10 +53,11 @@ class NotSent(Exception):
 
 
 class Reviews:
-    def __init__(self, store: Store, clones: Clones, drafts: Drafts) -> None:
+    def __init__(self, store: Store, clones: Clones, drafts: Drafts, runs_dir: Path) -> None:
         self._store = store
         self._clones = clones
         self._drafts = drafts
+        self._runs_dir = runs_dir
         self._saving = threading.Lock()  # A page asks for what you wrote right after the last one saved it.
         self._prefetching = threading.Lock()
 
@@ -329,6 +333,47 @@ class Reviews:
             else:
                 self._drafts.delete(key.repo, key.number, id)
         return _lines_json(draft.span, draft.code)
+
+    def findings(self, key: PullKey, shown: Shown, seen: str) -> dict[str, Any]:
+        """What agents found and you haven't kept or discarded, on the lines of the whole diff the page shows, or lost
+        when it doesn't have them. And the files that can't be read. Neither when nothing changed since the answer whose
+        stamp is `seen`."""
+        runs = runs_on(self._runs_dir, key.url)
+        now = " ".join(stamp(run.findings) for run in runs)
+        if now == seen:
+            return {"stamp": now}
+        found, problems = [], []
+        for run in runs:
+            try:
+                findings = read_findings(run.findings)
+            except FindingsError as error:
+                problems.append({"agent": run.agent, "path": str(run.findings), "reason": str(error)})
+                continue
+            with ThreadPoolExecutor(max_workers=_AT_ONCE) as pool:
+                drafts = pool.map(partial(self._found_on, key, shown), findings)
+            for finding, draft in zip(findings, drafts):
+                path = draft.path if draft else finding.path
+                about = {"id": finding.id, "file": file_key(path), "name": shown_path(path), "body": finding.text, "severity": finding.severity.value, "agent": run.agent}
+                found.append(about | {"line": finding.line, "commit": shown.new if draft else finding.commit, "madeOn": finding.commit, "isLost": draft is None} | _lines_json(draft.span if draft else None, ()))
+        return {"stamp": now, "findings": found, "problems": problems}
+
+    def handle_finding(self, key: PullKey, id: str) -> None:
+        """It isn't shown again: you kept or discarded it."""
+        for run in runs_on(self._runs_dir, key.url):
+            if run.findings.exists():
+                mark_handled(run.findings, id)
+
+    def _found_on(self, key: PullKey, shown: Shown, finding: Finding) -> Draft | None:
+        """The comment it makes on what the page shows. None when the diff doesn't have its line, then or now."""
+        try:
+            clone = self._clones.find(key.repo)
+            self._clones.fetch_commit(clone, key.number, finding.commit)
+            base = merge_base(clone, finding.commit, shown.base)
+            place = Place(Side.NEW, finding.line) if finding.line is not None else None
+            draft = self._new_draft(key, finding.id, Shown(base, base, finding.commit), finding.path, Span(place, place) if place else None, finding.text)
+        except (GitError, ReviewError):
+            return None
+        return self._carried(key, draft, shown)
 
     def _new_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str) -> Draft:
         try:

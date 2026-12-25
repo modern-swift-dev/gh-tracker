@@ -72,8 +72,8 @@ class ConfigTests(unittest.TestCase):
 class LaunchTests(unittest.TestCase):
     def test_render_prompt_fills_placeholders(self) -> None:
         item = triage(make_pr(title="Add $(rm -rf) feature"), Role.AUTHOR, ME)
-        text = render_prompt("{{repo}}#{{number}} {{title}} on {{head_ref}} in {{workdir}} {{unknown}}", item, Path("/w"))
-        self.assertEqual(text, "acme/app#1 Add $(rm -rf) feature on feature in /w {{unknown}}")
+        text = render_prompt("{{repo}}#{{number}} {{title}} on {{head_ref}} in {{workdir}} to {{findings}} {{unknown}}", item, Path("/w"), Path("/r/1.findings"))
+        self.assertEqual(text, "acme/app#1 Add $(rm -rf) feature on feature in /w to /r/1.findings {{unknown}}")
 
     def test_workdir_falls_back_to_a_clone_with_another_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

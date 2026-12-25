@@ -21,4 +21,4 @@ Rules:
 - Stop and ask me before any change that goes beyond fixing the failure.
 - Finish with a short summary: what failed, what you changed, and the current state.
 
-<!-- Add your own instructions below. Placeholders: {{url}} {{repo}} {{number}} {{title}} {{head_ref}} {{base_ref}} {{lane}} {{workdir}} -->
+<!-- Add your own instructions below. Placeholders: {{url}} {{repo}} {{number}} {{title}} {{head_ref}} {{base_ref}} {{lane}} {{workdir}} {{findings}} -->

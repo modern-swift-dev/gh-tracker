@@ -273,6 +273,16 @@ What others said is on the lines it is about, with every comment as GitHub rende
 
 The number of threads and of unresolved ones is on the right, and clicking it goes to the next one. The first 100 threads are read, and the first 100 comments of each: when there are more, the page says so and links to GitHub. On the list, a comment on code opens the review at its thread.
 
+### What agents find
+
+The [review action](#actions) asks its agent to write what it finds to a file, and the page shows it on the lines it is about once it is there: when you come back to the page, or within a minute. Each finding says which agent made it and how severe it is, and has a dashed border, unlike your own comments.
+
+**Findings are only yours to see.** **Keep** makes one a comment of yours, to edit and send with your review; **Discard** deletes it for good. Nothing you didn't keep is sent.
+
+- Those on code that isn't in the diff are listed above it, to place on a line, move to the summary or discard. So are those whose lines changed in later commits; the others move with their lines, and say which commit they were made on.
+- What the agent wrote is shown as plain text. When its file isn't in the form asked for, the page says why and where it is, and shows none of it.
+- They are deleted with the files of their run, two weeks after it.
+
 ### Sending your review
 
 `a`, or **Review…** at the top, opens a form to approve, request changes or only comment, with a summary in Markdown. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen, with all your comments: the author gets one notification. An approval can go without a summary, and so can the others when you wrote comments. On your own pull requests, you can only comment.
@@ -318,9 +328,9 @@ Every Markdown file in `prompts/` is an action in a pull request's **Run** menu,
 | --- | --- |
 | `babysit-pr.md` | Fixes failing CI and merge conflicts, pushes, and repeats until the PR is green |
 | `address-reviews.md` | Works through requested changes and unresolved threads, and drafts replies for you to approve |
-| `review-pr.md` | Reviews someone else's PR and reports findings to you without posting |
+| `review-pr.md` | Reviews someone else's PR and shows you [what it finds](#what-agents-find) on the diff, without posting |
 
-Prompts can use `{{url}}`, `{{repo}}`, `{{number}}`, `{{title}}`, `{{head_ref}}`, `{{base_ref}}`, `{{lane}}` and `{{workdir}}`.
+Prompts can use `{{url}}`, `{{repo}}`, `{{number}}`, `{{title}}`, `{{head_ref}}`, `{{base_ref}}`, `{{lane}}`, `{{workdir}}` and `{{findings}}`: the file where an agent can write [what it finds](#what-agents-find), in the form `review-pr.md` describes.
 
 Running an action opens a new terminal window in your clone of the repository and starts the agent picked in the menu, with the filled-in prompt in `$GHT_PROMPT` (and in a file at `$GHT_PROMPT_FILE`). Agents are shell commands set in `.env`. `claude`, `codex` and `copilot` are built in, and `GHT_AGENT_<NAME>=…` overrides one or adds your own (see `.env.example`). The clone is found through `GHT_WORKDIR` (`~/dev/{owner}/{name}` by default), or failing that, a clone of the same repository in that directory under another name. The script and prompt of each run are kept in `build/runs/` for two weeks.
 
