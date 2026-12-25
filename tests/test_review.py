@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 from unittest import mock
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from .review_case import ReviewCase, file_part, git, repository, shown_query
 
@@ -387,6 +387,43 @@ class ReadingTests(ReviewCase):
         self.assertEqual(len(shown(5, 1000)), 43)  # Nor than the next change.
         for start in ("51", "0", "102", "x"):
             self.assertEqual(self.get(f"{ask}&from={start}&count=5")[0], 404, start)
+
+
+class SearchTests(ReviewCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.origin.commit({"a.txt": "".join(f"line {n}\n" for n in range(1, 60)) + "Needle here\n", "other.txt": "needle\n", "gone.txt": "a needle gone\n", "big.lock": "x\n"})
+        self.origin.git("switch", "-qc", "feature")
+        self.origin.git("mv", "a.txt", "sub dir.txt")
+        text = (self.origin.path / "sub dir.txt").read_text()
+        self.origin.commit({"sub dir.txt": "a <needle>\n" + text.replace("line 5\n", "changed\n"), "gone.txt": None, "yarn.lock": "needle\n", "x.bin": b"\0needle"})
+        self.add_pull(1, self.origin.open_pull(1))
+        self.refresh()
+        self.shown = shown_query(self.diff(1))
+
+    def search(self, text: str) -> list[tuple[str, str, str, str, str]]:
+        """Each match: its file, side, line, text, and whether it is in a changed line."""
+        status, body = self.get(f"/review/acme/app/1/search?{self.shown}&q={quote(text)}")
+        self.assertEqual(status, 200, body)
+        found = re.findall(r'<a href="#([^"]+)" data-side="(\w+)" data-line="(\d+)"><i [^>]+></i><code>(.*?)</code>(?:<span class="\w+">(\w+)</span>)?</a>', body)
+        return [(unquote(path), side, line, code, tag) for path, side, line, code, tag in found]
+
+    def test_every_changed_file_is_searched_changed_lines_or_not(self) -> None:
+        self.assertEqual(self.search("needle"), [
+            ("gone.txt", "LEFT", "1", "a <mark>needle</mark> gone", "removed"),
+            ("sub dir.txt", "RIGHT", "1", "a &lt;<mark>needle</mark>&gt;", "changed"),
+            ("sub dir.txt", "RIGHT", "61", "<mark>Needle</mark> here", ""),
+            ("yarn.lock", "RIGHT", "1", "<mark>needle</mark>", "changed"),
+        ])
+        self.assertEqual([match[2] for match in self.search("Needle")], ["61"])
+        self.assertEqual([match[:3] for match in self.search("line 5")][:1], [("sub dir.txt", "LEFT", "5")])
+
+    def test_the_text_is_literal_and_never_an_option(self) -> None:
+        for text in ("n..dle", "--help", "-O/usr/bin/true", ".*", "$(id)"):
+            self.assertEqual(self.search(text), [], text)
+        self.assertEqual(len(self.search("<needle>")), 1)
+        self.assertEqual(self.get(f"/review/acme/app/1/search?{self.shown}&q=a%0Ab")[0], 404)
+        self.assertEqual(self.get(f"/review/acme/app/1/search?{self.shown}&q=")[0], 404)
 
 
 class PrefetchTests(ReviewCase):

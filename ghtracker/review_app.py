@@ -9,11 +9,11 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
-from .git import Clone, Clones, FileChange, GitError, PullRef, changes, count_commits, file_lines, generated, hunks, is_ancestor, merge_base
+from .git import Clone, Clones, FileChange, GitError, PullRef, changes, count_commits, file_lines, generated, hunks, is_ancestor, merge_base, search
 from .github import DetailedPR, FetchError, Store
 from .model import PullRequestState
-from .render_review import render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_unchanged
-from .review import Layout, ReviewedFile, Shown, in_reading_order, noise_of, with_gaps, within_gap
+from .render_review import render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_unchanged
+from .review import Layout, ReviewedFile, Shown, found_lines, in_reading_order, noise_of, with_gaps, within_gap
 from .triage import TriagedPR
 
 
@@ -135,6 +135,19 @@ class Reviews:
             parts = with_gaps(hunks(clone, shown.old, shown.new, [file], shown.ignore_space)[path], _line_count(clone, file))
             gap = within_gap(parts, start, count)
             return render_unchanged(gap, file_lines(clone, file.new_oid)[start - 1 : start - 1 + gap.count], shown.split) if gap else None
+        except GitError as error:
+            raise ReviewError(str(error)) from error
+
+    def search(self, key: PullKey, shown: Shown, text: str) -> str:
+        """Every line of the files that differ that contains the text, on screen or not, as HTML. Raises ReviewError."""
+        try:
+            clone = self._clones.find(key.repo)
+            files = [file.change for file in _files(clone, shown) if not file.change.is_binary and not file.change.is_submodule]
+            in_new = search(clone, shown.new, [file.path for file in files if file.new_oid], text)
+            in_old = search(clone, shown.old, [file.old_path for file in files if file.old_oid], text)
+            named = {match.path for match in (*in_new, *in_old)}
+            matching = [file for file in files if file.path in named or file.old_path in named]
+            return render_search(text, found_lines(files, in_new, in_old, hunks(clone, shown.old, shown.new, matching)))
         except GitError as error:
             raise ReviewError(str(error)) from error
 

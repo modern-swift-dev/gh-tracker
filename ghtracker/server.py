@@ -275,6 +275,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._found(key, partial(app.reviews.file, key, shown, query["path"][0]))
                 case "lines" if (shown := _shown(query)) and "path" in query:
                     self._found(key, partial(app.reviews.lines, key, shown, query["path"][0], _number(query, "from"), _number(query, "count")))
+                case "search" if (shown := _shown(query)) and (text := query.get("q", [""])[0]) and not set(text) & set("\0\n"):
+                    self._found(key, partial(app.reviews.search, key, shown, text))
                 case _:
                     self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 

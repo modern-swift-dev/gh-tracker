@@ -181,6 +181,8 @@ Changed images are never folded. `e` unfolds a file, or folds any other.
 
 `w` hides whitespace-only changes. That stays in the page's address, `?space=hide`.
 
+**`/` searches the whole pull request:** every line of every file it changes, on screen or not, not only the changed ones, which are marked. The text is taken as it is, and capitals only matter when it has some. Arrows pick a result and `Enter` goes to it.
+
 ### Keys
 
 They do nothing while you type in a field, and none sends anything to GitHub by itself.
@@ -196,6 +198,7 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `e` | Fold or unfold the file |
 | `m` | Show more lines around the change |
 | `f` | Filter the list of files |
+| `/` | Search the whole pull request |
 | `h` | Description |
 | `?` | List the keys |
 | `Esc` | Close what is open |

@@ -13,7 +13,7 @@ from .git import ChangeKind, FileChange, Hunk, Line, LineKind, shown_path
 from .github import DetailedPR
 from .model import CheckOutcome, PullRequestState
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
-from .review import Gap, Layout, Ranges, ReviewedFile, Shown, changed_words
+from .review import Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, changed_words
 from .triage import TriagedPR
 
 
@@ -39,6 +39,10 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
   <div id="diff" class="diff"><p class="loading" role="status">Fetching the code…<span id="elapsed"></span></p></div>
   <aside id="details" class="details" aria-label="Description">{details}</aside>
 </div>
+<dialog id="search" class="search-box" aria-label="Search the pull request">
+  <input id="search-text" type="search" placeholder="Search every file it changes" aria-label="Text to search for" autocomplete="off">
+  <div id="search-results"></div>
+</dialog>
 <dialog id="keys" class="keys" aria-label="Keyboard shortcuts"></dialog>
 <script src="/assets/review.js"></script>
 </body>
@@ -283,3 +287,39 @@ def _code(line: Line, words: Ranges) -> str:
 
 def _text(text: str) -> str:
     return escape(text, quote=False).replace("\r", "␍")  # HTML reads a carriage return as a new line.
+
+
+_MOST_RESULTS = 500
+_BEFORE_MATCH = 60  # Characters of the line shown before the text found.
+
+
+def render_search(text: str, found: Sequence[Found]) -> str:
+    """The lines found, by file. review.js goes to them."""
+    if not found:
+        return '<p class="none">No match in the files it changes.</p>'
+    shown = found[:_MOST_RESULTS]
+    files = len({match.path for match in found})
+    sections = []
+    for path, matches in groupby(shown, key=lambda match: match.path):
+        items = "".join(
+            f'<li><a href="#{file_key(path)}" data-side="{match.side.value}" data-line="{match.line}"><i data-n="{match.line}"></i><code>{_excerpt(match.text, text)}</code>'
+            f"{_match_tag(match)}</a></li>"
+            for match in matches
+        )
+        sections.append(f"<section><h3>{escape(shown_path(path))}</h3><ul>{items}</ul></section>")
+    cut = f" Only the first {_MOST_RESULTS} are listed." if len(found) > _MOST_RESULTS else ""
+    return f'<p class="none">{len(found)} {"match" if len(found) == 1 else "matches"} in {plural(files, "file")}.{cut}</p>{"".join(sections)}'
+
+
+def _match_tag(match: Found) -> str:
+    if not match.is_changed:
+        return ""
+    return '<span class="minus">removed</span>' if match.side is Side.OLD else '<span class="plus">changed</span>'
+
+
+def _excerpt(line: str, text: str) -> str:
+    """The line from a little before the text found, which is marked."""
+    at = line.find(text) if text in line else line.lower().find(text.lower())
+    start = max(at - _BEFORE_MATCH, 0) if at > _BEFORE_MATCH else len(line) - len(line.lstrip())
+    end = at + len(text)
+    return f"{'…' if at > _BEFORE_MATCH else ''}{_text(line[start:at])}<mark>{_text(line[at:end])}</mark>{_text(line[end : end + 200])}"

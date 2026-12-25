@@ -411,6 +411,28 @@ def _parse_patch(patch: bytes) -> dict[tuple[str, str], tuple[Hunk, ...]]:
     return {contents: tuple(found) for contents, found in result.items()}
 
 
+@dataclass(frozen=True)
+class Match:
+    path: str
+    line: int
+    text: str
+
+
+def search(clone: Clone, commit: str, paths: Sequence[str], text: str) -> list[Match]:
+    """The lines of those files that contain the text, as it is: it's no pattern. Capitals only matter when it has some."""
+    matches = []
+    for start in range(0, len(paths), _MAX_PATHS):
+        batch = [path.encode("utf-8", "surrogateescape") for path in paths[start : start + _MAX_PATHS]]
+        case = ("-i",) if text == text.lower() else ()
+        result = _call(clone, "--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "-I", "-n", "-z", "-F", *case, "-e", text, commit, "--", *batch)
+        if result.returncode > 1:  # 1 is for no match.
+            raise GitError(result.stderr.decode(errors="replace").strip())
+        for line in result.stdout.split(b"\n")[:-1]:
+            name, number, content = line.split(b"\0", 2)
+            matches.append(Match(name.decode("utf-8", "surrogateescape").removeprefix(f"{commit}:"), int(number), _text(content)))
+    return matches
+
+
 @lru_cache(maxsize=64)
 def file_lines(clone: Clone, oid: str) -> tuple[str, ...]:
     """A file's contents, as lines."""

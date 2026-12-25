@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 from enum import Enum
 from itertools import accumulate
 
-from .git import ChangeKind, FileChange, Hunk
+from .git import ChangeKind, FileChange, Hunk, LineKind, Match
 from .triage import Size
 
 
@@ -190,3 +190,37 @@ def _ranges(words: Sequence[str], spans: Sequence[tuple[int, int]]) -> Ranges:
         else:
             result.append((start, end))
     return tuple(result)
+
+
+class Side(Enum):
+    """The version of a file a line belongs to, as GitHub calls them."""
+
+    OLD = "LEFT"
+    NEW = "RIGHT"
+
+
+@dataclass(frozen=True)
+class Found:
+    """A line that contains the text searched for."""
+
+    path: str  # The file's, as the diff names it.
+    side: Side
+    line: int
+    text: str
+    is_changed: bool
+
+
+def found_lines(files: Sequence[FileChange], in_new: Sequence[Match], in_old: Sequence[Match], hunks: Mapping[str, Sequence[Hunk]]) -> list[Found]:
+    """Matches in the new version of the files, and in the lines removed from the old one: the others are in both.
+    In the order of `files`."""
+    lines = {path: [line for hunk in its_hunks for line in hunk.lines if line.kind is not LineKind.CONTEXT] for path, its_hunks in hunks.items()}
+    added = {(path, line.new) for path, changed in lines.items() for line in changed if line.new}
+    removed = {(path, line.old) for path, changed in lines.items() for line in changed if line.old}
+    new_names = {file.old_path: file.path for file in files}
+    found = [Found(match.path, Side.NEW, match.line, match.text, (match.path, match.line) in added) for match in in_new]
+    for match in in_old:
+        path = new_names[match.path]
+        if (path, match.line) in removed:
+            found.append(Found(path, Side.OLD, match.line, match.text, True))
+    order = {file.path: index for index, file in enumerate(files)}
+    return sorted(found, key=lambda match: (order[match.path], match.line, match.side is Side.NEW))

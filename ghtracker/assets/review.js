@@ -194,11 +194,14 @@
 
   // Unchanged lines left out: a button shows the first ones, the last ones, or all of them.
   const STEP = 20;
-  const showMore = async (gap, which) => {
+  const resizeGap = (gap, start, count) => {
+    gap.dataset.new = start;
+    gap.dataset.count = count;
+    gap.querySelector('[data-show="all"]').textContent = `⋯ ${count} unchanged line${count === 1 ? "" : "s"}`;
+    return gap;
+  };
+  const fill = async (gap, from, wanted) => {
     if (gap.loading) return;
-    const [start, count] = [Number(gap.dataset.new), Number(gap.dataset.count)];
-    const wanted = which === "all" ? count : Math.min(STEP, count);
-    const from = which === "last" ? start + count - wanted : start;
     gap.loading = true;
     try {
       const file = gap.closest(".file").dataset.file;
@@ -207,15 +210,46 @@
       const rows = document.createElement("template");
       rows.innerHTML = await response.text();
       settle(rows.content);
-      which === "last" ? gap.after(rows.content) : gap.before(rows.content);
-      if (wanted === count) return gap.remove();
-      if (which !== "last") gap.dataset.new = start + wanted;
-      gap.dataset.count = count - wanted;
-      gap.querySelector('[data-show="all"]').textContent = `⋯ ${count - wanted} unchanged line${count - wanted === 1 ? "" : "s"}`;
+      const [start, end] = [Number(gap.dataset.new), Number(gap.dataset.new) + Number(gap.dataset.count)];
+      const parts = [rows.content];
+      if (from > start) parts.unshift(resizeGap(gap.cloneNode(true), start, from - start));
+      if (from + wanted < end) parts.push(resizeGap(gap.cloneNode(true), from + wanted, end - from - wanted));
+      gap.replaceWith(...parts);
     } finally {
       gap.loading = false;
     }
   };
+  const showMore = (gap, which) => {
+    const [start, count] = [Number(gap.dataset.new), Number(gap.dataset.count)];
+    const wanted = which === "all" ? count : Math.min(STEP, count);
+    return fill(gap, which === "last" ? start + count - wanted : start, wanted);
+  };
+  // Goes to a line of either version of a file, showing it if it was left out. Returns its row, if there is one.
+  const rowAt = (file, side, number) => {
+    const numbers = file.querySelectorAll(`.line > i[data-n="${number}"]`);
+    return [...numbers].find((el) => (el === el.parentElement.firstElementChild) === (side === "LEFT"))?.parentElement;
+  };
+  const reveal = async (file, side, number) => {
+    if (isFolded(file)) toggleFold(file);
+    await show(file, false);
+    if (!rowAt(file, side, number) && side === "RIGHT") {
+      const gap = [...file.querySelectorAll(".gap")].find((el) => Number(el.dataset.new) <= number && number < Number(el.dataset.new) + Number(el.dataset.count));
+      if (gap) {
+        const [start, end] = [Number(gap.dataset.new), Number(gap.dataset.new) + Number(gap.dataset.count)];
+        const from = Math.max(start, number - STEP / 2);
+        await fill(gap, from, Math.min(STEP, end - from));
+      }
+    }
+    const row = rowAt(file, side, number);
+    if (row) {
+      setLine(row);
+      row.scrollIntoView({ block: "center" });
+    } else {
+      file.scrollIntoView();
+    }
+    return row;
+  };
+  const fileNamed = (key) => files().find((file) => file.dataset.file === key);
   diff.addEventListener("click", (event) => {
     const button = event.target.closest(".more");
     if (button) showMore(button.closest(".gap"), button.dataset.show);
@@ -231,6 +265,56 @@
     await Promise.all([before && showMore(before, "last"), after && showMore(after, "first")]);
     scrollBy(0, around.getBoundingClientRect().top - top); // Its place on screen doesn't move.
   };
+
+  // Searches every file, on screen or not. What is picked shows in the diff.
+  const search = $("search");
+  const results = $("search-results");
+  let searching = 0;
+  const runSearch = async () => {
+    const id = ++searching; // An answer that comes after a later search's is dropped.
+    const text = $("search-text").value;
+    if (!text.trim() || !main()) return results.replaceChildren();
+    const html = await (await fetch(`${review}/search?${main().dataset.query}&q=${encodeURIComponent(text)}`)).text();
+    if (id !== searching) return;
+    results.innerHTML = html;
+    pick(results.querySelector("a"));
+  };
+  const pick = (link) => {
+    if (!link) return;
+    results.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    link.setAttribute("aria-current", "true");
+    link.scrollIntoView({ block: "nearest" });
+  };
+  const goToResult = (link) => {
+    if (!link) return;
+    search.close();
+    reveal(fileNamed(link.getAttribute("href").slice(1)), link.dataset.side, Number(link.dataset.line));
+  };
+  const openSearch = () => {
+    if (!main()) return;
+    search.showModal();
+    $("search-text").select();
+  };
+  let searchTimer;
+  $("search-text").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 150);
+  });
+  search.addEventListener("keydown", (event) => {
+    const links = [...results.querySelectorAll("a")];
+    const at = links.findIndex((link) => link.hasAttribute("aria-current"));
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") pick(links[at + (event.key === "ArrowDown" ? 1 : -1)]);
+    else if (event.key === "Enter") goToResult(links[at]);
+    else return;
+    event.preventDefault();
+  });
+  search.addEventListener("click", (event) => {
+    if (event.target === search) return search.close();
+    const link = event.target.closest("a");
+    if (!link) return;
+    event.preventDefault();
+    goToResult(link);
+  });
 
   const switchView = () => {
     remember(localStorage, "ght-review-view", recall(localStorage, "ght-review-view") === "split" ? null : "split");
@@ -280,7 +364,7 @@
     current = line = null;
     selected = [];
     // The file in the address, or the first one.
-    current = files().find((file) => file.dataset.file === location.hash.slice(1)) ?? null;
+    current = fileNamed(location.hash.slice(1)) ?? null;
     const isFirst = !current;
     current ??= files()[0];
     setCurrent(current);
@@ -344,6 +428,7 @@
     { keys: ["e"], text: "e", does: "Fold or unfold the file", run: () => toggleFold(currentFile()) },
     { keys: ["m"], text: "m", does: "Show more lines around the change", run: () => showAround() },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
+    { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },
     { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },
     { keys: ["?"], text: "?", does: "List the keys", run: () => showKeys() },
     { keys: ["Escape"], text: "Esc", does: "Close what is open", run: () => escape() },
@@ -384,7 +469,7 @@
       if (event.key === "Escape") event.target.blur();
       return;
     }
-    if (document.querySelector("dialog:modal") && event.key !== "?") return; // It closes on Escape by itself.
+    if (document.querySelector("dialog:modal") && !(event.key === "?" && $("keys").open)) return; // It closes on Escape by itself.
     const entry = KEYS.find(({ keys }) => keys.includes(event.key));
     if (entry && entry.run(event.key, event) !== false) event.preventDefault();
   });
