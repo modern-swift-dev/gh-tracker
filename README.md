@@ -110,7 +110,7 @@ When there is nothing to show, the page says why:
 
 #### Merge
 
-**Merge…** is on each of your PRs that can be merged now, and at the top of its [review](#reviewing-a-pull-request): GitHub would merge it, and it's approved or nobody is still asked to review it. There is no way around what blocks a PR. Those in a [stack](#stacks) don't have it.
+**Merge…** is on each of your PRs that can be merged now, and at the top of its [review](#reviewing-a-pull-request): GitHub would merge it, and it's approved or nobody is still asked to review it. There is no way around what blocks a PR. In a [stack](#stacks), it says how many PRs it merges, as with **Merge 3 PRs…**: [see below](#merge-a-stack).
 
 It reads the PR again on GitHub, then asks you to confirm:
 
@@ -118,7 +118,18 @@ It reads the PR again on GitHub, then asks you to confirm:
 - **Delete the branch:** ticked. It isn't offered where GitHub deletes branches itself, when you can't delete it, for a long-lived branch (the repository's default one and those in `GHT_LONG_LIVED_BRANCHES`), or while an open PR is based on it. Your local branch isn't touched.
 - **Warnings,** which don't stop you: optional checks that fail, an agent still running on it, and comments you haven't sent, which are kept.
 
-Only the commit you saw is merged: with new commits, or when it isn't ready anymore, nothing is, and the page says why. Once merged, it leaves the list at once. Where the base branch has a merge queue, a link to GitHub replaces the button.
+Only the commit you saw is merged: with new commits, or when it isn't ready anymore, nothing is, and the page says why. GitHub takes a few seconds, and the page says it's merging until GitHub gives the result. Once merged, it leaves the list at once. Where the base branch has a merge queue, a link to GitHub replaces the button.
+
+#### Merge a stack
+
+The button of a PR in a stack merges it and everything under it, in one operation: either all of them are merged, or none. It's there when they are all yours and ready, and the bottom one isn't stacked on a PR that isn't on your list. GitHub can't stack PRs from forks, so there is none over them either. Squashing makes one commit per PR.
+
+What to confirm also lists the PRs that will merge, bottom first, and:
+
+- **What is left above:** GitHub rebases your PRs that are stacked on the ones merged, whichever way you merge. That rewrites their branches there, so your local copies will be out of date, and starts their checks again.
+- **What stays as it is:** when several PRs are stacked on the same one, only one of them can be in GitHub's stack. The others, and those of other people, stay based on the merged branch. It isn't deleted, as GitHub would close them.
+
+It goes through GitHub's own [stacks](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests): gh-tracker registers yours when you merge, where others can see it, unless it is already. When GitHub refuses the merge, the page says why, and gh-tracker removes the stack it registered. A common reason is that a PR lacks commits pushed to the one under it since: rebase it first. After a merge, GitHub keeps what is left registered.
 
 ### My Reviews
 
@@ -192,6 +203,7 @@ A PR is **stacked** on another when its base branch is the head branch of an ope
 - **Where:** the whole stack is shown once, in the first section of any of its PRs. A PR whose own section differs says so with a tag. Sections and tiles count the rows they show; the headline still counts each PR by its own section.
 - **Order:** bottom first, each row numbered by its level. Where several PRs are stacked on one, each branch follows in turn.
 - **Merge status:** the header shows each PR's status in merge order and how many can be merged, bottom first, then what holds up the next one. Its icon is green when the whole stack can be merged, otherwise the status of that next PR.
+- **Merging:** each PR that is ready, as are all those under it, has a button that [merges them together](#merge-a-stack).
 - **Not in the list:** a PR stacked on one that isn't in the view (someone else's, or outside the period) shows **Stacked on #N**, linking to it, and its stack waits for it.
 - **Folding:** click a stack's header to fold its PRs away, leaving the header. It stays folded until you unfold it, even as its bottom PRs are merged and new ones are put on top: this browser remembers the PRs of the stacks you fold (`localStorage`).
 
@@ -369,7 +381,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
 - [re-running failed checks](#re-run-failed-checks)
-- [merging your pull requests](#merge), and deleting their branches
+- [merging your pull requests](#merge), and deleting their branches. For a stack, registering it on GitHub first; GitHub then rebases what is left of it
 
 ### Fetched ahead
 
@@ -430,7 +442,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/viewed.graphql`: the query of the files you marked as viewed on GitHub
 - `queries/checks.graphql`: the query of every check of one pull request, to re-run those that failed
 - `queries/merge.graphql`: the query of how a pull request can be merged
-- `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed, merges and deletes branches
+- `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed and deletes branches
 - `ghtracker/github.py`: runs the searches with `gh` and caches them
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
@@ -439,7 +451,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/git.py`: everything about clones: finding them, fetching pull requests, reading commits, diffs and files. Nothing else runs Git to read code
 - `ghtracker/review.py`: decides what a review shows
 - `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
-- `ghtracker/merge.py`: merges your pull requests
+- `ghtracker/merge.py`: merges your pull requests, alone or with those under them in their stack
 - `ghtracker/drafts.py`: the comments you wrote and haven't sent
 - `ghtracker/findings.py`: reads what review agents found
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log

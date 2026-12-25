@@ -35,7 +35,7 @@ from .review_app import NotSent, PullKey, ReviewError, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
-from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, to_merge, within_window, without_failing_checks
+from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, merges, within_window, without_failing_checks
 from .watch import Watch
 from .whitespace import WhitespaceView
 
@@ -168,6 +168,11 @@ def _hex(value: str, length: int) -> str:
     return value
 
 
+def _heads(value: str) -> list[str]:
+    """Commits' hashes, separated by commas; none for anything else."""
+    return value.split(",") if re.fullmatch(r"[0-9a-f]{40}(,[0-9a-f]{40})*", value) else []
+
+
 def _id(value: str) -> str:
     """One of GitHub's, or a word. Raises ValueError for anything else."""
     if not re.fullmatch(r"[\w=-]{1,200}", value):
@@ -281,7 +286,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         needs_you=dict(Counter(item.lane.view for item in picked if item.lane.needs_you)),
         runs=recent_runs(app.runs_dir, now),
         drafts=drafts,
-        to_merge=to_merge(snapshot.items),
+        merges=merges(snapshot.items),
         left_with_drafts=tuple(drafts[url] for url in drafts.keys() - {item.pr.url for item in listed}),
     )
     items = [item for item in picked if item.lane.view is query.view]
@@ -397,8 +402,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
                 case "log" if re.fullmatch(r"[1-9]\d{0,18}", job := query.get("job", [""])[0]):
                     self._answer(partial(app.reviews.log, key, int(job)))
-                case "merge" if head := _commit(query, "head"):
-                    self._merge_form(key, head)
+                case "merge" if heads := _heads(query.get("heads", [""])[0]):
+                    self._merge_form(key, heads)
                 case "diff":
                     self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), since_review=query.get("since") == ["review"], whitespace=_whitespace(query), split=_is_split(query), tree=_is_tree(query)))
                 case "file" if (shown := _shown(query)) and "path" in query:
@@ -470,7 +475,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 else:
                     if match["part"] in _CHANGING:
-                        with app.watch.acting_on(PullKey(match["repo"], int(match["number"])).url):
+                        with app.watch.acting_on(app.merges.touched(PullKey(match["repo"], int(match["number"])))):
                             act()
                     else:
                         act()
@@ -489,7 +494,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if item is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown pull request: reload the page."})
                 return
-            with app.watch.acting_on(url):
+            with app.watch.acting_on([url]):
                 handle(item, request)
 
         def _review_action(self, key: PullKey, part: str | None, request: dict[str, Any]) -> Callable[[], None]:
@@ -512,7 +517,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "rerun":
                     return partial(self._rerun, key)
                 case "merge":
-                    return partial(self._merge, key, _hex(request["head"], 40), MergeMethod(request["method"]), request["deleteBranch"] is True)
+                    return partial(self._merge, key, _heads(str(request["heads"])), MergeMethod(request["method"]), request["deleteBranches"] is True)
                 case "send":
                     return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _texts(request["comments"]), _whole(request), request.get("despiteNewCommits") is True)
                 case _:
@@ -546,15 +551,15 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except NotSent as error:
                 self._json(HTTPStatus.CONFLICT, {"error": error.reason})
 
-        def _merge_form(self, key: PullKey, head: str) -> None:
+        def _merge_form(self, key: PullKey, heads: list[str]) -> None:
             try:
-                self._json(HTTPStatus.OK, {"form": app.merges.form(key, head)})
+                self._json(HTTPStatus.OK, {"form": app.merges.form(key, heads)})
             except NotSent as error:
                 self._json(HTTPStatus.CONFLICT, {"error": error.reason})
 
-        def _merge(self, key: PullKey, head: str, method: MergeMethod, delete_branch: bool) -> None:
+        def _merge(self, key: PullKey, heads: list[str], method: MergeMethod, delete_branches: bool) -> None:
             try:
-                self._json(HTTPStatus.OK, {"problem": app.merges.merge(key, head, method, delete_branch)})
+                self._json(HTTPStatus.OK, {"problem": app.merges.merge(key, heads, method, delete_branches)})
             except NotSent as error:
                 self._json(HTTPStatus.CONFLICT, {"error": error.reason})
 

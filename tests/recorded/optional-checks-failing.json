@@ -11,6 +11,7 @@
  "deletions": 3,
  "headRefName": "topic",
  "headRefOid": "a59467646d14b0f548b36d67f4e560f0f723c320",
+ "isCrossRepository": false,
  "baseRefName": "release-12.4.19",
  "baseRef": {
   "associatedPullRequests": {

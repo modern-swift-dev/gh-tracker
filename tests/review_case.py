@@ -4,6 +4,7 @@ gh. Tests ask for pages and send actions over HTTP, like a browser would."""
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -84,6 +85,7 @@ class GitHub(Store):
 
     mergeability_wait_seconds = 0.0
     rerun_wait_seconds = 0.0
+    merge_wait_seconds = 0.0
 
     def __init__(self, cache_dir: Path) -> None:
         super().__init__(cache_dir, ROOT / "queries", 10**9, frozenset({"develop"}))
@@ -107,6 +109,13 @@ class GitHub(Store):
         self.settings: dict[str, Any] = {"mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True, "viewerDefaultMergeMethod": "SQUASH", "deleteBranchOnMerge": False}
         self.head_repository: dict[str, Any] = {"id": "R_1", "viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}}
         self.head_branch: dict[str, Any] = {"refUpdateRule": None, "rules": {"nodes": []}}
+        self.stacks: dict[int, list[int]] = {}  # Those it knows, bottom first.
+        self.refused_stack: str | None = None  # Why it refuses to change them, if it does.
+        self.failed_merge: str | None = None  # Why merging fails, once it was accepted.
+        self.reads_before_merged = 0  # How many times it says that a merge goes on.
+        self.reads_before_rebased = 0  # How many times what is left of a stack is read as it was, after that.
+        self.rebased: dict[int, dict[str, Any]] = {}
+        self._merging = 0
         self.settles: dict[int, dict[str, Any]] = {}  # What it says of a pull request after it was read once more.
         self.pushed_last: str | None = None  # The commit somebody pushes to the pull request right before it is merged.
         self._to_show: list[int] = []  # Runs that are re-run, and don't show it yet.
@@ -118,6 +127,10 @@ class GitHub(Store):
             return self._posted(command, json.loads(stdin or b""))
         if "user/teams" in command:
             return b"[[]]"
+        if match := re.fullmatch(r"repos/acme/app/stacks\?pull_request=(\d+)", command[-1]):
+            return self._stacks_with(int(match[1]))
+        if command[-1].endswith("/merge-async/u-1"):
+            return self._merge_result()
         if match := re.fullmatch(r"repos/acme/app/actions/jobs/(\d+)(/logs)?", command[-1]):
             return self._job(int(match[1]), command) if match[2] is None else self._log(int(match[1]), command)
         variables = dict(part.split("=", 1) for part in command if "=" in part)
@@ -151,6 +164,10 @@ class GitHub(Store):
         path = command[command.index("--input") - 1]
         if match := re.fullmatch(r"repos/acme/app/actions/runs/(\d+)/rerun-failed-jobs", path):
             return self._rerun(int(match[1]), path)
+        if match := re.fullmatch(r"repos/acme/app/pulls/(\d+)/merge-async", path):
+            return self._merge_async(int(match[1]), body)
+        if path.startswith("repos/acme/app/stacks"):
+            return self._stacked(path, body)
         if path == "graphql":
             return self._mutated(body["operationName"], body["variables"])
         if self.refusal and self.refused is None:
@@ -166,20 +183,72 @@ class GitHub(Store):
         return b"{}"
 
     def _merge_options(self, node: dict[str, Any], branch: str) -> bytes:
+        self._rebase()
         based_on_it = [{"number": other["number"]} for other in self.nodes.values() if other["baseRefName"] == branch and other["state"] == "OPEN"]
         return _answer({"node": {
-            "isCrossRepository": self.head_repository["id"] != "R_1", "repository": self.settings, "headRef": self.head_branch,
+            "isCrossRepository": node["isCrossRepository"], "repository": self.settings, "headRef": self.head_branch,
             "headRepository": self.head_repository | {"pullRequests": {"nodes": based_on_it}},
         }})
 
-    def _merge_pull(self, variables: dict[str, Any]) -> bytes:
-        number = int(variables["pull"].removeprefix("PR_"))
-        self.nodes[number]["headRefOid"] = self.pushed_last or self.nodes[number]["headRefOid"]
-        if variables["head"] != self.nodes[number]["headRefOid"]:
-            raise _refused("Head branch was modified. Review and try the merge again.")
-        self.sent.append({"operation": "Merge"} | variables)
-        self.nodes[number]["state"] = self.details[number]["state"] = "MERGED"
-        return _answer({})
+    def _merge_async(self, number: int, body: dict[str, Any]) -> bytes:
+        """As GitHub does: with those under it when it is in a stack, and what is left above is then rebased."""
+        node = self.nodes[number]
+        node["headRefOid"] = self.pushed_last or node["headRefOid"]
+        if body["sha"] != node["headRefOid"]:
+            raise FetchError("gh: HTTP 400", json.dumps({"status": "failed", "details": {"message": "Pull request head branch was modified."}}).encode())
+        self.sent.append({"operation": "merge", "number": number} | body)
+        self._merging = number
+        return self._merge_result()
+
+    def _merge_result(self) -> bytes:
+        if self.reads_before_merged > 0:
+            self.reads_before_merged -= 1
+            return json.dumps({"status": "pending", "details": {"message": "Merge request is in progress.", "uuid": "u-1"}}).encode()
+        if self.failed_merge:
+            return json.dumps({"status": "failed", "details": {"message": self.failed_merge}}).encode()
+        stack = next((pulls for pulls in self.stacks.values() if self._merging in pulls), [self._merging])
+        still_open = [number for number in stack if self.nodes[number]["state"] == "OPEN"]
+        at = still_open.index(self._merging) + 1
+        base = self.nodes[still_open[0]]["baseRefName"]
+        for number in still_open[:at]:
+            self.nodes[number]["state"] = self.details[number]["state"] = "MERGED"
+        for number in still_open[at:]:
+            self.rebased[number] = {"headRefOid": f"{number:040x}"} | ({"baseRefName": base, "baseRef": None} if number == still_open[at] else {})
+        self._rebase()
+        return json.dumps({"status": "merged", "details": {"message": "Pull request was merged.", "sha": "a" * 40}}).encode()
+
+    def _rebase(self) -> None:
+        if self.reads_before_rebased > 0:
+            self.reads_before_rebased -= 1
+            return
+        for number, change in self.rebased.items():
+            self.nodes[number] |= change
+        self.rebased = {}
+
+    def _stacked(self, path: str, body: dict[str, Any]) -> bytes:
+        if self.refused_stack:
+            raise FetchError("gh: HTTP 422", json.dumps({"message": self.refused_stack}).encode())
+        self.sent.append({"operation": path.removeprefix("repos/acme/app/")} | body)
+        if match := re.fullmatch(r"repos/acme/app/stacks/(\d+)/(add|unstack)", path):
+            number = int(match[1])
+            if match[2] == "unstack":
+                del self.stacks[number]
+                return b""
+            self.stacks[number] += body["pull_requests"]
+        else:
+            assert len(body["pull_requests"]) > 1
+            number = 900 + len(self.stacks)
+            self.stacks[number] = list(body["pull_requests"])
+        for under, pull in itertools.pairwise(self.stacks[number]):
+            assert self.nodes[under]["state"] == "MERGED" or self.nodes[pull]["baseRefName"] == self.nodes[under]["headRefName"]
+        return json.dumps({"number": number}).encode()
+
+    def _stacks_with(self, number: int) -> bytes:
+        def pull(member: int) -> dict[str, Any]:
+            return {"number": member, "state": "open" if self.nodes[member]["state"] == "OPEN" else "closed"}
+
+        found = {stack: [pull(member) for member in members] for stack, members in self.stacks.items() if number in members}
+        return json.dumps([{"number": stack, "open": any(pull["state"] == "open" for pull in pulls), "pull_requests": pulls} for stack, pulls in found.items()]).encode()
 
     def _job(self, job: int, command: tuple[str, ...]) -> bytes:
         if job not in self.jobs:
@@ -232,8 +301,6 @@ class GitHub(Store):
         """As GitHub's GraphQL API does the steps of a pending review."""
         if self.refusal and self.refused in (None, operation):
             raise _refused(self.refusal)
-        if operation == "Merge":
-            return self._merge_pull(variables)
         if operation == "DeleteBranch":
             self.sent.append({"operation": operation} | variables)
             return _answer({})

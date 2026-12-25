@@ -48,6 +48,7 @@ def make_pr(**overrides: Any) -> PullRequest:
         "deletions": 2,
         "headRefName": "feature",
         "headRefOid": "c3",
+        "isCrossRepository": False,
         "baseRefName": "main",
         "baseRef": None,
         "mergeable": "MERGEABLE",

@@ -22,7 +22,7 @@ from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, left_out, moved_line, noise_of, with_gaps
 from .runs import recent_runs, runs_on
-from .triage import Role, TriagedPR, rerun_obstacle, to_merge
+from .triage import Merge, Role, TriagedPR, merges, rerun_obstacle
 from .whitespace import WhitespaceView
 
 
@@ -107,15 +107,15 @@ class Reviews:
     def page(self, key: PullKey, token: str) -> str:
         """The page without its diff, which it asks for next: it shows at once. Its description is as last read."""
         item, cached = self._known(key)
-        return render_review_page(key.repo, key.number, item, cached, token, is_cloning=self._clones.is_new(key.repo), can_merge=self._can_merge(key))
+        return render_review_page(key.repo, key.number, item, cached, token, is_cloning=self._clones.is_new(key.repo), merge=self._merge(key))
 
     def details(self, key: PullKey) -> dict[str, str]:
         """The header, and the description, checks and merge status, as HTML. Raises ReviewError."""
         detailed = self._read(key)
-        return {"header": render_header(key.repo, key.number, detailed.item, detailed.details.state, self._can_merge(key)), "details": render_details(detailed)}
+        return {"header": render_header(key.repo, key.number, detailed.item, detailed.details.state, self._merge(key)), "details": render_details(detailed)}
 
-    def _can_merge(self, key: PullKey) -> bool:
-        return key.url in to_merge(self._store.snapshot().items)
+    def _merge(self, key: PullKey) -> Merge | None:
+        return merges(self._store.snapshot().items).get(key.url)
 
     def news(self, key: PullKey, shown: str) -> dict[str, str | int | None]:
         """Whether the pull request changed since `shown`, the commit the page shows: its latest commit, and how many

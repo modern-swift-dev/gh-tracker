@@ -16,7 +16,7 @@ from .render_merge import merge_button
 from .runs import Run
 from .tips import Tip
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
-from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle
+from .triage import Badge, FollowWindow, Lane, Merge, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -45,7 +45,7 @@ class Controls:
     runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request, oldest first.
     drafts: Mapping[str, PullDrafts] = field(default_factory=dict)  # What you haven't sent yet, by the pull request's URL.
     left_with_drafts: tuple[PullDrafts, ...] = ()  # Those on pull requests that aren't on the page anymore.
-    to_merge: Mapping[str, TriagedPR] = field(default_factory=dict)  # Those that can be merged now, by URL.
+    merges: Mapping[str, Merge] = field(default_factory=dict)  # What merging each pull request takes along, by its URL.
     notifications_problem: str = ""  # Why notifications can't be shown; empty when nothing is to be said.
 
 
@@ -64,7 +64,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         else "<strong>You're all caught up.</strong> Nothing needs you right now"
     )
     tiles = "".join(_tile(lane, _row_count(by_lane[lane])) for lane in lanes_in_view)
-    rows = _RowContext(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts, to_merge=controls.to_merge)
+    rows = _RowContext(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts, merges=controls.merges)
     lanes = "".join(_lane(lane, by_lane[lane], rows) for lane in lanes_in_view if by_lane[lane])
     error = (
         f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
@@ -473,7 +473,7 @@ class _RowContext:
     now: datetime
     runs: tuple[Run, ...]
     drafts: Mapping[str, PullDrafts]
-    to_merge: Mapping[str, TriagedPR]
+    merges: Mapping[str, Merge]
 
 
 def _lane(lane: Lane, groups: list[TriagedPR | Stack], rows: _RowContext) -> str:
@@ -595,7 +595,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             <div class="line2"><a class="ref" href="{escape(pr.url)}" target="_blank" rel="noopener" title="Open {escape(pr.repo)}#{pr.number} on GitHub">{escape(ref)}</a>{size_chip(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
-          <div class="actions">{merge_button(item, "action") if pr.url in rows.to_merge else ""}{_snooze(item)}{run}</div>{_panels(item, panel_id)}
+          <div class="actions">{merge_button(rows.merges.get(pr.url), "action")}{_snooze(item)}{run}</div>{_panels(item, panel_id)}
         </li>"""
 
 

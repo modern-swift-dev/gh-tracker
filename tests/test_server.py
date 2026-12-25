@@ -751,6 +751,7 @@ def _pr_node() -> dict[str, Any]:
         "deletions": 1,
         "headRefName": "feature",
         "headRefOid": "c1",
+        "isCrossRepository": False,
         "baseRefName": "main",
         "baseRef": None,
         "mergeable": "MERGEABLE",

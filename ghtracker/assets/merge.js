@@ -1,11 +1,12 @@
-// Merging a pull request, on the list and in a review: it is read again on GitHub, which gives what to confirm.
+// Merging a pull request, with those under it in its stack, on the list and in a review: they are read again on GitHub,
+// which gives what to confirm.
 (() => {
   const SILENT = "gh-tracker doesn’t answer. Is it still running?";
   const dialog = document.createElement("dialog");
   dialog.className = "box merging";
   dialog.setAttribute("aria-label", "Merge");
   document.body.append(dialog);
-  let address; // Of the pull request it is about.
+  let address; // Of the pull request to merge.
   let isMerging = false;
 
   const ask = async (options, query = "") => {
@@ -32,11 +33,12 @@
     const opener = event.target.closest(".merge-button");
     if (!opener) return;
     const asked = address = opener.closest("[data-review]").dataset.review;
-    const head = document.querySelector("#diff .above")?.dataset.head ?? opener.dataset.head; // The latest commit you see.
+    const heads = opener.dataset.heads.split(","); // The latest commits you see, bottom first.
+    heads[heads.length - 1] = document.querySelector("#diff .above")?.dataset.head ?? heads.at(-1);
     show("Reading it again on GitHub…");
     dialog.showModal();
     try {
-      const { form } = await ask({}, `?head=${head}`);
+      const { form } = await ask({}, `?heads=${heads}`);
       if (!dialog.open || address !== asked) return;
       dialog.innerHTML = form; // Written by render_merge.py.
       dialog.querySelector("[type=submit]").focus();
@@ -50,7 +52,7 @@
     if (isMerging) return;
     const form = event.target;
     const [submit, refusal] = [form.querySelector("[type=submit]"), form.querySelector(".refusal")];
-    const body = JSON.stringify({ head: form.dataset.head, method: form.elements.method.value, deleteBranch: form.elements.deleteBranch?.checked ?? false });
+    const body = JSON.stringify({ heads: form.dataset.heads, method: form.elements.method.value, deleteBranches: form.elements.deleteBranches?.checked ?? false });
     isMerging = submit.disabled = form.querySelector(".cancel").disabled = true;
     submit.textContent = "Merging…";
     refusal.hidden = true;

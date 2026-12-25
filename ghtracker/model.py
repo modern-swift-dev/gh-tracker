@@ -225,8 +225,16 @@ class MergeOptions:
 
     methods: tuple[MergeMethod, ...]  # Those its repository allows.
     preferred: MergeMethod  # The one you last used there, if it's still allowed.
-    deletable: Branch | None  # Its branch, when you can delete it, GitHub doesn't by itself, and nothing else needs it.
-    stacked_on_it: tuple[int, ...]  # Open pull requests, whoever opened them.
+    deletable: Branch | None  # Its branch, when you can delete it, GitHub doesn't by itself, and it isn't a long-lived one.
+    stacked_on_it: tuple[int, ...]  # Open pull requests, whoever opened them. Deleting its branch would close them.
+
+
+@dataclass(frozen=True)
+class RegisteredStack:
+    """A stack that GitHub knows as one."""
+
+    number: int
+    pulls: tuple[int, ...]  # The numbers of those still open, bottom first.
 
 
 @dataclass(frozen=True)
@@ -244,6 +252,7 @@ class PullRequest:
     deletions: int
     head_ref: str
     head_oid: str
+    is_from_fork: bool
     base_ref: str
     stacked_on: StackedOn | None  # None when its base branch is no open pull request's head branch, or is a long-lived one.
     mergeable: Mergeable
@@ -482,8 +491,15 @@ def parse_merge_options(node: dict[str, Any], branch: str, long_lived_branches: 
     return MergeOptions(
         methods=methods,
         preferred=last_used if last_used in methods else methods[0],
-        deletable=Branch(head["id"], branch) if can_delete and not is_long_lived and not based_on_it else None,
+        deletable=Branch(head["id"], branch) if can_delete and not is_long_lived and not (is_fork and based_on_it) else None,
         stacked_on_it=() if is_fork or is_long_lived else based_on_it,
+    )
+
+
+def parse_registered_stacks(content: bytes) -> RegisteredStack | None:
+    """The open one among those a pull request is or was in."""
+    return next(
+        (RegisteredStack(stack["number"], tuple(pull["number"] for pull in stack["pull_requests"] if pull["state"] == "open")) for stack in json.loads(content) if stack["open"]), None
     )
 
 
@@ -510,6 +526,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         deletions=node["deletions"],
         head_ref=node["headRefName"],
         head_oid=node["headRefOid"],
+        is_from_fork=node["isCrossRepository"],
         base_ref=node["baseRefName"],
         stacked_on=None if node["baseRefName"] in long_lived else _stacked_on(node["baseRef"], node["repository"]["nameWithOwner"]),
         mergeable=Mergeable(node["mergeable"]),

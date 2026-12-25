@@ -11,6 +11,7 @@
  "deletions": 4,
  "headRefName": "topic",
  "headRefOid": "37ab378371a9fb07b41f2980ea3d64f79ca8167f",
+ "isCrossRepository": false,
  "baseRefName": "main",
  "baseRef": {
   "associatedPullRequests": {

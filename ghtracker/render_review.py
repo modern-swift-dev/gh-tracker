@@ -17,11 +17,11 @@ from .model import Actor, CheckOutcome, PullRequestDetails, PullRequestState, Re
 from .render import failed_checks, plural, rerun_button, review_path, size_chip, status_icon, status_text, time_tag
 from .render_merge import merge_button
 from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
-from .triage import Role, TriagedPR
+from .triage import Merge, Role, TriagedPR
 from .whitespace import Language, WhitespaceView
 
 
-def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: DetailedPR | None, token: str, is_cloning: bool, can_merge: bool) -> str:
+def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: DetailedPR | None, token: str, is_cloning: bool, merge: Merge | None) -> str:
     """The page at once, before its code is read: review.js asks for it, and for its description again. `item` is None
     when nothing is known of the pull request yet, `cached` when its description wasn't read yet."""
     details = render_details(cached) if cached else '<p class="loading" role="status">Reading the description…</p>'
@@ -38,7 +38,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
 <link rel="stylesheet" href="/assets/review.css">
 </head>
 <body class="review" data-review="{escape(review_path(repo, number))}">
-<header id="header">{render_header(repo, number, item, cached.details.state if cached else None, can_merge)}</header>
+<header id="header">{render_header(repo, number, item, cached.details.state if cached else None, merge)}</header>
 <div id="news" class="news" role="status" hidden><span></span><button type="button" class="button">Show them</button></div>
 <div class="columns-3">
   <div id="diff" class="diff"><p class="loading" role="status">{escape(fetching)}<span id="elapsed"></span></p></div>
@@ -89,7 +89,7 @@ _STATE_TEXT: dict[PullRequestState, str] = {
 }
 
 
-def render_header(repo: str, number: int, item: TriagedPR | None, state: PullRequestState | None, can_merge: bool) -> str:
+def render_header(repo: str, number: int, item: TriagedPR | None, state: PullRequestState | None, merge: Merge | None) -> str:
     """`state` is the pull request's, when read since the list was."""
     url = f"https://github.com/{repo}/pull/{number}"
     back = '<a class="back" href="/" title="Back to the list">← Pull requests</a>'
@@ -105,7 +105,7 @@ def render_header(repo: str, number: int, item: TriagedPR | None, state: PullReq
     <h1>{icon}<span>{escape(pr.title)}</span></h1>
     <p class="line2"><span class="state state-{state.value.lower()}">{escape(label)}</span><span class="ref">{escape(repo)}#{number}</span>{size_chip(item)}<span class="author">@{escape(pr.author_login)}</span><span><code>{escape(pr.head_ref)}</code> → <code>{escape(pr.base_ref)}</code></span><span>updated {time_tag(pr.updated_at)}</span></p>
   </div>
-  {github}{merge_button(item, "button") if can_merge and state is PullRequestState.OPEN else ""}<button class="button" type="button" id="show-drafts" title="Read over your unsent comments (d)" hidden></button><button class="button" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
+  {github}{merge_button(merge, "button") if state is PullRequestState.OPEN else ""}<button class="button" type="button" id="show-drafts" title="Read over your unsent comments (d)" hidden></button><button class="button" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
 
 
 def render_details(detailed: DetailedPR) -> str:

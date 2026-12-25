@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum, IntEnum
@@ -744,14 +744,46 @@ def _review_request_badges(pr: PullRequest, viewer: str) -> list[Badge]:
     return badges
 
 
-def to_merge(items: Sequence[TriagedPR]) -> dict[str, TriagedPR]:
-    """Those of yours that can be merged now, by URL: they are ready, and in no stack. `items` is the whole list."""
-    under = {item.pr.stacked_on.url for item in items if item.pr.stacked_on}
-    return {
-        item.pr.url: item
-        for item in items
-        if item.role is Role.AUTHOR and item.merge_status is MergeStatus.MERGEABLE and item.pr.stacked_on is None and item.pr.url not in under
-    }
+@dataclass(frozen=True)
+class Merge:
+    """What merging a pull request takes along."""
+
+    pulls: tuple[TriagedPR, ...]  # Those it merges, bottom first: the pull request itself comes last.
+    above: tuple[TriagedPR, ...]  # Yours that are left on top of it, bottom first. Where several are stacked on one, the first of them.
+
+    @property
+    def is_ready(self) -> bool:
+        """They are all yours and can be merged now, and GitHub can stack them if they are several."""
+        return (
+            self.pulls[0].pr.stacked_on is None  # Otherwise, on one that isn't in the list.
+            and all(pull.role is Role.AUTHOR and pull.merge_status is MergeStatus.MERGEABLE for pull in self.pulls)
+            and (len(self.pulls) == 1 or not any(pull.pr.is_from_fork for pull in self.pulls))
+        )
+
+
+def merges(items: Sequence[TriagedPR]) -> dict[str, Merge]:
+    """What merging each pull request takes along, ready or not, by its URL. `items` is the whole list."""
+    by_url = {item.pr.url: item for item in items}
+    on_top: dict[str, TriagedPR] = {}
+    for item in sorted(items, key=lambda item: item.pr.number):
+        if item.pr.stacked_on and item.role is Role.AUTHOR and not item.pr.is_from_fork:  # GitHub doesn't stack forks'.
+            on_top.setdefault(item.pr.stacked_on.url, item)
+
+    def under(item: TriagedPR) -> TriagedPR | None:
+        return by_url.get(item.pr.stacked_on.url) if item.pr.stacked_on else None
+
+    def above(item: TriagedPR) -> TriagedPR | None:
+        return on_top.get(item.pr.url)
+
+    return {item.pr.url: Merge(tuple(reversed(_followed(item, under))), tuple(_followed(item, above)[1:])) for item in items}
+
+
+def _followed(item: TriagedPR, following: Callable[[TriagedPR], TriagedPR | None]) -> list[TriagedPR]:
+    """From that one on. Branches can point at each other in a loop."""
+    found = [item]
+    while (after := following(found[-1])) and after not in found:
+        found.append(after)
+    return found
 
 
 def rerun_obstacle(runs: Sequence[WorkflowRun]) -> str | None:

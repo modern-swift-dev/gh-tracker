@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -63,23 +63,23 @@ class Watch:
             self._notify(_notification(news))
 
     @contextmanager
-    def acting_on(self, url: str) -> Iterator[None]:
-        """What you do to a pull request meanwhile isn't news to you, but what comes of it later is."""
+    def acting_on(self, urls: Collection[str]) -> Iterator[None]:
+        """What you do to those pull requests meanwhile isn't news to you, but what comes of it later is."""
         with self._lock:
-            self._acting[url] += 1
+            self._acting.update(urls)
         try:
             yield
         finally:
             with self._lock:
-                self._acting[url] -= 1
+                self._acting.subtract(urls)
                 if self._store.is_refreshing:
-                    self._outdated.add(url)
-                self._settle(url)
+                    self._outdated.update(urls)
+                self._settle(urls)
 
-    def _settle(self, url: str) -> None:
+    def _settle(self, urls: Collection[str]) -> None:
         snapshot = self._store.snapshot()
         for item, is_shown in self._shown(snapshot):
-            if item.pr.url == url and url in self._known and not _is_undecided(item, self._known[url]):
+            if (url := item.pr.url) in urls and url in self._known and not _is_undecided(item, self._known[url]):
                 self._known[url] = _known(item, is_shown, snapshot)
 
     def _shown(self, snapshot: Snapshot) -> list[tuple[TriagedPR, bool]]:

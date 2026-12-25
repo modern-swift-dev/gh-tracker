@@ -33,6 +33,7 @@ from .model import (
     PullRequestDetails,
     PullRequestHistory,
     PullRequestState,
+    RegisteredStack,
     Span,
     Verdict,
     ViewedState,
@@ -42,6 +43,7 @@ from .model import (
     parse_history,
     parse_merge_options,
     parse_pull_request,
+    parse_registered_stacks,
     parse_search,
     parse_teams,
 )
@@ -65,6 +67,7 @@ _OPENED = "opened.json"
 _TEAMS = "teams.json"
 # Pull requests read per request, by id. GitHub may time out on a request reading many more.
 _BATCH = 25
+_MERGE_READS = 180  # How many times the result of a merge is asked for, at most.
 _RERUN_READS = 6  # How many times checks that are re-run are read, at most, until they show it.
 _DETAILS_KEPT_SECONDS = 14 * 24 * 60 * 60
 
@@ -169,6 +172,8 @@ class Store:
 
     mergeability_wait_seconds = 3.0  # GitHub works out whether a pull request can be merged once asked, in a few seconds.
     rerun_wait_seconds = 1.0  # Checks can still show as failed for a moment after they are re-run.
+
+    merge_wait_seconds = 1.0  # A merge takes a few seconds, and GitHub then takes another two to rebase what is left of a stack.
 
     def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int, long_lived_branches: frozenset[str] = frozenset()) -> None:
         self._paths = tuple(cache_dir / name for name, _, _ in _SEARCHES)
@@ -547,10 +552,10 @@ class Store:
         answer: dict[str, Any] = json.loads(self._post(("graphql",), {"query": self._send_queries.read_text(), "operationName": operation, "variables": variables}))["data"]
         return answer
 
-    def _post(self, address: tuple[str, ...], body: dict[str, Any]) -> bytes:
+    def _post(self, address: tuple[str, ...], body: dict[str, Any], method: str = "POST") -> bytes:
         """Raises FetchError, with GitHub's reason."""
         try:
-            return self._download(("gh", "api", "--method", "POST", *address, "--input", "-"), json.dumps(body).encode())
+            return self._download(("gh", "api", "--method", method, *address, "--input", "-"), json.dumps(body).encode())
         except FetchError as error:
             raise FetchError(_refusal(error)) from error
 
@@ -658,11 +663,57 @@ class Store:
         except _UNREADABLE as error:
             raise _unreadable(error) from error
 
-    def merge(self, pr_id: str, head: str, method: MergeMethod) -> None:
-        """Merges the pull request if `head` is still its latest commit; it then leaves the list. Raises FetchError when GitHub refuses."""
-        self._mutate("Merge", pull=pr_id, head=head, method=method.value)
-        self._merged.add(pr_id)
-        self._reread_after_change(pr_id)
+    def registered_stack(self, repo: str, number: int) -> RegisteredStack | None:
+        """The stack that GitHub knows with that pull request. Raises FetchError."""
+        try:
+            return parse_registered_stacks(self._download(("gh", "api", f"repos/{repo}/stacks?pull_request={number}")))
+        except FetchError as error:
+            if error.status == HTTPStatus.NOT_FOUND:
+                return None
+            raise
+        except _UNREADABLE as error:
+            raise _unreadable(error) from error
+
+    def register_stack(self, repo: str, pulls: Sequence[int]) -> int:
+        """Makes a stack of those pull requests, bottom first, which others see too. It takes two at least, and changes
+        nothing else. Returns its number. Raises FetchError when GitHub refuses."""
+        return int(json.loads(self._post((f"repos/{repo}/stacks",), {"pull_requests": pulls}))["number"])
+
+    def add_to_stack(self, repo: str, stack: int, pulls: Sequence[int]) -> None:
+        """On top of it. Raises FetchError when GitHub refuses."""
+        self._post((f"repos/{repo}/stacks/{stack}/add",), {"pull_requests": pulls})
+
+    def unstack(self, repo: str, stack: int) -> None:
+        """Makes GitHub forget that stack. Its pull requests stay as they are. Raises FetchError when GitHub refuses."""
+        self._post((f"repos/{repo}/stacks/{stack}/unstack",), {})
+
+    def merge(self, repo: str, number: int, head: str, method: MergeMethod) -> bool:
+        """Merges the pull request, with those under it in its registered stack, if `head` is still its latest commit.
+        Whether it is done: False when GitHub didn't say after a while. Raises FetchError when GitHub refuses: nothing is
+        merged then."""
+        address = f"repos/{repo}/pulls/{number}/merge-async"  # The usual way refuses those that are in a stack, even alone.
+        answer = json.loads(self._post((address,), {"sha": head, "merge_method": method.value.lower(), "merge_action": "direct_merge"}, "PUT"))
+        for _ in range(_MERGE_READS):
+            match answer["status"]:
+                case "merged":
+                    return True
+                case "failed":
+                    raise FetchError(answer["details"]["message"])
+            time.sleep(self.merge_wait_seconds)
+            try:
+                answer = json.loads(self._download(("gh", "api", f"{address}/{answer['details']['uuid']}")))
+            except FetchError:
+                pass  # It goes on all the same.
+        return False
+
+    def show_merged(self, merged: Sequence[PullRequest], above: Sequence[PullRequest]) -> None:
+        """Takes the merged ones off the list, and reads again those that were stacked on them. When that fails, the next
+        fetch does it."""
+        self._merged |= {pr.id for pr in merged}
+        try:
+            self.reread_settled([pr.id for pr in (*merged, *above)])
+        except FetchError:
+            pass
 
     def delete_branch(self, branch: Branch, head: str) -> None:
         """Only if `head` is still its latest commit. Raises FetchError when GitHub refuses."""
@@ -772,7 +823,7 @@ def _refusal(error: FetchError) -> str:
     try:
         answer = json.loads(error.output)
         reasons = [reason if isinstance(reason, str) else str(reason["message"]) for reason in answer.get("errors", ())]
-        return ". ".join(reasons) or str(answer["message"])
+        return ". ".join(reasons) or str(answer.get("message") or answer["details"]["message"])
     except _UNREADABLE:
         return str(error)
 

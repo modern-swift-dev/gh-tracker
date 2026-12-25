@@ -14,6 +14,7 @@ query($ids: [ID!]!) {
       deletions
       headRefName
       headRefOid
+      isCrossRepository
       baseRefName
       # The open pull request whose head branch is this one's base branch: this one is stacked on it.
       # Pull requests in forks count too (one from upstream's main, say), so several are read to find it.

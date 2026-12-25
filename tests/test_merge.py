@@ -45,17 +45,27 @@ class MergeCase(ReviewCase):
         rows = [row for row in self.get("/")[1].split("<li ") if f'data-review="{address}"' in row]
         return [has_button(page) for page in (*rows, self.get(address)[1], json.loads(self.get(f"{address}/details")[1])["header"])]
 
-    def form(self, number: int = 1, head: str | None = None) -> str:
-        status, answer = self.asked(number, head)
+    def form(self, number: int = 1, *under: int) -> str:
+        status, answer = self.asked(number, *under)
         self.assertEqual(status, 200, answer)
         return unescape(str(answer["form"]))
 
-    def asked(self, number: int = 1, head: str | None = None) -> tuple[int, dict[str, Any]]:
-        status, body = self.get(f"/review/acme/app/{number}/merge?head={head or self.heads[number]}")
+    def asked(self, number: int = 1, *under: int) -> tuple[int, dict[str, Any]]:
+        """`under` are those it merges with, bottom first."""
+        status, body = self.get(f"/review/acme/app/{number}/merge?heads={self.commits(*under, number)}")
         return status, json.loads(body)
 
-    def merge(self, number: int = 1, method: str = "SQUASH", delete_branch: bool = True, head: str | None = None) -> tuple[int, dict[str, Any]]:
-        return self.post(f"/review/acme/app/{number}/merge", {"head": head or self.heads[number], "method": method, "deleteBranch": delete_branch})
+    def merge(self, number: int = 1, *under: int, method: str = "SQUASH", delete_branches: bool = True) -> tuple[int, dict[str, Any]]:
+        return self.post(f"/review/acme/app/{number}/merge", {"heads": self.commits(*under, number), "method": method, "deleteBranches": delete_branches})
+
+    def commits(self, *numbers: int) -> str:
+        return ",".join(self.heads[number] for number in numbers)
+
+    def merged(self) -> list[int]:
+        return [number for number, node in self.github.nodes.items() if node["state"] == "MERGED"]
+
+    def deleted(self) -> list[str]:
+        return [sent["branch"].removeprefix("refs/heads/") for sent in self.github.sent if sent["operation"] == "DeleteBranch"]
 
     def running(self, number: int) -> None:
         """An agent, on that pull request."""
@@ -86,22 +96,6 @@ class ButtonTests(MergeCase):
         self.assertEqual([self.buttons(number)[-2:] for number in (1, 2, 3, 4)], [[False, False]] * 4)
         self.assertFalse(has_button(self.get("/")[1]))
 
-    def test_it_is_not_on_those_of_a_stack(self) -> None:
-        self.mine(1)
-        self.mine(2, **based_on(1, "topic-1"))
-        self.refresh()
-        self.assertEqual([self.buttons(number) for number in (1, 2)], [[False] * 3] * 2)
-
-    def test_one_somebody_elses_is_stacked_on_is_not_merged(self) -> None:
-        self.mine()
-        self.add_pull(2, self.heads[1], None, **based_on(1, "topic-1"))
-        self.refresh()
-        status, answer = self.asked()
-        self.assertEqual(status, 409)
-        self.assertIn("#2 is stacked on it", answer["error"])
-        self.assertEqual(self.merge()[0], 409)
-        self.assertEqual(self.github.sent, [])
-
     def test_a_merge_queue_has_a_link_to_github_instead(self) -> None:
         self.mine(isMergeQueueEnabled=True)
         self.refresh()
@@ -125,7 +119,7 @@ class FormTests(MergeCase):
     def test_deleting_the_branch_is_ticked(self) -> None:
         self.mine()
         self.refresh()
-        self.assertRegex(self.form(), r'name="deleteBranch" checked> Delete the branch <code>topic-1</code>')
+        self.assertRegex(self.form(), r'name="deleteBranches" checked> Delete the branch <code>topic-1</code>')
 
     def test_deleting_the_branch_is_only_offered_when_it_makes_sense(self) -> None:
         self.mine()
@@ -142,29 +136,29 @@ class FormTests(MergeCase):
             with self.subTest(about):
                 before = dict(said)
                 said |= change
-                self.assertNotIn("deleteBranch", self.form())
+                self.assertNotIn("deleteBranches", self.form())
                 said |= before
-        self.assertIn("deleteBranch", self.form())
+        self.assertIn("deleteBranches", self.form())
 
     def test_a_long_lived_branch_is_never_deleted(self) -> None:
         self.mine(headRefName="develop")
         self.add_pull(2, self.heads[1], None, baseRefName="develop")
         self.refresh()
-        self.assertNotIn("deleteBranch", self.form())
+        self.assertNotIn("deleteBranches", self.form())
         self.assertEqual(self.merge()[0], 200)
-        self.assertEqual([sent["operation"] for sent in self.github.sent], ["Merge"])
+        self.assertEqual((self.merged(), self.deleted()), ([1], []))
 
     def test_the_branch_of_a_fork_that_others_are_based_on_is_not_deleted(self) -> None:
-        self.mine()
+        self.mine(isCrossRepository=True)
         self.github.head_repository["id"] = "R_2"
         self.add_pull(2, self.heads[1], None, baseRefName="topic-1")
         self.refresh()
-        self.assertNotIn("deleteBranch", self.form())
+        self.assertNotIn("deleteBranches", self.form())
 
     def test_it_warns_without_stopping_you(self) -> None:
         self.mine(mergeStateStatus="UNSTABLE", commits=rollup("FAILURE", actions_check("lint", 7)))
         self.refresh()
-        self.assertIn("An optional check fails: lint", self.form())
+        self.assertIn("Optional checks fail on it: lint", self.form())
         self.post("/review/acme/app/1/text", {"about": "comment", "body": "Not sent", "was": [""]})
         self.running(1)
         form = self.form()
@@ -186,7 +180,7 @@ class MergeTests(MergeCase):
         self.post("/review/acme/app/1/text", {"about": "comment", "body": "Not sent", "was": [""]})
         self.assertEqual(self.merge(), (200, {"problem": None}))
         self.assertEqual(self.github.sent, [
-            {"operation": "Merge", "pull": "PR_1", "head": self.heads[1], "method": "SQUASH"},
+            {"operation": "merge", "number": 1, "sha": self.heads[1], "merge_method": "squash", "merge_action": "direct_merge"},
             {"operation": "DeleteBranch", "repository": "R_1", "branch": "refs/heads/topic-1", "head": self.heads[1]},
         ])
         self.assertEqual((self.on_the_list(1), self.on_the_list(2)), (False, True))
@@ -199,8 +193,8 @@ class MergeTests(MergeCase):
     def test_the_branch_is_kept_when_asked(self) -> None:
         self.mine()
         self.refresh()
-        self.assertEqual(self.merge(method="REBASE", delete_branch=False)[0], 200)
-        self.assertEqual(self.github.sent, [{"operation": "Merge", "pull": "PR_1", "head": self.heads[1], "method": "REBASE"}])
+        self.assertEqual(self.merge(method="REBASE", delete_branches=False)[0], 200)
+        self.assertEqual((self.merged(), self.deleted(), self.github.sent[0]["merge_method"]), ([1], [], "rebase"))
 
     def test_new_commits_stop_it(self) -> None:
         self.mine()
@@ -226,7 +220,7 @@ class MergeTests(MergeCase):
         self.refresh()
         self.github.pushed_last = "c9"
         status, answer = self.merge()
-        self.assertEqual((status, answer["error"]), (409, "GitHub refused to merge it: Head branch was modified. Review and try the merge again."))
+        self.assertEqual((status, answer["error"]), (409, "GitHub refused to merge it: Pull request head branch was modified."))
         self.assertEqual(self.github.sent, [])
         self.assertTrue(self.on_the_list())
 
@@ -235,7 +229,7 @@ class MergeTests(MergeCase):
         self.refresh()
         self.github.refusal, self.github.refused = "Cannot delete this branch", "DeleteBranch"
         status, answer = self.merge()
-        self.assertEqual((status, answer["problem"]), (200, "It was merged, but its branch topic-1 couldn’t be deleted: Cannot delete this branch."))
+        self.assertEqual((status, answer["problem"]), (200, "It was merged, but the branch topic-1 couldn’t be deleted: Cannot delete this branch."))
         self.assertFalse(self.on_the_list())
 
     def test_a_method_that_is_not_allowed(self) -> None:
@@ -260,3 +254,202 @@ class MergeTests(MergeCase):
         self.assertIn("GitHub hasn't computed", self.asked()[1]["error"])
         self.github.settles[1] = READY | {"mergeable": "MERGEABLE"}
         self.assertEqual(self.asked()[0], 200)
+
+    def test_it_waits_for_the_result_and_never_says_it_is_done_before(self) -> None:
+        self.mine()
+        self.refresh()
+        self.github.reads_before_merged = 3
+        self.assertEqual(self.merge()[0], 200)
+        self.assertEqual(self.merged(), [1])
+        self.mine(2)
+        self.refresh()
+        self.github.reads_before_merged = 10**9
+        status, answer = self.merge(2)
+        self.assertEqual(status, 409)
+        self.assertIn("GitHub is still merging", answer["error"])
+        self.assertTrue(self.on_the_list(2))
+        self.assertEqual(self.deleted(), ["topic-1"])
+
+
+class StackTests(MergeCase):
+    def stack(self, count: int = 3, **node: Any) -> None:
+        """Yours, each based on the previous one, all ready."""
+        self.mine(1, **node)
+        for number in range(2, count + 1):
+            self.mine(number, **based_on(number - 1, f"topic-{number - 1}"))
+        self.refresh()
+
+    def operations(self) -> list[str]:
+        return [sent["operation"] for sent in self.github.sent]
+
+    def button(self, number: int) -> str:
+        """Its text on the list; empty when there is none."""
+        row = next(row for row in self.get("/")[1].split("<li ") if f'data-review="/review/acme/app/{number}"' in row)
+        found = re.search(r'<button [^>]*merge-button[^>]*>([^<]*)<', row)
+        return found[1] if found else ""
+
+    def test_each_has_a_button_that_merges_everything_under_it(self) -> None:
+        self.stack()
+        self.assertEqual([self.button(number) for number in (1, 2, 3)], ["Merge…", "Merge 2 PRs…", "Merge 3 PRs…"])
+        self.assertIn("Merge 3 PRs…", self.get("/review/acme/app/3")[1])
+
+    def test_there_is_no_button_over_one_that_is_not_ready(self) -> None:
+        self.stack()
+        self.github.nodes[2] |= {"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED"}
+        self.refresh()
+        self.assertEqual([self.button(number) for number in (1, 2, 3)], ["Merge…", "", ""])
+
+    def test_there_is_no_button_over_one_that_is_missing_or_not_yours(self) -> None:
+        self.mine(2, **based_on(1, "topic-1"))
+        self.refresh()
+        self.assertEqual(self.button(2), "")
+        self.add_pull(1, self.heads[2], "review-requested:@me", headRefName="topic-1", **READY)
+        self.refresh()
+        self.assertEqual(self.button(2), "")
+
+    def test_github_does_not_stack_those_of_forks(self) -> None:
+        self.stack(2)
+        self.github.nodes[2]["isCrossRepository"] = True
+        self.refresh()
+        self.assertEqual([self.button(number) for number in (1, 2)], ["Merge…", ""])
+        self.assertIn("#2 is not merged, and will still be based on topic-1, which is kept", self.form(1))
+        self.assertEqual(self.merge(1), (200, {"problem": None}))
+        self.assertEqual((self.operations(), self.merged()), (["merge"], [1]))
+
+    def test_a_merge_queue_has_a_link_to_github_for_the_whole_stack(self) -> None:
+        self.stack(2, isMergeQueueEnabled=True)
+        self.assertEqual(self.get("/")[1].count("Merge on GitHub ↗"), 2)
+        self.assertEqual([self.button(number) for number in (1, 2)], ["", ""])
+
+    def test_a_whole_stack_is_merged_in_one_operation(self) -> None:
+        self.stack()
+        form = self.form(3, 1, 2)
+        self.assertEqual(re.findall(r"<li><span>#(\d)</span> ([^<]*)</li>", form), [("1", "Mine 1"), ("2", "Mine 2"), ("3", "Mine 3")])
+        self.assertIn("Merge 3 pull requests into <code>main</code>", form)
+        self.assertIn("Delete the branches <code>topic-1</code>, <code>topic-2</code>, <code>topic-3</code>", form)
+        self.assertNotIn("Left above", form)
+        self.assertEqual(self.merge(3, 1, 2), (200, {"problem": None}))
+        self.assertEqual(self.github.sent[:2], [
+            {"operation": "stacks", "pull_requests": [1, 2, 3]},
+            {"operation": "merge", "number": 3, "sha": self.heads[3], "merge_method": "squash", "merge_action": "direct_merge"},
+        ])
+        self.assertEqual((self.merged(), self.deleted()), ([1, 2, 3], ["topic-1", "topic-2", "topic-3"]))
+        self.assertFalse(any(self.on_the_list(number) for number in (1, 2, 3)))
+
+    def test_what_is_left_above_is_rebased(self) -> None:
+        self.stack(4)
+        self.assertIn("Left above: #3 Mine 3, #4 Mine 4. GitHub rebases them, which rewrites their branches there: your local copies will be out of date", self.form(2, 1))
+        self.github.reads_before_rebased = 2
+        self.assertEqual(self.merge(2, 1), (200, {"problem": None}))
+        self.assertEqual(self.github.sent[0], {"operation": "stacks", "pull_requests": [1, 2, 3, 4]})
+        self.assertEqual((self.merged(), self.deleted()), ([1, 2], ["topic-1", "topic-2"]))
+        self.assertEqual(self.button(3), "Merge…")
+
+    def test_the_bottom_one_alone(self) -> None:
+        self.stack(2)
+        self.assertIn("Left above: #2 Mine 2. GitHub rebases it, which rewrites its branch there: your local copy will be out of date", self.form(1))
+        self.assertEqual(self.merge(1), (200, {"problem": None}))
+        self.assertEqual((self.operations(), self.merged()), (["stacks", "merge", "DeleteBranch"], [1]))
+        # GitHub still knows the other one as a stack.
+        self.heads[2] = str(self.github.nodes[2]["headRefOid"])
+        self.assertEqual(self.merge(2), (200, {"problem": None}))
+        self.assertEqual(self.operations()[3:], ["merge", "DeleteBranch"])
+
+    def test_a_branch_that_is_still_needed_is_kept(self) -> None:
+        self.stack(2)
+        self.github.reads_before_rebased = 10**9
+        status, answer = self.merge(1)
+        self.assertEqual((status, answer["problem"]), (200, "It was merged, but the branch topic-1 was kept: #2 is based on it."))
+        self.assertEqual(self.deleted(), [])
+
+    def test_only_the_branch_of_the_stack_you_picked_is_merged(self) -> None:
+        self.mine(1)
+        self.mine(2, **based_on(1, "topic-1"))
+        self.mine(3, **based_on(1, "topic-1"))
+        self.refresh()
+        form = self.form(3, 1)
+        self.assertIn("#2 is not merged, and will still be based on topic-1, which is kept", form)
+        self.assertIn("Delete the branch <code>topic-3</code>", form)
+        self.assertEqual(self.merge(3, 1), (200, {"problem": None}))
+        self.assertEqual(self.github.sent[0], {"operation": "stacks", "pull_requests": [1, 3]})
+        self.assertEqual((self.merged(), self.deleted()), ([1, 3], ["topic-3"]))
+        self.assertTrue(self.on_the_list(2))
+
+    def test_somebody_elses_on_top_is_left_alone(self) -> None:
+        self.mine()
+        self.add_pull(2, self.heads[1], None, **based_on(1, "topic-1"))
+        self.refresh()
+        self.assertIn("#2 is not merged, and will still be based on topic-1, which is kept", self.form())
+        self.assertEqual(self.merge(), (200, {"problem": None}))
+        self.assertEqual((self.operations(), self.merged()), (["merge"], [1]))
+
+    def test_a_stack_that_is_already_registered_is_used_as_it_is(self) -> None:
+        self.stack()
+        self.github.stacks[7] = [1, 2, 3]
+        self.assertIn("Left above: #3", self.form(2, 1))
+        self.assertEqual(self.merge(2, 1)[0], 200)
+        self.assertEqual((self.operations()[0], self.merged()), ("merge", [1, 2]))
+
+    def test_one_that_is_not_in_the_registered_stack_yet_is_added(self) -> None:
+        self.stack()
+        self.github.stacks[7] = [1, 2]
+        self.assertEqual(self.merge(3, 1, 2)[0], 200)
+        self.assertEqual(self.github.sent[0], {"operation": "stacks/7/add", "pull_requests": [3]})
+        self.assertEqual(self.merged(), [1, 2, 3])
+
+    def test_a_registered_stack_with_others_is_not_merged(self) -> None:
+        self.mine(1)
+        self.mine(2, **based_on(1, "topic-1"))
+        self.mine(3, **based_on(1, "topic-1"))
+        self.refresh()
+        self.github.stacks[7] = [1, 2]
+        self.assertEqual(self.merge(3, 1)[1]["error"], "GitHub has another stack with them: #1 and #2. Merge it there.")
+        self.assertEqual(self.github.sent, [])
+
+    def test_new_commits_or_one_not_ready_anymore_stop_it_all(self) -> None:
+        self.stack()
+        self.github.nodes[1]["headRefOid"] = "c9"
+        for status, answer in (self.asked(3, 1, 2), self.merge(3, 1, 2)):
+            self.assertEqual((status, answer["error"]), (409, "#1 has new commits since this page was made. Nothing was merged: reload the page to see them."))
+        self.github.nodes[1]["headRefOid"] = self.heads[1]
+        self.refresh()
+        self.github.nodes[2] |= {"isDraft": True, "mergeStateStatus": "DRAFT"}
+        self.assertIn("#2 isn’t ready to be merged anymore: ", self.merge(3, 1, 2)[1]["error"])
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_refusal_removes_the_stack_it_registered(self) -> None:
+        self.stack()
+        self.github.reads_before_merged, self.github.failed_merge = 1, "Pull request cannot be merged because it has a merge conflict."
+        status, answer = self.merge(3, 1, 2)
+        self.assertEqual((status, answer["error"]), (409, "GitHub refused to merge them: Pull request cannot be merged because it has a merge conflict."))
+        self.assertEqual((self.operations(), self.github.stacks, self.merged()), (["stacks", "merge", "stacks/900/unstack"], {}, []))
+        self.assertTrue(self.on_the_list(3))
+
+    def test_a_refusal_keeps_a_stack_that_was_there(self) -> None:
+        self.stack()
+        self.github.stacks[7] = [1, 2, 3]
+        self.github.failed_merge = "Changes must be made through the merge queue"
+        self.assertEqual(self.merge(3, 1, 2)[0], 409)
+        self.assertEqual(self.github.stacks, {7: [1, 2, 3]})
+
+    def test_a_stack_that_github_refuses(self) -> None:
+        self.stack()
+        self.github.refused_stack = "Pull requests must form a stack"
+        self.assertEqual(self.merge(3, 1, 2)[1]["error"], "GitHub refused to stack them: Pull requests must form a stack. Nothing was merged.")
+        self.assertEqual(self.merged(), [])
+
+    def test_warnings_say_which_one_they_are_about(self) -> None:
+        self.stack(2)
+        self.post("/review/acme/app/1/text", {"about": "comment", "body": "Not sent", "was": [""]})
+        self.running(2)
+        form = self.form(2, 1)
+        self.assertIn("You have unsent comments on #1. They are kept", form)
+        self.assertIn("Fix it, by claude, is still running on #2", form)
+
+    def test_what_it_changes_is_not_news(self) -> None:
+        self.stack(2)
+        self.notified.clear()
+        self.merge(1)
+        self.github.refresh()
+        self.assertEqual(self.notified, [])
+        self.assertIn('id="lane-ready"', self.get("/")[1])

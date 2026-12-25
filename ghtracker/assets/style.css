@@ -569,6 +569,9 @@ footer .link:hover { text-decoration: underline; }
 .loading { margin: 0; color: var(--muted); }
 .merging code { font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .merged-title { margin: 0 0 12px; font-weight: 600; }
+.to-merge { margin: 0 0 12px; padding: 0; list-style: none; }
+.to-merge li { padding: 3px 0; font-weight: 600; }
+.to-merge span { color: var(--muted); font-weight: 400; }
 .merging fieldset { flex-direction: column; }
 .warnings { margin: 0 0 12px; padding: 8px 12px 8px 28px; border: 1px solid var(--border); border-left: 3px solid var(--warning); border-radius: 8px; }
 
