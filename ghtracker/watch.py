@@ -54,6 +54,7 @@ class Watch:
         self._searched: frozenset[Role] = frozenset()  # The searches that answered.
         self._undecided: set[str] = set()  # First seen in silence, before GitHub said whether they can be merged.
         self._acting: Counter[str] = Counter()  # Those you are acting on now.
+        self._unsettled: set[str] = set()  # Those you acted on, before GitHub said whether they can be merged.
         self._outdated: set[str] = set()  # Those you acted on since the running fetch started: it may have read them before.
 
     def fetched(self) -> None:
@@ -82,9 +83,14 @@ class Watch:
     def _settle(self, urls: Collection[str]) -> None:
         snapshot = self._store.snapshot()
         for item, is_shown in self._shown(snapshot):
-            if (url := item.pr.url) in urls and url in self._known and not _is_undecided(item, self._known[url]):
+            if (url := item.pr.url) not in urls or url not in self._known:
+                continue
+            if _is_undecided(item, self._known[url]):
+                self._unsettled.add(url)
+            else:
                 # What others said meanwhile is still news.
                 self._known[url] = replace(_known(item, is_shown), said=self._known[url].said)
+                self._unsettled.discard(url)
 
     def _shown(self, snapshot: Snapshot) -> list[tuple[TriagedPR, bool]]:
         """Every pull request, and whether the page shows it with its default period and no filter."""
@@ -117,11 +123,14 @@ class Watch:
                         news.append(_News(item, item.lane.title))
                     elif new := [said for name, said in _events(item, snapshot).items() if name not in before.said]:
                         news.append(_News(item, new[-1]))
-                    elif item.lane in _OUTCOMES and item.lane is not before.lane:
+                    elif item.lane in _OUTCOMES and item.lane is not before.lane and url not in self._unsettled:
                         news.append(_News(item, item.lane.title))
+                self._unsettled.discard(url)
         self._known = known
         self._searched |= snapshot.searched
-        self._undecided &= {item.pr.url for item in snapshot.items}
+        listed = {item.pr.url for item in snapshot.items}
+        self._undecided &= listed
+        self._unsettled &= listed
         self._outdated.clear()
         return news
 
@@ -149,8 +158,8 @@ def _is_undecided(item: TriagedPR, before: _Known | None) -> bool:
         return False
     if item.lane is Lane.WAITING:  # Is it ready, or does it conflict? One that failed or had a comment has really changed.
         return before is None or before.lane in (Lane.READY_TO_MERGE, Lane.NEEDS_REBASE)
-    # They may be optional, or it may still conflict, which comes first.
-    return item.lane is Lane.CHECKS_FAILING and (pr.review_decision is ReviewDecision.APPROVED or (before is not None and before.lane is Lane.NEEDS_REBASE))
+    # They may be optional, or it may still conflict, which comes first and may be what you snoozed.
+    return item.lane is Lane.CHECKS_FAILING and (pr.review_decision is ReviewDecision.APPROVED or (before is not None and before.lane in (Lane.NEEDS_REBASE, Lane.SNOOZED)))
 
 
 _VERDICTS = {ReviewState.APPROVED: ": approved", ReviewState.CHANGES_REQUESTED: ": changes requested"}

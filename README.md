@@ -133,7 +133,7 @@ It goes through GitHub's own [stacks](https://docs.github.com/en/pull-requests/r
 
 #### Left on a merged branch
 
-A PR stays based on a merged PR's branch when that branch is kept: because several were stacked on it, or because someone merged it on GitHub without deleting it. Merging yours would then only go into that branch. So it's in **Needs rebase**, has no **Merge…** button, and offers **Move to main…** instead, or whichever branch the other went into. Once you confirm, that changes its base branch on GitHub, and nothing else: no rebase, no push.
+A PR stays based on a merged PR's branch when that branch is kept: because several were stacked on it, or because someone merged it on GitHub without deleting it. Merging yours would then only go into that branch. So it's in **Needs rebase**, has no **Merge…** button, and offers **Move to main…** instead, or whichever branch the other went into. Once you confirm, that changes its base branch on GitHub, and nothing else: no rebase, no push. When the branch the other went into was deleted since, there is no button: choose another base branch on GitHub.
 
 After a squash or a rebase, the commits that were already merged then show in your PR again, and can conflict: rebase it to drop them. A merged branch that got other commits since counts as still in use, and a long-lived one always does.
 
@@ -455,7 +455,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `command.py`: runs `gh`
   - `store.py`: runs the searches, and caches your pull requests
   - `details.py`: what a review page needs of a pull request besides code, cached too
-  - `reviewing.py`: sends reviews and comments, and asks for another review
+  - `reviewing.py`: sends reviews and comments, resolves threads, marks files as viewed, and asks for another review
   - `checks.py`: reads checks, finds out why one failed, and re-runs them
   - `merging.py`: merges, through the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server

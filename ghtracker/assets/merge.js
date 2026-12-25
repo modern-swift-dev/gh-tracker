@@ -7,7 +7,7 @@
   dialog.setAttribute("aria-label", "Merge");
   document.body.append(dialog);
   let address; // Of the pull request to merge.
-  let isMerging = false;
+  let isSending = false; // A merge or a move, which nothing here can stop.
 
   const ask = async (part, options) => {
     let response;
@@ -54,24 +54,26 @@
     address = mover.closest("[data-review]").dataset.review;
     const { from, to } = mover.dataset;
     if (!confirm(`Change the base branch of #${address.split("/").at(-1)} from ${from} to ${to}, on GitHub?\n\nCommits that were already merged may show in it again, and conflict, until you rebase it.`)) return;
-    mover.disabled = true;
+    show("Changing its base branch on GitHub…");
+    dialog.querySelector(".cancel").disabled = isSending = true;
+    dialog.showModal();
     try {
       await send("base", { from, to });
-      location.reload();
+      return location.reload();
     } catch (error) {
-      mover.disabled = false;
       show(error.message, true);
-      dialog.showModal();
     }
+    isSending = false;
+    if (!dialog.open) dialog.showModal(); // As below.
   });
 
   dialog.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (isMerging) return;
+    if (isSending) return;
     const form = event.target;
     const [submit, refusal] = [form.querySelector("[type=submit]"), form.querySelector(".refusal")];
     const body = { heads: form.dataset.heads, base: form.dataset.base, method: form.elements.method.value, deleteBranches: form.elements.deleteBranches?.checked ?? false };
-    isMerging = submit.disabled = form.querySelector(".cancel").disabled = true;
+    isSending = submit.disabled = form.querySelector(".cancel").disabled = true;
     submit.textContent = "Merging…";
     refusal.hidden = true;
     try {
@@ -85,8 +87,8 @@
       submit.disabled = form.querySelector(".cancel").disabled = false;
       submit.textContent = "Merge on GitHub";
     }
-    isMerging = false;
+    isSending = false;
     if (!dialog.open) dialog.showModal(); // Chrome closes it on a second Escape, whatever the page wants.
   });
-  dialog.addEventListener("cancel", (event) => isMerging && event.preventDefault()); // Escape doesn't stop a merge.
+  dialog.addEventListener("cancel", (event) => isSending && event.preventDefault()); // Escape doesn't stop it.
 })();

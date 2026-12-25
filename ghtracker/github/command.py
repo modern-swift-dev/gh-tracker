@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import time
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,11 @@ class FetchError(Exception):
         super().__init__(message)
         self.output = output  # What gh printed all the same: GitHub can answer in part.
         self.status = int(match[1]) if status is None and (match := re.search(r"\bHTTP (\d{3})\b", message)) else status
+
+    @property
+    def is_refusal(self) -> bool:
+        """Whether GitHub said no. Otherwise the answer was lost, and what was asked may be done all the same."""
+        return self.status is not None and self.status < HTTPStatus.INTERNAL_SERVER_ERROR
 
 
 # What reading an answer of another shape than expected raises, such as an error page instead of JSON.

@@ -8,7 +8,9 @@ import subprocess
 from datetime import UTC, datetime
 from html import unescape
 from typing import Any
+from unittest import mock
 
+from ghtracker.github.command import FetchError
 from ghtracker.runs import record_run
 
 from .review_case import ME, ReviewCase, user
@@ -619,3 +621,59 @@ class LeftBehindTests(MergeCase):
         self.assertEqual(self.merge(3, 1)[0], 200)
         self.store.refresh()
         self.assertEqual((self.has_move_button()[0], self.notified), (True, []))
+
+    def test_one_that_github_does_not_say_enough_about_stays_as_it_was(self) -> None:
+        """It would be offered to be merged otherwise, into the merged branch."""
+        self.left()
+        self.mine(5)
+        for says_others in (True, False):
+            with self.subTest(says_others=says_others):
+                self.notified.clear()
+                self.github.unsaid_bases, self.github.says_other_bases = "Something went wrong", says_others
+                self.store.refresh()
+                self.assertIn("Something went wrong", self.store.last_error or "")
+                self.assertEqual((self.has_move_button(), self.buttons(2)), ([True] * 3, [False] * 3))
+                self.assertTrue(self.on_the_list(5))
+                self.assertNotIn("acme/app#2", "".join(notification.body for notification in self.notified))
+                self.assertEqual(self.merge(2, base="topic-1")[0], 409)
+        self.assertEqual(self.github.sent, [])
+
+    def test_one_whose_other_branch_was_deleted_has_no_button(self) -> None:
+        self.mine(1, headRefName="topic-1", baseRefName="topic-0")
+        self.mine(2, **based_on(1, "topic-1"))
+        self.github.nodes[1]["state"] = "MERGED"
+        self.github.nodes[2]["baseRef"] = {"associatedPullRequests": {"nodes": []}}
+        self.github.deleted_branches.add("topic-0")
+        self.refresh()
+        page = self.get("/")[1]
+        self.assertNotIn('data-from="topic-1"', page)
+        self.assertIn("Based on the branch of #1, which was merged into topic-0, deleted since: choose another base branch on GitHub", page)
+        self.assertEqual(self.buttons(2), [False] * 3)
+        self.assertEqual(self.move(new="topic-0")[0], 409)
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_lost_answer_is_not_a_refusal(self) -> None:
+        self.left()
+        self.github.lost_answer = "Could not run gh: timed out"
+        self.assertEqual(self.move(), (200, {}))  # It was moved all the same.
+        self.assertEqual(self.buttons(2), [True] * 3)
+
+    def test_a_question_that_never_arrived_is_not_a_refusal(self) -> None:
+        self.left()
+        with mock.patch.object(self.github, "_moved", side_effect=FetchError("gh: Bad Gateway (HTTP 502)")):
+            status, answer = self.move()
+        self.assertEqual((status, answer["error"]), (409, "GitHub didn’t say whether it changed its base branch. Look there before you try again."))
+
+    def test_one_merged_or_closed_since_is_said_so(self) -> None:
+        self.left()
+        self.github.nodes[2]["state"] = "CLOSED"
+        self.assertEqual(self.move()[1]["error"], "It was merged or closed since this page was made. Nothing was done: reload the page.")
+
+    def test_moving_it_is_silent_when_github_takes_long_to_say_if_it_can_be_merged(self) -> None:
+        self.left()
+        self.notified.clear()
+        self.github.nodes[2] |= {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
+        self.assertEqual(self.move(), (200, {}))
+        self.github.nodes[2] |= READY | {"mergeable": "MERGEABLE"}
+        self.store.refresh()
+        self.assertEqual((self.buttons(2), self.notified), ([True] * 3, []))

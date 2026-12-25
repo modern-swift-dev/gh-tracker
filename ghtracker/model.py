@@ -202,6 +202,7 @@ class LeftOn:
     number: int
     url: str
     into: str  # The branch it was merged into.
+    is_into_deleted: bool
 
 
 @dataclass(frozen=True)
@@ -742,7 +743,7 @@ def _left_on(base_ref: dict[str, Any] | None, repo: str) -> LeftOn | None:
     if base_ref is None:
         return None
     merged = (n for n in _nodes(base_ref["associatedPullRequests"]) if n["repository"]["nameWithOwner"] == repo and n["headRefOid"] == base_ref["target"]["oid"])
-    return next((LeftOn(number=n["number"], url=n["url"], into=n["baseRefName"]) for n in merged), None)
+    return next((LeftOn(number=n["number"], url=n["url"], into=n["baseRefName"], is_into_deleted=n["baseRef"] is None) for n in merged), None)
 
 
 def _review_request(reviewer: dict[str, Any] | None) -> ReviewRequest:

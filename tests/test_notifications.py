@@ -124,6 +124,14 @@ class NotificationTests(ReviewCase):
         self.post("/wake", address)
         self.assertEqual(self.bodies(), [])  # You did it.
 
+    def test_a_snoozed_conflict_that_github_works_out_again_is_silent(self) -> None:
+        conflict: dict[str, Any] = {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}
+        self.mine(commits=red(), **conflict)
+        self.fetched()
+        self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/1"})[0], 200)
+        self.assertEqual(self.bodies(**UNKNOWN), [])
+        self.assertEqual(self.bodies(**conflict), [])
+
     def test_what_you_do_is_silent_and_what_comes_of_it_is_not(self) -> None:
         self.mine(commits=red())
         self.fetched()

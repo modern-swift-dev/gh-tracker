@@ -61,7 +61,7 @@ class Merging:
         try:
             answer = self._gh.post((address,), {"sha": head, "merge_method": method.value.lower(), "merge_action": "direct_merge"}, "PUT")
         except FetchError as error:
-            if error.status is None or error.status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+            if not error.is_refusal:
                 return False
             if error.status != HTTPStatus.CONFLICT:
                 raise
@@ -83,9 +83,15 @@ class Merging:
                 pass  # It goes on all the same.
         return False
 
-    def change_base(self, repo: str, number: int, base: str) -> None:
-        """Raises FetchError when GitHub refuses."""
-        self._gh.post((f"repos/{repo}/pulls/{number}",), {"base": base}, "PATCH")
+    def change_base(self, repo: str, number: int, base: str) -> bool:
+        """Whether it is known to be done: False when GitHub's answer was lost. Raises FetchError when it refuses."""
+        try:
+            self._gh.post((f"repos/{repo}/pulls/{number}",), {"base": base}, "PATCH")
+        except FetchError as error:
+            if error.is_refusal:
+                raise
+            return False
+        return True
 
     def delete_branch(self, branch: Branch, head: str) -> None:
         """Only if `head` is still its latest commit. Raises FetchError when GitHub refuses."""

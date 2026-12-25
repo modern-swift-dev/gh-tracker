@@ -372,7 +372,8 @@ def _badges(pr: PullRequest, role: Role, viewer: str, found: _Findings) -> tuple
     elif found.behind:
         badges.append(Badge("Behind base", Tone.WARNING, pr.url))
     if pr.left_on:
-        badges.append(Badge(f"Based on merged #{pr.left_on.number}", Tone.WARNING, pr.left_on.url, f"{_left_text(pr.left_on)}: merging it would go into {pr.base_ref}, not into {pr.left_on.into}"))
+        tip = _left_text(pr.left_on) + ("" if pr.left_on.is_into_deleted else f": merging it would go into {pr.base_ref}, not into {pr.left_on.into}")
+        badges.append(Badge(f"Based on merged #{pr.left_on.number}", Tone.WARNING, pr.left_on.url, tip))
     if found.checks_failing and found.checks_optional:
         tip = "GitHub would merge it all the same: none of the failing checks is required"
         badges.append(Badge("Optional checks failing", Tone.WARNING, f"{pr.url}/checks", tip))
@@ -414,7 +415,8 @@ def _merge_status(pr: PullRequest, found: _Findings) -> tuple[MergeStatus, tuple
 
 
 def _left_text(left_on: LeftOn) -> str:
-    return f"Based on the branch of #{left_on.number}, which was merged"
+    text = f"Based on the branch of #{left_on.number}, which was merged"
+    return f"{text} into {left_on.into}, deleted since: choose another base branch on GitHub" if left_on.is_into_deleted else text
 
 
 def _queue_text(position: int) -> str:

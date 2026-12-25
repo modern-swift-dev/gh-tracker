@@ -31,9 +31,9 @@ def merge_button(merge: Merge | None, style: str) -> str:
 
 
 def move_button(item: TriagedPR, style: str) -> str:
-    """For one of yours left on the branch of a merged one."""
+    """For one of yours left on the branch of a merged one, if the branch that one went into is still there."""
     pr = item.pr
-    if item.role is not Role.AUTHOR or pr.left_on is None:
+    if item.role is not Role.AUTHOR or pr.left_on is None or pr.left_on.is_into_deleted:
         return ""
     base, into = escape(pr.base_ref), escape(pr.left_on.into)
     return f'<button type="button" class="{style} move-button" data-from="{base}" data-to="{into}" title="#{pr.left_on.number} was merged: changes the base branch of this one from {base} to {into}, on GitHub">Move to {into}…</button>'

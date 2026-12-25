@@ -111,7 +111,10 @@ class GitHub(Gh):
         self.stacks: dict[int, list[int]] = {}  # Those it knows, bottom first.
         self.refused_stack: str | None = None  # Why it refuses to change them, if it does.
         self.failed_merge: str | None = None  # Why merging fails, once it was accepted.
-        self.lost_answer: str | None = None  # What gh says when it loses the answer to a merge that was accepted, if it does.
+        self.lost_answer: str | None = None  # What gh says when it loses the answer to a merge or a move that was accepted, if it does.
+        self.unsaid_bases: str | None = None  # Why it doesn't say what was merged from the branches others are based on, if it doesn't.
+        self.says_other_bases = False  # Whether it answers the rest of that question then.
+        self.deleted_branches: set[str] = set()  # Those that merged pull requests went into.
         self.pushed_since: str | None = None  # The commit that merged branches are at, if not the one that was merged.
         self.reads_before_merged = 0  # How many times it says that a merge goes on.
         self.reads_before_rebased = 0  # How many times what is left of a stack is read as it was, after that.
@@ -153,6 +156,9 @@ class GitHub(Gh):
             return self._merge_options(self.nodes[int(variables["id"].removeprefix("PR_"))], variables["branch"])
         ids = [part.removeprefix("ids[]=PR_") for part in command if part.startswith("ids[]=")]
         if variables["query"].endswith("merged-base.graphql"):
+            if self.unsaid_bases:
+                unsaid = json.dumps({"data": {"nodes": [{"id": f"PR_{number}", "baseRef": None} for number in ids]}, "errors": [{"message": self.unsaid_bases}]})
+                raise FetchError(self.unsaid_bases, unsaid.encode() if self.says_other_bases else b"")
             return _answer({"nodes": [self._merged_base(self.nodes[int(number)]) for number in ids]})
         if ids and self.hidden:
             raise FetchError(self.hidden, json.dumps({"data": {"nodes": [None] * len(ids)}, "errors": [{"message": self.hidden}]}).encode())
@@ -205,7 +211,11 @@ class GitHub(Gh):
     def _merged_base(self, node: dict[str, Any]) -> dict[str, Any]:
         merged = [other for other in self.nodes.values() if other["state"] == "MERGED" and other["headRefName"] == node["baseRefName"]]
         tip = self.pushed_since or (merged[-1]["headRefOid"] if merged else "0" * 40)
-        return {"id": node["id"], "baseRef": {"target": {"oid": tip}, "associatedPullRequests": {"nodes": [{name: other[name] for name in ("number", "url", "headRefOid", "baseRefName", "repository")} for other in merged]}}}
+        return {"id": node["id"], "baseRef": {"target": {"oid": tip}, "associatedPullRequests": {"nodes": [self._merged_node(other) for other in merged]}}}
+
+    def _merged_node(self, node: dict[str, Any]) -> dict[str, Any]:
+        base = node["baseRefName"]
+        return {name: node[name] for name in ("number", "url", "headRefOid", "baseRefName", "repository")} | {"baseRef": None if base in self.deleted_branches else {"name": base}}
 
     def _moved(self, number: int, base: str) -> bytes:
         if self.refusal:
@@ -213,6 +223,8 @@ class GitHub(Gh):
         self.sent.append({"operation": "move", "number": number, "base": base})
         under = next((other for other in self.nodes.values() if other["state"] == "MERGED" and other["headRefName"] == base), None)
         self.nodes[number] |= {"baseRefName": base, "baseRef": {"associatedPullRequests": {"nodes": []}} if under else None}
+        if self.lost_answer:
+            raise FetchError(self.lost_answer)
         return b"{}"
 
     def _merge_async(self, number: int, body: dict[str, Any]) -> bytes:

@@ -242,17 +242,20 @@ class Store:
     def _usable(self, path: Path) -> bool:
         return path.exists() and not self._outdated(path)
 
-    def _query(self, path: Path) -> Path | None:
-        """The query the file is fetched with; None for one fetched without a query."""
-        return None if path == self._teams_path else self.gh.query("pulls.graphql" if path in self._paths else "history.graphql")
+    def _digest(self, path: Path) -> str | None:
+        """Of the queries the file is fetched with; None for one fetched without a query, or when they are missing."""
+        if path == self._teams_path:
+            return None
+        names = ("pulls.graphql", "merged-base.graphql") if path in self._paths else ("history.graphql",)
+        return "".join(digest_of(query) for query in map(self.gh.query, names) if query.exists()) or None
 
     def _outdated(self, path: Path) -> bool:
-        """Whether the file was fetched with another version of its query (or before digests were saved)."""
-        query = self._query(path)
-        if query is None or not path.exists() or not query.exists():
+        """Whether the file was fetched with another version of its queries (or before digests were saved)."""
+        now = self._digest(path)
+        if now is None or not path.exists():
             return False
         digest = _digest_path(path)
-        return not digest.exists() or digest.read_text() != digest_of(query)
+        return not digest.exists() or digest.read_text() != now
 
     def _age_seconds(self) -> float:
         if not all(self._usable(path) for path in self._all_paths()):
@@ -268,15 +271,13 @@ class Store:
         self._paths[0].parent.mkdir(parents=True, exist_ok=True)
         # Others' pull requests you only took part in, and the statistics' history: the widest period; the page narrows it.
         since = (datetime.now(UTC) - timedelta(days=FollowWindow.widest())).date().isoformat()
-        pulls_query, history_query = self.gh.query("pulls.graphql"), self.gh.query("history.graphql")
-        pulls = digest_of(pulls_query) if pulls_query.exists() else None
-        history = digest_of(history_query) if history_query.exists() else None
+        history = self._digest(self._reviewed_path)
         downloads = [
             _Download(
                 path,
                 partial(self._pulls, path, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")),
                 self._parse_search,
-                pulls,
+                self._digest(path),
             )
             for path, (_, qualifiers, role) in zip(self._paths, _SEARCHES, strict=True)
         ]
@@ -404,7 +405,9 @@ class Store:
     def took_part(self, pr_id: str) -> None:
         """Reads a pull request you just reviewed again, and moves it from those that ask for your review to those you
         take part in, as GitHub does. Raises FetchError."""
-        nodes, _ = self.read([pr_id])
+        nodes, problems = self.read([pr_id])
+        if not nodes:
+            raise FetchError(joined(problems) or "it left it out")
         with self._files_lock:
             for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
                 if not self._usable(path):
@@ -446,9 +449,16 @@ class Store:
         left = [pr_id for pr_id, node in nodes.items() if may_be_left_behind(node, self._long_lived_branches)]
         for start in range(0, len(left), _BATCH):
             batch = left[start : start + _BATCH]
-            data, batch_problems = self.gh.graphql("merged-base.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")))
-            for pr_id, node in zip(batch, data["nodes"], strict=True):
-                nodes[pr_id]["mergedBase"] = node and node["baseRef"]
+            try:
+                data, batch_problems = self.gh.graphql("merged-base.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")))
+                bases = [node and node["baseRef"] for node in data["nodes"]]
+            except FetchError as error:
+                bases, batch_problems = [None] * len(batch), [str(error)]
+            for pr_id, base in zip(batch, bases, strict=True):
+                if batch_problems and not (base and base["target"] and base["associatedPullRequests"]):
+                    del nodes[pr_id]  # Without it, it would be offered to be merged, maybe into a merged branch.
+                else:
+                    nodes[pr_id]["mergedBase"] = base
             problems += batch_problems
         return nodes, problems
 
@@ -481,5 +491,5 @@ def digest_of(query: Path) -> str:
 
 
 def _digest_path(path: Path) -> Path:
-    """Where the digest of the query that fetched the file is saved: `authored.json` -> `authored.query.sha256`."""
+    """Where the digest of the queries that fetched the file is saved: `authored.json` -> `authored.query.sha256`."""
     return path.with_suffix(".query.sha256")

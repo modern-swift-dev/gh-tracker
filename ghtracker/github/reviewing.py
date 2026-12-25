@@ -1,4 +1,4 @@
-"""What you say on GitHub: reviews, comments, and requests for another review."""
+"""What you do in a review, on GitHub: send it, comment, resolve threads, mark files as viewed, ask for another."""
 
 from __future__ import annotations
 

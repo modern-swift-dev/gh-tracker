@@ -90,24 +90,30 @@ class Merges:
         return f"{'It was' if len(plan.pulls) == 1 else 'They were'} merged, but {' '.join(problems)}" if problems else None
 
     def change_base(self, key: PullKey, old: str, new: str) -> None:
-        """Moves a pull request off the branch of a merged one, `old`, to the one that went into, `new`. Raises NotSent."""
+        """Moves a pull request off the branch of a merged one, `old`, to the one that went into, `new`. Raises NotSent when
+        it isn't moved, or GitHub didn't say."""
         item = self._store.snapshot().find(key.url)
         try:
             if item:
                 self._store.reread_settled([item.pr.id])
                 item = self._store.snapshot().find(key.url)
-            if item is None or item.role is not Role.AUTHOR or item.pr.left_on is None or (item.pr.base_ref, item.pr.left_on.into) != (old, new):
+            if item is None:
+                raise NotSent("It was merged or closed since this page was made. Nothing was done: reload the page.")
+            if item.role is not Role.AUTHOR or item.pr.left_on is None or item.pr.left_on.is_into_deleted or (item.pr.base_ref, item.pr.left_on.into) != (old, new):
                 raise NotSent("Its base branch changed since this page was made. Nothing was done: reload the page.")
         except FetchError as error:
             raise NotSent(f"GitHub can’t be reached: {error}") from error
         try:
-            self._merging.change_base(key.repo, key.number, new)
+            is_moved = self._merging.change_base(key.repo, key.number, new)
         except FetchError as error:
             raise NotSent(f"GitHub refused to change its base branch: {sentence(str(error))}") from error
         try:
             self._store.reread_settled([item.pr.id])
         except FetchError:
             pass  # The next fetch does it.
+        now = self._store.snapshot().find(key.url)
+        if not is_moved and (now is None or now.pr.base_ref != new):
+            raise NotSent("GitHub didn’t say whether it changed its base branch. Look there before you try again.")
 
     def _read(self, key: PullKey, heads: Sequence[str]) -> _Plan:
         """What there is to merge now on GitHub. Raises NotSent when it isn't what you saw, or can't be merged."""

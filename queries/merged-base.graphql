@@ -7,7 +7,7 @@ query($ids: [ID!]!) {
       baseRef {
         target { oid }
         associatedPullRequests(states: MERGED, last: 10) {
-          nodes { number url headRefOid baseRefName repository { nameWithOwner } }
+          nodes { number url headRefOid baseRefName baseRef { name } repository { nameWithOwner } }
         }
       }
     }
