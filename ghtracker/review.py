@@ -87,7 +87,20 @@ _LOCKFILES = frozenset(
 _SNAPSHOTS = re.compile(r"(^|/)(__snapshots__|[^/]*-snapshots)/|\.(snap|ambr)$", re.IGNORECASE)  # Jest, swift-snapshot-testing, Playwright, syrupy.
 _MINIFIED = re.compile(r"[.-]min\.(js|mjs|cjs|css)$|\.(js|mjs|cjs|css)\.map$", re.IGNORECASE)
 _BUILD_OUTPUT = re.compile(r"(^|/)(dist|node_modules|\.next|DerivedData)/")
-_IMAGE = re.compile(r"\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$", re.IGNORECASE)
+# What is shown as an image, and the only types a file's contents are sent as.
+_IMAGE_TYPES = {
+    "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "avif": "image/avif", "bmp": "image/bmp",
+    "ico": "image/x-icon", "svg": "image/svg+xml",
+}
+
+
+def image_type(path: str) -> str | None:
+    """None for a file that isn't an image."""
+    return _IMAGE_TYPES.get(path.rpartition("/")[2].rpartition(".")[2].lower())
+
+
+def is_image(file: FileChange) -> bool:
+    return image_type(file.path) is not None and not file.is_symlink and not file.is_submodule
 
 
 @dataclass(frozen=True)
@@ -102,7 +115,7 @@ def noise_of(file: FileChange, is_generated: bool | None) -> Noise | None:
     path = file.path
     if file.kind is ChangeKind.RENAMED and file.old_oid == file.new_oid and file.old_mode == file.new_mode:
         return Noise.RENAMED
-    if _IMAGE.search(path) or file.is_submodule or is_generated is False:
+    if image_type(path) or file.is_submodule or is_generated is False:
         return None
     if is_generated:
         return Noise.GENERATED

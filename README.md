@@ -183,6 +183,14 @@ Changed images are never folded. `e` unfolds a file, or folds any other.
 
 **`/` searches the whole pull request:** every line of every file it changes, on screen or not, not only the changed ones, which are marked. The text is taken as it is, and capitals only matter when it has some. Arrows pick a result and `Enter` goes to it.
 
+### Images and other binary files
+
+An image shows both its versions, with their dimensions and file sizes, or the one there is when it was added or deleted. Compare them **side by side**, by **swiping** one over the other, by **overlaying** them, or by highlighting the **changed pixels**, which says how many there are. An SVG also shows its text.
+
+`i` shows all the images the pull request changes on one screen, loaded as you scroll. Click one to go to its file. With a filter on the list of files, only those of its files are there.
+
+Other binary files show their type and both sizes, and either version can be downloaded.
+
 ### Commits
 
 The whole diff is what opens. A line above it says how many commits there are, and `o` lists them all, oldest first; merges of the base branch are left out, and counted. Click a commit to see only its changes, and `Shift`-click another for the changes of all those between them, or go through them with `J` and `K`. Commits on two branches merged later have no diff of their own: the page says so.
@@ -219,6 +227,7 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `t` | Switch the files between list and tree |
 | `f` | Filter the list of files |
 | `/` | Search the whole pull request |
+| `i` | All images on one screen |
 | `h` | Description |
 | `?` | List the keys |
 | `Esc` | Close what is open |
@@ -239,7 +248,7 @@ The code is read from your clone of the repository, found through `GHT_WORKDIR` 
 
 ### Safety
 
-What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description, shown as GitHub rendered it: GitHub leaves scripts out, and the page's content security policy only runs gh-tracker's own scripts and only loads images from GitHub's servers.
+What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description, shown as GitHub rendered it: GitHub leaves scripts out, and the page's content security policy only runs gh-tracker's own scripts and only loads images from GitHub's servers. A file is only sent as one of a fixed list of image types, which run nothing even when opened on their own, or as a download.
 
 ## Actions
 

@@ -302,6 +302,92 @@
     scrollBy(0, around.getBoundingClientRect().top - top); // Its place on screen doesn't move.
   };
 
+  // Images: two versions are compared as chosen, and all of them can be seen at once.
+  const comparison = (el) => el.closest(".images");
+  const compare = async (images, mode) => {
+    images.dataset.mode = mode;
+    for (const button of images.querySelectorAll("[data-mode]")) button.setAttribute("aria-pressed", button.dataset.mode === mode);
+    images.querySelector(".at").hidden = mode !== "swipe" && mode !== "overlay";
+    images.querySelector("canvas")?.remove();
+    images.querySelector(".differing")?.remove();
+    const pair = [...images.querySelectorAll("img")];
+    for (const img of pair) img.hidden = mode === "changes";
+    try {
+      await Promise.all(pair.map((img) => ((img.loading = "eager"), img.decode())));
+    } catch {
+      for (const img of pair) img.hidden = false;
+      return; // One can't be read: its place says so.
+    }
+    const [width, height] = ["naturalWidth", "naturalHeight"].map((side) => Math.max(1, ...pair.map((img) => img[side])));
+    const room = images.querySelector(".stage").clientWidth;
+    for (const img of pair) img.style.setProperty("--width", `${Math.min(1, room / width) * img.naturalWidth}px`);
+    if (mode === "changes" && images.dataset.mode === mode) showChanges(images, pair, width, height);
+  };
+  const showChanges = (images, pair, width, height) => {
+    const pixels = pair.map((img) => {
+      const context = Object.assign(document.createElement("canvas"), { width, height }).getContext("2d", { willReadFrequently: true });
+      context.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight);
+      return context.getImageData(0, 0, width, height);
+    });
+    const [before, after] = pixels.map(({ data }) => new Uint32Array(data.buffer));
+    const { data } = pixels[1];
+    let differing = 0;
+    for (let at = 0; at < after.length; at++) {
+      const start = at * 4;
+      if (before[at] !== after[at]) {
+        differing++;
+        data.set([230, 0, 122, 255], start);
+      } else { // Faded, to stay out of the way.
+        const grey = 255 - (255 - (data[start] + data[start + 1] + data[start + 2]) / 3) * (data[start + 3] / 255) * 0.25;
+        data.set([grey, grey, grey, 255], start);
+      }
+    }
+    const canvas = Object.assign(document.createElement("canvas"), { width, height });
+    canvas.getContext("2d").putImageData(pixels[1], 0, 0);
+    images.querySelector(".stage").append(canvas);
+    const share = (100 * differing) / after.length;
+    const text = differing ? `${share < 0.1 ? "Under 0.1" : share.toFixed(1)}% of the pixels differ` : "Every pixel is the same";
+    images.querySelector(".at").after(Object.assign(document.createElement("span"), { className: "differing", textContent: text }));
+  };
+  diff.addEventListener("click", (event) => event.target.closest(".modes button") && compare(comparison(event.target), event.target.dataset.mode));
+  diff.addEventListener("input", (event) => event.target.matches(".at") && comparison(event.target).style.setProperty("--at", `${event.target.value}%`));
+  diff.addEventListener("load", ({ target }) => { // These two events don't bubble.
+    const place = target.matches(".images img") && comparison(target).querySelector(`.dimensions[data-side="${target.dataset.side}"]`);
+    if (place) place.textContent = `${target.naturalWidth} × ${target.naturalHeight},`;
+  }, true);
+  diff.addEventListener("error", ({ target }) => {
+    if (target.matches(".images img")) target.alt = `${target.alt}: this image can’t be shown`;
+  }, true);
+  const gallery = $("gallery");
+  const showImages = () => {
+    if (gallery.open) return gallery.close();
+    const files = shownFiles().filter((file) => "image" in file.dataset);
+    if (!files.length) return;
+    const list = document.createElement("ul");
+    for (const file of files) {
+      const [item, button, pair] = [document.createElement("li"), document.createElement("button"), document.createElement("div")];
+      pair.className = "pair-of";
+      for (const side of file.dataset.image.split(" ")) {
+        const img = Object.assign(document.createElement("img"), { loading: "lazy", decoding: "async", alt: side === "LEFT" ? "Before" : "After" });
+        img.src = `${review}/content?${main().dataset.query}&path=${file.dataset.file}&side=${side}`;
+        pair.append(img);
+      }
+      button.append(pair, Object.assign(document.createElement("span"), { textContent: file.querySelector(".name").textContent }));
+      button.type = "button";
+      button.addEventListener("click", () => {
+        gallery.close();
+        show(file);
+      });
+      item.append(button);
+      list.append(item);
+    }
+    const title = Object.assign(document.createElement("h2"), { textContent: `${files.length} image${files.length === 1 ? "" : "s"}, before and after` });
+    gallery.replaceChildren(title, list);
+    gallery.showModal();
+  };
+  gallery.addEventListener("close", () => gallery.replaceChildren());
+  diff.addEventListener("click", (event) => event.target.closest("#show-images") && showImages());
+
   // Searches every file, on screen or not. What is picked shows in the diff.
   const search = $("search");
   const results = $("search-results");
@@ -527,6 +613,7 @@
     { keys: ["u"], text: "u", does: "Switch between what’s new since your last review and the whole diff", run: () => (query().has("since") ? showWhole() : showSince()) },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },
+    { keys: ["i"], text: "i", does: "All images on one screen", run: () => showImages() },
     { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },
     { keys: ["?"], text: "?", does: "List the keys", run: () => showKeys() },
     { keys: ["Escape"], text: "Esc", does: "Close what is open", run: () => escape() },
@@ -567,7 +654,7 @@
       if (event.key === "Escape") event.target.blur();
       return;
     }
-    if (document.querySelector("dialog:modal") && !(event.key === "?" && $("keys").open)) return; // It closes on Escape by itself.
+    if (document.querySelector("dialog:modal") && !(event.key === "?" && $("keys").open) && !(event.key === "i" && gallery.open)) return; // It closes on Escape by itself.
     const entry = KEYS.find(({ keys }) => keys.includes(event.key));
     if (entry && entry.run(event.key, event) !== false) event.preventDefault();
   });

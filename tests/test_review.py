@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import time
+from html import escape
 from pathlib import Path
 from unittest import mock
 from urllib.parse import quote, unquote
@@ -100,7 +101,7 @@ class SingleDiffTests(ReviewCase):
         self.assertIn("Renamed without changes.", self.file(1, diff, "new name.txt"))
         self.assertIn("old name.txt → ", file_part(diff, "new name.txt"))
         self.assertIn("<code>G</code>", file_part(diff, "moved too.txt"))
-        self.assertIn("Binary file.", file_part(diff, "logo.bin"))
+        self.assertIn("Binary file, ", file_part(diff, "logo.bin"))
         self.assertIn("<code>caf\xe9</code>", file_part(diff, "latin.txt"))
         self.assertIn("<code>th\xe9</code>", file_part(diff, "latin.txt"))
         self.assertIn("Mode 100644 → 100755", file_part(diff, "script.sh"))
@@ -384,6 +385,68 @@ class ReadingTests(ReviewCase):
         self.assertEqual(len(shown(5, 1000)), 43)  # Nor than the next change.
         for start in ("51", "0", "102", "x"):
             self.assertEqual(self.get(f"{ask}&from={start}&count=5")[0], 404, start)
+
+
+class BinaryTests(ReviewCase):
+    """Images and other binary files."""
+
+    PNG = b"\x89PNG\r\n\x1a\n\0"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1"><script>alert(1)</script></svg>\n'
+        self.origin.commit({"old.png": self.PNG, "both.PNG": self.PNG + b"1", "font.woff2": b"\0" * 1500, "drawing.svg": self.svg})
+        self.origin.git("switch", "-qc", "feature")
+        self.origin.git("mv", "font.woff2", "caf\u00e9.woff2")
+        self.origin.commit({"old.png": None, "both.PNG": self.PNG + b"22", "new name.jpg": b"\0jpg", "caf\u00e9.woff2": b"\0" * 1501, "page.html": b"\0<script>", "drawing.svg": self.svg.replace("1", "2")})
+        (self.origin.path / "link.png").symlink_to("both.PNG")
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit({})))
+        self.refresh()
+        self.html = self.diff(1)
+
+    def content(self, path: str, side: str) -> tuple[int, bytes, dict[str, str]]:
+        return self.fetch("GET", f"/review/acme/app/1/content?{shown_query(self.html)}&path={quote(path)}&side={side}")
+
+    def test_images_show_the_versions_there_are_with_their_sizes(self) -> None:
+        both = file_part(self.html, "both.PNG")
+        self.assertEqual(re.findall(r'<img src="([^"]+)"', both), [f"/review/acme/app/1/content?{escape(shown_query(self.html))}&amp;path=both.PNG&amp;side={side}" for side in ("LEFT", "RIGHT")])
+        self.assertIn("10 bytes", both)
+        self.assertIn("11 bytes", both)
+        self.assertIn("Swipe", both)
+        for path, side in (("old.png", "LEFT"), ("new name.jpg", "RIGHT")):
+            part = file_part(self.html, path)
+            self.assertEqual(re.findall(r'<img [^>]*data-side="(\w+)"', part), [side])
+            self.assertNotIn("Swipe", part)
+            self.assertIn(f'data-image="{side}"', self.html)
+        self.assertIn(">4 images</button>", self.html)
+        self.assertNotIn("<img", file_part(self.html, "link.png"))
+
+    def test_images_are_sent_as_images_that_run_nothing(self) -> None:
+        for path, side, kind, body in (("both.PNG", "LEFT", "image/png", self.PNG + b"1"), ("both.PNG", "RIGHT", "image/png", self.PNG + b"22"), ("new name.jpg", "RIGHT", "image/jpeg", b"\0jpg"),
+                                       ("drawing.svg", "LEFT", "image/svg+xml", self.svg.encode())):
+            status, found, headers = self.content(path, side)
+            self.assertEqual((status, found, headers["Content-Type"]), (200, body, kind))
+            self.assertIn("sandbox", headers["Content-Security-Policy"])
+            self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
+            self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(self.content("new name.jpg", "LEFT")[0], 404)
+        self.assertEqual(self.content("README.md", "RIGHT")[0], 404)  # It isn't changed.
+
+    def test_an_svg_shows_its_text_too(self) -> None:
+        part = file_part(self.html, "drawing.svg")
+        self.assertIn("<img", part)
+        self.assertIn("&lt;script&gt;", part)
+
+    def test_other_binary_files_are_downloads(self) -> None:
+        part = file_part(self.html, "caf\u00e9.woff2")
+        self.assertIn("font/woff2", part)
+        self.assertIn("1.5 KB", part)
+        self.assertEqual(part.count("download</a>"), 2)
+        self.assertEqual(self.content("caf\u00e9.woff2", "LEFT")[2]["Content-Disposition"], "attachment; filename*=UTF-8''font.woff2")
+        self.assertEqual(self.content("caf\u00e9.woff2", "RIGHT")[2]["Content-Disposition"], "attachment; filename*=UTF-8''caf%C3%A9.woff2")
+        _, _, headers = self.content("page.html", "RIGHT")
+        self.assertEqual(headers["Content-Type"], "application/octet-stream")
+        self.assertIn("attachment", headers["Content-Disposition"])
 
 
 class SearchTests(ReviewCase):

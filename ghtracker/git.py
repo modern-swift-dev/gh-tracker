@@ -578,11 +578,21 @@ def search(clone: Clone, commit: str, paths: Sequence[str], text: str) -> list[M
     return matches
 
 
+def blob(clone: Clone, oid: str) -> bytes:
+    """A file's contents."""
+    return _git(clone, "cat-file", "blob", oid)
+
+
+def blob_sizes(clone: Clone, oids: Collection[str]) -> dict[str, int]:
+    """In bytes."""
+    output = _git(clone, "cat-file", "--batch-check=%(objectname) %(objectsize)", stdin="".join(f"{oid}\n" for oid in oids).encode()) if oids else b""
+    return {oid: int(size) for oid, size in (line.split() for line in output.decode().splitlines()) if size.isdigit()}
+
+
 @lru_cache(maxsize=64)
 def file_lines(clone: Clone, oid: str) -> tuple[str, ...]:
     """A file's contents, as lines."""
-    content = _git(clone, "cat-file", "blob", oid)
-    lines = content.split(b"\n")
+    lines = blob(clone, oid).split(b"\n")
     if not lines[-1]:
         lines.pop()
     return tuple(_text(line) for line in lines)

@@ -8,13 +8,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from itertools import groupby, zip_longest
+from mimetypes import guess_type
 from urllib.parse import quote
 
 from .git import ChangeKind, FileChange, Hunk, Line, LineKind, shown_path
 from .github import DetailedPR
 from .model import CheckOutcome, PullRequestState
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
-from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, changed_words
+from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, changed_words, is_image
 from .triage import TriagedPR
 
 
@@ -46,6 +47,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
   <input id="search-text" type="search" placeholder="Search every file it changes" aria-label="Text to search for" autocomplete="off">
   <div id="search-results"></div>
 </dialog>
+<dialog id="gallery" class="gallery" aria-label="All images"></dialog>
 <dialog id="keys" class="keys" aria-label="Keyboard shortcuts"></dialog>
 <script src="/assets/review.js"></script>
 </body>
@@ -136,11 +138,18 @@ def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bod
         none = "Nothing changed since your last review." if strip.is_since_review else "They change no file." if len(strip.picked) > 1 else "It changes no file."
         return f'{above}<p class="loading">{none}</p>'
     articles = "".join(_file(file, bodies.get(file.change.path)) for file in files)
-    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + (f"&was={shown.old_base}" if shown.old_base else "") + ("&space=hide" if shown.ignore_space else "") + ("&view=split" if shown.split else "") + ("&files=tree" if shown.tree else "")
+    count = sum(is_image(file.change) for file in files)
+    images = f'<button type="button" class="link" id="show-images" title="See them all on one screen (i)">{plural(count, "image")}</button>' if count else ""
     space = '<p class="space">Whitespace-only changes are hidden (<kbd>w</kbd>).</p>' if shown.ignore_space else ""
-    return f"""{above}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}<button type="button" class="link" id="switch-files" title="Switch between list and tree (t)">{"List" if shown.tree else "Tree"}</button></h2>
+    return f"""{above}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}{images}<button type="button" class="link" id="switch-files" title="Switch between list and tree (t)">{"List" if shown.tree else "Tree"}</button></h2>
 <input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{space}{_file_tree(Folder.tree(files)) if shown.tree else _file_list(files)}</nav>
-<main class="diffs" data-layout="{layout.value}" data-query="{escape(query)}">{articles}</main>"""
+<main class="diffs" data-layout="{layout.value}" data-query="{escape(_query(shown))}">{articles}</main>"""
+
+
+def _query(shown: Shown) -> str:
+    """What asks for a part of that diff."""
+    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + (f"&was={shown.old_base}" if shown.old_base else "")
+    return query + ("&space=hide" if shown.ignore_space else "") + ("&view=split" if shown.split else "") + ("&files=tree" if shown.tree else "")
 
 
 def _commit_strip(strip: CommitStrip) -> str:
@@ -227,10 +236,15 @@ def _file(reviewed: ReviewedFile, body: str | None) -> str:
     renamed = f'<span class="old-name">{escape(shown_path(file.old_path))} → </span>' if file.kind is ChangeKind.RENAMED else ""
     waiting = f' data-waiting="{file.lines}"' if body is None else ""
     noise = f"{reviewed.noise.value}: {_changed_lines(file)}" if reviewed.noise else _changed_lines(file).capitalize()
-    return f"""<article class="file{" folded" if reviewed.noise else ""}" data-file="{file_key(file.path)}" data-lines="{file.lines}">
+    return f"""<article class="file{" folded" if reviewed.noise else ""}" data-file="{file_key(file.path)}" data-lines="{file.lines}"{_image_sides(file)}>
 <header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
 <p class="fold-note">{escape(noise)}. <button type="button" class="link unfold">Show it</button></p>
 <div class="body"{waiting}>{body or ""}</div></article>"""
+
+
+def _image_sides(file: FileChange) -> str:
+    """For the page of all images, the versions there are."""
+    return f' data-image="{" ".join(side.value for side, oid in ((Side.OLD, file.old_oid), (Side.NEW, file.new_oid)) if oid)}"' if is_image(file) else ""
 
 
 def _changed_lines(file: FileChange) -> str:
@@ -243,19 +257,46 @@ def _mode(file: FileChange) -> str:
     return f'<span class="kind">Mode {file.old_mode} → {file.new_mode}</span>'
 
 
-def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown) -> str:
-    """One file's diff."""
+def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, review: str, sizes: Mapping[str, int]) -> str:
+    """One file's diff. `review` is the address of the review, and `sizes` those of binary files and images, by hash."""
     if file.is_submodule:
         old, new = (f"<code>{oid[:12]}</code>" if oid else "none" for oid in (file.old_oid, file.new_oid))
         return f'<p class="note">Submodule: {old} → {new}</p>'
-    if file.is_binary:
-        return '<p class="note">Binary file.</p>'
+    image = _versions(file, shown, review, sizes) if file.is_binary or is_image(file) else ""
+    if file.is_binary or (image and not parts):
+        return image
     if not parts:
         same = file.old_oid == file.new_oid
         text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if shown.ignore_space and not same else "No line changed."
         return f'<p class="note">{text}</p>'
     rows = [row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, shown.split))]
-    return f'<div class="code{" split" if shown.split else ""}">{_chunks(rows)}</div>'
+    return f'{image}<div class="code{" split" if shown.split else ""}">{_chunks(rows)}</div>'
+
+
+_MODES = (("side", "Side by side"), ("swipe", "Swipe"), ("overlay", "Overlay"), ("changes", "Changed pixels"))
+
+
+def _versions(file: FileChange, shown: Shown, review: str, sizes: Mapping[str, int]) -> str:
+    """Both versions of an image, which review.js compares, or the facts about another binary file."""
+    sides = [(side, name, oid) for side, name, oid in ((Side.OLD, "Before", file.old_oid), (Side.NEW, "After", file.new_oid)) if oid]
+    address = {side: escape(f"{review}/content?{_query(shown)}&path={file_key(file.path)}&side={side.value}") for side, _, _ in sides}
+    if not is_image(file):
+        kind = guess_type(shown_path(file.path))[0] or "Unknown type"
+        facts = " → ".join(f'{name}: {_size(sizes[oid])} (<a href="{address[side]}" download>download</a>)' for side, name, oid in sides)
+        return f'<p class="note versions">Binary file, {escape(kind)}. {facts}</p>'
+    facts = "".join(
+        f'<span><a href="{address[side]}" target="_blank" title="Open it">{name}</a> <span class="dimensions" data-side="{side.value}"></span> {_size(sizes[oid])}</span>' for side, name, oid in sides
+    )
+    images = "".join(f'<img src="{address[side]}" data-side="{side.value}" alt="{name}" loading="lazy" decoding="async">' for side, name, _ in sides)
+    modes = "".join(f'<button type="button" data-mode="{mode}" aria-pressed="{str(mode == "side").lower()}">{text}</button>' for mode, text in _MODES) if len(sides) == 2 else ""
+    at = '<input type="range" class="at" min="0" max="100" value="50" aria-label="How much of the new version shows" hidden>' if modes else ""
+    return f'<div class="images" data-mode="side"><p class="modes">{modes}{at}<span class="facts">{facts}</span></p><div class="stage">{images}</div></div>'
+
+
+def _size(size: int) -> str:
+    if size < 1000:
+        return plural(size, "byte")
+    return f"{size / 1e3:,.1f} KB" if size < 1e6 else f"{size / 1e6:,.1f} MB"
 
 
 def render_unchanged(gap: Gap, lines: Sequence[str], split: bool) -> str:

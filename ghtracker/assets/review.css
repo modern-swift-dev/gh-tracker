@@ -71,7 +71,8 @@
 .files section { margin-bottom: 8px; }
 .files section h3 { margin: 0; color: var(--faint); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
 .files section h3 + ul { padding-left: 10px; }
-.files h2 { display: flex; justify-content: space-between; }
+.files h2 { display: flex; gap: 12px; }
+.files h2 #switch-files { margin-left: auto; }
 .files details[hidden] { display: none; }
 .files details > :not(summary) { margin-left: 5px; padding-left: 9px; border-left: 1px solid var(--border); }
 .files summary { padding: 3px 0; color: var(--muted); overflow-wrap: anywhere; cursor: pointer; }
@@ -117,6 +118,34 @@
 .link { padding: 0; background: none; border: 0; color: var(--info); font: inherit; font-weight: 600; cursor: pointer; }
 .link:hover { text-decoration: underline; }
 .note { margin: 0; padding: 10px 12px; color: var(--muted); }
+
+.versions a { color: var(--info); font-weight: 600; }
+.images { padding: 10px 12px; }
+.code + .images, .images + .code { border-top: 1px solid var(--border); }
+.modes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0 0 10px; font-size: 12px; }
+.modes button { padding: 2px 9px; background: none; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; font: inherit; cursor: pointer; }
+.modes button[aria-pressed="true"] { color: var(--text); border-color: var(--focus); }
+.facts { display: flex; flex-wrap: wrap; gap: 0 14px; margin-left: auto; color: var(--muted); }
+.facts a { color: var(--info); font-weight: 600; }
+.stage { display: flex; gap: 12px; align-items: flex-start; }
+.stage img, .stage canvas, .gallery img { max-width: 100%; border: 1px solid var(--border); background: repeating-conic-gradient(rgb(128 128 128 / .18) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.images[data-mode="side"] img { flex: 0 1 auto; min-width: 0; max-width: calc(50% - 6px); }
+.images[data-mode="side"] img:only-child { max-width: 100%; }
+.images img[hidden] { display: none; }
+/* One on top of the other, at the same scale: review.js gives their widths. */
+.images:is([data-mode="swipe"], [data-mode="overlay"]) .stage { display: grid; justify-content: start; }
+.images:is([data-mode="swipe"], [data-mode="overlay"]) img { grid-area: 1 / 1; width: var(--width); max-width: none; }
+.images[data-mode="swipe"] img + img { clip-path: inset(0 0 0 var(--at, 50%)); }
+.images[data-mode="overlay"] img + img { opacity: var(--at, 50%); }
+.gallery { width: 100vw; max-width: none; height: 100vh; max-height: none; margin: 0; padding: 16px 20px; background: var(--bg); color: var(--text); border: 0; }
+.gallery h2 { margin: 0 0 12px; font-size: 15px; }
+.gallery ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.gallery li button { display: block; width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.gallery li button:hover { border-color: var(--focus); }
+.gallery .pair-of { display: flex; gap: 6px; align-items: flex-start; height: 220px; margin-bottom: 8px; }
+.gallery img { flex: 0 1 auto; min-width: 0; max-width: calc(50% - 3px); max-height: 100%; }
+.gallery img:only-child { max-width: 100%; }
+.gallery li span { overflow-wrap: anywhere; }
 
 .code { font: var(--code); border-radius: 0 0 10px 10px; overflow: hidden; }
 .line { display: grid; grid-template-columns: 5ch 5ch minmax(0, 1fr); }

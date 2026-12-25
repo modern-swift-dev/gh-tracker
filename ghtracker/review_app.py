@@ -10,11 +10,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, changes, commits, count_commits, file_lines, generated, hunks, is_ancestor, merge_base, search, touched, writers
+from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, hunks, is_ancestor, merge_base, search, touched, writers
 from .github import DetailedPR, FetchError, Store
 from .model import PullRequestState, Review
+from .render import review_path
 from .render_review import Notice, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_unchanged
-from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, Side, changes_differ, found_lines, in_reading_order, noise_of, with_gaps, within_gap
+from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, Side, changes_differ, found_lines, in_reading_order, is_image, noise_of, with_gaps, within_gap
 from .triage import TriagedPR
 
 
@@ -124,7 +125,7 @@ class Reviews:
                 notices.append(Notice("This is the whole diff.", str(error)))
             files = _files(clone, shown)
             layout = Layout.of(files)
-            bodies = _bodies(clone, shown, [file.change for file in files if file.noise is None]) if layout is Layout.SINGLE else {}
+            bodies = _bodies(key, clone, shown, [file.change for file in files if file.noise is None]) if layout is Layout.SINGLE else {}
             return render_diff(shown, files, layout, bodies, strip, whole.new, notices)
         except GitError as error:
             raise ReviewError(str(error)) from error
@@ -134,7 +135,7 @@ class Reviews:
         try:
             clone = self._clones.find(key.repo)
             file = next((file for file in _changes(clone, shown) if file.path == path), None)
-            return _bodies(clone, shown, [file])[path] if file else None
+            return _bodies(key, clone, shown, [file])[path] if file else None
         except GitError as error:
             raise ReviewError(str(error)) from error
 
@@ -149,6 +150,19 @@ class Reviews:
             parts = with_gaps(hunks(clone, shown.old, shown.new, [file], shown.ignore_space)[path], _line_count(clone, file))
             gap = within_gap(parts, start, count)
             return render_unchanged(gap, file_lines(clone, file.new_oid)[start - 1 : start - 1 + gap.count], shown.split) if gap else None
+        except GitError as error:
+            raise ReviewError(str(error)) from error
+
+    def content(self, key: PullKey, shown: Shown, path: str, side: Side) -> tuple[str, bytes] | None:
+        """One version of a file, and its name. None when it isn't one of those that differ, or has no such version.
+        Raises ReviewError."""
+        try:
+            clone = self._clones.find(key.repo)
+            file = next((file for file in _changes(clone, shown) if file.path == path), None)
+            if file is None or file.is_submodule:
+                return None
+            name, oid = (file.old_path, file.old_oid) if side is Side.OLD else (file.path, file.new_oid)
+            return (name, blob(clone, oid)) if oid else None
         except GitError as error:
             raise ReviewError(str(error)) from error
 
@@ -293,10 +307,13 @@ def _files(clone: Clone, shown: Shown) -> list[ReviewedFile]:
     return Folder.tree(reviewed).in_order() if shown.tree else in_reading_order(reviewed)
 
 
-def _bodies(clone: Clone, shown: Shown, files: Sequence[FileChange]) -> dict[str, str]:
+def _bodies(key: PullKey, clone: Clone, shown: Shown, files: Sequence[FileChange]) -> dict[str, str]:
     """The diff of each file, as HTML, by path."""
     by_path = hunks(clone, shown.old, shown.new, [file for file in files if not file.is_binary and not file.is_submodule], shown.ignore_space)
-    return {file.path: render_file(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file)), shown) for file in files}
+    contents = {oid for file in files if not file.is_submodule and (file.is_binary or is_image(file)) for oid in (file.old_oid, file.new_oid) if oid}
+    sizes = blob_sizes(clone, contents)
+    review = review_path(key.repo, key.number)
+    return {file.path: render_file(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file)), shown, review, sizes) for file in files}
 
 
 def _line_count(clone: Clone, file: FileChange) -> int:

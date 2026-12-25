@@ -18,14 +18,14 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from .config import ROOT, Config, load_actions
 from .github import FetchError, Snapshot, Store
-from .git import Clones, GitError, resolve_workdir
+from .git import Clones, GitError, resolve_workdir, shown_path
 from .launch import LaunchError, launch
 from .render import ASSETS, Controls, render_page
-from .review import Shown, Side
+from .review import Shown, Side, image_type
 from .review_app import PullKey, ReviewError, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
@@ -295,6 +295,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._found(key, partial(app.reviews.file, key, shown, _path(query)))
                 case "lines" if (shown := _shown(query)) and "path" in query:
                     self._found(key, partial(app.reviews.lines, key, shown, _path(query), _number(query, "from"), _number(query, "count")))
+                case "content" if (shown := _shown(query)) and "path" in query and (side := _side(query)):
+                    self._content(key, shown, _path(query), side)
                 case "search" if (shown := _shown(query)) and (text := query.get("q", [""])[0]) and not set(text) & set("\0\n"):
                     self._found(key, partial(app.reviews.search, key, shown, text))
                 case _:
@@ -314,6 +316,22 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._html_part(HTTPStatus.BAD_GATEWAY, app.reviews.problem(key, error))
             else:
                 self._html_part(HTTPStatus.NOT_FOUND if html is None else HTTPStatus.OK, html or "Not in this diff")
+
+        def _content(self, key: PullKey, shown: Shown, path: str, side: Side) -> None:
+            """A file as it is in the pull request: an image, which runs nothing, or a download."""
+            try:
+                found = app.reviews.content(key, shown, path, side)
+            except ReviewError as error:
+                self._send(HTTPStatus.BAD_GATEWAY, "text/plain; charset=utf-8", str(error).encode())
+                return
+            if found is None:
+                self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not in this diff")
+                return
+            name, body = found
+            headers = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"}
+            if (kind := image_type(name)) is None:
+                headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(shown_path(name.rpartition('/')[2]), safe='')}"
+            self._send(HTTPStatus.OK, kind or "application/octet-stream", body, headers)
 
         def _html_part(self, status: HTTPStatus, html: str) -> None:
             """A part of the review page: opened by itself, it runs and loads nothing."""
