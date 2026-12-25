@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from html import escape
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from pathlib import Path
 
 from .config import Action
@@ -15,7 +15,7 @@ from .tips import Tip
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
 from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks
 
-_ASSETS = Path(__file__).parent / "assets"
+ASSETS = Path(__file__).parent / "assets"
 
 
 @dataclass(frozen=True)
@@ -72,14 +72,14 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="ght-token" content="{escape(controls.token)}">
 <title>PR tracker</title>
-<style>{(_ASSETS / "style.css").read_text()}</style>
+<style>{(ASSETS / "style.css").read_text()}</style>
 </head>
 <body{" data-refreshing" if controls.refreshing else ""} data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}">
 <div class="wrap">
   <header class="top">
     <div>
       <h1>Pull requests</h1>
-      <p class="sub">@{escape(viewer)} · data from {_time(generated_at, _freshness_attrs(controls))}</p>
+      <p class="sub">@{escape(viewer)} · data from {time_tag(generated_at, _freshness_attrs(controls))}</p>
     </div>
     <div class="tools">
     {_repo_picker(controls.repositories, controls.selected_repos)}
@@ -103,12 +103,12 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
   <main>{lanes}
     <p class="empty" id="empty" hidden>No pull requests match this filter.</p>
   </main>
-  <footer>Data from GitHub via <code>gh</code>, fetched again every {_plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Actions are the prompt files in <code>prompts/</code>. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
+  <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Actions are the prompt files in <code>prompts/</code>. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
 </div>
 {_run_menu(controls) if rows.has_actions else ""}
 {_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
-<script>{(_ASSETS / "app.js").read_text()}</script>
+<script>{(ASSETS / "app.js").read_text()}</script>
 </body>
 </html>
 """
@@ -247,7 +247,7 @@ def _stats_missing(refreshing: bool) -> str:
 def _cut_short_note(stats: ReviewStats) -> str:
     if not stats.cut_short:
         return ""
-    prs = _plural(stats.cut_short, "pull request")
+    prs = plural(stats.cut_short, "pull request")
     return f'\n    <p class="stats-note">{prs} had more than 100 review requests and reviews: only the first 100 were read, so these figures may miss some.</p>'
 
 
@@ -258,7 +258,7 @@ _ICON_CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3
 def _streak(stats: ReviewStats) -> str:
     if not stats.streak:
         return ""
-    days = f"{stats.streak}+ workdays" if stats.streak_capped else _plural(stats.streak, "workday")
+    days = f"{stats.streak}+ workdays" if stats.streak_capped else plural(stats.streak, "workday")
     tip = "Workdays in a row you met the daily goal, back from today. Weekends don't count; today counts once met."
     if stats.streak_capped:
         tip += " The period picked starts there: the streak may be longer."
@@ -334,7 +334,7 @@ def _turnaround(title: str, turnarounds: tuple[Turnaround, ...], noun: str) -> s
         count = len(turnarounds)
         shown = _duration(value)
         # Nearest rank: below 20 samples, the 95th percentile is the slowest one.
-        note = f"P95 of {_plural(count, noun)}" + (" (the slowest)" if count < 20 else "")
+        note = f"P95 of {plural(count, noun)}" + (" (the slowest)" if count < 20 else "")
     return f"""<section class="kpi">
         <h3>{escape(title)}</h3>
         <p class="kpi-value"><strong>{shown}</strong></p>
@@ -363,7 +363,7 @@ def _per_day_chart(stats: ReviewStats) -> str:
     top = max([goal, *(count for _, count in stats.per_day)]) or 1
     columns = "".join(
         f'<div class="col{" weekend" if day.weekday() >= 5 else ""}" tabindex="0" '
-        f'data-tip="{day:%a %b} {day.day}: {_plural(count, "review")}" aria-label="{day:%A %B} {day.day}: {_plural(count, "review")}">'
+        f'data-tip="{day:%a %b} {day.day}: {plural(count, "review")}" aria-label="{day:%A %B} {day.day}: {plural(count, "review")}">'
         f'<span class="bar" style="height:{count / top * 100:.1f}%"></span>'
         + (f'<span class="x">{day:%b} {day.day}</span>' if day.weekday() == 0 else "")
         + "</div>"
@@ -373,7 +373,7 @@ def _per_day_chart(stats: ReviewStats) -> str:
         f'<div class="goal-line" style="bottom:{goal / top * 100:.1f}%"><span>Goal {goal}</span></div>' if goal > 0 else ""
     )
     return f"""<figure class="chart">
-        <figcaption><h3>Reviews per workday</h3><span>{_plural(stats.reviews, "review")} in {stats.days} days</span></figcaption>
+        <figcaption><h3>Reviews per workday</h3><span>{plural(stats.reviews, "review")} in {stats.days} days</span></figcaption>
         <div class="columns" role="group" aria-label="Pull requests reviewed per day">
           <span class="y-top">{top}</span>{goal_line}{columns}
         </div>
@@ -490,7 +490,7 @@ def _stack(stack: Stack, rows: _RowContext) -> str:
     section when it isn't the one the stack is shown in. The header folds the rows away; app.js remembers it."""
     lane = stack.lane
     steps = "".join(
-        f'<li class="step status-{e.item.merge_status.value}" title="{escape(_status_text(e.item))}">'
+        f'<li class="step status-{e.item.merge_status.value}" title="{escape(status_text(e.item))}">'
         f'<svg viewBox="0 0 16 16" aria-hidden="true">{_STATUS_GLYPH[e.item.merge_status]}</svg>#{e.item.pr.number}</li>'
         for e in stack.entries
     )
@@ -575,14 +575,19 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
     )
     return f"""
         <li class="pr" data-search="{escape(search_text.lower())}" data-url="{escape(pr.url)}" data-ref="{escape(f"{pr.repo}#{pr.number}")}">
-          {_status_icon(item)}
+          {status_icon(item)}
           <div class="main">
-            <div class="line1">{_level(level)}<a class="title" href="{escape(pr.url)}" target="_blank" rel="noopener">{escape(pr.title)}</a></div>
-            <div class="line2"><span class="ref" title="{escape(pr.repo)}#{pr.number}">{escape(ref)}</span>{_size(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {_time(pr.updated_at)}</span></div>
+            <div class="line1">{_level(level)}<a class="title" href="{escape(review_path(pr.repo, pr.number))}" title="Review it here">{escape(pr.title)}</a></div>
+            <div class="line2"><a class="ref" href="{escape(pr.url)}" target="_blank" rel="noopener" title="Open {escape(pr.repo)}#{pr.number} on GitHub">{escape(ref)}</a>{size_chip(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
           <div class="actions">{_snooze(item)}{run}</div>{_panels(item, panel_id)}
         </li>"""
+
+
+def review_path(repo: str, number: int) -> str:
+    """The address of a pull request's review page."""
+    return f"/review/{quote(repo)}/{number}"
 
 
 _CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>'
@@ -615,7 +620,7 @@ def _run_badges(item: TriagedPR, rows: _RowContext) -> str:
     shown = [run for run in runs if run.is_running] or runs[-1:]
     return "".join(
         f'<span class="badge agent-run tone-{(Tone.INFO if run.is_running else Tone.NEUTRAL).value}" title="{escape(run.agent)}, in a terminal window">'
-        f'{escape(run.action)} {"running" if run.is_running else "ended"} · started {_time(run.started_at)}</span>'
+        f'{escape(run.action)} {"running" if run.is_running else "ended"} · started {time_tag(run.started_at)}</span>'
         for run in shown
     )
 
@@ -637,20 +642,20 @@ def _wait(item: TriagedPR, wait: Wait, rows: _RowContext) -> str:
     return f'<span class="badge wait tone-{tone.value}" title="{escape(tip)}">{escape(label)}</span>'
 
 
-def _size(item: TriagedPR) -> str:
+def size_chip(item: TriagedPR) -> str:
     size, pr = item.size, item.pr
     tip = f"{size.title}: +{pr.additions} −{pr.deletions} lines"
     return f'<span class="size size-{size.value}" title="{escape(tip)}">{size.value}</span>'
 
 
-def _plural(count: int, noun: str) -> str:
+def plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
 def _comments_text(item: TriagedPR) -> str:
     count = len(item.pending_comments)
     if item.role is Role.AUTHOR:
-        return _plural(count, "unanswered comment")
+        return plural(count, "unanswered comment")
     return f"{count} {'reply' if count == 1 else 'replies'} to you"
 
 
@@ -669,7 +674,7 @@ def _commits_stat(item: TriagedPR) -> str:
     unseen = item.unseen_commits
     if unseen is None:
         return ""
-    text = f"{unseen.count}+ unseen commits" if unseen.at_least else _plural(unseen.count, "unseen commit")
+    text = f"{unseen.count}+ unseen commits" if unseen.at_least else plural(unseen.count, "unseen commit")
     if not unseen.count:
         return f'<span class="stat zero" title="{escape(unseen.hint)}">{_ICON_COMMIT}{text}</span>'
     return (
@@ -687,7 +692,7 @@ def _checks_toggle(item: TriagedPR, panel_id: str) -> str:
     elif item.unlisted_checks:
         text = f"{count}+ failing checks"  # Some checks were not read.
     else:
-        text = _plural(count, "failing check")
+        text = plural(count, "failing check")
     return (
         f'<button type="button" class="toggle checks-toggle" aria-expanded="false" aria-controls="{panel_id}-checks">'
         f"{_CHEVRON}{_ICON_CROSS}{text}</button>"
@@ -712,12 +717,12 @@ def _level(level: int | None) -> str:
     return f'<span class="level" title="Level {level} of its stack, from the bottom">{level}</span>'
 
 
-def _status_text(item: TriagedPR) -> str:
+def status_text(item: TriagedPR) -> str:
     return f"{_STATUS_TEXT[item.merge_status]}: {'; '.join(item.merge_reasons)}"
 
 
-def _status_icon(item: TriagedPR) -> str:
-    text = _status_text(item)
+def status_icon(item: TriagedPR) -> str:
+    text = status_text(item)
     return (
         f'<span class="status status-{item.merge_status.value}" role="img" aria-label="{escape(text)}" title="{escape(text)}">'
         f'<svg viewBox="0 0 16 16" aria-hidden="true">{_STATUS_GLYPH[item.merge_status]}</svg></span>'
@@ -771,7 +776,7 @@ def _comment(comment: PendingComment) -> str:
     return (
         f'<li><a class="comment" href="{escape(comment.url)}" target="_blank" rel="noopener" title="Open this comment on GitHub">'
         f'<span class="comment-head"><strong>@{escape(comment.author)}</strong>{where}'
-        f'<span class="sep">·</span>{_time(comment.created_at)}<span class="go">↗</span></span>'
+        f'<span class="sep">·</span>{time_tag(comment.created_at)}<span class="go">↗</span></span>'
         f'<span class="comment-body">{escape(body)}</span></a></li>'
     )
 
@@ -783,7 +788,7 @@ def _badge(badge: Badge) -> str:
     return f"<span {attrs}>{escape(badge.label)}</span>"
 
 
-def _time(value: datetime, extra_attr: str = "") -> str:
+def time_tag(value: datetime, extra_attr: str = "") -> str:
     iso = value.isoformat()
     attr = f" {extra_attr}" if extra_attr else ""
     return f'<time class="rel" datetime="{iso}"{attr}>{value:%Y-%m-%d %H:%M}</time>'

@@ -1,4 +1,4 @@
-"""Typed view of the data downloaded with queries/pulls.graphql and queries/history.graphql."""
+"""Typed view of the data downloaded with the queries in queries/."""
 
 from __future__ import annotations
 
@@ -218,6 +218,18 @@ class PullRequest:
 
 
 @dataclass(frozen=True)
+class PullRequestDetails:
+    """What the list doesn't have about a pull request, and its review page needs."""
+
+    id: str
+    state: PullRequestState
+    body_html: str  # Made safe by GitHub.
+    head_oid: str
+    base_ref: str
+    base_oid: str | None  # Once merged or closed, its base branch's commit from before.
+
+
+@dataclass(frozen=True)
 class SearchResult:
     viewer: str
     pull_requests: tuple[PullRequest, ...]
@@ -377,6 +389,22 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         review_timeline=tuple(
             e for e in (_event(n) for n in _nodes(node["timelineItems"])) if isinstance(e, ReviewRequested | ReadyForReview)
         ),
+    )
+
+
+def parse_details(node: dict[str, Any]) -> PullRequestDetails:
+    """Reads a pull request read with queries/review.graphql."""
+    state = PullRequestState(node["state"])
+    merge = node["mergeCommit"]
+    parents = _nodes(merge["parents"]) if merge else []
+    if state is PullRequestState.OPEN:
+        base_oid = None
+    elif parents and merge["oid"] != node["headRefOid"]:  # Merging any way makes a commit on top of the base branch.
+        base_oid = parents[0]["oid"]
+    else:
+        base_oid = node["baseRefOid"]
+    return PullRequestDetails(
+        id=node["id"], state=state, body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid
     )
 
 

@@ -17,9 +17,20 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, parse_history, parse_pull_request, parse_search, parse_teams
+from .model import (
+    Mergeable,
+    PullRequest,
+    PullRequestDetails,
+    PullRequestHistory,
+    PullRequestState,
+    parse_details,
+    parse_history,
+    parse_pull_request,
+    parse_search,
+    parse_teams,
+)
 from .stats import GOAL_WEEKS
-from .triage import FollowWindow, Role, TriagedPR, triage_all
+from .triage import FollowWindow, Role, TriagedPR, triage, triage_all
 
 _SEARCH = "is:open is:pr archived:false"
 
@@ -67,6 +78,14 @@ class Snapshot:
 
     def find(self, url: str) -> TriagedPR | None:
         return next((item for item in self.items if item.pr.url == url), None)
+
+
+@dataclass(frozen=True)
+class DetailedPR:
+    """A pull request, with what its review page needs besides code."""
+
+    item: TriagedPR
+    details: PullRequestDetails
 
 
 # The searches' cache files, and the names errors give them.
@@ -133,7 +152,10 @@ class Store:
         self._search_query = queries_dir / "search.graphql"
         self._pulls_query = queries_dir / "pulls.graphql"
         self._history_query = queries_dir / "history.graphql"
+        self._review_query = queries_dir / "review.graphql"
+        self._details_dir = cache_dir / "details"
         self._ttl = ttl_seconds
+        self._long_lived_branches = long_lived_branches
         self._parse_search = partial(parse_search, long_lived_branches=long_lived_branches)
         self._files_lock = threading.Lock()  # Readers never see a half-written set of the page's or the statistics' files.
         self._state_lock = threading.Lock()  # Guards the fields below.
@@ -381,6 +403,50 @@ class Store:
                     data["pullRequests"] = [nodes.get(node["id"], node) for node in data["pullRequests"]]
                     _write(path, json.dumps(data).encode(), modified_at=path.stat().st_mtime)
 
+    def read_details(self, repo: str, number: int) -> DetailedPR:
+        """Reads one pull request for its review page, on the list or not, open or not. Raises FetchError."""
+        owner, name = repo.split("/")
+        data, _ = self._graphql(self._review_query, "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}")
+        try:
+            node = data["repository"]["pullRequest"]
+            content: dict[str, Any] = {"queries": self._details_digest(), "details": node, "unlisted": None}
+            if self.snapshot().find(_url(repo, number)) is None:
+                nodes, problems = self._read([node["id"]])
+                if not nodes:
+                    raise FetchError(_joined(problems) or "GitHub did not say anything about it")
+                content["unlisted"] = nodes[node["id"]]
+            detailed = self._detailed(repo, number, content)
+        except _UNREADABLE as error:
+            raise _unreadable(error) from error
+        path = self._details_path(repo, number)
+        with self._files_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _write(path, json.dumps(content).encode())
+        return detailed
+
+    def cached_details(self, repo: str, number: int) -> DetailedPR | None:
+        """The pull request as last read by read_details, if it was."""
+        try:
+            content = json.loads(self._details_path(repo, number).read_bytes())
+            return self._detailed(repo, number, content) if content["queries"] == self._details_digest() else None
+        except (OSError, *_UNREADABLE):
+            return None
+
+    def _detailed(self, repo: str, number: int, content: dict[str, Any]) -> DetailedPR:
+        details = parse_details(content["details"])
+        snapshot = self.snapshot()
+        item = snapshot.find(_url(repo, number))
+        if item is None:
+            pr = parse_pull_request(content["unlisted"], self._long_lived_branches)
+            item = triage(pr, Role.AUTHOR if pr.author_login == snapshot.viewer else Role.PARTICIPANT, snapshot.viewer)
+        return DetailedPR(item, details)
+
+    def _details_path(self, repo: str, number: int) -> Path:
+        return self._details_dir / repo / f"{number}.json"
+
+    def _details_digest(self) -> str:
+        return "".join(_digest(query) for query in (self._review_query, self._pulls_query) if query.exists())
+
     def ask_to_review_again(self, pr: PullRequest, logins: Sequence[str]) -> None:
         """Asks those reviewers for another review of the pull request, on GitHub. Raises FetchError."""
         reviewers = (arg for login in logins for arg in ("-f", f"reviewers[]={login}"))
@@ -463,6 +529,10 @@ class Store:
 
 def _unreadable(error: Exception) -> FetchError:
     return FetchError(f"GitHub's answer could not be read ({type(error).__name__}: {error})")
+
+
+def _url(repo: str, number: int) -> str:
+    return f"https://github.com/{repo}/pull/{number}"
 
 
 def _joined(problems: list[str]) -> str | None:

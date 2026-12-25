@@ -12,6 +12,7 @@ class Tip(Enum):
 
     VIEWS = "views"
     SECTIONS = "sections"
+    REVIEW = "review"
     MERGE_STATUS = "merge-status"
     REVIEW_ORDER = "review-order"
     WAIT = "wait"
@@ -56,6 +57,11 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         "Most urgent first",
         "Each pull request sits in one section only: the first that matches. Click a tile to see just that section, "
         "unfolded, and again to see them all, the others folded. Sections with a gray count don't need you, and start folded.",
+    ),
+    Tip.REVIEW: (
+        ".pr .title",
+        "Review it here",
+        "Click a title to read the pull request's code without going to GitHub. The number under it opens it there.",
     ),
     Tip.MERGE_STATUS: (
         ".pr > .status",

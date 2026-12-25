@@ -17,9 +17,10 @@ from unittest import mock
 
 from ghtracker.config import Config, load_actions, load_config
 from ghtracker.github import FetchError, Store
-from ghtracker.launch import LaunchError, render_prompt, resolve_workdir
+from ghtracker.git import GitError, resolve_workdir
+from ghtracker.launch import render_prompt
 from ghtracker.runs import prune_runs, recent_runs, record_run
-from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler
+from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.snooze import Snoozes
 from ghtracker.triage import Lane, Role, TriagedPR, triage
 
@@ -82,7 +83,7 @@ class LaunchTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", "git@github.com:acme/app.git"], check=True)
             template = f"{tmp}/{{owner}}/{{name}}"
             self.assertEqual(resolve_workdir(template, "acme/app"), clone)
-            with self.assertRaises(LaunchError):
+            with self.assertRaises(GitError):
                 resolve_workdir(template, "acme/other")
 
 
@@ -119,7 +120,7 @@ class ServerTests(unittest.TestCase):
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
-        self.app = App(config=config, store=store, snoozes=Snoozes(self.cache / "snoozed.json"), runs_dir=self.cache / "runs", token="secret")
+        self.app = make_app(config, store, self.cache, token="secret")
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

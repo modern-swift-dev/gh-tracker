@@ -1,6 +1,6 @@
 # gh-tracker
 
-A local web page showing the open pull requests that need your attention, built from GitHub data with the `gh` CLI. From each pull request you can start a coding agent (Claude Code, Codex, Copilot or your own command) with a prompt you control.
+A local web page showing the open pull requests that need your attention, built from GitHub data with the `gh` CLI. You [review them](#reviewing-a-pull-request) there too, from your local clones. From each pull request you can start a coding agent (Claude Code, Codex, Copilot or your own command) with a prompt you control.
 
 ```sh
 cp .env.example .env   # optional: port, cache, agents, where your clones live
@@ -8,7 +8,7 @@ make                   # serve http://127.0.0.1:8765
 make open              # ...and open it in your browser
 ```
 
-Requires `gh` (logged in with `gh auth login`), macOS and Python 3.12+. There are no other dependencies.
+Requires `gh` (logged in with `gh auth login`), Git 2.41+, macOS and Python 3.12+. There are no other dependencies.
 
 The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. If you're filtering or have a menu open then, the button says **Show new data** instead. **Refresh** always fetches again.
 
@@ -113,8 +113,8 @@ On My Reviews, **Hide failing checks** leaves out every PR with a failing check,
 
 Each pull request is three lines:
 
-1. Merge status icon, title
-2. `owner/repo#number` (just `#number` with one repository picked), size, author, last update
+1. Merge status icon, title. Click the title to [review](#reviewing-a-pull-request) the pull request
+2. `owner/repo#number` (just `#number` with one repository picked), which opens it on GitHub, size, author, last update
 3. Comments (and, in My Reviews, unseen commits), labels, then failing checks (My PRs) and a few badges (re-review requested, via team, merge conflicts, draft)
 
 The **size** chip says how many lines the PR changes, added plus deleted: **S** up to 50, **M** up to 250, **L** up to 1,000, **H** (huge) above. Hover it for the exact figures.
@@ -154,6 +154,26 @@ The filter shows a whole stack when any of its PRs matches, unfolded while the f
 
 On your first visit, a tip points at the view switch and explains it. **Next tip** moves on to the next part of the page: sections, merge status, waits, comments, unseen commits, stacks, snoozing, the Run menu, filters, statistics and how fresh the data is. A tip only shows once what it explains is on the page, so the stack tip, for example, waits for your first stack: later visits show the tips not seen yet when you scroll to what they explain. **Hide tips** stops them, and **Show tips again**, in the footer, starts them over. This browser remembers which tips you've seen (`localStorage`). The tips are in `ghtracker/tips.py`.
 
+## Reviewing a pull request
+
+Click a pull request's title, on either view, to open its review: title, checks, merge status, description, the files it changes and its diff. Each review has its own address, `/review/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for pull requests that aren't on the list, and for merged and closed ones, and says so.
+
+### The diff
+
+The diff comes from Git on your Mac, not from GitHub. It runs from where the pull request left its base branch to its latest commit, so it leaves out what the base branch got since, and a [stacked](#stacks) pull request shows only its own changes. It shows the changed lines and 3 unchanged ones around them; a row in place of the others says how many are left out. Files that aren't UTF-8 are read as Latin-1.
+
+### Your clones
+
+The code is read from your clone of the repository, found through `GHT_WORKDIR` as for [actions](#actions). When there is none, when it is shallow, or when the fetch fails, the page says why and links to the pull request on GitHub.
+
+- **Your clone is left as it is:** only objects and refs under `refs/gh-tracker/` are added to it. Its branches, tags, index, working files, stashes and `FETCH_HEAD` don't change, and no maintenance is started.
+- **Fetches use HTTPS and your `gh` login,** whatever the clone's remote, and never ask for a password: they fail with a message instead.
+- **Nothing the repository configures is run:** no external diff, text conversion, filter or hook.
+
+### Safety
+
+What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description, shown as GitHub rendered it: GitHub leaves scripts out, and the page's content security policy only runs gh-tracker's own scripts and only loads images from GitHub's servers.
+
 ## Actions
 
 Every Markdown file in `prompts/` is an action in a pull request's **Run** menu, labelled by its first `# ` heading. Edit the files to change what the agents do, or add a file to add an action. They are re-read on every request, so no restart is needed. The defaults:
@@ -183,15 +203,20 @@ A badge on the PR says which agents are **running** on it and since when, so you
 - `queries/search.graphql`: the GraphQL query of the page's three searches, which find the PRs' ids
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
 - `queries/history.graphql`: the query of the review statistics' history
+- `queries/review.graphql`: the query of what the review page needs besides code, for one pull request
 - `ghtracker/github.py`: runs the searches with `gh` and caches them
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal
 - `ghtracker/runs.py`: which agents were started, and which still run
+- `ghtracker/git.py`: everything about clones: finding them, fetching pull requests, reading commits, diffs and files. Nothing else runs Git to read code
+- `ghtracker/review.py`: decides what a review shows
+- `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
 - `ghtracker/snooze.py`: the PRs you snoozed
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, and groups stacks
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render.py` and `ghtracker/assets/`: the HTML page
+- `ghtracker/render.py`, `ghtracker/render_review.py` and `ghtracker/assets/`: the HTML of the list and of a review
+- `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/recorded/`: GitHub's real answers about public PRs, with people's names replaced. `python3 -m tests.record <name> <PR URL>` adds one; record them again when `queries/pulls.graphql` reads more fields

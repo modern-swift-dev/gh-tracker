@@ -1,0 +1,16 @@
+# What the review page needs besides code, for one pull request. Read when its review is opened.
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+      state
+      # Rendered from Markdown and made safe by GitHub. Addresses of images in private repositories expire.
+      bodyHTML
+      headRefOid
+      baseRefName
+      # Once it is closed, its base branch may be gone, or have moved on.
+      baseRefOid
+      mergeCommit { oid parents(first: 1) { nodes { oid } } }
+    }
+  }
+}

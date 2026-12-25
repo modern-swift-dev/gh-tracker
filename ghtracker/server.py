@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 import secrets
 import socketserver
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from html import escape
@@ -20,8 +21,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from .config import ROOT, Config, load_actions
 from .github import FetchError, Snapshot, Store
+from .git import Clones, GitError, resolve_workdir
 from .launch import LaunchError, launch
-from .render import Controls, render_page
+from .render import ASSETS, Controls, render_page
+from .review_app import PullKey, ReviewError, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
@@ -29,6 +32,12 @@ from .triage import FollowWindow, TriagedPR, View, by_authors, in_repositories, 
 
 BUILD_DIR = ROOT / "build"
 TOKEN_HEADER = "X-GHT-Token"
+# /review/<owner>/<name>/<number>, and the parts of that page.
+_REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})(?:/(?P<part>[a-z-]+))?")
+# Where the images of descriptions and comments come from: those of private repositories included.
+_GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
+# The files the review page loads: what it runs is only ever one of these.
+_ASSET_TYPES = {"style.css": "text/css", "review.css": "text/css", "review.js": "text/javascript"}
 
 
 @dataclass(frozen=True)
@@ -36,10 +45,25 @@ class App:
     config: Config
     store: Store
     snoozes: Snoozes
+    clones: Clones
+    reviews: Reviews
     runs_dir: Path
     # Sent with every POST. Other web pages cannot read it or set the header, so they
     # cannot make this server refresh or launch agents on your behalf.
     token: str
+
+
+def make_app(config: Config, store: Store, build_dir: Path, token: str) -> App:
+    clones = Clones(config.workdir_template)
+    return App(
+        config=config,
+        store=store,
+        snoozes=Snoozes(build_dir / "snoozed.json"),
+        clones=clones,
+        reviews=Reviews(store, clones),
+        runs_dir=build_dir / "runs",
+        token=token,
+    )
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -51,7 +75,7 @@ class LocalServer(ThreadingHTTPServer):
 
 def serve(config: Config) -> None:
     store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds, config.long_lived_branches)
-    app = App(config=config, store=store, snoozes=Snoozes(BUILD_DIR / "snoozed.json"), runs_dir=BUILD_DIR / "runs", token=secrets.token_urlsafe(24))
+    app = make_app(config, store, BUILD_DIR, token=secrets.token_urlsafe(24))
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
     print(f"Serving on http://127.0.0.1:{config.port} (Ctrl-C to stop)", file=sys.stderr)
     try:
@@ -162,7 +186,12 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if url.path == "/status":
                 self._status()
             elif url.path == "/":
-                self._serve_page(PageQuery.parse(url.query))
+                if self._cache_ready():
+                    self._serve_page(PageQuery.parse(url.query))
+            elif (name := url.path.removeprefix("/assets/")) in _ASSET_TYPES:
+                self._send(HTTPStatus.OK, f"{_ASSET_TYPES[name]}; charset=utf-8", (ASSETS / name).read_bytes())
+            elif match := _REVIEW_PATH.fullmatch(url.path):
+                self._review(PullKey(match["repo"], int(match["number"])), match["part"])
             else:
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 
@@ -176,13 +205,49 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 {"refreshing": refreshing, "fetched_at": fetched_at.isoformat() if fetched_at else None, "running": " ".join(running)},
             )
 
-        def _serve_page(self, query: PageQuery) -> None:
+        def _cache_ready(self) -> bool:
+            """Whether there is something to show; answers the request with why otherwise."""
             if not app.store.has_cache():
                 app.store.refresh_page_first()  # Nothing to show yet: waits for the page's searches, not the statistics.
-            if not app.store.has_cache():
-                body = f"<!doctype html><title>PR tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(app.store.last_error or '')}</pre>"
-                self._send(HTTPStatus.BAD_GATEWAY, "text/html; charset=utf-8", body.encode())
+            if app.store.has_cache():
+                return True
+            body = f"<!doctype html><title>PR tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(app.store.last_error or '')}</pre>"
+            self._send(HTTPStatus.BAD_GATEWAY, "text/html; charset=utf-8", body.encode())
+            return False
+
+        def _review(self, key: PullKey, part: str | None) -> None:
+            if part is not None and self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
+                # Its parts are only for its own page: another site's must not make this server fetch code.
+                self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
                 return
+            if not self._cache_ready():
+                return
+            match part:
+                case None:
+                    # Everything shown comes from the pull request: only gh-tracker's own scripts run, and images only
+                    # come from GitHub's servers.
+                    assets = f"http://{self.headers['Host']}/assets/"
+                    policy = (
+                        f"default-src 'none'; script-src {assets}; style-src {assets}; connect-src 'self'; img-src 'self' {_GITHUB_IMAGES}; "
+                        f"media-src {_GITHUB_IMAGES}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                    )
+                    self._send(HTTPStatus.OK, "text/html; charset=utf-8", app.reviews.page(key, app.token).encode(), {"Content-Security-Policy": policy})
+                case "details":
+                    try:
+                        self._json(HTTPStatus.OK, app.reviews.details(key))
+                    except ReviewError as error:
+                        self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+                case "diff":
+                    try:
+                        status, html = HTTPStatus.OK, app.reviews.diff(key)
+                    except ReviewError as error:
+                        status, html = HTTPStatus.BAD_GATEWAY, app.reviews.problem(key, error)
+                    self._send(status, "text/html; charset=utf-8", html.encode(), {"Content-Security-Policy": "default-src 'none'; sandbox"})
+                case _:
+                    self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
+
+        def _serve_page(self, query: PageQuery) -> None:
+            """Requires _cache_ready()."""
             refreshing = app.store.refresh_in_background_if_stale()
             self._send(HTTPStatus.OK, "text/html; charset=utf-8", _page(app, query, refreshing).encode())
 
@@ -219,8 +284,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {'action' if action is None else 'agent'}: reload the page."})
                 return
             try:
-                workdir = launch(action, agent, item, app.config.workdir_template, app.runs_dir)
-            except LaunchError as e:
+                workdir = resolve_workdir(app.config.workdir_template, item.pr.repo)
+                launch(action, agent, item, workdir, app.runs_dir)
+            except (LaunchError, GitError) as e:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
                 return
             message = f"{action.label}: started {agent.name} on #{item.pr.number} in {workdir}"
@@ -260,11 +326,14 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
             self._send(status, "application/json", json.dumps(payload).encode())
 
-        def _send(self, status: HTTPStatus, content_type: str, body: bytes) -> None:
+        def _send(self, status: HTTPStatus, content_type: str, body: bytes, headers: Mapping[str, str] | None = None) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 

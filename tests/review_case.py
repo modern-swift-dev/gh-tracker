@@ -1,0 +1,198 @@
+"""What the tests of the review page share: a running server, real git repositories in place of github.com, and a fake
+gh. Tests ask for pages and send actions over HTTP, like a browser would."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+import threading
+import unittest
+from http.client import HTTPConnection
+from pathlib import Path
+from typing import Any
+from unittest import mock
+from urllib.parse import quote
+
+from ghtracker.config import ROOT, Config
+from ghtracker.github import FetchError, Store
+from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
+
+from .test_server import _answer, _free_port, _pr_node, _search_data
+from .test_triage import ME, repository, user
+
+Files = dict[str, str | bytes | None]
+
+
+class Repo:
+    """A repository on the pretend github.com. Pull requests are its refs/pull/<number>/head."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.mkdir(parents=True)
+        self.git("init", "-q")
+
+    def git(self, *arguments: str, stdin: bytes | None = None) -> str:
+        return _run("git", "-C", str(self.path), *arguments, stdin=stdin)
+
+    def commit(self, files: Files, message: str = "Change") -> str:
+        """Writes the files (None deletes one) on the current branch. Returns the commit's hash."""
+        for name, content in files.items():
+            path = self.path / name
+            if content is None:
+                path.unlink()
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content.encode() if isinstance(content, str) else content)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.head
+
+    @property
+    def head(self) -> str:
+        return self.git("rev-parse", "HEAD")
+
+    def open_pull(self, number: int, commit: str | None = None) -> str:
+        """Points the pull request at the commit, the current one by default. Returns its hash."""
+        commit = commit or self.head
+        self.git("update-ref", f"refs/pull/{number}/head", commit)
+        return commit
+
+
+class GitHub(Store):
+    """Answers gh's commands about the pull requests in `nodes` and `details`, by number, all in acme/app."""
+
+    mergeability_wait_seconds = 0.0
+
+    def __init__(self, cache_dir: Path) -> None:
+        super().__init__(cache_dir, ROOT / "queries", 10**9)
+        self.nodes: dict[int, dict[str, Any]] = {}  # As queries/pulls.graphql reads them.
+        self.details: dict[int, dict[str, Any]] = {}  # As queries/review.graphql does.
+        self.listed: dict[str, list[int]] = {"author:@me": [], "review-requested:@me": [], "involves:@me": []}
+        self.sent: list[dict[str, Any]] = []  # What was posted, in order.
+        self.down: str | None = None  # Why GitHub can't be reached, if it can't.
+        self.reads: list[int] = []  # Pull requests whose details were read.
+
+    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+        if self.down:
+            raise FetchError(self.down)
+        if "user/teams" in command:
+            return b"[[]]"
+        variables = dict(part.split("=", 1) for part in command if "=" in part)
+        if variables["query"].endswith("review.graphql"):
+            number = int(variables["number"])
+            self.reads.append(number)
+            if number not in self.details:
+                raise FetchError(f"Could not resolve to a PullRequest with the number of {number}.")
+            return _answer({"repository": {"pullRequest": self.details[number]}})
+        ids = [part.removeprefix("ids[]=PR_") for part in command if part.startswith("ids[]=")]
+        if ids:
+            return _answer({"nodes": [self.nodes[int(number)] for number in ids]})
+        search = variables["q"]
+        found = next((numbers for who, numbers in self.listed.items() if f" {who}" in search), []) if "is:open" in search else []
+        return _answer(_search_data([{"id": f"PR_{number}"} for number in found]))
+
+
+class ReviewCase(unittest.TestCase):
+    """acme/app has a file on main, and is cloned where GHT_WORKDIR says. Tests add pull requests."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        config = self.tmp / "gitconfig"
+        # Git itself is what makes these repositories stand for github.com: gh-tracker doesn't know. Like GitHub, they
+        # send any commit asked for by its hash.
+        config.write_text(
+            f'[url "file://{self.tmp}/github/"]\n\tinsteadOf = https://github.com/\n[user]\n\tname = Alice\n\temail = alice@example.com\n'
+            "[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n[uploadpack]\n\tallowAnySHA1InWant = true\n\tallowFilter = true\n"
+        )
+        environment = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+        self.origin = self.github_repo("acme/app")
+        self.origin.commit({"README.md": "Hello\n"}, "Start")
+        self.clone = self.tmp / "work" / "acme" / "app"
+        _run("git", "clone", "-q", "https://github.com/acme/app.git", str(self.clone))
+
+        self.build = self.tmp / "build"
+        self.build.mkdir()
+        self.github = GitHub(self.build)
+        self.port = _free_port()
+        self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=f"{self.tmp}/work/{{owner}}/{{name}}", agents=(), default_agent="claude",
+                             daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset())
+        self.server: LocalServer | None = None
+        self.serve()
+        self.addCleanup(self.stop)
+
+    def github_repo(self, name: str) -> Repo:
+        return Repo(self.tmp / "github" / f"{name}.git")
+
+    def serve(self) -> None:
+        """Starts the server, again if it was running: nothing is left but what it saved."""
+        self.stop()
+        self.app: App = make_app(self.config, self.github, self.build, token="secret")
+        self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self) -> None:
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+
+    def add_pull(self, number: int, head: str, search: str | None = "review-requested:@me", base: str = "main", details: dict[str, Any] | None = None, **node: Any) -> None:
+        """Makes GitHub know the pull request, by bob, and list it for that search, if any."""
+        self.github.nodes[number] = _pr_node() | {
+            "id": f"PR_{number}", "number": number, "url": f"https://github.com/acme/app/pull/{number}", "author": user("bob"),
+            "headRefOid": head, "baseRefName": base, "allCommits": {"totalCount": 1, "nodes": [{"commit": {"oid": head}}]},
+        } | node
+        self.github.details[number] = {
+            "id": f"PR_{number}", "state": "OPEN", "bodyHTML": "<p>What it does</p>", "headRefOid": head, "baseRefName": base,
+            "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None,
+        } | (details or {})
+        if search:
+            self.github.listed[search].append(number)
+
+    def refresh(self) -> None:
+        self.github.refresh()
+        self.assertIsNone(self.github.last_error)
+
+    def get(self, path: str, headers: dict[str, str] | None = None) -> tuple[int, str]:
+        status, body, _ = self.fetch("GET", path, headers)
+        return status, body.decode()
+
+    def fetch(self, method: str, path: str, headers: dict[str, str] | None = None, body: dict[str, Any] | None = None) -> tuple[int, bytes, dict[str, str]]:
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=30)
+        connection.request(method, path, body=json.dumps(body) if body is not None else None, headers={"Host": f"localhost:{self.port}"} | (headers or {}))
+        response = connection.getresponse()
+        result = response.status, response.read(), dict(response.getheaders())
+        connection.close()
+        return result
+
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        status, answer, _ = self.fetch("POST", path, {TOKEN_HEADER: "secret"}, body)
+        return status, json.loads(answer)
+
+    def diff(self, number: int, query: str = "") -> str:
+        status, body = self.get(f"/review/acme/app/{number}/diff{query}")
+        self.assertEqual(status, 200, body)
+        return body
+
+
+def file_part(html: str, path: str) -> str:
+    """The part of a diff about one file."""
+    start = html.index(f'data-file="{quote(path, safe="")}"')
+    return html[start : html.index("</article>", start)]
+
+
+def _run(*command: str, stdin: bytes | None = None) -> str:
+    result = subprocess.run(command, capture_output=True, input=stdin)
+    if result.returncode != 0:
+        raise AssertionError(f"{' '.join(command)}: {result.stderr.decode()}")
+    return result.stdout.decode().strip()
+
+
+__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "repository", "user"]

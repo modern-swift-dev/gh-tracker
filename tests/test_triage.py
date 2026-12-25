@@ -794,8 +794,9 @@ class RenderTests(unittest.TestCase):
 
         everything = page_for(frozenset())
         self.assertIn('<div class="line1"><a class="title"', everything)
-        self.assertIn('<div class="line2"><span class="ref" title="acme/app#1">acme/app#1</span>', everything)
-        self.assertIn('<div class="line2"><span class="ref" title="acme/app#1">#1</span>', page_for(frozenset({"acme/app"})))
+        self.assertIn('<a class="title" href="/review/acme/app/1"', everything)
+        self.assertIn('title="Open acme/app#1 on GitHub">acme/app#1</a>', everything)
+        self.assertIn('title="Open acme/app#1 on GitHub">#1</a>', page_for(frozenset({"acme/app"})))
 
     def test_rows_show_what_matters_in_each_view(self) -> None:
         failing = rollup("FAILURE", check_run("build", "FAILURE"))
