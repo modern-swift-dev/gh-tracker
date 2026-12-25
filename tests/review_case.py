@@ -84,6 +84,8 @@ class GitHub(Store):
         self.down: str | None = None  # Why GitHub can't be reached, if it can't.
         self.reads: list[int] = []  # Pull requests whose details were read.
         self.refusal: str | None = None  # Why it refuses what is posted, if it does.
+        self.refused: str | None = None  # The one operation of queries/send.graphql it refuses; None for all.
+        self.pending: dict[str, Any] | None = None  # The review started there and not submitted.
 
     def _download(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:  # type: ignore[override]
         if self.down:
@@ -106,18 +108,46 @@ class GitHub(Store):
         found = next((numbers for who, numbers in self.listed.items() if f" {who}" in search), []) if "is:open" in search else []
         return _answer(_search_data([{"id": f"PR_{number}"} for number in found]))
 
-
     def _posted(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
+        path = command[command.index("--input") - 1]
+        if path == "graphql":
+            return self._mutated(body["operationName"], body["variables"])
         if self.refusal:
             raise FetchError("gh: Unprocessable Entity (HTTP 422)", json.dumps({"message": "Unprocessable Entity", "errors": [self.refusal]}).encode())
-        path = command[command.index("--input") - 1]
         self.sent.append({"path": path} | body)
-        node = self.nodes[int(path.split("/")[4])]
-        state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[body["event"]]
-        # As GitHub does: a review answers the request for it.
-        node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=body["commit_id"])]}
-        node["reviewRequests"] = {"nodes": [request for request in node["reviewRequests"]["nodes"] if request["requestedReviewer"].get("login") != ME]}
+        self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"])
         return b"{}"
+
+    def _mutated(self, operation: str, variables: dict[str, Any]) -> bytes:
+        """As GitHub's GraphQL API does the steps of a pending review."""
+        if self.refusal and self.refused in (None, operation):
+            raise FetchError("gh: " + self.refusal, json.dumps({"data": None, "errors": [{"message": self.refusal}]}).encode())
+        done = {"pullRequestReview": {"id": "PRR_1"}}
+        if operation == "Start":
+            self.pending = {"pull": variables["pull"], "commit": variables["commit"], "threads": variables["threads"], "files": []}
+            return _answer({"addPullRequestReview": done})
+        assert self.pending is not None and variables["review"] == "PRR_1"
+        match operation:
+            case "CommentOnFile":
+                known = variables["path"] != "refused.png"  # GitHub answers with no thread, and no error, for a place it doesn't know.
+                self.pending["files"] += [{"path": variables["path"], "body": variables["body"]}] if known else []
+                return _answer({"addPullRequestReviewThread": {"thread": {"id": "T_1"} if known else None}})
+            case "Submit":
+                self.sent.append(self.pending | {"event": variables["event"], "body": variables["body"]})
+                self._reviewed(int(self.pending["pull"].removeprefix("PR_")), variables["event"], self.pending["commit"])
+                self.pending = None
+                return _answer({"submitPullRequestReview": done})
+            case "Discard":
+                self.pending = None
+                return _answer({"deletePullRequestReview": done})
+        raise AssertionError(operation)
+
+    def _reviewed(self, number: int, event: str, commit: str) -> None:
+        """As GitHub does: a review answers the request for it."""
+        node = self.nodes[number]
+        state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[event]
+        node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=commit)]}
+        node["reviewRequests"] = {"nodes": [request for request in node["reviewRequests"]["nodes"] if request["requestedReviewer"].get("login") != ME]}
 
 
 class ReviewCase(unittest.TestCase):
@@ -159,7 +189,7 @@ class ReviewCase(unittest.TestCase):
     def serve(self) -> None:
         """Starts the server, again if it was running: nothing is left but what it saved."""
         self.stop()
-        self.app: App = make_app(self.config, self.github, self.build, token="secret")
+        self.app: App = make_app(self.config, self.github, self.build, self.tmp / "drafts", token="secret")
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

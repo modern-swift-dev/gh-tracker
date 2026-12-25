@@ -1,0 +1,17 @@
+# Sends a review with comments on whole files, which GitHub only takes one by one, through a pending review.
+
+mutation Start($pull: ID!, $commit: GitObjectID!, $threads: [DraftPullRequestReviewThread!]) {
+  addPullRequestReview(input: { pullRequestId: $pull, commitOID: $commit, threads: $threads }) { pullRequestReview { id } }
+}
+
+mutation CommentOnFile($review: ID!, $path: String!, $body: String!) {
+  addPullRequestReviewThread(input: { pullRequestReviewId: $review, path: $path, body: $body, subjectType: FILE }) { thread { id } }
+}
+
+mutation Submit($review: ID!, $event: PullRequestReviewEvent!, $body: String!) {
+  submitPullRequestReview(input: { pullRequestReviewId: $review, event: $event, body: $body }) { pullRequestReview { id } }
+}
+
+mutation Discard($review: ID!) {
+  deletePullRequestReview(input: { pullRequestReviewId: $review }) { pullRequestReview { id } }
+}

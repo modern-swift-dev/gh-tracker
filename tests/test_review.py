@@ -1021,7 +1021,7 @@ class SendReviewTests(ReviewCase):
     def test_it_is_sent_with_the_commit_on_screen(self) -> None:
         status, answer = self.send(summary="Fine & <b>good</b>")
         self.assertEqual((status, answer), (200, {"next": {"title": "Pull 3", "address": "/review/acme/app/3"}}))
-        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/pulls/2/reviews", "commit_id": self.heads[2], "event": "APPROVE", "body": "Fine & <b>good</b>"}])
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/pulls/2/reviews", "commit_id": self.heads[2], "event": "APPROVE", "body": "Fine & <b>good</b>", "comments": []}])
 
     def test_it_moves_to_its_section_and_the_next_one_is_offered(self) -> None:
         self.assertEqual(self.send(3, "REQUEST_CHANGES", "No")[1]["next"]["title"], "Pull 1")  # Nothing after it: from the top.

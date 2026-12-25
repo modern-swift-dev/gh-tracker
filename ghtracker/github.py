@@ -17,6 +17,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from .drafts import Draft
+from .git import shown_path
 from .model import (
     Mergeable,
     PullRequest,
@@ -30,6 +32,7 @@ from .model import (
     parse_search,
     parse_teams,
 )
+from .review import Span
 from .stats import GOAL_WEEKS
 from .triage import FollowWindow, Role, TriagedPR, triage, triage_all
 
@@ -155,6 +158,7 @@ class Store:
         self._pulls_query = queries_dir / "pulls.graphql"
         self._history_query = queries_dir / "history.graphql"
         self._review_query = queries_dir / "review.graphql"
+        self._send_queries = queries_dir / "send.graphql"
         self._details_dir = cache_dir / "details"
         self._ttl = ttl_seconds
         self._long_lived_branches = long_lived_branches
@@ -468,18 +472,58 @@ class Store:
         except FetchError:
             pass  # They were asked all the same: the next fetch shows it.
 
-    def send_review(self, repo: str, number: int, pr_id: str, verdict: Verdict, summary: str, commit: str) -> None:
-        """Reviews that commit of the pull request, on GitHub. Raises FetchError."""
-        review = {"commit_id": commit, "event": verdict.value, "body": summary}
-        try:
-            self._download(("gh", "api", "--method", "POST", f"repos/{repo}/pulls/{number}/reviews", "--input", "-"), json.dumps(review).encode())
-        except FetchError as error:
-            raise FetchError(_refusal(error)) from error
+    def send_review(self, repo: str, number: int, pr_id: str, verdict: Verdict, summary: str, commit: str, comments: Sequence[Draft]) -> None:
+        """Reviews that commit of the pull request, on GitHub, with those comments. Raises FetchError when nothing was sent."""
+        on_files = [draft for draft in comments if draft.span is None]
+        on_lines = [(draft, draft.span) for draft in comments if draft.span]
+        if on_files:
+            self._send_in_steps(pr_id, verdict, summary, commit, on_files, on_lines)
+        else:
+            lines = [
+                {"path": draft.path, "body": draft.body, "side": span.end.side.value, "line": span.end.line}
+                | ({"start_side": span.start.side.value, "start_line": span.start.line} if span.start != span.end else {})
+                for draft, span in on_lines
+            ]
+            review = {"commit_id": commit, "event": verdict.value, "body": summary, "comments": lines}
+            self._post((f"repos/{repo}/pulls/{number}/reviews",), review)
         try:
             self._took_part(pr_id)
             self.read_details(repo, number)
         except FetchError:
             pass  # It was sent all the same: the next fetch shows it.
+
+    def _send_in_steps(self, pr_id: str, verdict: Verdict, summary: str, commit: str, on_files: Sequence[Draft], on_lines: Sequence[tuple[Draft, Span]]) -> None:
+        """Through a pending review, which only you see until it is submitted. It is deleted if a step fails."""
+        threads = [
+            {"path": draft.path, "body": draft.body, "side": span.end.side.value, "line": span.end.line}
+            | ({"startSide": span.start.side.value, "startLine": span.start.line} if span.start != span.end else {})
+            for draft, span in on_lines
+        ]
+        review = self._mutate("Start", pull=pr_id, commit=commit, threads=threads)["addPullRequestReview"]["pullRequestReview"]["id"]
+        try:
+            for draft in on_files:
+                added = self._mutate("CommentOnFile", review=review, path=draft.path, body=draft.body)["addPullRequestReviewThread"]
+                if added["thread"] is None:
+                    raise FetchError(f"It didn't take the comment on {shown_path(draft.path)}.")
+            self._mutate("Submit", review=review, event=verdict.value, body=summary)
+        except FetchError as error:
+            try:
+                self._mutate("Discard", review=review)
+            except FetchError as also:
+                raise FetchError(f"{error} The review it started is still pending there, as it couldn't be deleted: {also}") from error
+            raise
+
+    def _mutate(self, operation: str, **variables: Any) -> dict[str, Any]:
+        """Runs one of the operations of queries/send.graphql. Raises FetchError."""
+        answer: dict[str, Any] = json.loads(self._post(("graphql",), {"query": self._send_queries.read_text(), "operationName": operation, "variables": variables}))["data"]
+        return answer
+
+    def _post(self, address: tuple[str, ...], body: dict[str, Any]) -> bytes:
+        """Raises FetchError, with GitHub's reason."""
+        try:
+            return self._download(("gh", "api", "--method", "POST", *address, "--input", "-"), json.dumps(body).encode())
+        except FetchError as error:
+            raise FetchError(_refusal(error)) from error
 
     def _took_part(self, pr_id: str) -> None:
         """Reads a pull request you just reviewed again, and moves it from those that ask for your review to those you

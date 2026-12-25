@@ -18,15 +18,16 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .config import ROOT, Config, load_actions
+from .drafts import Drafts, span_from
 from .github import FetchError, Snapshot, Store
 from .git import Clones, GitError, resolve_workdir, shown_path
 from .launch import LaunchError, launch
 from .model import Verdict
 from .render import ASSETS, Controls, render_page, review_path
-from .review import Shown, Side, image_type
+from .review import Shown, Side, Span, image_type
 from .review_app import NotSent, PullKey, ReviewError, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
@@ -34,6 +35,7 @@ from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, within_window, without_failing_checks
 
 BUILD_DIR = ROOT / "build"
+DRAFTS_DIR = ROOT / "drafts"  # What you wrote: not in the build folder, which can be deleted.
 TOKEN_HEADER = "X-GHT-Token"
 # /review/<owner>/<name>/<number>, and the parts of that page.
 _REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})(?:/(?P<part>[a-z-]+))?")
@@ -50,15 +52,17 @@ class App:
     snoozes: Snoozes
     clones: Clones
     reviews: Reviews
+    drafts: Drafts
     runs_dir: Path
     # Sent with every POST. Other web pages cannot read it or set the header, so they
     # cannot make this server refresh or launch agents on your behalf.
     token: str
 
 
-def make_app(config: Config, store: Store, build_dir: Path, token: str) -> App:
+def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, token: str) -> App:
     clones = Clones(config.workdir_template, build_dir)
-    reviews = Reviews(store, clones)
+    drafts = Drafts(drafts_dir)
+    reviews = Reviews(store, clones, drafts)
     store.on_page_saved = reviews.prefetch_in_background
     return App(
         config=config,
@@ -66,6 +70,7 @@ def make_app(config: Config, store: Store, build_dir: Path, token: str) -> App:
         snoozes=Snoozes(build_dir / "snoozed.json"),
         clones=clones,
         reviews=reviews,
+        drafts=drafts,
         runs_dir=build_dir / "runs",
         token=token,
     )
@@ -80,7 +85,7 @@ class LocalServer(ThreadingHTTPServer):
 
 def serve(config: Config) -> None:
     store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds, config.long_lived_branches)
-    app = make_app(config, store, BUILD_DIR, token=secrets.token_urlsafe(24))
+    app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, token=secrets.token_urlsafe(24))
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
     print(f"Serving on http://127.0.0.1:{config.port} (Ctrl-C to stop)", file=sys.stderr)
     try:
@@ -117,6 +122,13 @@ def _commit(query: dict[str, list[str]], name: str) -> str | None:
     """A commit's hash in the address; None for anything else, which must not reach git."""
     value = query.get(name, [""])[0]
     return value if re.fullmatch(r"[0-9a-f]{40}", value) else None
+
+
+def _hex(value: str, length: int) -> str:
+    """Raises ValueError when it isn't that many hexadecimal digits."""
+    if not re.fullmatch(f"[0-9a-f]{{{length}}}", value):
+        raise ValueError(value)
+    return value
 
 
 def _shown(query: dict[str, list[str]]) -> Shown | None:
@@ -177,7 +189,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     """The page, from the cache. Requires app.store.has_cache()."""
     snapshot = app.store.snapshot()
     now = datetime.now(UTC)
-    windowed = within_window(app.snoozes.apply(snapshot.items), query.window, now)
+    listed = windowed = within_window(app.snoozes.apply(snapshot.items), query.window, now)
     if query.hide_failing:
         windowed = without_failing_checks(windowed)
     in_view = [item for item in windowed if item.lane.view is query.view]
@@ -185,6 +197,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     # Each menu counts what the other one leaves.
     repositories = _counts((item.pr.repo for item in by_authors(in_view, query.authors)), query.repos)
     authors = _counts((item.pr.author_login for item in in_repositories(in_view, query.repos)), query.authors)
+    drafts = {PullKey(drafts.repo, drafts.number).url: drafts for drafts in app.drafts.all()}
     controls = Controls(
         token=app.token,
         actions=load_actions(),
@@ -204,6 +217,8 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         now=now,
         needs_you=dict(Counter(item.lane.view for item in picked if item.lane.needs_you)),
         runs=recent_runs(app.runs_dir, now),
+        drafts=drafts,
+        left_with_drafts=tuple(drafts[url] for url in drafts.keys() - {item.pr.url for item in listed}),
     )
     items = [item for item in picked if item.lane.view is query.view]
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
@@ -298,6 +313,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._answer(partial(app.reviews.commits, key, shown, _path(query)))
                 case "writer" if (shown := _shown(query)) and "path" in query and (side := _side(query)):
                     self._answer(partial(app.reviews.writer, key, shown, _path(query), side, _number(query, "line")))
+                case "drafts":
+                    self._json(HTTPStatus.OK, app.reviews.drafts(key))
                 case "news" if commit := _commit(query, "shown"):
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
@@ -364,10 +381,16 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 app.store.refresh()  # Whatever failed is shown in the page, which reloads.
                 self._json(HTTPStatus.OK, {})
                 return
-            handle = {"/launch": self._launch, "/snooze": self._snooze, "/wake": self._wake, "/ask-again": self._ask_again}.get(self.path)
-            if handle is None and (match := _REVIEW_PATH.fullmatch(self.path)) and match["part"] == "send":
-                self._send_review(PullKey(match["repo"], int(match["number"])))
+            if match := _REVIEW_PATH.fullmatch(self.path):
+                try:
+                    request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                    act = self._review_action(PullKey(match["repo"], int(match["number"])), match["part"], request)
+                except (ValueError, KeyError, TypeError):
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                else:
+                    act()
                 return
+            handle = {"/launch": self._launch, "/snooze": self._snooze, "/wake": self._wake, "/ask-again": self._ask_again}.get(self.path)
             if handle is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
@@ -383,15 +406,32 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             handle(item, request)
 
-        def _send_review(self, key: PullKey) -> None:
-            """Sends a review to GitHub, and answers with the next pull request that waits for yours."""
+        def _review_action(self, key: PullKey, part: str | None, request: dict[str, Any]) -> Callable[[], None]:
+            """What a review page asks to do. Raises ValueError, KeyError or TypeError when the request is malformed."""
+            match part:
+                case "draft":
+                    base, commit = _hex(request["base"], 40), _hex(request["commit"], 40)
+                    path = unquote(request["file"], errors="surrogateescape")
+                    return partial(self._save_draft, key, _hex(request["id"], 32), Shown(base, base, commit), path, span_from(request["lines"]), str(request["body"]))
+                case "summary":
+                    return partial(self._save_summary, key, str(request["body"]))
+                case "send":
+                    return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), str(request["commit"]), request.get("despiteNewCommits") is True)
+                case _:
+                    return partial(self._json, HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+        def _save_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str) -> None:
             try:
-                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
-                verdict, summary, commit = Verdict(request["verdict"]), str(request["summary"]), str(request["commit"])
-                despite_new_commits = request.get("despiteNewCommits") is True
-            except (ValueError, KeyError, TypeError):
-                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
-                return
+                self._json(HTTPStatus.OK, app.reviews.save_draft(key, id, shown, path, span, body))
+            except ReviewError as error:
+                self._json(HTTPStatus.CONFLICT, {"error": str(error)})
+
+        def _save_summary(self, key: PullKey, summary: str) -> None:
+            app.reviews.save_summary(key, summary)
+            self._json(HTTPStatus.OK, {})
+
+        def _send_review(self, key: PullKey, verdict: Verdict, summary: str, commit: str, despite_new_commits: bool) -> None:
+            """Sends a review to GitHub, and answers with the next pull request that waits for yours."""
             order = _waiting_for_review(app)  # Before this one leaves it.
             try:
                 app.reviews.send(key, verdict, summary, commit, despite_new_commits)

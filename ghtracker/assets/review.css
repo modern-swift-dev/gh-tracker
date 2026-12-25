@@ -16,6 +16,7 @@
 #header .back, #header .on-github { flex: none; padding-top: 3px; color: var(--muted); font-weight: 600; white-space: nowrap; }
 #header .back:hover, #header .on-github:hover { color: var(--focus); }
 #header .button { padding: 2px 9px; }
+#header .button[hidden] { display: none; }
 #header .heading { flex: 1; min-width: 0; }
 #header h1 { display: flex; gap: 8px; flex: 1; font-size: 18px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 #header .line2 { gap: 2px 12px; margin: 4px 0 0; align-items: baseline; }
@@ -56,10 +57,11 @@
 #commit-list li code { flex: none; color: var(--muted); font: var(--code); }
 #commit-list li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #commit-list .by { flex: none; color: var(--faint); font-size: 12px; }
-.file .touched-by { flex: none; font-size: 11.5px; }
-.writer { position: fixed; left: 20px; bottom: 12px; z-index: 2; display: flex; align-items: baseline; gap: 10px; max-width: min(900px, 80vw); margin: 0; padding: 6px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 2px 10px rgb(0 0 0 / .15); font-size: 12.5px; }
-.writer[hidden] { display: none; }
-.writer .by { color: var(--faint); }
+.file :is(.touched-by, .comment-on) { flex: none; font-size: 11.5px; }
+.bar { position: fixed; left: 20px; bottom: 12px; z-index: 2; display: flex; align-items: baseline; gap: 10px; max-width: min(900px, 80vw); margin: 0; padding: 6px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 2px 10px rgb(0 0 0 / .15); font-size: 12.5px; }
+.bar[hidden] { display: none; }
+.said { right: 20px; left: auto; z-index: 3; }
+.bar .by { color: var(--faint); }
 
 .files h2, .details h2 { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
 .files input { width: 100%; margin: 0 0 8px; padding: 5px 8px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font: inherit; }
@@ -179,7 +181,17 @@
 .more:hover { color: var(--focus); }
 .line.selected { background: color-mix(in srgb, var(--focus) 22%, var(--surface)); }
 .pair.selected code { background: transparent; }
-.line.at { outline: 2px solid var(--focus); outline-offset: -2px; }
+.line.at { position: relative; outline: 2px solid var(--focus); outline-offset: -2px; }
+.comment-here { position: absolute; top: 0; right: 2px; padding: 0 8px; background: var(--focus); color: #fff; border: 0; border-radius: 0 0 6px 6px; font: 600 11.5px/18px system-ui, sans-serif; user-select: none; cursor: pointer; }
+
+.draft { margin: 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--focus); font: 13px/1.5 system-ui, sans-serif; }
+.draft textarea { min-height: 62px; max-height: 60vh; field-sizing: content; }
+.draft p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 6px; }
+.draft p:last-child { margin: 6px 0 0; }
+.draft .where { font-weight: 600; }
+.saved { margin: 4px 0 0; color: var(--muted); font-size: 12px; font-weight: 400; }
+.saved:empty { display: none; }
+.saved.failed { color: var(--danger); }
 .cr, .no-newline { color: var(--faint); user-select: none; }
 
 .without-details .columns-3 { grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); }
@@ -212,6 +224,13 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 .refusal[hidden] { display: none; }
 .refusal button { margin-left: 10px; }
 .refusal a, .sent a { color: var(--info); font-weight: 600; }
+
+.with-it { margin: 10px 0 0; }
+.with-it[hidden] { display: none; }
+.drafts { width: min(820px, 92vw); max-height: 84vh; }
+.drafts ol { display: grid; gap: 18px; margin: 0; padding: 0; list-style: none; }
+.drafts .name { margin: 0 0 4px; font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.drafts pre { max-height: 124px; margin: 0; padding: 2px 12px; overflow: auto; background: var(--bg); font: var(--code); tab-size: 4; }
 
 .keys { padding: 16px 20px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; }
 .keys::backdrop { background: rgb(0 0 0 / .35); }

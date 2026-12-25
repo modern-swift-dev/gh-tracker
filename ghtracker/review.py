@@ -10,7 +10,7 @@ from enum import Enum
 from itertools import accumulate
 from posixpath import commonpath
 
-from .git import ChangeKind, Commit, FileChange, Hunk, LineKind, Match
+from .git import ChangeKind, Commit, FileChange, Hunk, Line, LineKind, Match
 from .triage import Size
 
 
@@ -297,6 +297,44 @@ class Side(Enum):
 
     OLD = "LEFT"
     NEW = "RIGHT"
+
+
+@dataclass(frozen=True)
+class Place:
+    """A line of either version of a file."""
+
+    side: Side
+    line: int
+
+
+@dataclass(frozen=True)
+class Span:
+    """The lines a comment is on, from one to another or a single one."""
+
+    start: Place
+    end: Place
+
+
+def commented_lines(hunks: Sequence[Hunk], span: Span) -> tuple[Span, tuple[str, ...]] | None:
+    """The span as GitHub takes it, in the diff's order, and the text of its lines. None when no hunk has both ends:
+    GitHub refuses those."""
+    for hunk in hunks:
+        ends = [(index, place) for place in (span.start, span.end) for index, line in enumerate(hunk.lines) if _number(line, place.side) == place.line]
+        if len(ends) < 2:
+            continue
+        (first, start), (last, end) = sorted(ends, key=lambda found: found[0])
+        if start.side is not end.side:  # An unchanged line is in both versions: it goes with the other end.
+            for side in (Side.NEW, Side.OLD):
+                if (from_line := _number(hunk.lines[first], side)) and (to_line := _number(hunk.lines[last], side)):
+                    start, end = Place(side, from_line), Place(side, to_line)
+                    break
+        covered = hunk.lines[first : last + 1]
+        return Span(start, end), tuple(line.text for line in covered if start.side is not end.side or _number(line, start.side))
+    return None
+
+
+def _number(line: Line, side: Side) -> int | None:
+    return line.old if side is Side.OLD else line.new
 
 
 @dataclass(frozen=True)

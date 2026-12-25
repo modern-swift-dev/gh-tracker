@@ -295,6 +295,11 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 }
 .lane > summary::-webkit-details-marker { display: none; }
 .lane[open] > summary { border-bottom: 1px solid var(--border); }
+.left-with-drafts { margin-bottom: 16px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+.left-with-drafts h2 { margin: 0; font-size: 15px; }
+.left-with-drafts p { margin: 4px 0 8px; color: var(--muted); }
+.left-with-drafts ul { margin: 0; padding: 0; list-style: none; }
+.left-with-drafts li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 3px 0; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--lane); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lane) 18%, transparent); }
 .lane h2 { margin: 0; font-size: 15px; }
 .pill {

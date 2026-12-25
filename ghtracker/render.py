@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from html import escape
 from urllib.parse import quote, urlencode, urlsplit
 from pathlib import Path
 
 from .config import Action
+from .drafts import PullDrafts
 from .runs import Run
 from .tips import Tip
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
@@ -40,6 +42,8 @@ class Controls:
     needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
     hide_failing: bool = False  # Leaves My Reviews' pull requests with failing checks out.
     runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request, oldest first.
+    drafts: Mapping[str, PullDrafts] = field(default_factory=dict)  # What you haven't sent yet, by the pull request's URL.
+    left_with_drafts: tuple[PullDrafts, ...] = ()  # Those on pull requests that aren't on the page anymore.
 
 
 def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats | None) -> str:
@@ -57,7 +61,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         else "<strong>You're all caught up.</strong> Nothing needs you right now"
     )
     tiles = "".join(_tile(lane, _row_count(by_lane[lane])) for lane in lanes_in_view)
-    rows = _RowContext(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs)
+    rows = _RowContext(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts)
     lanes = "".join(_lane(lane, by_lane[lane], rows) for lane in lanes_in_view if by_lane[lane])
     error = (
         f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
@@ -102,7 +106,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
   <nav class="tiles" aria-label="Lanes">{tiles}</nav>
   <main>{lanes}
     <p class="empty" id="empty" hidden>No pull requests match this filter.</p>
-  </main>
+  </main>{_left_with_drafts(controls.left_with_drafts)}
   <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Actions are the prompt files in <code>prompts/</code>. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
 </div>
 {_run_menu(controls) if rows.has_actions else ""}
@@ -461,6 +465,7 @@ class _RowContext:
     review_target: timedelta
     now: datetime
     runs: tuple[Run, ...]
+    drafts: Mapping[str, PullDrafts]
 
 
 def _lane(lane: Lane, groups: list[TriagedPR | Stack], rows: _RowContext) -> str:
@@ -558,6 +563,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
         [
             _comments_stat(item, panel_id),
             "" if mine else _commits_stat(item),
+            _unsent_link(drafts) if (drafts := rows.drafts.get(pr.url)) else "",
             labels,
             _checks_toggle(item, panel_id) if mine else "",
             _ask_again(item),
@@ -682,6 +688,23 @@ def _commits_stat(item: TriagedPR) -> str:
         f'<a class="stat unseen" href="{escape(url)}" title="{escape(unseen.hint)}">'
         f"{_ICON_COMMIT}{text}</a>"
     )
+
+
+def _unsent_link(drafts: PullDrafts) -> str:
+    text = plural(len(drafts.comments), "unsent comment") if drafts.comments else "Unsent summary"
+    return f'<a class="stat unseen" href="{escape(review_path(drafts.repo, drafts.number))}" title="Only you see what you wrote until you send your review">{_ICON_COMMENT}{text}</a>'
+
+
+def _left_with_drafts(left: Sequence[PullDrafts]) -> str:
+    if not left:
+        return ""
+    items = "".join(
+        f'<li><a class="title" href="{escape(review_path(drafts.repo, drafts.number))}">{escape(drafts.title or "Pull request")}</a> <span class="ref">{escape(drafts.repo)}#{drafts.number}</span> {_unsent_link(drafts)}</li>'
+        for drafts in sorted(left, key=lambda drafts: (drafts.repo, drafts.number))
+    )
+    return f"""
+  <section class="left-with-drafts"><h2>Unsent, on pull requests that left this page</h2>
+    <p>They were merged or closed, or you don’t take part in them anymore. What you wrote is kept until you send or delete it.</p><ul>{items}</ul></section>"""
 
 
 def _checks_toggle(item: TriagedPR, panel_id: str) -> str:

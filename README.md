@@ -233,6 +233,8 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `o` | Open or close the list of commits |
 | `u` | Switch between what's new since your last review and the whole diff |
 | `t` | Switch the files between list and tree |
+| `c` / `C` | Comment on the current line or range / on the file |
+| `d` | List your drafts |
 | `f` | Filter the list of files |
 | `/` | Search the whole pull request |
 | `i` | All images on one screen |
@@ -242,13 +244,26 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `?` | List the keys |
 | `Esc` | Close what is open |
 
+### Commenting
+
+`c` comments on the current line, or on the range you selected. Click a line's number to make it the current one and `Shift`-click another for a range, or use `n` and the arrows with `Shift`. Side by side, click a number in the left column to comment on the old version. `C`, or **Comment** next to a file's name, comments on the whole file, an image or another binary file included.
+
+GitHub only takes comments on the lines its own diff shows: the changed ones and the 3 around them. A comment elsewhere says so and isn't kept. **Suggest a change** adds the code of the lines commented on, for you to edit; the author can then apply it on GitHub with a click.
+
+**Your comments are drafts until you send your review.** Only you see them.
+
+- They are saved as you type, with the commit they were written on, in `drafts/`. A reload or a restart loses nothing, `make clean` leaves them alone, and Git ignores them. The summary of your review is saved the same way.
+- `d` lists them all, with the code they are on, to edit or delete before sending.
+- The pull request's row says how many there are. When a pull request leaves the page, because it was merged or closed for example, your drafts are kept until you delete or send them, and the page lists it at the bottom.
+- Comments go on the pull request's latest commit. When the diff doesn't end there, because you narrowed it to some commits or new ones arrived, `c` offers to go there instead.
+
 ### Sending your review
 
-`a`, or **Review…** at the top, opens a form to approve, request changes or only comment, with a summary in Markdown. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen. An approval can go without a summary. On your own pull requests, you can only comment.
+`a`, or **Review…** at the top, opens a form to approve, request changes or only comment, with a summary in Markdown. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen, with all your comments: the author gets one notification. An approval can go without a summary, and so can the others when you wrote comments. On your own pull requests, you can only comment.
 
 - **When the pull request got new commits** since the ones on screen, nothing is sent: the form says so, and offers to show them or to send your review anyway.
 - **When you have a review pending on GitHub,** it takes no other: the form says so and links to it.
-- **When GitHub refuses,** the form says why and keeps what you wrote.
+- **When GitHub refuses,** the form says why, and everything you wrote is kept. GitHub only takes comments on whole files one by one, in a pending review that nobody else sees. If one of them fails, that review is deleted, so nothing is half sent.
 
 Once sent, the pull request is read again, so it moves to its new section on the list, and the form offers the next one in **Review requested**.
 
@@ -256,7 +271,7 @@ Once sent, the pull request is read again, so it moves to its new section on the
 
 Only what you ask for, with a button that says so or `⌘Enter` in a form:
 
-- your review, when you send it
+- your review and its comments, when you send it
 - a request for another review, from the button on [your pull requests](#my-prs)
 
 ### Fetched ahead
@@ -299,7 +314,7 @@ A badge on the PR says which agents are **running** on it and since when, so you
 | --- | --- |
 | `make test` | Unit tests (`unittest`) |
 | `make check` | `mypy --strict`, run through `uvx` |
-| `make clean` | Delete `build/`: the cache, gh-tracker's own clones, past runs and snoozes |
+| `make clean` | Delete `build/`: the cache, gh-tracker's own clones, past runs and snoozes. Not `drafts/`, your unsent comments |
 
 ## Layout
 

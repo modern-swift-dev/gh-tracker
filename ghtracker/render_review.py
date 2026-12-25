@@ -42,12 +42,14 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
   <div id="diff" class="diff"><p class="loading" role="status">{escape(fetching)}<span id="elapsed"></span></p></div>
   <aside id="details" class="details" aria-label="Description">{details}</aside>
 </div>
-<p id="writer" class="writer" role="status" hidden></p>
+<p id="writer" class="bar" role="status" hidden></p>
+<p id="said" class="bar said" role="status" hidden></p>
 <dialog id="search" class="search-box" aria-label="Search the pull request">
   <input id="search-text" type="search" placeholder="Search every file it changes" aria-label="Text to search for" autocomplete="off">
   <div id="search-results"></div>
 </dialog>
 <dialog id="gallery" class="gallery" aria-label="All images"></dialog>
+<dialog id="drafts" class="box drafts" aria-label="Unsent comments"></dialog>
 <dialog id="finishing" class="box finishing" aria-label="Finish the review"><form>
   <h2>Finish your review</h2>
   <fieldset><legend>Your verdict</legend>
@@ -56,6 +58,8 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
     <label><input type="radio" name="verdict" value="COMMENT" data-send="Send comment" checked> Only comment</label>
   </fieldset>
   <textarea name="summary" rows="6" placeholder="Summary, in Markdown" aria-label="Summary"></textarea>
+  <p class="saved" role="status"></p>
+  <p class="with-it" hidden></p>
   <div class="refusal" role="alert" hidden></div>
   <p class="buttons"><button type="button" class="button cancel">Not now</button><button type="submit" class="button primary"></button></p>
 </form></dialog>
@@ -90,7 +94,7 @@ def render_header(repo: str, number: int, item: TriagedPR | None, state: PullReq
     <h1>{icon}<span>{escape(pr.title)}</span></h1>
     <p class="line2"><span class="state state-{state.value.lower()}">{escape(label)}</span><span class="ref">{escape(repo)}#{number}</span>{size_chip(item)}<span class="author">@{escape(pr.author_login)}</span><span><code>{escape(pr.head_ref)}</code> → <code>{escape(pr.base_ref)}</code></span><span>updated {time_tag(pr.updated_at)}</span></p>
   </div>
-  {github}<button class="button" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
+  {github}<button class="button" type="button" id="show-drafts" title="Read over your unsent comments (d)" hidden></button><button class="button" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
 
 
 def render_details(detailed: DetailedPR) -> str:
@@ -248,7 +252,7 @@ def _file(reviewed: ReviewedFile, body: str | None) -> str:
     waiting = f' data-waiting="{file.lines}"' if body is None else ""
     noise = f"{reviewed.noise.value}: {_changed_lines(file)}" if reviewed.noise else _changed_lines(file).capitalize()
     return f"""<article class="file{" folded" if reviewed.noise else ""}" data-file="{file_key(file.path)}" data-lines="{file.lines}"{_image_sides(file)}>
-<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
+<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="link comment-on" title="Comment on the whole file (C)">Comment</button><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
 <p class="fold-note">{escape(noise)}. <button type="button" class="link unfold">Show it</button></p>
 <div class="body"{waiting}>{body or ""}</div></article>"""
 

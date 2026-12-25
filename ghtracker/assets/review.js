@@ -32,6 +32,27 @@
 
   // Remembered by this browser, or by this tab only. Works without storage too.
   const remember = (storage, key, value) => { try { value === null ? storage.removeItem(key) : storage.setItem(key, value); } catch {} };
+  const make = (tag, properties, ...children) => {
+    const el = Object.assign(document.createElement(tag), properties);
+    el.append(...children);
+    return el;
+  };
+  const button = (textContent, run, properties = {}) => {
+    const el = make("button", { type: "button", className: "link", textContent, ...properties });
+    el.addEventListener("click", run);
+    return el;
+  };
+  const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+  // An answer to a key or a button that can't do what it says, with another button at most.
+  let saidTimer;
+  const say = (text, ...more) => {
+    $("said").replaceChildren(text, ...more);
+    $("said").hidden = false;
+    more[0]?.focus();
+    clearTimeout(saidTimer);
+    saidTimer = setTimeout(() => ($("said").hidden = true), 10 * 1000);
+  };
+
   const recall = (storage, key) => { try { return storage.getItem(key); } catch { return null; } };
 
   // The diff: every file's place is in the page from the start, and its lines are asked for when it's about to show.
@@ -63,6 +84,7 @@
         body.style.minHeight = "";
         settle(body);
         updateTimes();
+        placeDrafts(file);
       } catch {
         body.loading = null; // Showing it again tries again.
       }
@@ -112,35 +134,42 @@
 
   // The current line: n and p go from change to change, the arrows from line to line.
   let line = null;
+  let lineSide = null; // In two columns, the one clicked.
   let selected = []; // From the line the selection started on to the current one.
   const clearLine = () => setLine(null);
-  const setLine = (row, from = row) => {
+  const setLine = (row, from = row, side = null) => {
     for (const el of selected) el.classList.remove("selected");
     line?.classList.remove("at");
     line = row;
+    lineSide = side;
     selected = [];
     $("writer").hidden = true;
+    commentHere.remove();
     if (!row) return;
     const rows = rowsOf(row.closest(".file"));
     const [first, last] = [rows.indexOf(from), rows.indexOf(row)].sort((a, b) => a - b);
     selected = first < 0 || from === row ? [row] : rows.slice(first, last + 1);
     selected.start = from;
     row.classList.add("at");
+    if (!row.closest(".submodule") && !row.matches(".far")) row.append(commentHere);
     showWriter(row);
     if (selected.length > 1) for (const el of selected) el.classList.add("selected");
   };
-  // Which line of the file a row is: the new version's, unless it only shows one that was removed.
+  const commentHere = button("Comment", () => comment(), { className: "comment-here", title: "Comment on it (c)" });
+  // Which line of the file a row is: the new version's, unless it only shows one that was removed, or the old one's
+  // column was clicked.
   const placeOf = (row) => {
-    const numbers = [...row.querySelectorAll("i")].map((el) => el.dataset.n);
-    return numbers.at(-1) ? { side: "RIGHT", number: Number(numbers.at(-1)) } : { side: "LEFT", number: Number(numbers[0]) };
+    const [before, after] = [...row.querySelectorAll("i")].map((el) => Number(el.dataset.n));
+    const isOld = !after || (before && lineSide === "LEFT" && row.matches(".pair"));
+    return isOld ? { side: "LEFT", line: before } : { side: "RIGHT", line: after };
   };
   let writerTimer;
   const showWriter = (row) => { // Once it stays the current one.
     clearTimeout(writerTimer);
     if (row.closest(".submodule")) return; // Its lines are another repository's.
     writerTimer = setTimeout(async () => {
-      const { side, number } = placeOf(row);
-      const response = await fetch(`${review}/writer?${main().dataset.query}&path=${row.closest(".file").dataset.file}&side=${side}&line=${number}`);
+      const place = placeOf(row);
+      const response = await fetch(`${review}/writer?${main().dataset.query}&path=${row.closest(".file").dataset.file}&side=${place.side}&line=${place.line}`);
       const { commit, title, author, date } = await response.json();
       if (line !== row || !response.ok) return;
       const bar = $("writer");
@@ -160,7 +189,7 @@
     if (!row) return;
     const extend = event.shiftKey && line?.closest(".file") === row.closest(".file");
     if (row.closest(".file") !== current) setCurrent(row.closest(".file"));
-    setLine(row, extend ? selected.start : row);
+    setLine(row, extend ? selected.start : row, event.target === row.firstElementChild ? "LEFT" : "RIGHT");
   });
   const rowsOf = (file) => [...file.querySelectorAll(".line")];
   const stepChange = async (by) => {
@@ -188,7 +217,7 @@
     const rows = rowsOf(line.closest(".file"));
     const next = rows[rows.indexOf(line) + by];
     if (next) {
-      setLine(next, extend ? selected.start : next);
+      setLine(next, extend ? selected.start : next, lineSide);
       next.scrollIntoView({ block: "nearest" });
     }
     return true;
@@ -248,6 +277,7 @@
       const rows = document.createElement("template");
       rows.innerHTML = await response.text();
       settle(rows.content);
+      for (const row of rows.content.querySelectorAll(".line")) row.classList.add("far"); // From the changes: GitHub takes no comment there.
       const [start, end] = [Number(gap.dataset.new), Number(gap.dataset.new) + Number(gap.dataset.count)];
       const parts = [rows.content];
       if (from > start) parts.unshift(resizeGap(gap.cloneNode(true), start, from - start));
@@ -455,11 +485,11 @@
 
   // What the diff is narrowed to is in the page's address, and in every request for it.
   const query = () => new URLSearchParams(location.search);
-  const narrow = (changes) => {
+  const narrow = (changes, head = headShown()) => {
     const wanted = query();
     for (const [name, value] of Object.entries(changes)) value === null ? wanted.delete(name) : wanted.set(name, value);
     history.replaceState(null, "", `${location.pathname}${wanted.size ? `?${wanted}` : ""}${location.hash}`);
-    return loadDiff(headShown());
+    return loadDiff(head);
   };
 
   // The commits: picking some narrows the diff to them. The list stays as it was when the diff changes.
@@ -536,19 +566,19 @@
     try {
       diff.innerHTML = await (await fetch(`${review}/diff?${wanted}`)).text(); // A problem comes as HTML too.
     } catch {
-      diff.innerHTML = '<p class="loading">gh-tracker doesn’t answer. Is it still running?</p>';
+      diff.innerHTML = `<p class="loading">${SILENT}</p>`;
       return;
     } finally {
       clearInterval(elapsed);
     }
-    current = line = null;
-    selected = [];
-    $("writer").hidden = true;
+    clearLine();
+    current = null;
     updateTimes();
     filterCommits();
     listCommits(commitsOpen);
     if (!main()) return;
     settle(diff);
+    placeDrafts();
     // The file in the address, or the first one.
     current = fileNamed(location.hash.slice(1)) ?? null;
     const isFirst = !current;
@@ -572,6 +602,7 @@
       if (!response.ok) throw new Error(parts.error);
       $("header").innerHTML = parts.header;
       $("details").innerHTML = parts.details;
+      countDrafts();
     } catch (error) {
       const reason = document.createElement("p");
       reason.className = "problem reason";
@@ -581,12 +612,226 @@
     updateTimes();
   };
 
-  // Sending to GitHub: only ever from a button, or ⌘Enter in its form.
-  const post = async (part, body) => {
-    const token = document.querySelector('meta[name="ght-token"]').content;
-    const response = await fetch(`${review}/${part}`, { method: "POST", headers: { "X-GHT-Token": token }, body: JSON.stringify(body) });
+  const SILENT = "gh-tracker doesn’t answer. Is it still running?";
+  const post = async (part, body, keepalive = false) => {
+    const token = document.querySelector('meta[name="ght-token"]');
+    const ask = () => fetch(`${review}/${part}`, { method: "POST", headers: { "X-GHT-Token": token.content }, body: JSON.stringify(body), keepalive });
+    let response = await ask();
+    if (response.status === 403) { // It was restarted since: its page has the new token.
+      const page = new DOMParser().parseFromString(await (await fetch(review)).text(), "text/html");
+      token.content = page.querySelector('meta[name="ght-token"]').content;
+      response = await ask();
+    }
     return { ok: response.ok, ...(await response.json()) };
   };
+
+  // What you write is saved as you type, by gh-tracker only: one request at a time, so that the last text stays.
+  // `send` answers with why it wasn't saved, if so, and whether trying again can help.
+  const unsaved = new Set();
+  const saver = (send, status) => {
+    let text, timer;
+    let running = null;
+    const run = async () => {
+      while (unsaved.has(saving)) {
+        const sent = text;
+        const { problem = null, again = false } = await send(sent);
+        saving.failed = problem !== null;
+        status.classList.toggle("failed", saving.failed);
+        if (problem) {
+          status.textContent = `Not saved. ${problem}`;
+          if (!sent.trim()) unsaved.delete(saving);
+          if (again) timer = setTimeout(saving.now, 5000);
+          return;
+        }
+        if (text !== sent) continue;
+        unsaved.delete(saving);
+        status.textContent = sent.trim() ? "Saved, only you see it" : "";
+      }
+    };
+    const saving = {
+      failed: false,
+      change: (value) => {
+        text = value;
+        unsaved.add(saving);
+        clearTimeout(timer);
+        timer = setTimeout(saving.now, 300);
+      },
+      now: () => {
+        clearTimeout(timer);
+        return (running ??= run().finally(() => (running = null)));
+      },
+      leave: () => send(text, true),
+    };
+    return saving;
+  };
+  addEventListener("pagehide", () => { for (const saving of unsaved) saving.leave(); });
+  addEventListener("beforeunload", (event) => [...unsaved].some((saving) => saving.failed) && event.preventDefault());
+
+  // Your comments, by id. Each has one box, on its line, or at the top of its file when the diff doesn't show that line.
+  const drafts = new Map();
+  const written = () => [...drafts.values()].filter((draft) => draft.body.trim());
+  const whereText = ({ start, end }) => {
+    if (!end) return "On the whole file";
+    const name = ({ side, line }) => `line ${line}${side === "LEFT" ? " of the old version" : ""}`;
+    const text = start.side !== end.side ? `${name(start)} to ${name(end)}` : start.line === end.line ? name(end) : `lines ${start.line} to ${name(end).slice(5)}`;
+    return `On ${text}`;
+  };
+  const addDraft = (draft) => {
+    const status = make("span", { className: "saved" });
+    const [where, area] = [make("span"), make("textarea", { value: draft.body, placeholder: "Comment, in Markdown" })];
+    const suggest = button("Suggest a change", () => suggestChange(draft, area), { title: "Adds the code, for you to change" });
+    draft.describe = () => {
+      where.textContent = whereText(draft);
+      area.ariaLabel = `Comment on ${draft.name}. ${where.textContent}`;
+      suggest.hidden = !draft.code.length || draft.start.side === "LEFT" || draft.end.side === "LEFT";
+    };
+    draft.saving = saver(async (body, isLeaving) => {
+      try {
+        const { base, head } = diff.querySelector(".above")?.dataset ?? {};
+        const { id, file, start, end, commit } = draft;
+        const answer = await post("draft", { id, file, lines: end && { start, end }, body, commit, base: head === commit ? base : commit }, isLeaving);
+        if (!answer.ok) return { problem: answer.error };
+        Object.assign(draft, { start: answer.start, end: answer.end, code: answer.code });
+        draft.describe();
+        return {};
+      } catch {
+        return { problem: SILENT, again: true };
+      }
+    }, status);
+    const remove = button("Delete", () => (!area.value.trim() || confirm("Delete this comment?")) && dropDraft(draft));
+    draft.box = make("section", { className: "draft" }, make("p", { className: "where" }, where, status), area, make("p", {}, suggest, remove));
+    area.addEventListener("input", () => {
+      draft.body = area.value;
+      draft.saving.change(area.value);
+      countDrafts();
+    });
+    area.addEventListener("keydown", (event) => event.key === "Escape" && !area.value.trim() && dropDraft(draft));
+    draft.describe();
+    drafts.set(draft.id, draft);
+    return area;
+  };
+  const dropDraft = (draft) => {
+    draft.saving.change("");
+    draft.saving.now();
+    (draft.box.closest("li") ?? draft.box).remove();
+    drafts.delete(draft.id);
+    countDrafts();
+    if (!written().length) $("drafts").close();
+  };
+  const isPlaced = ({ end, commit }) => {
+    const shown = new URLSearchParams(main()?.dataset.query);
+    return !!end && shown.get("new") === commit && (end.side === "RIGHT" || shown.get("old") === shown.get("base"));
+  };
+  const placeDrafts = (only) => {
+    if ($("drafts").open) return; // It has them, until it closes.
+    for (const draft of drafts.values()) {
+      const file = fileNamed(draft.file);
+      if (only && file !== only) continue;
+      draft.box.remove();
+      if (!file || "waiting" in bodyOf(file).dataset) continue;
+      const row = isPlaced(draft) && rowAt(file, draft.end.side, draft.end.line);
+      if (row) {
+        let last = row;
+        while (last.nextElementSibling?.matches(".draft")) last = last.nextElementSibling;
+        last.after(draft.box);
+      } else {
+        const others = [...bodyOf(file).children].filter((child) => child.matches(".draft"));
+        others.length ? others.at(-1).after(draft.box) : bodyOf(file).prepend(draft.box);
+      }
+    }
+  };
+  const countDrafts = () => {
+    const count = written().length;
+    if ($("show-drafts")) {
+      $("show-drafts").hidden = !count;
+      $("show-drafts").textContent = plural(count, "unsent comment");
+    }
+    const withIt = finishForm.querySelector(".with-it");
+    withIt.hidden = !count;
+    withIt.replaceChildren(`${plural(count, "comment")} will be sent with it. `, button("Read over", () => {
+      finishing.close();
+      listDrafts();
+    }));
+  };
+  const loadDrafts = async () => {
+    const { summary, comments } = await (await fetch(`${review}/drafts`)).json();
+    for (const draft of drafts.values()) draft.box.remove();
+    drafts.clear();
+    for (const comment of comments) addDraft(comment);
+    finishForm.elements.summary.value = summary;
+    placeDrafts();
+    countDrafts();
+  };
+  // On the current line or range, or on the whole of `onFile`, as for a submodule: its lines are another repository's.
+  const comment = async (onFile) => {
+    if (!main()) return;
+    $("said").hidden = true;
+    if (new URLSearchParams(main().dataset.query).get("new") !== headShown() || !news.hidden) {
+      return say("Comments go on the latest commit, and this diff doesn’t end there.", button("Show the latest commit", showLatest));
+    }
+    if (!onFile && !line) return say("Comments go on the current line. Click a line’s number first, or press n.");
+    const file = onFile ?? line.closest(".file");
+    if (file !== current) setCurrent(file);
+    if (isFolded(file)) toggleFold(file);
+    await load(file);
+    const [start, end] = onFile || line.closest(".submodule") ? [null, null] : [placeOf(selected.start), placeOf(line)];
+    const place = JSON.stringify([start, end]);
+    const there = [...drafts.values()].find((draft) => draft.file === file.dataset.file && JSON.stringify([draft.start, draft.end]) === place);
+    if (there) return there.box.querySelector("textarea").focus();
+    const draft = { id: crypto.randomUUID().replaceAll("-", ""), file: file.dataset.file, name: file.querySelector(".name").textContent, start, end, body: "", commit: headShown(), code: [] };
+    const area = addDraft(draft);
+    draft.saving.change(""); // Says whether GitHub takes a comment there, and gives the code to suggest.
+    draft.saving.now();
+    placeDrafts(file);
+    area.focus({ preventScroll: true });
+    draft.box.scrollIntoView({ block: "nearest" });
+  };
+  const showLatest = () => {
+    $("said").hidden = true;
+    const head = news.hidden ? headShown() : news.dataset.head;
+    news.hidden = true;
+    return narrow({ commits: null }, head);
+  };
+  const suggestChange = (draft, area) => {
+    const code = draft.code.join("\n").replaceAll("\r", "");
+    const fence = "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+    const [from, to] = [area.selectionStart, area.selectionEnd];
+    const opening = `${from && area.value[from - 1] !== "\n" ? "\n" : ""}${fence}suggestion\n`;
+    area.setRangeText(`${opening}${code}\n${fence}\n`, from, to);
+    area.focus();
+    area.setSelectionRange(from + opening.length, from + opening.length + code.length);
+    area.dispatchEvent(new Event("input"));
+  };
+  // Lists them all, each in its own box, which goes back to its line when the list closes.
+  const listDrafts = () => {
+    const dialog = $("drafts");
+    const order = files().map((file) => file.dataset.file);
+    const all = written().sort((a, b) => order.indexOf(a.file) - order.indexOf(b.file) || (a.end?.line ?? 0) - (b.end?.line ?? 0));
+    if (!all.length) return say("You have no unsent comment.");
+    const items = all.map((draft) => {
+      const file = fileNamed(draft.file);
+      const goTo = () => {
+        dialog.close();
+        isPlaced(draft) ? reveal(file, draft.end.side, draft.end.line) : show(file);
+      };
+      const name = make("p", { className: "name" }, file ? button(draft.name, goTo, { title: "Go to it" }) : draft.name);
+      return make("li", {}, name, ...(draft.code.length ? [make("pre", { textContent: draft.code.join("\n") })] : []), draft.box);
+    });
+    dialog.replaceChildren(make("h2", { textContent: plural(all.length, "unsent comment") }), make("ol", {}, ...items));
+    dialog.showModal();
+  };
+  $("drafts").addEventListener("close", () => {
+    placeDrafts();
+    $("drafts").replaceChildren();
+  });
+  $("drafts").addEventListener("click", (event) => event.target === $("drafts") && $("drafts").close());
+  document.addEventListener("click", (event) => event.target.closest("#show-drafts") && listDrafts());
+  diff.addEventListener("click", (event) => {
+    const asked = event.target.closest(".comment-on");
+    if (asked) comment(asked.closest(".file"));
+  });
+
+  // Sending to GitHub: only ever from a button, or ⌘Enter in its form.
   const link = (href, textContent) => Object.assign(document.createElement("a"), { href, textContent });
   const sendingKey = (event) => event.key === "Enter" && (event.metaKey || event.ctrlKey);
   const finishing = $("finishing");
@@ -607,32 +852,31 @@
     finishForm.elements.summary.focus();
   };
   const sendReview = async (despiteNewCommits = false) => {
-    const button = finishForm.querySelector("[type=submit]");
-    if (button.disabled) return;
-    button.disabled = true;
+    const submit = finishForm.querySelector("[type=submit]");
+    if (submit.disabled) return;
+    submit.disabled = true;
     refuse("");
     try {
+      await Promise.all([...unsaved].map((saving) => saving.now()));
+      if (unsaved.size) return refuse("Some of what you wrote isn’t saved, so nothing was sent. Close this to see why.");
       const { verdict, summary } = finishForm.elements;
       const answer = await post("send", { verdict: verdict.value, summary: summary.value, commit: headShown(), despiteNewCommits });
       if (answer.ok) return showSent(answer.next);
       const more = [];
       if (answer.pending) more.push(" ", Object.assign(link(answer.pending, "Open it ↗"), { target: "_blank", rel: "noopener" }));
       if (answer.head) {
-        const see = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: "Show them" });
-        const send = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: "Send anyway, for the commits you see" });
-        see.addEventListener("click", () => {
+        const see = () => {
           finishing.close();
           refuse("");
           loadDiff(answer.head);
-        });
-        send.addEventListener("click", () => sendReview(true));
-        more.push(see, send);
+        };
+        more.push(button("Show them", see), button("Send anyway, for the commits you see", () => sendReview(true)));
       }
       refuse(answer.error, ...more);
     } catch {
-      refuse("gh-tracker doesn’t answer. Is it still running?");
+      refuse(SILENT);
     } finally {
-      button.disabled = false;
+      submit.disabled = false;
     }
   };
   const showSent = (next) => {
@@ -646,7 +890,17 @@
     finishing.append(sent);
     onward.querySelector("a").focus();
     loadDetails();
+    loadDrafts();
   };
+  const summarySaving = saver(async (body, isLeaving) => {
+    try {
+      const answer = await post("summary", { body }, isLeaving);
+      return answer.ok ? {} : { problem: answer.error };
+    } catch {
+      return { problem: SILENT, again: true };
+    }
+  }, finishForm.querySelector(".saved"));
+  finishForm.elements.summary.addEventListener("input", (event) => summarySaving.change(event.target.value));
   finishForm.addEventListener("change", nameVerdict);
   finishForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -696,6 +950,8 @@
     { keys: ["o"], text: "o", does: "Open or close the list of commits", run: () => listCommits(!commitsOpen) },
     { keys: ["t"], text: "t", does: "Switch the files between list and tree", run: () => switchFiles() },
     { keys: ["u"], text: "u", does: "Switch between what’s new since your last review and the whole diff", run: () => (query().has("since") ? showWhole() : showSince()) },
+    { keys: ["c", "C"], text: "c / C", does: "Comment on the current line or range / on the file", run: (key) => comment(key === "C" ? currentFile() : undefined) },
+    { keys: ["d"], text: "d", does: "List your drafts", run: () => listDrafts() },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },
     { keys: ["i"], text: "i", does: "All images on one screen", run: () => showImages() },
@@ -747,5 +1003,6 @@
   });
 
   updateTimes();
+  loadDrafts();
   Promise.all([loadDiff(), loadDetails()]).then(checkNews);
 })();
