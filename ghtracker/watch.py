@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from .github import Snapshot, Store
+from .github.store import Snapshot, Store
 from .model import Mergeable, MergeState, Review, ReviewDecision, ReviewRequested, ReviewState
 from .render import review_path
 from .snooze import Snoozes

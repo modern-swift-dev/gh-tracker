@@ -45,7 +45,7 @@ class NotificationTests(ReviewCase):
         """What is sent by a fetch, once GitHub says that of the pull request."""
         self.github.nodes[number] |= node
         self.notified.clear()
-        self.github.refresh()
+        self.store.refresh()
         return list(self.notified)
 
     def bodies(self, number: int = 1, **node: Any) -> list[str]:
@@ -126,7 +126,7 @@ class NotificationTests(ReviewCase):
         self.mine(commits=red())
         self.fetched()
         failed = dict(self.github.nodes[1])
-        with mock.patch.object(type(self.github), "is_refreshing", True):
+        with mock.patch.object(type(self.store), "is_refreshing", True):
             self.post("/review/acme/app/1/rerun", {})
         running, self.github.nodes[1] = self.github.nodes[1], failed
         self.assertEqual(self.bodies(), [])
@@ -197,11 +197,11 @@ class NotificationTests(ReviewCase):
 
     def test_the_server_fetches_with_no_page_open(self) -> None:
         self.mine(**READY)
-        with mock.patch.object(self.github, "_ttl", 0):
-            stop = keep_fetching(self.github, every=0.01)
+        with mock.patch.object(self.store, "_ttl", 0):
+            stop = keep_fetching(self.store, every=0.01)
             self.addCleanup(stop.set)
             deadline = time.monotonic() + 10
-            while not self.github.has_cache() and time.monotonic() < deadline:
+            while not self.store.has_cache() and time.monotonic() < deadline:
                 time.sleep(0.01)
         self.assertIn("Mine 1", self.get("/")[1])
 
@@ -232,7 +232,7 @@ class ProblemTests(ReviewCase):
         self.serve()
         assert self.app.notifier is not None
         self.app.notifier.check()
-        self.github.refresh()
+        self.store.refresh()
 
     def test_nothing_is_said_when_they_can_be(self) -> None:
         self.start()
@@ -263,7 +263,7 @@ class ProblemTests(ReviewCase):
         self.assertEqual(self.problem(), "")
         self.mac.answer = "denied"
         self.add_pull(1, self.origin.commit_aside({"a.txt": "a\n"}), reviewRequests=asking({"login": ME}))
-        self.github.refresh()
+        self.store.refresh()
         self.assertIn("System Settings", self.problem())
 
     def test_it_goes_away_once_they_can_be_shown_again(self) -> None:
@@ -279,5 +279,5 @@ class ProblemTests(ReviewCase):
         self.stop()
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.github.refresh()
+        self.store.refresh()
         self.assertEqual(self.problem(), "")

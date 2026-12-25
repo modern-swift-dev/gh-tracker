@@ -443,7 +443,13 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/checks.graphql`: the query of every check of one pull request, to re-run those that failed
 - `queries/merge.graphql`: the query of how a pull request can be merged
 - `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed and deletes branches
-- `ghtracker/github.py`: everything asked of GitHub with `gh`: runs the searches and caches them, and sends what you do
+- `ghtracker/github/`: everything asked of GitHub
+  - `command.py`: runs `gh`
+  - `store.py`: runs the searches, and caches your pull requests
+  - `details.py`: what a review page needs of a pull request besides code, cached too
+  - `reviewing.py`: sends reviews and comments, and asks for another review
+  - `checks.py`: reads checks, finds out why one failed, and re-runs them
+  - `merging.py`: merges, through the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal

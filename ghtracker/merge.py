@@ -3,7 +3,6 @@ merge itself."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -11,7 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .drafts import Drafts
-from .github import FetchError, Store
+from .github.command import FetchError
+from .github.merging import Merging
+from .github.store import Store
 from .model import MergeMethod, MergeOptions, RegisteredStack
 from .render_merge import ToMerge, render_merge_form
 from .review_app import NotSent, PullKey, sentence
@@ -42,8 +43,9 @@ class _Plan:
 
 
 class Merges:
-    def __init__(self, store: Store, drafts: Drafts, runs_dir: Path) -> None:
+    def __init__(self, store: Store, merging: Merging, drafts: Drafts, runs_dir: Path) -> None:
         self._store = store
+        self._merging = merging
         self._drafts = drafts
         self._runs_dir = runs_dir
 
@@ -76,7 +78,7 @@ class Merges:
         touched = self.touched(key)
         registered = self._register(key.repo, plan)
         try:
-            is_merged = self._store.merge(key.repo, key.number, heads[-1], method)
+            is_merged = self._merging.merge(key.repo, key.number, heads[-1], method)
         except FetchError as error:
             raise NotSent(f"GitHub refused to merge {_those(plan)}: {sentence(str(error))}{self._forget(key.repo, registered)}") from error
         if not is_merged:
@@ -98,8 +100,8 @@ class Merges:
             self._store.reread_settled([pull.pr.id for pull in seen.pulls])
             merge = self._as_seen(key, seen, heads)
             with ThreadPoolExecutor() as pool:
-                options = tuple(pool.map(self._store.merge_options, (pull.pr for pull in merge.pulls)))
-            return _plan(merge, options, self._store.registered_stack(key.repo, merge.pulls[0].pr.number))
+                options = tuple(pool.map(self._merging.merge_options, (pull.pr for pull in merge.pulls)))
+            return _plan(merge, options, self._merging.registered_stack(key.repo, merge.pulls[0].pr.number))
         except FetchError as error:
             raise NotSent(f"GitHub can’t be reached: {error}") from error
 
@@ -129,9 +131,9 @@ class Merges:
         known = plan.registered
         try:
             if known is None:
-                return self._store.register_stack(repo, numbers) if len(numbers) > 1 else None
+                return self._merging.register_stack(repo, numbers) if len(numbers) > 1 else None
             if missing := [number for number in numbers if number not in known.pulls]:
-                self._store.add_to_stack(repo, known.number, missing)
+                self._merging.add_to_stack(repo, known.number, missing)
         except FetchError as error:
             raise NotSent(f"GitHub refused to stack them: {sentence(str(error))} Nothing was merged.") from error
         return None
@@ -140,7 +142,7 @@ class Merges:
         """Removes the stack just made, if one was. Returns what to add when that fails."""
         try:
             if stack is not None:
-                self._store.unstack(repo, stack)
+                self._merging.unstack(repo, stack)
         except FetchError as error:
             return f" The stack made for it on GitHub couldn’t be removed: {sentence(str(error))}"
         return ""
@@ -149,11 +151,11 @@ class Merges:
         """Until what is left above isn't based on a merged branch anymore, or for a few seconds."""
         for _ in range(_RETARGET_READS if plan.above else 0):
             try:
-                if plan.above[0] not in self._store.merge_options(plan.pulls[-1].pr).stacked_on_it:
+                if plan.above[0] not in self._merging.merge_options(plan.pulls[-1].pr).stacked_on_it:
                     return
             except FetchError:
                 pass
-            time.sleep(self._store.merge_wait_seconds)
+            self._merging.wait()
 
     def _delete_branches(self, plan: _Plan) -> list[str]:
         """Returns why some couldn't be."""
@@ -162,13 +164,13 @@ class Merges:
             if before.deletable is None or plan.stays_on(before):
                 continue  # It wasn't offered.
             try:
-                now = self._store.merge_options(pull.pr)
+                now = self._merging.merge_options(pull.pr)
                 if now.deletable is None:
                     continue  # GitHub did it.
                 if now.stacked_on_it:
                     problems.append(f"the branch {pull.pr.head_ref} was kept: {_numbers(now.stacked_on_it)} {_is(now.stacked_on_it)} based on it.")
                 else:
-                    self._store.delete_branch(now.deletable, pull.pr.head_oid)
+                    self._merging.delete_branch(now.deletable, pull.pr.head_oid)
             except FetchError as error:
                 problems.append(f"the branch {pull.pr.head_ref} couldn’t be deleted: {sentence(str(error))}")
         return problems

@@ -23,7 +23,12 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .config import ROOT, Config, load_actions
 from .drafts import Drafts, span_from
-from .github import FetchError, Snapshot, Store
+from .github.checks import Checks
+from .github.command import FetchError, Gh
+from .github.details import Details
+from .github.merging import Merging
+from .github.reviewing import Reviewing
+from .github.store import Snapshot, Store
 from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
@@ -63,6 +68,7 @@ _ASSET_TYPES = {
 class App:
     config: Config
     store: Store
+    reviewing: Reviewing
     snoozes: Snoozes
     reviews: Reviews
     merges: Merges
@@ -80,7 +86,9 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, to
     lfs = LfsDownloads(build_dir)
     worktrees = Worktrees(config.workdir_template, build_dir, clones, lfs)
     drafts = Drafts(drafts_dir)
-    reviews = Reviews(store, clones, worktrees, lfs, drafts, build_dir / "runs")
+    details = Details(store.gh, store, build_dir, config.long_lived_branches)
+    reviewing = Reviewing(store.gh, store, details)
+    reviews = Reviews(store, details, reviewing, Checks(store.gh, store), clones, worktrees, lfs, drafts, build_dir / "runs")
     snoozes = Snoozes(build_dir / "snoozed.json")
     watch = Watch(store, snoozes, notifier.notify if notifier else lambda notification: None)
     store.on_page_saved = reviews.prefetch_in_background
@@ -88,9 +96,10 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, to
     return App(
         config=config,
         store=store,
+        reviewing=reviewing,
         snoozes=snoozes,
         reviews=reviews,
-        merges=Merges(store, drafts, build_dir / "runs"),
+        merges=Merges(store, Merging(store.gh, config.long_lived_branches), drafts, build_dir / "runs"),
         drafts=drafts,
         runs_dir=build_dir / "runs",
         watch=watch,
@@ -121,7 +130,7 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def serve(config: Config) -> None:
-    store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds, config.long_lived_branches)
+    store = Store(Gh(ROOT / "queries"), BUILD_DIR, config.cache_ttl_seconds, config.long_lived_branches)
     address = f"http://127.0.0.1:{config.port}"
     notifier = Notifier(BUILD_DIR, address) if config.notifications else None
     app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
@@ -602,7 +611,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 if not logins:
                     self._json(HTTPStatus.CONFLICT, {"error": "Nobody left to ask: this changed on GitHub since. Reload the page."})
                     return
-                app.store.ask_to_review_again(item.pr, logins)
+                app.reviewing.ask_to_review_again(item.pr, logins)
             except FetchError as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": f"Could not ask for a review: {e}"})
                 return

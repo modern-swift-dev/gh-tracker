@@ -24,7 +24,11 @@ from .git.history import commits, count_commits, is_ancestor, merge_base, touche
 from .git.lfs import LfsDownloads, lfs_address, lfs_pointers
 from .git.submodules import submodule_addresses
 from .git.worktrees import Worktrees
-from .github import DetailedPR, FetchError, Store
+from .github.checks import Checks
+from .github.command import FetchError
+from .github.details import DetailedPR, Details
+from .github.reviewing import Reviewing
+from .github.store import Store
 from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
 from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
@@ -63,8 +67,11 @@ class NotSent(Exception):
 
 
 class Reviews:
-    def __init__(self, store: Store, clones: Clones, worktrees: Worktrees, lfs: LfsDownloads, drafts: Drafts, runs_dir: Path) -> None:
+    def __init__(self, store: Store, details: Details, reviewing: Reviewing, checks: Checks, clones: Clones, worktrees: Worktrees, lfs: LfsDownloads, drafts: Drafts, runs_dir: Path) -> None:
         self._store = store
+        self._details = details
+        self._reviewing = reviewing
+        self._checks = checks
         self._clones = clones
         self._worktrees = worktrees
         self._lfs = lfs
@@ -95,7 +102,7 @@ class Reviews:
             self._worktrees.forget_old({run.workdir for run in recent_runs(self._runs_dir, now) if run.is_running}, now.timestamp())
             self._clones.forget_others(pulls, now.timestamp())
             self._lfs.forget_old(now.timestamp())
-            self._store.prune_details({item.pr.url for item in items}, now.timestamp())
+            self._details.prune({item.pr.url for item in items}, now.timestamp())
 
     def _prefetch_code(self, repo: str, pulls: list[PullRef]) -> None:
         try:
@@ -104,10 +111,10 @@ class Reviews:
             pass  # Opening one tries again, and says why it fails.
 
     def _prefetch_details(self, item: TriagedPR) -> None:
-        cached = self._store.cached_details(item.pr.repo, item.pr.number)
+        cached = self._details.cached(item.pr.repo, item.pr.number)
         if cached is None or cached.details.updated_at < item.pr.updated_at:
             try:
-                self._store.read_details(item.pr.repo, item.pr.number)
+                self._details.read(item.pr.repo, item.pr.number)
             except FetchError:
                 pass  # Likewise.
 
@@ -131,7 +138,7 @@ class Reviews:
     def news(self, key: PullKey, shown: str) -> dict[str, str | int | None]:
         """Whether the pull request changed since `shown`, the commit the page shows: its latest commit, and how many
         more it has, if they were fetched. Never waits for GitHub."""
-        listed, cached = self._store.snapshot().find(key.url), self._store.cached_details(key.repo, key.number)
+        listed, cached = self._store.snapshot().find(key.url), self._details.cached(key.repo, key.number)
         if listed and (cached is None or cached.details.updated_at <= listed.pr.updated_at):
             head = listed.pr.head_oid
         elif cached:
@@ -290,7 +297,7 @@ class Reviews:
     def viewed(self, key: PullKey) -> dict[str, Any]:
         """The files you marked as viewed on GitHub, and those that changed since you did. Raises ReviewError."""
         try:
-            states = self._store.viewed(key.repo, key.number)
+            states = self._reviewing.viewed(key.repo, key.number)
         except FetchError as error:
             raise ReviewError(f"Which files you viewed couldn’t be read from GitHub: {error}") from error
         return {name: [file_key(path) for path, state in states.items() if state is wanted] for name, wanted in (("viewed", ViewedState.VIEWED), ("changed", ViewedState.DISMISSED))}
@@ -298,7 +305,7 @@ class Reviews:
     def mark_viewed(self, key: PullKey, path: str, is_viewed: bool) -> None:
         """Raises NotSent."""
         try:
-            self._store.mark_viewed(self._id(key), path, is_viewed)
+            self._reviewing.mark_viewed(self._id(key), path, is_viewed)
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
 
@@ -429,11 +436,11 @@ class Reviews:
 
     def reply(self, key: PullKey, thread: str, comment: int, body: str) -> None:
         """Sends a reply to the thread that comment started. Raises NotSent, and keeps it."""
-        self._say(key, thread, body, partial(self._store.reply, key.repo, key.number, self._id(key), comment))
+        self._say(key, thread, body, partial(self._reviewing.reply, key.repo, key.number, self._id(key), comment))
 
     def comment(self, key: PullKey, body: str) -> None:
         """Sends a general comment. Raises NotSent, and keeps it."""
-        self._say(key, GENERAL_COMMENT, body, partial(self._store.comment, key.repo, key.number, self._id(key)))
+        self._say(key, GENERAL_COMMENT, body, partial(self._reviewing.comment, key.repo, key.number, self._id(key)))
 
     def _say(self, key: PullKey, about: str, body: str, send: Callable[[str], None]) -> None:
         """Keeps it until it is sent."""
@@ -449,14 +456,14 @@ class Reviews:
     def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
         """Raises NotSent."""
         try:
-            self._store.resolve(self._id(key), thread, is_resolved)
+            self._reviewing.resolve(self._id(key), thread, is_resolved)
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
 
     def log(self, key: PullKey, job: int) -> dict[str, str]:
         """Why a GitHub Actions job of the pull request's repository failed. Raises ReviewError."""
         try:
-            return {"log": self._store.why_it_failed(key.repo, job)}
+            return {"log": self._checks.why_it_failed(key.repo, job)}
         except FetchError as error:
             raise ReviewError(str(error)) from error
 
@@ -467,7 +474,7 @@ class Reviews:
         refusals: dict[WorkflowRun, str] = {}
         with self._rerunning:
             try:
-                jobs = failed_jobs(self._store.checks(pr_id))
+                jobs = failed_jobs(self._checks.all(pr_id))
             except FetchError as error:
                 raise NotSent(f"GitHub can’t be reached: {error}") from error
             failed = runs_of(jobs)
@@ -479,21 +486,21 @@ class Reviews:
                 raise NotSent("They were re-run already. GitHub is about to show them as running.")
             for run in runs:
                 try:
-                    self._store.rerun_failed_jobs(key.repo, run)
+                    self._checks.rerun_failed_jobs(key.repo, run)
                     self._reran.add((run.id, run.attempt))
                 except FetchError as error:
                     refusals[run] = str(error)
         refused = " ".join(f"GitHub refused to re-run {run.workflow}: {sentence(reason) if len(refusals) > 1 else reason}" for run, reason in refusals.items())
         if len(refusals) == len(runs):
             raise NotSent(refused)
-        self._store.reread_after_rerun(pr_id, [job for job in jobs if job.run in runs and job.run not in refusals])
+        self._checks.reread_after_rerun(pr_id, [job for job in jobs if job.run in runs and job.run not in refusals])
         return refused or None
 
     def send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], shown: Shown, despite_new_commits: bool) -> None:
         """Sends your review to GitHub, with the comments you wrote, on the commit that `shown`, the whole diff, ends at.
         `seen` is the text of those the page shows, by id. Raises NotSent, and keeps everything you wrote."""
         try:
-            detailed = self._store.read_details(key.repo, key.number)
+            detailed = self._details.read(key.repo, key.number)
         except FetchError as error:
             raise NotSent(f"GitHub can’t be reached: {error}") from error
         details = detailed.details
@@ -512,7 +519,7 @@ class Reviews:
         if lost := len(comments) - len(placed):
             raise NotSent(f"{lost} of your comments {'is' if lost == 1 else 'are'} on lines that changed since. Place them again, move them to the summary or delete them first.")
         try:
-            self._store.send_review(key.repo, key.number, details.id, verdict, summary, shown.new, placed)
+            self._reviewing.send_review(key.repo, key.number, details.id, verdict, summary, shown.new, placed)
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
         self._drafts.forget_sent(key.repo, key.number, summary, comments)
@@ -523,7 +530,7 @@ class Reviews:
 
     def _known(self, key: PullKey) -> tuple[TriagedPR | None, DetailedPR | None]:
         """What was already read of it, from its own page or the list."""
-        cached = self._store.cached_details(key.repo, key.number)
+        cached = self._details.cached(key.repo, key.number)
         return cached.item if cached else self._store.snapshot().find(key.url), cached
 
     def _id(self, key: PullKey) -> str:
@@ -540,13 +547,13 @@ class Reviews:
 
     def _read(self, key: PullKey) -> DetailedPR:
         try:
-            return self._store.read_details(key.repo, key.number)
+            return self._details.read(key.repo, key.number)
         except FetchError as error:
             raise ReviewError(f"Could not read it from GitHub: {error}") from error
 
     def _unlisted(self, key: PullKey) -> DetailedPR:
         """What GitHub says of a pull request that isn't on the list. Once merged, its commits don't change."""
-        cached = self._store.cached_details(key.repo, key.number)
+        cached = self._details.cached(key.repo, key.number)
         return cached if cached and cached.details.state is PullRequestState.MERGED else self._read(key)
 
     def _since(self, clone: Clone, number: int, review: Review | None, tips: Tips, shown: Shown) -> Shown:

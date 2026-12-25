@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from .git.command import shown_path
 from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace
-from .github import DetailedPR
+from .github.details import DetailedPR
 from .model import Actor, CheckOutcome, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
 from .render import failed_checks, plural, rerun_button, review_path, size_chip, status_icon, status_text, time_tag
 from .render_merge import merge_button

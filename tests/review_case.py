@@ -21,7 +21,8 @@ from unittest import mock
 from urllib.parse import quote
 
 from ghtracker.config import ROOT, Config
-from ghtracker.github import FetchError, Store
+from ghtracker.github.command import FetchError, Gh
+from ghtracker.github.store import Store
 from ghtracker.notifier import Notifier, NotifierError
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification
@@ -80,15 +81,11 @@ class Repo:
         return commit
 
 
-class GitHub(Store):
+class GitHub(Gh):
     """Answers gh's commands about the pull requests in `nodes` and `details`, by number, all in acme/app."""
 
-    mergeability_wait_seconds = 0.0
-    rerun_wait_seconds = 0.0
-    merge_wait_seconds = 0.0
-
-    def __init__(self, cache_dir: Path) -> None:
-        super().__init__(cache_dir, ROOT / "queries", 10**9, frozenset({"develop"}))
+    def __init__(self) -> None:
+        super().__init__(ROOT / "queries")
         self.nodes: dict[int, dict[str, Any]] = {}  # As queries/pulls.graphql reads them.
         self.details: dict[int, dict[str, Any]] = {}  # As queries/review.graphql does.
         self.listed: dict[str, list[int]] = {"author:@me": [], "review-requested:@me": [], "involves:@me": []}
@@ -123,7 +120,7 @@ class GitHub(Store):
         self.pushed_last: str | None = None  # The commit somebody pushes to the pull request right before it is merged.
         self._to_show: list[int] = []  # Runs that are re-run, and don't show it yet.
 
-    def _download(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:  # type: ignore[override]
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         if self.down:
             raise FetchError(self.down)
         if "--input" in command:
@@ -166,6 +163,9 @@ class GitHub(Store):
             raise FetchError("gh: Bad Gateway (HTTP 502)")
         found = next((numbers for who, numbers in self.listed.items() if f" {who}" in search), []) if "is:open" in search else []
         return _answer(_search_data([{"id": f"PR_{number}"} for number in found]))
+
+    def wait(self, seconds: float) -> None:
+        pass
 
     def _posted(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
@@ -459,11 +459,12 @@ class ReviewCase(unittest.TestCase):
 
         self.build = self.tmp / "build"
         self.build.mkdir()
-        self.github = GitHub(self.build)
+        self.github = GitHub()
         self.mac = Mac()
         self.port = _free_port()
         self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=f"{self.tmp}/work/{{owner}}/{{name}}", agents=(), default_agent="claude",
-                             daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset(), notifications=True)
+                             daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset({"develop"}), notifications=True)
+        self.store = Store(self.github, self.build, self.config.cache_ttl_seconds, self.config.long_lived_branches)
         self.server: LocalServer | None = None
         self.serve()
         self.addCleanup(self.stop)
@@ -474,7 +475,7 @@ class ReviewCase(unittest.TestCase):
     def serve(self) -> None:
         """Starts the server, again if it was running: nothing is left but what it saved."""
         self.stop()
-        self.app: App = make_app(self.config, self.github, self.build, self.tmp / "drafts", token="secret", notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
+        self.app: App = make_app(self.config, self.store, self.build, self.tmp / "drafts", token="secret", notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -501,8 +502,8 @@ class ReviewCase(unittest.TestCase):
 
     def refresh(self) -> None:
         """Fetches the list, then the code and descriptions of its pull requests."""
-        self.github.refresh()
-        self.assertIsNone(self.github.last_error)
+        self.store.refresh()
+        self.assertIsNone(self.store.last_error)
         _wait_for("prefetch")
 
     @property

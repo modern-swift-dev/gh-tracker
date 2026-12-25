@@ -187,7 +187,7 @@ class MergeTests(MergeCase):
         self.assertIn("Not sent", str(self.app.drafts.of("acme/app", 1)))
         self.assertIn("Merged", self.get("/review/acme/app/1/details")[1])
         self.github.nodes[1]["state"] = "OPEN"  # As a fetch that started before says.
-        self.github.refresh()
+        self.store.refresh()
         self.assertEqual((self.on_the_list(1), self.on_the_list(2)), (False, True))
 
     def test_the_branch_is_kept_when_asked(self) -> None:
@@ -416,7 +416,7 @@ class StackTests(MergeCase):
         self.refresh()
         self.notified.clear()
         self.merge(3, 1)
-        self.github.refresh()
+        self.store.refresh()
         self.assertEqual(self.notified, [])
 
     def test_a_branch_that_github_deletes_is_not_said_to_be_kept(self) -> None:
@@ -514,6 +514,6 @@ class StackTests(MergeCase):
         self.stack(2)
         self.notified.clear()
         self.merge(1)
-        self.github.refresh()
+        self.store.refresh()
         self.assertEqual(self.notified, [])
         self.assertIn('id="lane-ready"', self.get("/")[1])

@@ -1,0 +1,92 @@
+"""Runs `gh`."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+
+class FetchError(Exception):
+    def __init__(self, message: str, output: bytes = b"", status: int | None = None) -> None:
+        """`status` is the HTTP status of GitHub's refusal, which gh's own messages give; None when it wasn't reached."""
+        super().__init__(message)
+        self.output = output  # What gh printed all the same: GitHub can answer in part.
+        self.status = int(match[1]) if status is None and (match := re.search(r"\bHTTP (\d{3})\b", message)) else status
+
+
+# What reading an answer of another shape than expected raises, such as an error page instead of JSON.
+UNREADABLE = (ValueError, KeyError, TypeError, IndexError, AttributeError)
+
+
+class Gh:
+    def __init__(self, queries_dir: Path) -> None:
+        self._queries_dir = queries_dir
+
+    def query(self, name: str) -> Path:
+        return self._queries_dir / name
+
+    def graphql(self, query: str, *variables: str) -> tuple[dict[str, Any], list[str]]:
+        """The data of one of queries/, and GitHub's errors about what it left out: one organization requiring single sign-on
+        doesn't hide the others' pull requests. Raises FetchError when there is nothing to use."""
+        try:
+            output = self.run(("gh", "api", "graphql", "-F", f"query=@{self.query(query)}", *variables))
+        except FetchError as error:
+            try:
+                answer = json.loads(error.output)
+                data, problems = answer["data"], [str(e["message"]) for e in answer["errors"]]
+            except UNREADABLE:
+                raise error from None
+            if not data or None in data.values():
+                raise
+            return data, problems
+        data = json.loads(output)["data"]
+        return data, []
+
+    def mutate(self, operation: str, **variables: Any) -> dict[str, Any]:
+        """Runs one of the operations of queries/send.graphql. Raises FetchError."""
+        answer: dict[str, Any] = json.loads(self.post(("graphql",), {"query": self.query("send.graphql").read_text(), "operationName": operation, "variables": variables}))["data"]
+        return answer
+
+    def post(self, address: tuple[str, ...], body: dict[str, Any], method: str = "POST") -> bytes:
+        """Raises FetchError, with GitHub's reason."""
+        try:
+            return self.run(("gh", "api", "--method", method, *address, "--input", "-"), json.dumps(body).encode())
+        except FetchError as error:
+            raise FetchError(refusal(error), error.output, error.status) from error
+
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+        try:
+            result = subprocess.run(command, capture_output=True, input=stdin, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise FetchError(f"Could not run gh: {error}") from error
+        if result.returncode != 0:
+            message = result.stderr.decode(errors="replace").strip() or f"gh exited with {result.returncode}"
+            raise FetchError(message, result.stdout)
+        return result.stdout
+
+    def wait(self, seconds: float) -> None:
+        """Gives GitHub time to work something out."""
+        time.sleep(seconds)
+
+
+def refusal(error: FetchError) -> str:
+    """Why GitHub refused what was sent, which gh only says in part."""
+    try:
+        answer = json.loads(error.output)
+        reasons = [reason if isinstance(reason, str) else str(reason["message"]) for reason in answer.get("errors", ())]
+        return ". ".join(reasons) or str(answer.get("message") or answer["details"]["message"])
+    except UNREADABLE:
+        return str(error)
+
+
+def unreadable(error: Exception) -> FetchError:
+    return FetchError(f"GitHub's answer could not be read ({type(error).__name__}: {error})")
+
+
+def joined(problems: list[str]) -> str | None:
+    """Each problem once, and only the first few: a whole batch can fail for the same reason."""
+    return "; ".join(list(dict.fromkeys(problems))[:3]) or None

@@ -963,7 +963,7 @@ class OwnCloneTests(ReviewCase):
         self.assertNotIn("gh-tracker", git(self.clone, "for-each-ref"))
 
     def test_the_page_says_a_clone_is_being_made(self) -> None:
-        self.github.refresh()
+        self.store.refresh()
         self.assertIn("Fetching the code", self.get("/review/acme/app/1")[1])
         self.clone.rename(self.tmp / "elsewhere")
         self.add_pull(2, "f" * 40, url="https://github.com/acme/gone/pull/2", repository=repository("acme/gone"))
@@ -1025,7 +1025,7 @@ class SendReviewTests(ReviewCase):
         self.assertEqual(self.send(3, "REQUEST_CHANGES", "No")[1]["next"]["title"], "Pull 1")  # Nothing after it: from the top.
         self.assertEqual(self.send(1)[1]["next"]["title"], "Pull 2")
         self.assertEqual(self.send(2), (200, {"next": None}))
-        self.assertNotIn("review", {item.lane.value for item in self.github.snapshot().items})
+        self.assertNotIn("review", {item.lane.value for item in self.store.snapshot().items})
 
     def test_one_that_is_not_on_the_list(self) -> None:
         self.heads[4] = self.origin.open_pull(4, self.origin.commit_aside({"4.txt": "x\n"}))
@@ -1261,7 +1261,7 @@ class PrefetchTests(ReviewCase):
         with (self.tmp / "gitconfig").open("a") as config:
             config.write(f'[uploadpack]\n\tpackObjectsHook = "{hook}"\n')
         self.addCleanup(go_on.touch)
-        self.github.refresh()
+        self.store.refresh()
         until = time.monotonic() + 20
         while not started.exists() and time.monotonic() < until:
             time.sleep(0.02)

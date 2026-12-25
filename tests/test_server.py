@@ -16,7 +16,8 @@ from typing import Any
 from unittest import mock
 
 from ghtracker.config import Config, load_actions, load_config
-from ghtracker.github import FetchError, Store
+from ghtracker.github.command import FetchError, Gh
+from ghtracker.github.store import Store
 from ghtracker.git.clones import resolve_workdir
 from ghtracker.git.command import GitError
 from ghtracker.launch import render_prompt
@@ -114,7 +115,7 @@ class ServerTests(unittest.TestCase):
         self.port = _free_port()
         config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template="/nonexistent/{owner}/{name}", agents=(), default_agent="claude",
                         daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset(), notifications=True)
-        self.serve(Store(cache, Path("unused"), config.cache_ttl_seconds), config)
+        self.serve(Store(Gh(Path("unused")), cache, config.cache_ttl_seconds), config)
 
     def serve(self, store: Store, config: Config | None = None) -> None:
         """Serves the store, in place of the one served so far."""
@@ -281,14 +282,15 @@ class ServerTests(unittest.TestCase):
     def test_page_is_served_while_the_statistics_are_fetched(self) -> None:
         for name in ("reviewed.json", "authored-history.json", "opened.json", "teams.json"):
             (self.cache / name).unlink()
-        store = _SlowStatistics(self.cache, Path("unused"), ttl_seconds=60)
+        gh = _SlowStatistics(Path("unused"))
+        store = Store(gh, self.cache, ttl_seconds=60)
         self.serve(store)
         host = {"Host": f"localhost:{self.port}"}
         status, body = self.request("GET", "/", host)
         self.assertEqual(status, 200)
         self.assertIn("<body data-refreshing ", body)
         self.assertIn("Fetching your review statistics…", body)
-        store.release.set()
+        gh.release.set()
         store.refresh()
         _, body = self.request("GET", "/", host)
         self.assertNotIn("Fetching your review statistics…", body)
@@ -336,18 +338,19 @@ class ServerTests(unittest.TestCase):
         asked_bob = requested | {"reviewRequests": {"nodes": [{"requestedReviewer": user("bob")}]}}  # Since the last fetch.
         asked_both = requested | {"reviewRequests": {"nodes": [{"requestedReviewer": user("bob")}, {"requestedReviewer": user("alice")}]}}
         (self.cache / "authored.json").write_text(json.dumps({"viewer": ME, "pullRequests": [requested]}))
-        store = _Rereading(self.cache, Path("unused"), ttl_seconds=10**9)
-        store.nodes = [asked_bob, asked_both]
+        gh = _Rereading(Path("unused"))
+        store = Store(gh, self.cache, ttl_seconds=10**9)
+        gh.nodes = [asked_bob, asked_both]
         self.serve(store)
         host = {"Host": f"localhost:{self.port}"}
         self.assertIn("Ask @alice, @bob to review again", self.request("GET", "/", host)[1])
 
         body = {"url": "https://github.com/acme/app/pull/1"}
         self.assertEqual(self.post("/ask-again", body)[0], 200)
-        self.assertEqual(store.posted, [("gh", "api", "--method", "POST", "repos/acme/app/pulls/1/requested_reviewers", "-f", "reviewers[]=alice")])
+        self.assertEqual(gh.posted, [("gh", "api", "--method", "POST", "repos/acme/app/pulls/1/requested_reviewers", "-f", "reviewers[]=alice")])
         self.assertNotIn("to review again", self.request("GET", "/", host)[1])  # Read again right after.
         self.assertEqual(self.post("/ask-again", body)[0], 409)  # Nobody left to ask.
-        self.assertEqual(len(store.posted), 1)
+        self.assertEqual(len(gh.posted), 1)
 
 
 class StoreTests(unittest.TestCase):
@@ -358,7 +361,7 @@ class StoreTests(unittest.TestCase):
             cache = Path(tmp)
             (cache / "involved.json").write_text(json.dumps({"viewer": ME, "pullRequests": []}))
             os.utime(cache / "involved.json", (1_000_000, 1_000_000))
-            store = _FakeGitHub(cache, Path("unused"), ttl_seconds=60)
+            store = Store(_FakeGitHub(Path("unused")), cache, ttl_seconds=60)
             store.refresh()
             self.assertEqual(store.fetched_at(), datetime.fromtimestamp(1_000_000, UTC))  # The oldest data shown.
             self.assertEqual(
@@ -379,7 +382,7 @@ class StoreTests(unittest.TestCase):
                 (cache / name).write_text(json.dumps(old))
                 os.utime(cache / name, (1_000_000, 1_000_000))
             (queries / "pulls.graphql").write_text("query")
-            store = _FakeGitHub(cache, queries, ttl_seconds=60)
+            store = Store(_FakeGitHub(queries), cache, ttl_seconds=60)
             self.assertFalse(store.has_cache())  # The server waits for a fetch.
             store.refresh()
             self.assertFalse((cache / "involved.json").exists())  # Failed again: dropped, not misread.
@@ -392,7 +395,7 @@ class StoreTests(unittest.TestCase):
             cache.mkdir()
             queries.mkdir()
             (queries / "pulls.graphql").write_text("query")
-            store = _FakeGitHub(cache, queries, ttl_seconds=60)
+            store = Store(_FakeGitHub(queries), cache, ttl_seconds=60)
             store.refresh()
             self.assertTrue(store.has_cache())
             (queries / "pulls.graphql").write_text("query")  # As `git checkout` does: newer, same content.
@@ -403,14 +406,15 @@ class StoreTests(unittest.TestCase):
 
     def test_the_page_is_ready_before_the_statistics(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            store = _SlowStatistics(Path(tmp), Path("unused"), ttl_seconds=60)
+            gh = _SlowStatistics(Path("unused"))
+            store = Store(gh, Path(tmp), ttl_seconds=60)
             store.refresh_page_first()
             self.assertTrue(store.has_cache())
             self.assertTrue(store.is_refreshing)
             snapshot = store.snapshot()
             self.assertEqual([i.pr.number for i in snapshot.items], [1])
             self.assertIsNone(snapshot.history)
-            store.release.set()
+            gh.release.set()
             store.refresh()  # Waits for the running fetch.
             self.assertFalse(store.is_refreshing)
             self.assertIsNotNone(store.snapshot().history)
@@ -421,8 +425,9 @@ class StoreTests(unittest.TestCase):
             cache.mkdir()
             queries.mkdir()
             (queries / "history.graphql").write_text("query")
-            store = _FakeGitHub(cache, queries, ttl_seconds=60)
-            store.refuse_involves = False  # A failed fetch would wait a TTL before trying again on its own.
+            gh = _FakeGitHub(queries)
+            store = Store(gh, cache, ttl_seconds=60)
+            gh.refuse_involves = False  # A failed fetch would wait a TTL before trying again on its own.
             store.refresh()
             self.assertIsNotNone(store.snapshot().history)
             (queries / "history.graphql").write_text("query { more }")
@@ -434,7 +439,7 @@ class StoreTests(unittest.TestCase):
 
     def test_works_without_data_a_download_never_got(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            store = _FakeGitHub(Path(tmp), Path("unused"), ttl_seconds=60)
+            store = Store(_FakeGitHub(Path("unused")), Path(tmp), ttl_seconds=60)
             store.refresh()
             self.assertTrue(store.has_cache())
             self.assertFalse((Path(tmp) / "involved.json").exists())
@@ -443,10 +448,11 @@ class StoreTests(unittest.TestCase):
 
     def test_pull_requests_are_read_by_id_25_at_a_time(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            store = _ManyPullRequests(Path(tmp), Path("unused"), ttl_seconds=60)
+            gh = _ManyPullRequests(Path("unused"))
+            store = Store(gh, Path(tmp), ttl_seconds=60)
             store.refresh()
             self.assertIsNone(store.last_error)
-            self.assertEqual(store.batches, [25, 5])
+            self.assertEqual(gh.batches, [25, 5])
             self.assertEqual(len(store.snapshot().items), 30)
 
 
@@ -474,8 +480,9 @@ class StoreTests(unittest.TestCase):
 
         searched: list[str] = []
         with tempfile.TemporaryDirectory() as tmp:
-            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
-            store.answer = answer
+            gh = _Answering(Path("unused"))
+            store = Store(gh, Path(tmp), ttl_seconds=60)
+            gh.answer = answer
             store.refresh()
             self.assertIsNone(store.last_error)
             history = store.snapshot().history
@@ -485,8 +492,9 @@ class StoreTests(unittest.TestCase):
 
     def test_an_answer_that_is_not_json_is_an_error_and_is_not_retried_at_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
-            store.answer = lambda command: b"<html>502 Bad Gateway</html>"
+            gh = _Answering(Path("unused"))
+            store = Store(gh, Path(tmp), ttl_seconds=60)
+            gh.answer = lambda command: b"<html>502 Bad Gateway</html>"
             store.refresh()
             self.assertIn("Could not fetch your pull requests: GitHub's answer could not be read", store.last_error or "")
             self.assertFalse(store.has_cache())
@@ -494,17 +502,19 @@ class StoreTests(unittest.TestCase):
 
     def test_an_answer_that_cannot_be_read_does_not_replace_the_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            store = _FakeGitHub(Path(tmp), Path("unused"), ttl_seconds=60)
+            store = Store(_FakeGitHub(Path("unused")), Path(tmp), ttl_seconds=60)
             store.refresh()
-            broken = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
-            broken.answer = lambda command: _answer({"nodes": [{"id": "PR_1"}]}) if "ids[]=PR_1" in command else _answer(_search_data([{"id": "PR_1"}]))
+            gh = _Answering(Path("unused"))
+            broken = Store(gh, Path(tmp), ttl_seconds=60)
+            gh.answer = lambda command: _answer({"nodes": [{"id": "PR_1"}]}) if "ids[]=PR_1" in command else _answer(_search_data([{"id": "PR_1"}]))
             broken.refresh()
             self.assertIn("could not be read (KeyError", broken.last_error or "")
             self.assertEqual([i.pr.number for i in broken.snapshot().items], [1])
 
     def test_a_crash_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
+            gh = _Answering(Path("unused"))
+            store = Store(gh, Path(tmp), ttl_seconds=60)
             with mock.patch.object(store, "_fetch", side_effect=OSError("disk full")), mock.patch("traceback.print_exc"):
                 store.refresh()
             self.assertEqual(store.last_error, "The fetch stopped unexpectedly (OSError: disk full).")
@@ -522,20 +532,22 @@ class StoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cached = _pr_node() | {"title": "As last fetched"}  # PR_1; PR_3 was never read.
             (Path(tmp) / "authored.json").write_text(json.dumps({"viewer": ME, "pullRequests": [cached]}))
-            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
-            store.answer = answer
+            gh = _Answering(Path("unused"))
+            store = Store(gh, Path(tmp), ttl_seconds=60)
+            gh.answer = answer
             store.refresh()
             self.assertTrue((store.last_error or "").startswith("Could not fetch all your pull requests: SAML. An organization requires single sign-on"), store.last_error)
             self.assertEqual({i.pr.number: i.pr.title for i in store.snapshot().items}, {1: "As last fetched", 2: "Add feature"})
 
     def test_an_error_without_data_fails_the_download(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
+            gh = _Answering(Path("unused"))
+            store = Store(gh, Path(tmp), ttl_seconds=60)
 
             def refuse(command: tuple[str, ...]) -> bytes:
                 raise FetchError("gh: rate limited", b'{"data": {"viewer": {"login": "me"}, "search": null}, "errors": [{"message": "rate limited"}]}')
 
-            store.answer = refuse
+            gh.answer = refuse
             store.refresh()
             self.assertIn("Could not fetch your pull requests: gh: rate limited.", store.last_error or "")
             self.assertFalse(store.has_cache())
@@ -552,24 +564,25 @@ class StoreTests(unittest.TestCase):
             return _answer(_search_data([{"id": "PR_2"}]) if "endCursor=next" in command else _search_data([{"id": "PR_1"}], next_page="next"))
 
         with tempfile.TemporaryDirectory() as tmp:
-            store = _Answering(Path(tmp), Path("unused"), ttl_seconds=60)
-            store.answer = answer
+            gh = _Answering(Path("unused"))
+            store = Store(gh, Path(tmp), ttl_seconds=60)
+            gh.answer = answer
             store.refresh()
             self.assertIsNone(store.last_error)
             self.assertEqual(len(store.snapshot().items), 2)
 
     def test_unknown_mergeability_is_read_again_without_making_the_data_look_newer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            store = _Rereading(Path(tmp), Path("unused"), ttl_seconds=60)
-            store.mergeability_wait_seconds = 0
-            store.nodes = [_pr_node() | {"mergeable": "UNKNOWN"}, _pr_node() | {"mergeable": "CONFLICTING"}]
+            gh = _Rereading(Path("unused"))
+            store = Store(gh, Path(tmp), ttl_seconds=60)
+            gh.nodes = [_pr_node() | {"mergeable": "UNKNOWN"}, _pr_node() | {"mergeable": "CONFLICTING"}]
             store.refresh()
-            self.assertEqual(store.nodes, [])  # Read twice.
+            self.assertEqual(gh.nodes, [])  # Read twice.
             self.assertEqual([i.lane for i in store.snapshot().items], [Lane.NEEDS_REBASE])
 
             path = Path(tmp) / "authored.json"
             os.utime(path, (1_000_000, 1_000_000))
-            store.nodes = [_pr_node() | {"title": "Renamed"}]
+            gh.nodes = [_pr_node() | {"title": "Renamed"}]
             store.reread(["PR_1"])
             self.assertEqual((store.snapshot().items[0].pr.title, path.stat().st_mtime), ("Renamed", 1_000_000))
 
@@ -638,23 +651,23 @@ class RunTests(unittest.TestCase):
             prune_runs(Path(tmp) / "none", self.NOW)
 
 
-class _Answering(Store):
+class _Answering(Gh):
     """Answers every gh command with `answer`."""
 
     answer: Callable[[tuple[str, ...]], bytes]
 
-    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         return self.answer(command)
 
 
-class _ManyPullRequests(Store):
+class _ManyPullRequests(Gh):
     """30 of your pull requests are open; nothing else is found. Records how many are read per request."""
 
-    def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int) -> None:
-        super().__init__(cache_dir, queries_dir, ttl_seconds)
+    def __init__(self, queries_dir: Path) -> None:
+        super().__init__(queries_dir)
         self.batches: list[int] = []
 
-    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         if "user/teams" in command:
             return b"[[]]"
         ids = [int(part.removeprefix("ids[]=PR_")) for part in command if part.startswith("ids[]=")]
@@ -666,13 +679,13 @@ class _ManyPullRequests(Store):
         return _answer(_search_data([{"id": f"PR_{n}"} for n in range(1, 31)] if mine else []))
 
 
-class _FakeGitHub(Store):
+class _FakeGitHub(Gh):
     """Answers like gh would, except that the involves: search is refused (unless refuse_involves is cleared).
     Your open pull requests are one, with the id PR_1."""
 
     refuse_involves = True
 
-    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         if self.refuse_involves and any("involves:" in part for part in command):
             raise FetchError("Resource protected by organization SAML enforcement")
         if "user/teams" in command:
@@ -687,38 +700,41 @@ class _FakeGitHub(Store):
 class _Rereading(_FakeGitHub):
     """PR_1 reads as each of `nodes` in turn. Keeps what is posted instead of posting it."""
 
-    def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int) -> None:
-        super().__init__(cache_dir, queries_dir, ttl_seconds)
+    def __init__(self, queries_dir: Path) -> None:
+        super().__init__(queries_dir)
         self.nodes: list[dict[str, Any]] = []
         self.posted: list[tuple[str, ...]] = []
 
-    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+    def wait(self, seconds: float) -> None:
+        pass
+
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         if "POST" in command:
             self.posted.append(command)
             return b"{}"
         if "ids[]=PR_1" in command and self.nodes:
             return _answer({"nodes": [self.nodes.pop(0)]})
-        return super()._download(command)
+        return super().run(command)
 
 
 class _SlowStatistics(_FakeGitHub):
     """Like _FakeGitHub, but the statistics' downloads end only once `release` is set."""
 
-    def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int) -> None:
-        super().__init__(cache_dir, queries_dir, ttl_seconds)
+    def __init__(self, queries_dir: Path) -> None:
+        super().__init__(queries_dir)
         self.release = threading.Event()
 
-    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         if not any("is:open" in part or part.startswith("ids[]=") for part in command):
             self.release.wait(5)
-        return super()._download(command)
+        return super().run(command)
 
 
 class _SlowStore(Store):
     """Fetches only once `release` is set, without touching GitHub."""
 
     def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int, fail: bool = False) -> None:
-        super().__init__(cache_dir, queries_dir, ttl_seconds)
+        super().__init__(Gh(queries_dir), cache_dir, ttl_seconds)
         self.release, self.done = threading.Event(), threading.Event()
         self.fetches = 0
         self.fail = fail

@@ -108,7 +108,7 @@ class LaunchTests(WorktreeCase):
 
     def test_code_that_cannot_be_fetched(self) -> None:
         self.github.nodes[1]["headRefOid"] = "f" * 40
-        self.github.refresh()
+        self.store.refresh()
         self.origin.path.rename(self.tmp / "gone")
         self.assertIn("latest commits can’t be fetched", self.refusal())
 

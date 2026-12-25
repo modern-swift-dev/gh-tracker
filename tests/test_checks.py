@@ -6,7 +6,7 @@ import json
 import time
 from typing import Any
 
-from ghtracker.github import FetchError
+from ghtracker.github.command import FetchError
 
 from .review_case import ME, ReviewCase, not_answered, user
 from .test_triage import actions_check, check_run, rollup
