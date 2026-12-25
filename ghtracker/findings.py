@@ -35,12 +35,14 @@ class FindingsError(Exception):
 
 def read_findings(path: Path) -> tuple[Finding, ...]:
     """Those you haven't kept or discarded; none until there is a file. Raises FindingsError."""
-    if not path.is_file():
-        return ()
-    if path.stat().st_size > _MOST_BYTES:
-        raise FindingsError("It is over 1 MB.")
     try:
+        if not path.is_file():
+            return ()
+        if path.stat().st_size > _MOST_BYTES:
+            raise FindingsError("It is over 1 MB.")
         content = json.loads(path.read_bytes())
+    except OSError as error:
+        raise FindingsError(f"{error.strerror}.") from error
     except (ValueError, RecursionError) as error:
         raise FindingsError(f"It isn’t JSON: {error}") from error
     if not isinstance(content, dict) or not isinstance(content.get("findings"), list):
@@ -75,15 +77,23 @@ def _handled(path: Path) -> frozenset[str]:
         return frozenset()
 
 
+def _is_path(path: str) -> bool:
+    """JSON can hold characters that no file's name has."""
+    try:
+        return bool(path.encode("utf-8", "surrogateescape"))
+    except UnicodeEncodeError:
+        return False
+
+
 def _finding(number: int, entry: object, commit: str) -> Finding:
     if not isinstance(entry, dict):
         raise FindingsError(f"Finding {number} isn’t an object.")
     path, line, severity, text = (entry.get(name) for name in ("file", "line", "severity", "text"))
-    if not isinstance(path, str) or not isinstance(text, str) or not text.strip():
+    if not isinstance(path, str) or not isinstance(text, str) or not text.strip() or not _is_path(path):
         raise FindingsError(f"Finding {number} needs a file and a text.")
     if line is not None and (not isinstance(line, int) or isinstance(line, bool)):
         raise FindingsError(f"The line of finding {number} isn’t a number.")
-    if severity not in {known.value for known in Severity}:
+    if severity not in [known.value for known in Severity]:
         raise FindingsError(f"The severity of finding {number} isn’t high, medium or low.")
     id = hashlib.sha256(json.dumps([commit, path, line, text]).encode()).hexdigest()[:32]
     return Finding(id, path, line, Severity(severity), text, commit)

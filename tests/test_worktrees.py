@@ -5,16 +5,17 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 import unittest
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 from ghtracker.config import Agent
 
-from .review_case import Files, ReviewCase, git
-from .test_review import LfsTests
+from .review_case import Files, ReviewCase, git, lfs_pointer, lfs_store
 
 OPENED = subprocess.CompletedProcess([], 0, "", "")
 
@@ -136,6 +137,10 @@ class LaunchTests(WorktreeCase):
             commit(folder)
             git(folder, "switch", "-q", "--detach", self.head)
 
+        def commit_and_go_back(folder: Path) -> None:
+            commit(folder)
+            git(folder, "reset", "-q", "--hard", self.head)
+
         def stash(folder: Path) -> None:
             edit(folder)
             git(folder, "stash", "-q")
@@ -143,6 +148,7 @@ class LaunchTests(WorktreeCase):
         undo = {
             edit: ("checkout", "-q", "."), add: ("clean", "-fdq"), commit: ("push", "-q", "origin", "HEAD:refs/heads/feature"),
             commit_on_a_branch: ("push", "-qf", "origin", "fix"), stash: ("stash", "drop", "-q"),
+            commit_and_go_back: ("reflog", "expire", "--expire=now", "HEAD"),
         }
         for work, end in undo.items():
             with self.subTest(work.__name__):
@@ -259,15 +265,34 @@ class LfsFileTests(WorktreeCase):
 
     def files(self) -> Files:
         """The image, and one that looks alike but isn't in Git LFS."""
-        return {"shots/a b.png": LfsTests.pointer(self.IMAGE), "sample.txt": LfsTests.pointer(b"nowhere")}
+        return {"shots/a b.png": lfs_pointer(self.IMAGE), "sample.txt": lfs_pointer(b"nowhere")}
 
     def test_they_are_checked_out(self) -> None:
-        LfsTests.store(self.origin.path / ".git", self.IMAGE)
+        lfs_store(self.origin.path / ".git", self.IMAGE)
         self.open(self.origin.commit_aside(self.files() | {".lfsconfig": "[lfs]\n\turl = https://evil.example.com/lfs\n"}))
         folder = self.folder()
         self.assertEqual((folder / "shots/a b.png").read_bytes(), self.IMAGE)
-        self.assertEqual((folder / "sample.txt").read_text(), LfsTests.pointer(b"nowhere"))
+        self.assertEqual((folder / "sample.txt").read_text(), lfs_pointer(b"nowhere"))
         self.assertEqual(git(folder, "status", "--porcelain"), "")
+
+    def test_nothing_comes_from_an_address_of_the_pull_request(self) -> None:
+        asked = []
+
+        class Elsewhere(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                asked.append(self.path)
+                self.send_error(404)
+
+        server = HTTPServer(("127.0.0.1", 0), Elsewhere)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        lfs_store(self.origin.path / ".git", self.IMAGE)
+        # Git LFS takes this older version of a pointer too.
+        older = lfs_pointer(b"older").replace("git-lfs.github.com", "hawser.github.com")
+        self.open(self.origin.commit_aside(self.files() | {"older.png": older, ".lfsconfig": f"[lfs]\n\turl = http://127.0.0.1:{server.server_port}/lfs\n"}))
+        self.assertIn("older.png", self.refusal())
+        self.assertEqual(asked, [])
 
     def test_one_that_cannot_be_fetched(self) -> None:
         self.open(self.origin.commit_aside(self.files()))

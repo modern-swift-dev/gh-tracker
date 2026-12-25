@@ -41,16 +41,21 @@ class DraftCase(ReviewCase):
         return [comment["body"] for comment in self.drafts()["comments"]]
 
     def send(self, verdict: str = "COMMENT", summary: str = "", **more: Any) -> tuple[int, dict[str, Any]]:
-        return self.post("/review/acme/app/7/send", {"verdict": verdict, "summary": summary, "base": self.base, "commit": self.head} | more)
+        seen = {comment["id"]: comment["body"] for comment in self.drafts()["comments"]}
+        return self.post("/review/acme/app/7/send", {"verdict": verdict, "summary": summary, "comments": seen, "base": self.base, "commit": self.head} | more)
+
+    def save(self, about: str, body: str, *was: str) -> tuple[int, dict[str, Any]]:
+        """Saves a text as a page that has read `was`, or nothing."""
+        return self.post("/review/acme/app/7/text", {"about": about, "body": body, "was": was or [""]})
 
 
 class WriteTests(DraftCase):
     def test_a_line_is_commented_on(self) -> None:
-        self.assertEqual(self.write("Why?"), (200, {"start": {"side": "RIGHT", "line": 11}, "end": {"side": "RIGHT", "line": 11}, "code": ["new"]}))
+        at = {"start": {"side": "RIGHT", "line": 11}, "end": {"side": "RIGHT", "line": 11}, "code": ["new"], "base": self.base, "commit": self.head}
+        self.assertEqual(self.write("Why?"), (200, at))
         self.assertEqual(self.drafts()["comments"], [{
-            "id": f"{1:032x}", "file": "app.py", "name": "app.py", "body": "Why?", "commit": self.head,
-            "start": {"side": "RIGHT", "line": 11}, "end": {"side": "RIGHT", "line": 11}, "code": ["new"], "isLost": False,
-        }])
+            "id": f"{1:032x}", "file": "app.py", "name": "app.py", "body": "Why?", "isLost": False,
+        } | at])
 
     def test_a_range_on_either_side(self) -> None:
         self.assertEqual(self.write("x", ("LEFT", 10), ("LEFT", 12))[1]["code"], ["line 10", "line 11", "line 12"])
@@ -76,7 +81,7 @@ class WriteTests(DraftCase):
         self.assertEqual(self.write("x", path="logo.png", id=3)[0], 409)
 
     def test_a_whole_file(self) -> None:
-        self.assertEqual(self.write("Too dark", None, path="logo.png"), (200, {"start": None, "end": None, "code": []}))
+        self.assertEqual(self.write("Too dark", None, path="logo.png"), (200, {"start": None, "end": None, "code": [], "base": self.base, "commit": self.head}))
         self.assertEqual(self.write("x", None, path="README.md", id=2)[0], 409)
         self.assertEqual([(comment["name"], comment["start"]) for comment in self.drafts()["comments"]], [("logo.png", None)])
 
@@ -96,7 +101,7 @@ class WriteTests(DraftCase):
 
     def test_they_survive_a_restart(self) -> None:
         self.write("é ✓ \"quoted\"\n```suggestion\nnew\n```")
-        self.post("/review/acme/app/7/text", {"about": "summary", "body": "So far so good"})
+        self.save("summary", "So far so good")
         self.serve()
         self.assertEqual((self.bodies(), self.drafts()["texts"]), (["é ✓ \"quoted\"\n```suggestion\nnew\n```"], {"summary": "So far so good"}))
 
@@ -109,7 +114,18 @@ class WriteTests(DraftCase):
         self.assertEqual(self.write("x", ("RIGHT", 1), number=8, file="caf%E9.txt")[0], 200)
         self.assertEqual(self.drafts(8)["comments"][0]["file"], "caf%E9.txt")
 
+    def test_a_text_changed_in_another_tab_is_not_replaced(self) -> None:
+        self.assertEqual(self.save("summary", "Hm"), (200, {}))
+        status, answer = self.save("summary", "Typed elsewhere")
+        self.assertEqual(status, 409)
+        self.assertIn("another tab", answer["error"])
+        self.assertEqual(self.drafts()["texts"], {"summary": "Hm"})
+        self.assertEqual(self.save("summary", "Hmm", "", "Hm")[0], 200)  # One of those it sent, whichever came last.
+        self.assertEqual(self.save("summary", " ", "Hmm")[0], 200)
+        self.assertEqual(self.save("summary", "Again", " ")[0], 200)
+
     def test_malformed_requests(self) -> None:
+        self.assertEqual(self.send(comments=["x"])[0], 400)
         self.assertEqual(self.write("x", id=1, commit="--help")[0], 400)
         self.assertEqual(self.write("x", ("MIDDLE", 1))[0], 400)
         self.assertEqual(self.post("/review/acme/app/7/draft", {"id": "../x"})[0], 400)
@@ -125,7 +141,7 @@ class SendTests(DraftCase):
     def test_comments_on_lines_go_in_one_request(self) -> None:
         self.write("Why?")
         self.write("Both", ("LEFT", 11), ("RIGHT", 12), id=2)
-        self.post("/review/acme/app/7/text", {"about": "summary", "body": "Two things"})
+        self.save("summary", "Two things")
         self.assertEqual(self.send("REQUEST_CHANGES", "Two things")[0], 200)
         self.assertEqual(self.github.sent, [{"path": "repos/acme/app/pulls/7/reviews", "commit_id": self.head, "event": "REQUEST_CHANGES", "body": "Two things", "comments": [
             {"path": "app.py", "body": "Why?", "side": "RIGHT", "line": 11},
@@ -150,7 +166,7 @@ class SendTests(DraftCase):
 
     def test_they_are_kept_when_it_fails(self) -> None:
         self.write("Why?")
-        self.post("/review/acme/app/7/text", {"about": "summary", "body": "Hm"})
+        self.save("summary", "Hm")
         self.github.refusal = "Pull request review thread line must be part of the diff"
         status, answer = self.send(summary="Hm")
         self.assertEqual((status, answer["error"]), (409, "GitHub refused it: Pull request review thread line must be part of the diff"))
@@ -173,6 +189,23 @@ class SendTests(DraftCase):
         status, answer = self.send()
         self.assertEqual((status, self.github.sent, self.github.pending), (409, [], None))
         self.assertIn("refused.png", answer["error"])
+
+
+    def test_only_what_the_page_shows_is_sent(self) -> None:
+        self.write("Why?")
+        seen = {comment["id"]: comment["body"] for comment in self.drafts()["comments"]}
+        self.write("From another tab", id=2)
+        for shown in (seen, {}, seen | {f"{2:032x}": "Edited since"}):
+            status, answer = self.send(comments=shown)
+            self.assertEqual((status, answer["isStale"], self.github.sent), (409, True, []))
+            self.assertIn("another tab", answer["error"])
+        self.assertEqual(self.bodies(), ["Why?", "From another tab"])
+        self.assertEqual(self.send()[0], 200)
+
+    def test_another_summary_than_the_one_sent_is_kept(self) -> None:
+        self.save("summary", "Longer, from another tab")
+        self.assertEqual(self.send(summary="Fine")[0], 200)
+        self.assertEqual(self.drafts()["texts"], {"summary": "Longer, from another tab"})
 
 
 class NewCommitsTests(DraftCase):
@@ -235,6 +268,25 @@ class NewCommitsTests(DraftCase):
         self.push({"app.py": "top\n" + NEW})
         self.assertEqual(self.shown(), [("old", "app.py", 12, False), ("new", "app.py", 12, False)])
 
+    def test_it_can_still_be_written(self) -> None:
+        self.write("new")
+        self.push({"app.py": "first\n" + NEW})
+        self.assertEqual(self.write("new, longer", ("RIGHT", 12))[1]["end"], {"side": "RIGHT", "line": 12})
+        self.assertEqual(self.shown(), [("new, longer", "app.py", 12, False)])
+        self.write("", ("RIGHT", 12))
+        self.write("again", ("RIGHT", 12))
+        self.assertEqual(self.shown(), [("again", "app.py", 12, False)])
+
+    def test_one_to_place_again_can_still_be_written(self) -> None:
+        self.write("changed")
+        base, commit = self.base, self.head
+        self.push({"app.py": NEW.replace("new\n", "newer\n")})
+        (lost,) = self.drafts(query=f"?base={self.base}&old={self.base}&new={self.head}")["comments"]
+        self.assertEqual((lost["base"], lost["commit"]), (base, commit))
+        for body in ("changed, longer", "", "again"):
+            self.assertEqual(self.write(body, base=base, commit=commit)[0], 200)
+        self.assertEqual(self.shown(), [("again", "app.py", 11, True)])
+
     def test_until_then_they_stay_as_they_are(self) -> None:
         self.write("changed")
         before = self.drafts()
@@ -259,7 +311,7 @@ class ListTests(DraftCase):
         self.assertNotIn("left this page", self.get("/?view=reviews&repo=acme/other")[1])  # Only filtered out.
 
     def test_a_summary_alone(self) -> None:
-        self.post("/review/acme/app/7/text", {"about": "summary", "body": "Hm"})
+        self.save("summary", "Hm")
         self.assertIn("Unsent summary</a>", self.get("/?view=reviews")[1])
 
     def test_those_on_pull_requests_that_left_are_listed_until_deleted(self) -> None:

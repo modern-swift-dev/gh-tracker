@@ -50,7 +50,6 @@ class App:
     config: Config
     store: Store
     snoozes: Snoozes
-    clones: Clones
     reviews: Reviews
     drafts: Drafts
     runs_dir: Path
@@ -68,7 +67,6 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, to
         config=config,
         store=store,
         snoozes=Snoozes(build_dir / "snoozed.json"),
-        clones=clones,
         reviews=reviews,
         drafts=drafts,
         runs_dir=build_dir / "runs",
@@ -141,6 +139,13 @@ def _id(value: str) -> str:
 def _file(request: dict[str, Any]) -> str:
     """The path of the file a page names. Raises KeyError or TypeError."""
     return unquote(request["file"], errors="surrogateescape")
+
+
+def _texts(value: object) -> dict[str, str]:
+    """Raises TypeError when it isn't texts by name."""
+    if not isinstance(value, dict) or not all(isinstance(text, str) for text in value.values()):
+        raise TypeError(value)
+    return value
 
 
 def _whole(request: dict[str, Any]) -> Shown:
@@ -341,7 +346,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
                 case "diff":
-                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), query.get("since") == ["review"], _ignores_space(query), _is_split(query), _is_tree(query)))
+                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), since_review=query.get("since") == ["review"], ignore_space=_ignores_space(query), split=_is_split(query), tree=_is_tree(query)))
                 case "file" if (shown := _shown(query)) and "path" in query:
                     self._found(key, partial(app.reviews.file, key, shown, _path(query)))
                 case "lines" if (shown := _shown(query)) and "path" in query:
@@ -434,7 +439,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "draft":
                     return partial(self._save_draft, key, _hex(request["id"], 32), _whole(request), _file(request), span_from(request["lines"]), str(request["body"]))
                 case "text":
-                    return partial(self._save_text, key, _id(request["about"]), str(request["body"]))
+                    return partial(self._save_text, key, _id(request["about"]), str(request["body"]), [str(text) for text in request["was"]])
                 case "finding":
                     return partial(self._change, partial(app.reviews.handle_finding, key, _hex(request["handled"], 32)))
                 case "reply":
@@ -446,7 +451,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "resolve":
                     return partial(self._change, partial(app.reviews.resolve, key, _id(request["thread"]), request["resolved"] is True))
                 case "send":
-                    return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _whole(request), request.get("despiteNewCommits") is True)
+                    return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _texts(request["comments"]), _whole(request), request.get("despiteNewCommits") is True)
                 case _:
                     return partial(self._json, HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
@@ -456,9 +461,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except ReviewError as error:
                 self._json(HTTPStatus.CONFLICT, {"error": str(error)})
 
-        def _save_text(self, key: PullKey, about: str, text: str) -> None:
-            app.reviews.save_text(key, about, text)
-            self._json(HTTPStatus.OK, {})
+        def _save_text(self, key: PullKey, about: str, text: str, was: list[str]) -> None:
+            try:
+                app.reviews.save_text(key, about, text, was)
+            except ReviewError as error:
+                self._json(HTTPStatus.CONFLICT, {"error": str(error)})
+            else:
+                self._json(HTTPStatus.OK, {})
 
         def _change(self, change: Callable[[], None]) -> None:
             try:
@@ -468,13 +477,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             else:
                 self._json(HTTPStatus.OK, {})
 
-        def _send_review(self, key: PullKey, verdict: Verdict, summary: str, shown: Shown, despite_new_commits: bool) -> None:
+        def _send_review(self, key: PullKey, verdict: Verdict, summary: str, seen: dict[str, str], shown: Shown, despite_new_commits: bool) -> None:
             """Sends a review to GitHub, and answers with the next pull request that waits for yours."""
             order = _waiting_for_review(app)  # Before this one leaves it.
             try:
-                app.reviews.send(key, verdict, summary, shown, despite_new_commits)
+                app.reviews.send(key, verdict, summary, seen, shown, despite_new_commits)
             except NotSent as error:
-                self._json(HTTPStatus.CONFLICT, {"error": error.reason, "pending": error.pending_url, "head": error.new_head})
+                self._json(HTTPStatus.CONFLICT, {"error": error.reason, "pending": error.pending_url, "head": error.new_head, "isStale": error.is_stale})
                 return
             following = next((item for item in _following(order, key.url) if item.pr.url in {left.pr.url for left in _waiting_for_review(app)}), None)
             self._json(HTTPStatus.OK, {"next": {"title": following.pr.title, "address": review_path(following.pr.repo, following.pr.number)} if following else None})

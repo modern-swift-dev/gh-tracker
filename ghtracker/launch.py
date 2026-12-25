@@ -63,4 +63,3 @@ def render_prompt(template: str, item: TriagedPR, workdir: Path, findings: Path)
     for key, value in values.items():
         template = template.replace("{{" + key + "}}", value)
     return template
-

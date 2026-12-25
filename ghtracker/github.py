@@ -447,7 +447,7 @@ class Store:
         """Forgets the pull requests read by read_details over two weeks ago, but for those at `urls`."""
         for path in self._details_dir.glob("*/*/*.json"):
             repo, number = path.parent.relative_to(self._details_dir), path.stem
-            if now - path.stat().st_mtime > _DETAILS_KEPT_SECONDS and f"https://github.com/{repo}/pull/{number}" not in urls:
+            if now - path.stat().st_mtime > _DETAILS_KEPT_SECONDS and _url(str(repo), int(number)) not in urls:
                 path.unlink()
 
     def _detailed(self, repo: str, number: int, content: dict[str, Any]) -> DetailedPR:

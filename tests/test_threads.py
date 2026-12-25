@@ -115,7 +115,7 @@ class AnswerTests(ThreadCase):
         self.assertEqual([sent["operation"] for sent in self.github.sent], ["Resolve", "Unresolve"])
 
     def test_a_reply_is_kept_until_it_is_sent(self) -> None:
-        self.post("/review/acme/app/7/text", {"about": "PRRT_100", "body": "I se"})
+        self.save("PRRT_100", "I se")
         self.serve()
         self.assertEqual(self.drafts()["texts"], {"PRRT_100": "I se"})
         self.assertIn("1 unsent comment<", self.get("/?view=reviews")[1])
@@ -131,7 +131,7 @@ class AnswerTests(ThreadCase):
         self.assertEqual(self.resolve(), (409, {"error": "GitHub refused it: Resource not accessible"}))
 
     def test_sending_a_review_keeps_replies(self) -> None:
-        self.post("/review/acme/app/7/text", {"about": "PRRT_100", "body": "Later"})
+        self.save("PRRT_100", "Later")
         self.assertEqual(self.send(summary="x")[0], 200)
         self.assertEqual(self.drafts()["texts"], {"PRRT_100": "Later"})
 

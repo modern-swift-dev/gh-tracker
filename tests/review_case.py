@@ -3,6 +3,7 @@ gh. Tests ask for pages and send actions over HTTP, like a browser would."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -325,6 +326,18 @@ def file_part(html: str, path: str) -> str:
     return html[start : html.index("</article>", start)]
 
 
+def lfs_pointer(content: bytes) -> str:
+    """What Git has in place of a file kept in Git LFS."""
+    return f"version https://git-lfs.github.com/spec/v1\noid sha256:{hashlib.sha256(content).hexdigest()}\nsize {len(content)}\n"
+
+
+def lfs_store(git_dir: Path, content: bytes) -> None:
+    oid = hashlib.sha256(content).hexdigest()
+    path = git_dir / "lfs" / "objects" / oid[:2] / oid[2:4] / oid
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+
 def _run(*command: str, stdin: bytes | None = None) -> str:
     result = subprocess.run(command, capture_output=True, input=stdin)
     if result.returncode != 0:
@@ -332,4 +345,4 @@ def _run(*command: str, stdin: bytes | None = None) -> str:
     return result.stdout.decode().strip()
 
 
-__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "git", "shown_query", "repository", "user"]
+__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "git", "lfs_pointer", "lfs_store", "shown_query", "repository", "user"]

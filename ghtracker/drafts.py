@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -68,23 +68,26 @@ class Drafts:
             comments = drafts.comments if any(kept.id == draft.id for kept in drafts.comments) else (*drafts.comments, draft)
             self._write(replace(drafts, title=title or drafts.title, comments=tuple(draft if kept.id == draft.id else kept for kept in comments)))
 
-    def save_text(self, repo: str, number: int, title: str, about: str, text: str) -> None:
-        """An empty one is deleted."""
+    def save_text(self, repo: str, number: int, title: str, about: str, text: str, was: Collection[str] | None = None) -> bool:
+        """An empty one is deleted. With `was`, only when what is there is one of these, or that text. Returns whether it is there now."""
         with self._lock:
             drafts = self._read(repo, number)
+            if was is not None and drafts.texts.get(about, "") not in {known if known.strip() else "" for known in (*was, text)}:
+                return False
             texts = {kept: other for kept, other in drafts.texts.items() if kept != about} | ({about: text} if text.strip() else {})
             self._write(replace(drafts, title=title or drafts.title, texts=texts))
+            return True
 
     def delete(self, repo: str, number: int, id: str) -> None:
         with self._lock:
             drafts = self._read(repo, number)
             self._write(replace(drafts, comments=tuple(kept for kept in drafts.comments if kept.id != id)))
 
-    def forget_sent(self, repo: str, number: int, sent: Sequence[Draft]) -> None:
-        """Deletes those comments and the summary. One you changed while it was sent is kept."""
+    def forget_sent(self, repo: str, number: int, summary: str, sent: Sequence[Draft]) -> None:
+        """Deletes that summary and those comments. One that isn't as it was sent is kept."""
         with self._lock:
             drafts = self._read(repo, number)
-            self._write(replace(drafts, texts={about: text for about, text in drafts.texts.items() if about != SUMMARY}, comments=tuple(kept for kept in drafts.comments if kept not in sent)))
+            self._write(replace(drafts, texts={about: text for about, text in drafts.texts.items() if (about, text) != (SUMMARY, summary)}, comments=tuple(kept for kept in drafts.comments if kept not in sent)))
 
     def _path(self, repo: str, number: int) -> Path:
         return self._folder / repo / f"{number}.json"

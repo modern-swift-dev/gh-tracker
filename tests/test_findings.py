@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -63,12 +64,23 @@ class FindingsTests(DraftCase):
             (json.dumps({"commit": self.head, "findings": [{**good, "line": "11"}]}), "line of finding 1"),
             (json.dumps({"commit": self.head, "findings": [{**good, "text": ""}]}), "Finding 1 needs"),
             (json.dumps({"commit": self.head, "findings": ["x"]}), "Finding 1 isn’t"), ("x" * 1_000_001, "over 1 MB"),
+            (json.dumps({"commit": self.head, "findings": [{**good, "severity": []}]}), "severity of finding 1"),
+            (json.dumps({"commit": self.head, "findings": [{**good, "file": "\ud800"}]}), "Finding 1 needs"),
         ):
             self.write_file(content)
             answer = self.read()
             self.assertEqual((answer["findings"], len(answer["problems"])), ([], 1), content[:40])
             self.assertIn(reason, answer["problems"][0]["reason"])
             self.assertEqual(answer["problems"][0]["path"], str(findings_path(self.script)))
+        findings_path(self.script).chmod(0)
+        self.assertIn("Permission denied", self.read()["problems"][0]["reason"])
+
+    def test_several_are_handled_at_once(self) -> None:
+        self.report(*({"file": "app.py", "line": 11, "severity": "low", "text": f"{number}"} for number in range(16)))
+        ids = [finding["id"] for finding in self.read()["findings"]]
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            self.assertEqual({status for status, _ in pool.map(lambda id: self.post("/review/acme/app/7/finding", {"handled": id}), ids)}, {200})
+        self.assertEqual(self.read()["findings"], [])
 
     def test_nothing_is_sent_unless_it_is_kept(self) -> None:
         self.report({"file": "app.py", "line": 11, "severity": "high", "text": "Mine now"}, {"file": "app.py", "line": 12, "severity": "low", "text": "No"})

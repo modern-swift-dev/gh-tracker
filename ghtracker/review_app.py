@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import threading
-import time
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -21,7 +20,7 @@ from .github import DetailedPR, FetchError, Store
 from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState
 from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
-from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, is_image, moved_line, noise_of, with_gaps, within_gap
+from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, moved_line, noise_of, with_gaps, within_gap
 from .runs import recent_runs, runs_on
 from .triage import Role, TriagedPR
 
@@ -51,6 +50,7 @@ class NotSent(Exception):
     reason: str
     pending_url: str | None = None  # The review you started there.
     new_head: str | None = None  # The pull request's latest commit, when that is why.
+    is_stale: bool = False  # The page doesn't show all you wrote.
 
 
 class Reviews:
@@ -60,6 +60,7 @@ class Reviews:
         self._drafts = drafts
         self._runs_dir = runs_dir
         self._saving = threading.Lock()  # A page asks for what you wrote right after the last one saved it.
+        self._handling = threading.Lock()
         self._prefetching = threading.Lock()
 
     def prefetch_in_background(self) -> None:
@@ -111,8 +112,8 @@ class Reviews:
         return {"header": render_header(key.repo, key.number, detailed.item, detailed.details.state), "details": render_details(detailed)}
 
     def news(self, key: PullKey, shown: str) -> dict[str, str | int | None]:
-        """Whether the pull request has commits since `shown`, the one the page shows: its latest commit, and how many
-        there are, if they were fetched. Never waits for GitHub."""
+        """Whether the pull request changed since `shown`, the commit the page shows: its latest commit, and how many
+        more it has, if they were fetched. Never waits for GitHub."""
         listed, cached = self._store.snapshot().find(key.url), self._store.cached_details(key.repo, key.number)
         if listed and (cached is None or cached.details.updated_at <= listed.pr.updated_at):
             head = listed.pr.head_oid
@@ -122,17 +123,18 @@ class Reviews:
             return {"head": shown, "count": 0}
         try:
             clone = self._clones.find(key.repo)
-            if is_ancestor(clone, head, shown):
+            # The page can show a later commit than the list has, or one that a force-push dropped since.
+            if head == shown or (is_ancestor(clone, head, shown) and self._clones.head(clone, key.number) != head):
                 return {"head": shown, "count": 0}
             return {"head": head, "count": count_commits(clone, shown, head)}
         except GitError:
             return {"head": head, "count": None}
 
-    def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, since_review: bool = False, ignore_space: bool = False, split: bool = False, tree: bool = False) -> str:
+    def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, *, since_review: bool = False, ignore_space: bool = False, split: bool = False, tree: bool = False) -> str:
         """The files, as HTML, and their diffs unless there is too much to read on one page: the page then asks for
-        them one at a time, as for submodules, which may need fetching. `wanted` is a commit it must at least have, when GitHub gave a later one than the list, and
-        `picked` the first and last commits to narrow it to; `since_review`, to what changed since you last reviewed it.
-        Raises ReviewError."""
+        them one at a time, as for submodules, which may need fetching. `wanted` is the commit it ends at, the latest by
+        default, and `picked` the first and last commits to narrow it to; `since_review`, to what changed since you last
+        reviewed it. Raises ReviewError."""
         try:
             clone, item, tips, base = self._opened(key, wanted)
             whole, problem = Shown(base=base, old=base, new=tips.head), tips.problem
@@ -157,6 +159,9 @@ class Reviews:
                 elif before[path] != address:
                     notices.append(Notice("It changes where a submodule comes from.", f"For {path}, {before[path]} becomes {address}, which gh-tracker doesn’t use."))
             files = _files(clone, shown)
+            for change in (file.change for file in files):
+                if change.is_submodule and change.old_oid is None and change.path not in after:
+                    notices.append(Notice("It adds a submodule.", f"{shown_path(change.path)} doesn’t say where it comes from."))
             layout = Layout.of(files)
             bodies = _bodies(key, clone, shown, [file.change for file in files if file.noise is None and not file.change.is_submodule]) if layout is Layout.SINGLE else {}
             return render_diff(shown, files, layout, bodies, strip, whole.new, notices)
@@ -288,7 +293,7 @@ class Reviews:
         for draft in drafts.comments:
             carried = self._carried(key, draft, shown) if shown else draft
             at = carried or draft
-            comments.append({"id": at.id, "file": file_key(at.path), "name": shown_path(at.path), "body": at.body, "commit": at.commit, "isLost": carried is None} | _lines_json(at.span, at.code))
+            comments.append({"id": at.id, "file": file_key(at.path), "name": shown_path(at.path), "body": at.body, "isLost": carried is None} | _place_json(at))
         return {"texts": dict(drafts.texts), "comments": comments}
 
     def _carried(self, key: PullKey, draft: Draft, shown: Shown) -> Draft | None:
@@ -330,16 +335,17 @@ class Reviews:
             return None  # Its commit can't be read anymore.
 
     def save_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str) -> dict[str, Any]:
-        """Keeps a comment, written on the whole diff `shown`, or deletes it when its text is empty. Returns the lines it
-        is on. Only its text changes once it is there. Raises ReviewError when GitHub wouldn't take one there."""
+        """Keeps a comment, written on the whole diff `shown`, or deletes it when its text is empty. Returns where it is.
+        Once it is there, it only moves with its lines, to `shown`. Raises ReviewError when GitHub wouldn't take one
+        there."""
         with self._saving:
             draft = next((draft for draft in self._drafts.of(key.repo, key.number).comments if draft.id == id), None)
-            draft = replace(draft, body=body) if draft else self._new_draft(key, id, shown, path, span, body)
+            draft = replace(self._carried(key, draft, shown) or draft, body=body) if draft else self._new_draft(key, id, shown, path, span, body)
             if body.strip():
                 self._drafts.save(key.repo, key.number, self._title(key), draft)
             else:
                 self._drafts.delete(key.repo, key.number, id)
-        return _lines_json(draft.span, draft.code)
+        return _place_json(draft)
 
     def findings(self, key: PullKey, shown: Shown, seen: str) -> dict[str, Any]:
         """What agents found and you haven't kept or discarded, on the lines of the whole diff the page shows, or lost
@@ -366,9 +372,10 @@ class Reviews:
 
     def handle_finding(self, key: PullKey, id: str) -> None:
         """It isn't shown again: you kept or discarded it."""
-        for run in runs_on(self._runs_dir, key.url):
-            if run.findings.exists():
-                mark_handled(run.findings, id)
+        with self._handling:
+            for run in runs_on(self._runs_dir, key.url):
+                if run.findings.exists():
+                    mark_handled(run.findings, id)
 
     def _found_on(self, key: PullKey, shown: Shown, finding: Finding) -> Draft | None:
         """The comment it makes on what the page shows. None when the diff doesn't have its line, then or now."""
@@ -397,9 +404,11 @@ class Reviews:
             raise ReviewError("GitHub only takes comments on the changed lines and the 3 around them, and not across lines left out.")
         return Draft(id, path, found[0], body, shown.base, shown.new, found[1])
 
-    def save_text(self, key: PullKey, about: str, text: str) -> None:
-        """Keeps the summary of your review, a general comment, or a reply."""
-        self._drafts.save_text(key.repo, key.number, self._title(key), about, text)
+    def save_text(self, key: PullKey, about: str, text: str, was: Collection[str]) -> None:
+        """Keeps the summary of your review, a general comment, or a reply, in the place of one of `was`. Raises
+        ReviewError when there is another."""
+        if not self._drafts.save_text(key.repo, key.number, self._title(key), about, text, was):
+            raise ReviewError("You changed this text in another tab. Copy what you need from here, then reload the page.")
 
     def reply(self, key: PullKey, thread: str, comment: int, body: str) -> None:
         """Sends a reply to the thread that comment started. Raises NotSent, and keeps it."""
@@ -413,12 +422,12 @@ class Reviews:
         """Keeps it until it is sent."""
         if not body.strip():
             raise NotSent("Write something first.")
-        self.save_text(key, about, body)
+        self._drafts.save_text(key.repo, key.number, self._title(key), about, body)
         try:
             send(body)
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
-        self.save_text(key, about, "")
+        self._drafts.save_text(key.repo, key.number, "", about, "", was=(body,))
 
     def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
         """Raises NotSent."""
@@ -427,9 +436,9 @@ class Reviews:
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
 
-    def send(self, key: PullKey, verdict: Verdict, summary: str, shown: Shown, despite_new_commits: bool) -> None:
+    def send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], shown: Shown, despite_new_commits: bool) -> None:
         """Sends your review to GitHub, with the comments you wrote, on the commit that `shown`, the whole diff, ends at.
-        Raises NotSent, and keeps everything you wrote."""
+        `seen` is the text of those the page shows, by id. Raises NotSent, and keeps everything you wrote."""
         try:
             detailed = self._store.read_details(key.repo, key.number)
         except FetchError as error:
@@ -440,6 +449,8 @@ class Reviews:
         if detailed.item.role is Role.AUTHOR and verdict is not Verdict.COMMENT:
             raise NotSent("GitHub doesn’t let you approve your own pull request, or request changes on it.")
         comments = self._drafts.of(key.repo, key.number).comments
+        if {draft.id: draft.body for draft in comments} != seen:
+            raise NotSent("Your comments changed, maybe in another tab. They are all here now: read them over, then send again.", is_stale=True)
         if not summary.strip() and not comments and verdict is not Verdict.APPROVE:
             raise NotSent("Write a summary or a comment first: only an approval can go without.")
         if details.head_oid != shown.new and not despite_new_commits:
@@ -451,7 +462,7 @@ class Reviews:
             self._store.send_review(key.repo, key.number, details.id, verdict, summary, shown.new, placed)
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
-        self._drafts.forget_sent(key.repo, key.number, comments)
+        self._drafts.forget_sent(key.repo, key.number, summary, comments)
 
     def problem(self, key: PullKey, error: ReviewError) -> str:
         """In place of the diff."""
@@ -465,9 +476,10 @@ class Reviews:
     def _id(self, key: PullKey) -> str:
         """Raises NotSent."""
         item, _ = self._known(key)
-        if item is None:
-            raise NotSent("Its description couldn’t be read. Reload the page.")
-        return item.pr.id
+        try:
+            return (item or self._read(key).item).pr.id
+        except ReviewError as error:
+            raise NotSent(str(error)) from error
 
     def _title(self, key: PullKey) -> str:
         item, _ = self._known(key)
@@ -498,7 +510,7 @@ class Reviews:
         return replace(shown, old=review.commit_oid, old_base=merge_base(clone, review.commit_oid, tips.base))
 
     def _opened(self, key: PullKey, wanted: str | None) -> tuple[Clone, TriagedPR, Tips, str]:
-        """The clone it is in, its commits, and where it starts from its base branch."""
+        """The clone it is in, its commits up to `wanted`, or all of them, and where it starts from its base branch."""
         item = self._store.snapshot().find(key.url)
         if item:
             pull = _pull_ref(item)
@@ -506,7 +518,7 @@ class Reviews:
             unlisted = self._unlisted(key)
             item, pull = unlisted.item, _detailed_ref(unlisted)
         clone = self._clones.find_or_make(key.repo)
-        tips = self._clones.pull(clone, replace(pull, head_oid=wanted) if wanted else pull)
+        tips = self._clones.pull_at(clone, pull, wanted) if wanted else self._clones.pull(clone, pull)
         base = merge_base(clone, tips.head, tips.base)
         if base == tips.head and pull.base_oid is None:
             # The base branch has it all: it was probably merged since the list was fetched.
@@ -522,6 +534,10 @@ class Reviews:
 
 def _lines_json(span: Span | None, code: Sequence[str]) -> dict[str, Any]:
     return {"start": place_json(span.start) if span else None, "end": place_json(span.end) if span else None, "code": code}
+
+
+def _place_json(draft: Draft) -> dict[str, Any]:
+    return _lines_json(draft.span, draft.code) | {"base": draft.base, "commit": draft.commit}
 
 
 def _pull_ref(item: TriagedPR) -> PullRef:

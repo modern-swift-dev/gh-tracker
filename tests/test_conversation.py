@@ -81,7 +81,7 @@ class AnswerTests(ConversationCase):
         self.github.converse(7, "bob", f"Because, @{ME}")
         self.refresh()
         self.assertIn("Because", self.get("/?view=reviews")[1])
-        self.assertEqual(self.post("/review/acme/app/7/text", {"about": "comment", "body": "Than"})[0], 200)
+        self.assertEqual(self.save("comment", "Than")[0], 200)
         self.assertEqual((self.saved(), self.github.sent), ("Than", []))
         self.assertEqual(self.post("/review/acme/app/7/comment", {"body": "Thanks"}), (200, {}))
         self.assertEqual(self.github.sent, [{"path": "repos/acme/app/issues/7/comments", "body": "Thanks"}])

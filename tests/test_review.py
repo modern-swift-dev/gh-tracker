@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import unittest
 from html import escape
@@ -15,7 +16,7 @@ from typing import Any
 from unittest import mock
 from urllib.parse import quote, unquote
 
-from .review_case import ME, Files, ReviewCase, file_part, git, repository, shown_query
+from .review_case import ME, Files, ReviewCase, file_part, git, lfs_pointer, lfs_store, repository, shown_query
 from .test_triage import review, user
 
 
@@ -113,6 +114,8 @@ class SingleDiffTests(ReviewCase):
         self.assertIn("w" * 100_000, file_part(diff, "wide.txt"))
         self.assertIn("No line changed.", file_part(diff, "empty.txt"))
         self.assertIn("Type changed", file_part(diff, "text.txt"))
+        self.assertIn("<code>to link</code>", file_part(diff, "text.txt"))
+        self.assertIn("<code>README.md<span", file_part(diff, "text.txt"))
         self.assertIn("<code>option</code>", file_part(diff, "--output=x"))
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", diff)
         self.assertNotIn("<script", diff)
@@ -457,19 +460,8 @@ class LfsTests(ReviewCase):
 
     def setUp(self) -> None:
         super().setUp()
-        self.origin.commit({"shot.png": self.pointer(self.OLD), "movie.mp4": self.pointer(self.OLD), "text.txt": "1\n"})
-        self.head = self.origin.commit_aside({"shot.png": self.pointer(self.NEW), "movie.mp4": self.pointer(self.NEW), "text.txt": "2\n"})
-
-    @staticmethod
-    def pointer(content: bytes) -> str:
-        return f"version https://git-lfs.github.com/spec/v1\noid sha256:{hashlib.sha256(content).hexdigest()}\nsize {len(content)}\n"
-
-    @staticmethod
-    def store(git_dir: Path, content: bytes) -> None:
-        oid = hashlib.sha256(content).hexdigest()
-        path = git_dir / "lfs" / "objects" / oid[:2] / oid[2:4] / oid
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+        self.origin.commit({"shot.png": lfs_pointer(self.OLD), "movie.mp4": lfs_pointer(self.OLD), "text.txt": "1\n"})
+        self.head = self.origin.commit_aside({"shot.png": lfs_pointer(self.NEW), "movie.mp4": lfs_pointer(self.NEW), "text.txt": "2\n"})
 
     def open(self) -> str:
         self.add_pull(1, self.origin.open_pull(1, self.head))
@@ -481,7 +473,7 @@ class LfsTests(ReviewCase):
 
     def test_what_is_stored_locally_is_used(self) -> None:
         for content in (self.OLD, self.NEW):
-            self.store(self.clone / ".git", content)
+            lfs_store(self.clone / ".git", content)
         html = self.open()
         part = file_part(html, "shot.png")
         self.assertIn("In Git LFS", part)
@@ -498,7 +490,7 @@ class LfsTests(ReviewCase):
     @unittest.skipUnless(shutil.which("git-lfs"), "needs git-lfs")
     def test_the_others_are_downloaded_and_your_clone_is_left_alone(self) -> None:
         for content in (self.OLD, self.NEW):
-            self.store(self.origin.path / ".git", content)
+            lfs_store(self.origin.path / ".git", content)
         settings = git(self.clone, "config", "--list", "--local")
         html = self.open()
         self.assertEqual(self.content(html, "shot.png", "RIGHT"), (200, self.NEW))
@@ -522,7 +514,7 @@ class LfsTests(ReviewCase):
     def test_the_address_only_comes_from_the_base_branch(self) -> None:
         self.origin.git("switch", "-qc", "feature", self.head)
         self.head = self.origin.commit({".lfsconfig": "[lfs]\n\turl = https://evil.example.com/lfs\n"})
-        self.store(self.origin.path / ".git", self.NEW)
+        lfs_store(self.origin.path / ".git", self.NEW)
         html = self.open()
         self.assertIn("It changes where Git LFS files come from.", html)
         self.assertIn("https://evil.example.com/lfs", html)
@@ -531,7 +523,7 @@ class LfsTests(ReviewCase):
 
         self.origin.git("switch", "-q", "main")
         self.origin.commit({".lfsconfig": "[lfs]\n\turl = ssh://git@example.com/lfs\n"})
-        self.add_pull(2, self.origin.open_pull(2, self.origin.commit_aside({"shot.png": self.pointer(self.NEW)})))
+        self.add_pull(2, self.origin.open_pull(2, self.origin.commit_aside({"shot.png": lfs_pointer(self.NEW)})))
         self.refresh()
         html = self.diff(2)
         self.assertNotIn("It changes where", html)
@@ -601,6 +593,12 @@ class SubmoduleTests(ReviewCase):
         self.assertIn(f"none → <code>{self.new[:12]}</code>", self.file(1, html, "libs/library"))
         self.assertFalse((self.build / "clones").exists())
 
+    def test_a_new_one_from_nowhere_is_a_warning(self) -> None:
+        self.origin.git("switch", "-qc", "feature")
+        self.add_pull(1, self.origin.open_pull(1, self.commit(self.new, {})))
+        self.refresh()
+        self.assertIn("libs/library doesn’t say where it comes from", self.diff(1))
+
     def test_a_new_address_is_a_warning(self) -> None:
         html = self.update({".gitmodules": self.modules.replace("../library", "https://evil.example.com/library")})
         self.assertIn("It changes where a submodule comes from.", html)
@@ -648,6 +646,12 @@ class SearchTests(ReviewCase):
         ])
         self.assertEqual([match[2] for match in self.search("Needle")], ["61"])
         self.assertEqual([match[:3] for match in self.search("line 5")][:1], [("sub dir.txt", "LEFT", "5")])
+
+    def test_a_file_name_on_two_lines(self) -> None:
+        self.add_pull(2, self.origin.open_pull(2, self.origin.commit({"on two\nlines.txt": "one\nneedle\n"})))
+        self.refresh()
+        self.shown = shown_query(self.diff(2))
+        self.assertIn(("on two\nlines.txt", "RIGHT", "2", "<mark>needle</mark>", "changed"), [match for match in self.search("needle")])
 
     def test_the_text_is_literal_and_never_an_option(self) -> None:
         for text in ("n..dle", "--help", "-O/usr/bin/true", ".*", "$(id)"):
@@ -808,6 +812,13 @@ class CommitTests(ReviewCase):
         self.assertIn('data-layout="files"', self.diff(2))
         self.assertIn('data-layout="files"', self.diff(2, f"?commits={big}"))
         self.assertIn('data-layout="single"', self.diff(2, f"?commits={self.second}"))
+
+    def test_a_commit_from_an_impossible_date(self) -> None:
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_DATE": "@999999999999 +0000"}):
+            head = self.origin.commit_aside({"late.txt": "x\n"}, "From the future")
+        self.add_pull(2, self.origin.open_pull(2, head))
+        self.refresh()
+        self.assertIn("From the future", self.diff(2))
 
     def test_hundreds_of_commits(self) -> None:
         stream = "".join(
@@ -1016,7 +1027,7 @@ class SendReviewTests(ReviewCase):
         self.refresh()
 
     def send(self, number: int = 2, verdict: str = "APPROVE", summary: str = "", **more: Any) -> tuple[int, dict[str, Any]]:
-        return self.post(f"/review/acme/app/{number}/send", {"verdict": verdict, "summary": summary, "base": self.origin.head, "commit": self.heads[number]} | more)
+        return self.post(f"/review/acme/app/{number}/send", {"verdict": verdict, "summary": summary, "comments": {}, "base": self.origin.head, "commit": self.heads[number]} | more)
 
     def test_it_is_sent_with_the_commit_on_screen(self) -> None:
         status, answer = self.send(summary="Fine & <b>good</b>")
@@ -1067,7 +1078,7 @@ class SendReviewTests(ReviewCase):
         self.assertEqual(self.send(4, "COMMENT", "x")[0], 200)
 
     def test_nothing_is_sent_without_the_token_or_a_summary(self) -> None:
-        body = {"verdict": "APPROVE", "summary": "", "base": self.origin.head, "commit": self.heads[1]}
+        body = {"verdict": "APPROVE", "summary": "", "comments": {}, "base": self.origin.head, "commit": self.heads[1]}
         self.assertEqual(self.fetch("POST", "/review/acme/app/1/send", None, body)[0], 403)
         self.assertEqual(self.fetch("GET", "/review/acme/app/1/send")[0], 404)
         self.assertEqual(self.send(verdict="COMMENT", summary=" ")[0], 409)
@@ -1123,6 +1134,12 @@ class ViewedTests(ReviewCase):
         self.assertEqual(self.viewed(), {"viewed": ["b%20c.py", "e.py"], "changed": []})
         self.github.viewed_files = {}  # Unmarked on github.com.
         self.assertEqual(self.viewed(), {"viewed": [], "changed": []})
+
+    def test_one_that_left_the_list(self) -> None:
+        self.github.listed["review-requested:@me"].clear()
+        self.refresh()
+        shutil.rmtree(self.build / "details")  # As after an update that reads more.
+        self.assertEqual(self.mark("a.py", False), (200, {}))
 
     def test_a_failure_says_why(self) -> None:
         self.github.refusal = "Resource not accessible"
@@ -1221,6 +1238,43 @@ class PrefetchTests(ReviewCase):
         self.assertEqual(self._news(first), {"head": second, "count": 1})
         self.assertEqual(self._news(second), {"head": second, "count": 0})  # Though the list still has the first.
         self.assertEqual(self.get("/review/acme/app/1/news?shown=--all")[0], 404)
+        for query in ("&view=split", "&since=review", f"&commits={first}"):  # As the keys ask: once fetched, it stays the one shown.
+            self.assertIn(f'data-head="{first}"', self.diff(1, f"?head={first}{query}"))
+        self.assertIn(f'data-head="{second}"', self.diff(1))
+
+    def test_commits_dropped_by_a_force_push_are_news(self) -> None:
+        first = self.origin.commit_aside({"new.txt": "first\n"})
+        self.origin.git("switch", "-q", "--detach", first)
+        second = self.origin.open_pull(1, self.origin.commit({"new.txt": "second\n"}))
+        self.add_pull(1, second)
+        self.refresh()
+        self.assertEqual(self._news(second), {"head": second, "count": 0})
+        self.github.nodes[1]["headRefOid"] = self.github.details[1]["headRefOid"] = self.origin.open_pull(1, first)
+        self.refresh()
+        self.assertEqual(self._news(second), {"head": first, "count": 0})
+        self.assertIn(f'data-head="{second}"', self.diff(1, f"?head={second}&view=split"))
+        self.assertIn(f'data-head="{first}"', self.diff(1, f"?head={first}"))
+
+    def test_opening_one_does_not_wait_for_others_to_be_fetched(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})))
+        self.refresh()
+        self.add_pull(2, self.origin.open_pull(2, self.origin.commit_aside({"other.txt": "x\n"})))
+        started, go_on = self.tmp / "started", self.tmp / "go-on"
+        hook = self.tmp / "slow"
+        hook.write_text(f'#!/bin/sh\ntouch "{started}"\nwhile [ ! -e "{go_on}" ]; do sleep 0.02; done\nexec "$@"\n')
+        hook.chmod(0o755)
+        with (self.tmp / "gitconfig").open("a") as config:
+            config.write(f'[uploadpack]\n\tpackObjectsHook = "{hook}"\n')
+        self.addCleanup(go_on.touch)
+        self.github.refresh()
+        until = time.monotonic() + 20
+        while not started.exists() and time.monotonic() < until:
+            time.sleep(0.02)
+        self.assertTrue(started.exists())
+        opened = threading.Thread(target=self.diff, args=(1,))
+        opened.start()
+        opened.join(10)
+        self.assertFalse(opened.is_alive())
 
     def _news(self, shown: str) -> dict[str, str | int | None]:
         answer: dict[str, str | int | None] = json.loads(self.get(f"/review/acme/app/1/news?shown={shown}")[1])

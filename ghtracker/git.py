@@ -223,9 +223,10 @@ class Clones:
     def pull(self, clone: Clone, pull: PullRef) -> Tips:
         """The pull request's commits, fetched unless they already were. When that fails, the ones fetched before, if
         any. Raises GitError."""
+        if tips := self.fetched(clone, pull):
+            return tips  # Without waiting for others being fetched.
         with self._fetching(clone.repo):
-            tips = self.fetched(clone, pull)
-            if tips is not None:
+            if tips := self.fetched(clone, pull):
                 return tips
             self._remember(clone.repo)
             problem = None
@@ -241,6 +242,15 @@ class Clones:
             raise GitError(problem or f"GitHub did not send #{pull.number}.")
         return Tips(head, base, problem)
 
+    def pull_at(self, clone: Clone, pull: PullRef, commit: str) -> Tips:
+        """The pull request as it was at one of its commits, or as it is when GitHub no longer has that one. Raises
+        GitError."""
+        base = _refs(clone, pull.number).get(pull._base_ref)
+        if base and _has_commit(clone, commit):
+            return Tips(commit, base)
+        tips = self.pull(clone, replace(pull, head_oid=commit))
+        return replace(tips, head=commit) if _has_commit(clone, commit) else tips
+
     def submodule(self, repo: str, old: str, new: str) -> Clone:
         """A submodule's clone, with those two commits. Raises GitError."""
         clone = self.find_or_make(repo)
@@ -254,7 +264,7 @@ class Clones:
     def fetch_commit(self, clone: Clone, name: int | Literal["submodule"], oid: str) -> None:
         """Makes sure the clone has a commit that no branch may have, like one a pull request had once. `name` is what
         it is kept under. Raises GitError."""
-        if _call(clone, "cat-file", "-e", f"{oid}^{{commit}}", is_local=True).returncode != 0:
+        if not _has_commit(clone, oid):
             with self._fetching(clone.repo):
                 self._remember(clone.repo)
                 _fetch(clone, [f"+{oid}:{_REFS}/{name}/commit/{oid}"])
@@ -410,6 +420,9 @@ class Clones:
         if left := link():
             others = f" and {len(left) - 1} more" if len(left) > 1 else ""
             raise GitError(f"{shown_path(left[0])}{others} can’t be downloaded from Git LFS. {_lfs_problem(problem)}")
+        # Git LFS takes pointers that lfs_pointers doesn't, and downloads them as Git writes them: not from where the
+        # pull request says.
+        tree = replace(tree, settings=(*tree.settings, f"lfs.url={lfs_address(tree, base) or f'{url}/info/lfs'}"))
         # With its hooks, so that what the agent pushes reaches Git LFS too.
         installed = _call(replace(tree, settings=(*tree.settings, f"core.hooksPath={common / 'hooks'}")), "lfs", "install", "--local")
         if installed.returncode != 0:
@@ -445,6 +458,10 @@ class Clones:
     def _write_state(self, repos: set[str]) -> None:
         self._state.parent.mkdir(parents=True, exist_ok=True)
         self._state.write_text(json.dumps(sorted(repos)))
+
+    def head(self, clone: Clone, number: int) -> str | None:
+        """The pull request's latest commit when it was last fetched, if it was."""
+        return _refs(clone, number).get(PullRef(number, "", "", None)._head_ref)
 
     def fetched(self, clone: Clone, pull: PullRef) -> Tips | None:
         """The pull request's commits if they are in the clone, at the head GitHub last gave or a later one."""
@@ -538,6 +555,10 @@ def merge_base(clone: Clone, one: str, other: str) -> str:
         raise GitError("The pull request and its base branch have no commit in common.") from error
 
 
+def _has_commit(clone: Clone, oid: str) -> bool:
+    return _call(clone, "cat-file", "-e", f"{oid}^{{commit}}", is_local=True).returncode == 0
+
+
 def is_ancestor(clone: Clone, commit: str, of: str) -> bool:
     """False too when the clone doesn't have the commit."""
     return _call(clone, "merge-base", "--is-ancestor", commit, of, is_local=True).returncode == 0
@@ -625,7 +646,17 @@ def hunks(clone: Clone, old: str, new: str, files: Sequence[FileChange], ignore_
     # --text: `changes` already said which files are binary.
     output = _git(clone, "--literal-pathspecs", "diff-tree", "-r", "-M", "-p", "-U3", "--text", "--full-index", "--no-ext-diff", "--no-textconv", *options, old, new, "--", *paths)
     by_contents = _parse_patch(output)
-    return {file.path: by_contents.get((file.old_oid or _NO_OBJECT, file.new_oid or _NO_OBJECT), ()) for file in files}
+    result = {file.path: by_contents.get((file.old_oid or _NO_OBJECT, file.new_oid or _NO_OBJECT), ()) for file in files}
+    for file in files:
+        if file.kind is ChangeKind.TYPE_CHANGED and file.old_oid and file.new_oid:  # Git removes one file and adds another.
+            result[file.path] = _joined((*by_contents.get((file.old_oid, _NO_OBJECT), ()), *by_contents.get((_NO_OBJECT, file.new_oid), ())))
+    return result
+
+
+def _joined(whole: Sequence[Hunk]) -> tuple[Hunk, ...]:
+    """The removal of a whole file and the addition of another, as one change."""
+    lines = tuple(line for hunk in whole for line in hunk.lines)
+    return (Hunk(1, sum(hunk.old_count for hunk in whole), 1, sum(hunk.new_count for hunk in whole), lines),) if lines else ()
 
 
 def _parse_patch(patch: bytes) -> dict[tuple[str, str], tuple[Hunk, ...]]:
@@ -682,9 +713,17 @@ def commits(clone: Clone, since: tuple[str, ...], until: str) -> tuple[Commit, .
     fields = output.decode(errors="replace").split("\0")
     entries = zip(*(fields[start::6] for start in range(6)), strict=False)
     return tuple(
-        Commit(oid.lstrip("\n"), tuple(parents.split()), author, datetime.fromtimestamp(int(seconds), UTC), title, body.strip())
+        Commit(oid.lstrip("\n"), tuple(parents.split()), author, _date(seconds), title, body.strip())
         for oid, parents, author, seconds, title, body in entries
     )
+
+
+def _date(seconds: str) -> datetime:
+    """Anyone can write any date in a commit: 1970 stands for those that can't be one."""
+    try:
+        return datetime.fromtimestamp(int(seconds), UTC)
+    except (ValueError, OverflowError, OSError):
+        return datetime.fromtimestamp(0, UTC)
 
 
 @lru_cache(maxsize=64)
@@ -736,8 +775,10 @@ def search(clone: Clone, commit: str, paths: Sequence[str], text: str) -> list[M
         result = _call(clone, "--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "-I", "-n", "-z", "-F", *case, "-e", text, commit, "--", *batch)
         if result.returncode > 1:  # 1 is for no match.
             raise GitError(result.stderr.decode(errors="replace").strip())
-        for line in result.stdout.split(b"\n")[:-1]:
-            name, number, content = line.split(b"\0", 2)
+        rest = result.stdout
+        while rest:  # Not line by line: a file's name can have several.
+            name, number, rest = rest.split(b"\0", 2)
+            content, _, rest = rest.partition(b"\n")
             matches.append(Match(name.decode("utf-8", "surrogateescape").removeprefix(f"{commit}:"), int(number), _text(content)))
     return matches
 
@@ -853,7 +894,8 @@ def _has_work(tree: Clone) -> bool:
     branch counts wherever it was made: which worktree it is from can't be told."""
     if _git(tree, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames", is_local=True):
         return True
-    if _git(tree, "rev-list", "--max-count=1", "HEAD", "--branches", "--glob=refs/stash*", "--not", "--remotes", f"--glob={_REFS}/*", _STARTED, is_local=True):
+    been = _git(tree, "reflog", "show", "--format=%H", "HEAD", is_local=True).decode().split()  # One can be left without a branch.
+    if _git(tree, "rev-list", "--max-count=1", "HEAD", *dict.fromkeys(been), "--branches", "--glob=refs/stash*", "--not", "--remotes", f"--glob={_REFS}/*", _STARTED, is_local=True):
         return True
     inner = (Clone("", tree.path / path) for path in _submodules(tree, "HEAD"))
     return any(_has_work(module) for module in inner if (module.path / ".git").exists())

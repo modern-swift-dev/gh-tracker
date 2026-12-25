@@ -27,7 +27,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once, then one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 15 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 70 (a hundred open review requests), plus at least 1 per repository you review.
+Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once, then one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 15 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 70 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it.
 
 ## What you see
 
@@ -219,7 +219,7 @@ It shows the files that the pull request doesn't change the way it did then. Tho
 
 ### Keys
 
-They do nothing while you type in a field, and none sends anything to GitHub by itself.
+They do nothing while you type in a field, and only `v` sends anything to GitHub by itself: it [marks a file as viewed](#viewed-files), which nobody else sees.
 
 | Key | Does |
 | --- | --- |
@@ -250,7 +250,7 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 
 ### Viewed files
 
-`v`, or **Viewed** next to a file's name, marks the file as viewed and folds it. The list of files says how many are left. The marks are GitHub's own, read each time you open a review and written at once, so they are the same there; gh-tracker keeps no copy. A file that changed since you viewed it says so, and the others stay viewed. When GitHub refuses a mark, it is put back and the page says why.
+`v`, or **Viewed** next to a file's name, marks the file as viewed and folds it. The list of files says how many are left. The marks are GitHub's own, read each time you open a review and written at once, so they are the same there; gh-tracker keeps no copy. A file that changed since you viewed it says so, and the others stay viewed. GitHub takes a mark for the latest commit: when new ones arrived, `v` offers to go there first. When GitHub refuses a mark, it is put back and the page says why.
 
 ### Commenting
 
@@ -263,7 +263,8 @@ GitHub only takes comments on the lines its own diff shows: the changed ones and
 - They are saved as you type, with the commit they were written on, in `drafts/`. A reload or a restart loses nothing, `make clean` leaves them alone, and Git ignores them. The summary of your review is saved the same way.
 - `d` lists them all, with the code they are on, to edit or delete before sending.
 - The pull request's row says how many there are. When a pull request leaves the page, because it was merged or closed for example, your drafts are kept until you delete or send them, and the page lists it at the bottom.
-- Comments go on the pull request's latest commit. When the diff doesn't end there, because you narrowed it to some commits or new ones arrived, `c` offers to go there instead.
+- Comments go on the pull request's latest commit. When the diff doesn't end there, because you narrowed it to some commits or new ones arrived, `c` offers to go there instead. Comments on removed lines need the whole diff: in a part of it, `c` offers to show it.
+- With the review open in two tabs, what one doesn't show is neither replaced nor sent from it: it says so.
 
 **New commits never lose a comment.** Yours stay as they are until you choose to show the new commits. Then each one goes where its lines are now, after a force-push or a rename too. When its lines changed, or are no longer part of the diff, the comment is listed with the code it was about, for you to place again, move to the summary or delete. No review is sent while some are left; the top of the page says how many.
 
@@ -303,7 +304,7 @@ Once sent, the pull request is read again, so it moves to its new section on the
 
 ### What it changes on GitHub
 
-Only what you ask for, with a button that says so or `⌘Enter` in a form:
+Only what you ask for, with a button that says so, `⌘Enter` in a form or, for files viewed, `v`:
 
 - your review and its comments, when you send it
 - your replies to threads, and marking them as resolved or not
@@ -367,6 +368,8 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
 - `queries/history.graphql`: the query of the review statistics' history
 - `queries/review.graphql`: the query of what the review page needs besides code, for one pull request
+- `queries/viewed.graphql`: the query of the files you marked as viewed on GitHub
+- `queries/send.graphql`: what sends a review that comments on whole files, resolves threads and marks files as viewed
 - `ghtracker/github.py`: runs the searches with `gh` and caches them
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
@@ -375,6 +378,8 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/git.py`: everything about clones: finding them, fetching pull requests, reading commits, diffs and files. Nothing else runs Git to read code
 - `ghtracker/review.py`: decides what a review shows
 - `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
+- `ghtracker/drafts.py`: the comments you wrote and haven't sent
+- `ghtracker/findings.py`: reads what review agents found
 - `ghtracker/snooze.py`: the PRs you snoozed
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, and groups stacks

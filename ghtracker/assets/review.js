@@ -463,14 +463,15 @@
     const place = target.matches(".images img") && comparison(target).querySelector(`.dimensions[data-side="${target.dataset.side}"]`);
     if (place) place.textContent = `${target.naturalWidth} × ${target.naturalHeight},`;
   }, true);
-  diff.addEventListener("error", async ({ target }) => {
-    if (!target.matches(".images img") || target.failed) return;
+  const gallery = $("gallery");
+  const sayUnavailable = async ({ target }) => {
+    if (!target.matches(".images img, .pair-of img") || target.failed) return;
     target.failed = true;
     const response = await fetch(target.src).catch(() => null);
     const reason = response && !response.ok ? `it is unavailable. ${await response.text()}` : "this image can’t be shown.";
     target.replaceWith(Object.assign(document.createElement("p"), { className: "unavailable", textContent: `${target.alt}: ${reason}` }));
-  }, true);
-  const gallery = $("gallery");
+  };
+  for (const el of [diff, gallery]) el.addEventListener("error", sayUnavailable, true);
   const showImages = () => {
     if (gallery.open) return gallery.close();
     const files = shownFiles().filter((file) => "image" in file.dataset);
@@ -631,7 +632,9 @@
     show(files().find((file) => linkOf(file) === link));
   });
 
+  let askedDiffs = 0;
   const loadDiff = async (head) => {
+    const id = ++askedDiffs; // One that comes after a later one's is dropped.
     const wanted = query();
     if (head) wanted.set("head", head);
     for (const [key, name, value] of VIEWS) if (recall(localStorage, key) === value) wanted.set(name, value);
@@ -639,14 +642,17 @@
     const elapsed = setInterval(() => {
       if (Date.now() - started > 3000 && $("elapsed")) $("elapsed").textContent = ` ${Math.round((Date.now() - started) / 1000)} s`;
     }, 1000);
+    let html = null;
     try {
-      diff.innerHTML = await (await fetch(`${review}/diff?${wanted}`)).text(); // A problem comes as HTML too.
+      html = await (await fetch(`${review}/diff?${wanted}`)).text(); // A problem comes as HTML too.
     } catch {
-      diff.innerHTML = `<p class="loading">${SILENT}</p>`;
-      return;
+      // Said in its place.
     } finally {
       clearInterval(elapsed);
     }
+    if (id !== askedDiffs) return;
+    diff.innerHTML = html ?? `<p class="loading">${SILENT}</p>`;
+    if (html === null) return;
     clearLine();
     current = null;
     const { base, head: latest } = diff.querySelector(".above")?.dataset ?? {};
@@ -713,6 +719,7 @@
   // What you write is saved as you type, by gh-tracker only: one request at a time, so that the last text stays.
   // `send` answers with why it wasn't saved, if so, and whether trying again can help.
   const unsaved = new Set();
+  let edits = 0; // Of anything, since the page opened.
   const saver = (send, status) => {
     let text, timer;
     let running = null;
@@ -736,6 +743,7 @@
     const saving = {
       problem: null, // Why the last text isn't saved, if it isn't.
       change: (value) => {
+        edits++;
         text = value;
         unsaved.add(saving);
         clearTimeout(timer);
@@ -749,14 +757,21 @@
     };
     return saving;
   };
-  const textSaver = (about, status) => saver(async (body, isLeaving) => {
-    try {
-      const answer = await post("text", { about, body }, isLeaving);
-      return answer.ok ? {} : { problem: answer.error };
-    } catch {
-      return { problem: SILENT, again: true };
-    }
-  }, status);
+  const textSaver = (about, status) => {
+    let known = [""]; // What gh-tracker can have, unless another tab changed it: the last text read or saved, and those sent since.
+    const saving = saver(async (body, isLeaving) => {
+      const was = known;
+      known = [...new Set([was[0], ...was.slice(-2), body])];
+      try {
+        const answer = await post("text", { about, body, was }, isLeaving);
+        known = answer.ok ? [body] : was;
+        return answer.ok ? {} : { problem: answer.error };
+      } catch {
+        return { problem: SILENT, again: true };
+      }
+    }, status);
+    return Object.assign(saving, { startFrom: (text) => { known = [text]; } });
+  };
   addEventListener("pagehide", () => { for (const saving of unsaved) saving.leave(); });
   addEventListener("beforeunload", (event) => [...unsaved].some((saving) => saving.problem) && event.preventDefault());
 
@@ -792,11 +807,10 @@
     };
     draft.saving = saver(async (body, isLeaving) => {
       try {
-        const { base, head } = diff.querySelector(".above")?.dataset ?? {};
-        const { id, file, start, end, commit } = draft;
-        const answer = await post("draft", { id, file, lines: end && { start, end }, body, commit, base: head === commit ? base : commit }, isLeaving);
-        if (!answer.ok) return { problem: answer.error };
-        Object.assign(draft, { start: answer.start, end: answer.end, code: answer.code });
+        const { id, file, start, end, base, commit } = draft;
+        const { ok, error, ...place } = await post("draft", { id, file, lines: end && { start, end }, body, base, commit }, isLeaving);
+        if (!ok) return { problem: error };
+        Object.assign(draft, place);
         draft.describe();
         return {};
       } catch {
@@ -888,20 +902,42 @@
     }));
   };
   let draftsAt = null; // The version of the pull request they are placed on.
+  let askedDrafts = 0;
   const loadDrafts = async () => {
-    await Promise.all([...unsaved].map((saving) => saving.now()));
+    const id = ++askedDrafts; // An answer that comes after a later one's is dropped.
     const { base, head } = diff.querySelector(".above")?.dataset ?? {};
     draftsAt = head && `${base} ${head}`;
-    const { texts, comments } = await (await fetch(`${review}/drafts${head ? `?base=${base}&old=${base}&new=${head}` : ""}`)).json();
-    for (const draft of drafts.values()) draft.box.remove();
-    drafts.clear();
-    for (const comment of comments) addDraft(comment);
-    finishForm.elements.summary.value = texts.summary ?? "";
-    general.querySelector("textarea").value = texts.comment ?? "";
+    let answer, before;
+    do {
+      await Promise.all([...unsaved].map((saving) => saving.now()));
+      before = edits;
+      answer = await (await fetch(`${review}/drafts${head ? `?base=${base}&old=${base}&new=${head}` : ""}`)).json();
+      if (id !== askedDrafts) return;
+    } while (edits !== before); // You wrote meanwhile: it can lack that.
+    const { texts, comments } = answer;
+    const area = document.activeElement;
+    const [from, to] = [area?.selectionStart, area?.selectionEnd];
+    const writing = [...drafts.values()].find(({ box }) => box.contains(area));
+    for (const draft of drafts.values()) {
+      if (draft.saving.problem || (!draft.body.trim() && draft.commit === head)) continue; // Only this page has it.
+      draft.box.remove();
+      drafts.delete(draft.id);
+    }
+    for (const comment of comments) if (!drafts.has(comment.id)) addDraft(comment);
+    for (const [area, saving, text = ""] of [[finishForm.elements.summary, summarySaving, texts.summary], [general.querySelector("textarea"), generalSaving, texts.comment]]) {
+      if (unsaved.has(saving)) continue;
+      area.value = text;
+      saving.startFrom(text);
+    }
     replies = texts;
     for (const thread of threads.values()) resumeReply(thread);
-    place(null);
+    if (placing && !findings.has(placing.id)) place(null);
     placeBoxes();
+    if (writing && !area.isConnected) {
+      const again = drafts.get(writing.id)?.box.querySelector("textarea");
+      again?.focus({ preventScroll: true });
+      again?.setSelectionRange(from, to);
+    }
     countDrafts();
     const lost = comments.filter((comment) => comment.isLost).length;
     if (lost) say(`${plural(lost, "unsent comment")} on code that changed since.`, button("See them", listDrafts));
@@ -919,6 +955,10 @@
     if (isFolded(file)) toggleFold(file);
     await load(file);
     const [start, end] = onFile || line.closest(".submodule") ? [null, null] : [placeOf(selected.start), placeOf(line)];
+    const shown = new URLSearchParams(main().dataset.query);
+    if ([start, end].some((place) => place?.side === "LEFT") && shown.get("old") !== shown.get("base")) {
+      return say("Comments on removed lines go on the whole diff, and this is a part of it.", button("Show the whole diff", showWhole));
+    }
     const at = JSON.stringify([start, end]);
     const there = [...drafts.values()].find((draft) => draft.file === file.dataset.file && JSON.stringify([draft.start, draft.end]) === at);
     if (there && !placing) return there.box.querySelector("textarea").focus();
@@ -929,9 +969,13 @@
     place(null);
     findings.has(replaced.id) ? handled(replaced) : dropDraft(replaced);
   };
+  const versionShown = () => {
+    const { base, head: commit } = diff.querySelector(".above").dataset;
+    return { base, commit };
+  };
   // Opens a comment there. One that comes with a text is dropped when it can't be saved. Returns whether it was saved.
   const writeComment = async ({ file, name, start, end }, body) => {
-    const draft = { id: crypto.randomUUID().replaceAll("-", ""), file, name, start, end, body, commit: headShown(), code: [], isLost: false };
+    const draft = { id: crypto.randomUUID().replaceAll("-", ""), file, name, start, end, body, ...versionShown(), code: [], isLost: false };
     const area = addDraft(draft);
     draft.saving.change(body); // Says whether GitHub takes a comment there, and gives the code to suggest.
     const saved = draft.saving.now();
@@ -1091,8 +1135,10 @@
   };
   const resumeReply = (thread) => {
     const text = replies[thread.id];
-    const area = text && thread.box.querySelector("form")?.hidden && openReply(thread);
-    if (area) area.value = text;
+    const form = thread.box.querySelector("form");
+    if (!text || !form || (!form.hidden && form.querySelector("textarea").value)) return;
+    openReply(thread).value = text;
+    thread.saving.startFrom(text);
   };
   // To the thread on the current line, or else on screen: the one last gone to, or the first.
   const replyHere = () => {
@@ -1138,6 +1184,7 @@
     area.readOnly = false;
     if (!isSent) return;
     area.value = "";
+    thread.saving.startFrom("");
     form.hidden = true;
     delete replies[thread.id];
   };
@@ -1183,8 +1230,10 @@
     if (!problem) {
       try {
         const answer = await post("comment", { body: area.value });
-        if (answer.ok) area.value = general.querySelector(".saved").textContent = "";
-        else problem = answer.error;
+        if (answer.ok) {
+          area.value = general.querySelector(".saved").textContent = "";
+          generalSaving.startFrom("");
+        } else problem = answer.error;
       } catch {
         problem = SILENT;
       }
@@ -1297,6 +1346,10 @@
   const markViewed = async (file) => {
     const box = file?.querySelector(".viewed input");
     if (!box || box.disabled) return;
+    if (!viewed.has(file.dataset.file) && !news.hidden) { // GitHub would take it for the latest.
+      showViewed(file);
+      return say("It has new commits, and files are marked as viewed at the latest one.", button("Show the latest commit", showLatest));
+    }
     const [name, isViewed, wasChanged] = [file.dataset.file, !viewed.has(file.dataset.file), changedSince.has(file.dataset.file)];
     const mark = (is, changed) => {
       is ? viewed.add(name) : viewed.delete(name);
@@ -1321,7 +1374,7 @@
   };
   diff.addEventListener("change", (event) => event.target.matches(".viewed input") && markViewed(event.target.closest(".file")));
 
-  // Sending to GitHub: only ever from a button, or ⌘Enter in its form.
+  // What others see is only ever sent from a button, or ⌘Enter in its form.
   const link = (href, textContent) => Object.assign(document.createElement("a"), { href, textContent });
   const sendingKey = (event) => event.key === "Enter" && (event.metaKey || event.ctrlKey);
   const finishing = $("finishing");
@@ -1350,8 +1403,10 @@
       await Promise.all([...unsaved].map((saving) => saving.now()));
       if (unsaved.size) return refuse("Some of what you wrote isn’t saved, so nothing was sent. Close this to see why.");
       const { verdict, summary } = finishForm.elements;
-      const answer = await post("send", { verdict: verdict.value, summary: summary.value, base: diff.querySelector(".above").dataset.base, commit: headShown(), despiteNewCommits });
+      const comments = Object.fromEntries(written().map(({ id, body }) => [id, body]));
+      const answer = await post("send", { verdict: verdict.value, summary: summary.value, comments, ...versionShown(), despiteNewCommits });
       if (answer.ok) return showSent(answer.next);
+      if (answer.isStale) await loadDrafts();
       const more = [];
       if (answer.pending) more.push(" ", Object.assign(link(answer.pending, "Open it ↗"), { target: "_blank", rel: "noopener" }));
       if (answer.head) {
@@ -1407,7 +1462,8 @@
       const { head, count } = await (await fetch(`${review}/news?shown=${shown}`)).json();
       news.hidden = head === shown;
       news.dataset.head = head;
-      news.querySelector("span").textContent = count ? `${count} new commit${count === 1 ? "" : "s"} since you opened this.` : "New commits since you opened this.";
+      news.querySelector("span").textContent = count === 0 ? "Its last commits were removed since you opened this." : `${count ? plural(count, "new commit") : "New commits"} since you opened this.`;
+      news.querySelector("button").textContent = count === 0 ? "Show it without them" : "Show them";
     } catch {
       // The server is gone; the next check tries again.
     }
@@ -1420,7 +1476,7 @@
   setInterval(() => document.visibilityState === "visible" && checkNews(), 60 * 1000);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && checkNews());
 
-  // Keys do nothing while you type, and none sends anything to GitHub. Escape closes what is open.
+  // Keys do nothing while you type, and none sends anything to GitHub but v. Escape closes what is open.
   const KEYS = [
     { keys: ["j", "k"], text: "j / k", does: "Next / previous file", run: (key) => step(key === "j" ? 1 : -1) },
     { keys: ["n", "p"], text: "n / p", does: "Next / previous change", run: (key) => stepChange(key === "n" ? 1 : -1) },
