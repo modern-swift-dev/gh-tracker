@@ -302,9 +302,14 @@ def count_commits(clone: Clone, since: str, until: str) -> int:
 
 
 @lru_cache(maxsize=256)  # Commits never change.
-def changes(clone: Clone, old: str, new: str, attributes: str) -> tuple[FileChange, ...]:
-    """The files that differ between two commits, by path. `attributes` is the commit whose .gitattributes apply."""
-    output = _git(clone, f"--attr-source={attributes}", "diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv", "--no-abbrev", "--raw", "--numstat", "-z", old, new)
+def changes(clone: Clone, old: str, new: str, attributes: str, ignore_space: bool = False) -> tuple[FileChange, ...]:
+    """The files that differ between two commits, by path. `attributes` is the commit whose .gitattributes apply.
+    Ignoring whitespace changes how many lines are counted, not which files are listed."""
+    command = (f"--attr-source={attributes}", "diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv", "--no-abbrev", "-z")
+    if ignore_space:  # Git leaves out files where only whitespace changed.
+        output = _git(clone, *command, "--raw", old, new).removesuffix(b"\0") + b"\0" + _git(clone, *command, "--numstat", "-w", old, new)
+    else:
+        output = _git(clone, *command, "--raw", "--numstat", old, new)
     fields = [field.decode("utf-8", "surrogateescape") for field in output.split(b"\0")]
     position = 0
 
@@ -346,16 +351,26 @@ def changes(clone: Clone, old: str, new: str, attributes: str) -> tuple[FileChan
     return tuple(result)
 
 
+@lru_cache(maxsize=256)
+def generated(clone: Clone, paths: tuple[str, ...], attributes: str) -> dict[str, bool]:
+    """Which of the files that commit's .gitattributes mark as generated, or say aren't."""
+    output = _git(clone, f"--attr-source={attributes}", "check-attr", "-z", "--stdin", "linguist-generated", stdin=b"".join(path.encode("utf-8", "surrogateescape") + b"\0" for path in paths))
+    fields = output.decode("utf-8", "surrogateescape").split("\0")
+    values = zip(fields[0::3], fields[2::3], strict=False)  # Each path, the attribute's name and its value.
+    return {path: value in ("set", "true") for path, value in values if value != "unspecified"}
+
+
 _HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
-def hunks(clone: Clone, old: str, new: str, files: Sequence[FileChange]) -> dict[str, tuple[Hunk, ...]]:
+def hunks(clone: Clone, old: str, new: str, files: Sequence[FileChange], ignore_space: bool = False) -> dict[str, tuple[Hunk, ...]]:
     """The changed lines of each of those files between two commits, and 3 unchanged ones around them, by path."""
     paths = dict.fromkeys(path.encode("utf-8", "surrogateescape") for file in files for path in (file.old_path, file.path))
     if len(paths) > _MAX_PATHS:
         paths = {}  # All of them: too many for a command line.
+    options = ("-w",) if ignore_space else ()
     # --text: `changes` already said which files are binary.
-    output = _git(clone, "--literal-pathspecs", "diff-tree", "-r", "-M", "-p", "-U3", "--text", "--full-index", "--no-ext-diff", "--no-textconv", old, new, "--", *paths)
+    output = _git(clone, "--literal-pathspecs", "diff-tree", "-r", "-M", "-p", "-U3", "--text", "--full-index", "--no-ext-diff", "--no-textconv", *options, old, new, "--", *paths)
     by_contents = _parse_patch(output)
     return {file.path: by_contents.get((file.old_oid or _NO_OBJECT, file.new_oid or _NO_OBJECT), ()) for file in files}
 

@@ -7,8 +7,9 @@ import os
 import re
 from pathlib import Path
 from unittest import mock
+from urllib.parse import unquote
 
-from .review_case import ReviewCase, file_part, git, repository
+from .review_case import ReviewCase, file_part, git, repository, shown_query
 
 
 class SingleDiffTests(ReviewCase):
@@ -90,7 +91,8 @@ class SingleDiffTests(ReviewCase):
         self.refresh()
         diff = self.diff(1)
         self.assertIn("Deleted", file_part(diff, "gone.txt"))
-        self.assertIn("Renamed without changes.", file_part(diff, "new name.txt"))
+        self.assertIn("Only renamed: no line changed", file_part(diff, "new name.txt"))
+        self.assertIn("Renamed without changes.", self.file(1, diff, "new name.txt"))
         self.assertIn("old name.txt → ", file_part(diff, "new name.txt"))
         self.assertIn("<code>G</code>", file_part(diff, "moved too.txt"))
         self.assertIn("Binary file.", file_part(diff, "logo.bin"))
@@ -274,18 +276,72 @@ class LayoutTests(ReviewCase):
         self.assertIn("2 files", diff)
         self.assertIn('data-waiting="1200"', file_part(diff, "big.txt"))
         self.assertNotIn("<code>", diff)
-        shown = "&".join(f"{name}={value}" for name, value in re.findall(r'data-(base|old|new)="([0-9a-f]{40})"', diff))
-        status, body = self.get(f"/review/acme/app/1/file?{shown}&path=sp%20ace%20%C3%A9.txt")
-        self.assertEqual(status, 200)
+        body = self.file(1, diff, "sp ace é.txt")
         self.assertIn("<code>&lt;b&gt;one&lt;/b&gt;</code>", body)
         self.assertNotIn("<code>x</code>", body)
-        big = self.get(f"/review/acme/app/1/file?{shown}&path=big.txt")[1]
+        big = self.file(1, diff, "big.txt")
         self.assertEqual(big.count("<code>x</code>"), 1200)
         self.assertEqual(big.count('class="chunk"'), 12)
-        self.assertEqual(self.get(f"/review/acme/app/1/file?{shown}&path=other.txt")[0], 404)
+        self.assertEqual(self.get(f"/review/acme/app/1/file?{shown_query(diff)}&path=other.txt")[0], 404)
         self.assertEqual(self.get("/review/acme/app/1/file?base=x&old=y&new=z&path=big.txt")[0], 404)
         nowhere = "&".join(f"{name}={'e' * 40}" for name in ("base", "old", "new"))
         self.assertEqual(self.get(f"/review/acme/app/1/file?{nowhere}&path=big.txt")[0], 502)
+
+
+class FoldingTests(ReviewCase):
+    """What starts folded, and the order of the files."""
+
+    def test_noise_is_folded_with_the_lines_it_changes(self) -> None:
+        self.origin.commit({".gitattributes": "*.pb.go linguist-generated\n/kept/** -linguist-generated\n", "old.txt": "same\n" * 9})
+        self.origin.git("switch", "-qc", "feature")
+        self.origin.git("mv", "old.txt", "moved.txt")
+        head = self.origin.commit({
+            ".gitattributes": "*.pb.go -linguist-generated\n*.py linguist-generated\n",  # The pull request has no say.
+            "app.py": "code\n", "api.pb.go": "x\n", "web/yarn.lock": "x\n" * 1200, "Package.resolved": "{}\n", "t/__snapshots__/a.snap": "x\n",
+            "lib.min.js": "x\n", "dist/app.js": "x\n", "kept/yarn.lock": "x\n", "t/__snapshots__/shot.png": b"\x89PNG\0", "logo.svg": "<svg/>\n",
+        })
+        self.origin.open_pull(1)
+        self.add_pull(1, head)
+        self.refresh()
+        diff = self.diff(1)
+        self.assertIn('data-layout="single"', diff)  # Whatever the size of the lockfile.
+        folded = {
+            "api.pb.go": "Generated: 1 line changed", "web/yarn.lock": "Lockfile: 1200 lines changed", "Package.resolved": "Lockfile: 1 line changed",
+            "t/__snapshots__/a.snap": "Snapshot: 1 line changed", "lib.min.js": "Minified: 1 line changed", "dist/app.js": "Build output: 1 line changed",
+            "moved.txt": "Only renamed: no line changed",
+        }
+        self.assertEqual(diff.count('class="file folded"'), len(folded))
+        for path, note in folded.items():
+            self.assertIn(note, file_part(diff, path))
+        for path in ("app.py", "kept/yarn.lock", "t/__snapshots__/shot.png", "logo.svg"):
+            self.assertNotIn("data-waiting", file_part(diff, path))
+        self.assertEqual(self.file(1, diff, "web/yarn.lock").count("<code>x</code>"), 1200)  # Asked for once unfolded.
+
+    def test_files_are_grouped_by_folder_with_tests_after_their_source(self) -> None:
+        files = ["README.txt", "Sources/App/Cart.swift", "Sources/App/Zoo.swift", "Tests/AppTests/CartTests.swift", "Tests/AppTests/OtherTests.swift", "src/a/button.test.tsx",
+                 "src/a/button.tsx", "src/a/latest.ts", "src/b.ts", "src/util.py", "checks/test_util.py", "z.go", "z_test.go"]
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({name: "x\n" for name in files})))
+        self.refresh()
+        diff = self.diff(1)
+        self.assertEqual([unquote(name) for name in re.findall(r'data-file="([^"]+)"', diff)], [
+            "README.txt", "z.go", "z_test.go", "Sources/App/Cart.swift", "Tests/AppTests/CartTests.swift", "Sources/App/Zoo.swift", "Tests/AppTests/OtherTests.swift",
+            "src/b.ts", "src/util.py", "checks/test_util.py", "src/a/button.tsx", "src/a/button.test.tsx", "src/a/latest.ts",
+        ])
+        self.assertEqual(re.findall(r"<h3>([^<]+)</h3><ul>", diff), ["Sources/App/", "Tests/AppTests/", "src/", "src/a/"])
+        self.assertIn('<li class=beside><a href="#checks%2Ftest_util.py"', diff)
+
+    def test_whitespace_only_changes_can_be_hidden(self) -> None:
+        self.origin.commit({"indented.txt": "a\nb\n", "only.txt": "a\n"})
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"indented.txt": "  a\nchanged\n", "only.txt": "\ta\n", "big.txt": "x\n" * 1200})))
+        self.refresh()
+        diff = self.diff(1)
+        self.assertIn("+2</span>", file_part(diff, "indented.txt"))
+        hidden = self.diff(1, "?space=hide")
+        self.assertIn("+1</span>", file_part(hidden, "indented.txt"))
+        body = self.file(1, hidden, "indented.txt")
+        self.assertIn('<div class="line"><i data-n="1"></i><i data-n="1"></i><code>  a</code>', body)
+        self.assertIn("<code>changed</code>", body)
+        self.assertIn("Only whitespace changed.", self.file(1, hidden, "only.txt"))
 
 
 class PrefetchTests(ReviewCase):

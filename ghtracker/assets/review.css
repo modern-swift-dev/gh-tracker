@@ -44,6 +44,13 @@
 .files li { display: flex; align-items: baseline; gap: 8px; }
 .files li a { flex: 1; min-width: 0; padding: 3px 0; overflow-wrap: anywhere; }
 .files li[hidden] { display: none; }
+.files section[hidden] { display: none; }
+.files section { margin-bottom: 8px; }
+.files section h3 { margin: 0; color: var(--faint); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.files section h3 + ul { padding-left: 10px; }
+.files .beside { padding-left: 10px; }
+.files .noise { color: var(--faint); }
+.space { margin: 0 0 8px; color: var(--warning); font-size: 12px; }
 .files li a:hover { color: var(--focus); }
 .files li:has([aria-current]) { margin: 0 -6px; padding: 0 6px; background: color-mix(in srgb, var(--focus) 16%, transparent); border-radius: 6px; }
 .folder, .old-name { color: var(--faint); font-weight: 400; }
@@ -75,6 +82,13 @@
 .kind { flex: none; color: var(--muted); font-size: 11.5px; font-weight: 600; }
 .kind-added { color: var(--success); }
 .kind-deleted { color: var(--danger); }
+.fold { flex: none; width: 22px; padding: 0; background: none; border: 0; color: var(--muted); font: inherit; cursor: pointer; }
+.fold::before { content: "▾"; }
+.folded .fold::before { content: "▸"; }
+.file:not(.folded) > .fold-note, .file.folded > .body { display: none; }
+.fold-note { margin: 0; padding: 10px 12px; color: var(--muted); }
+.link { padding: 0; background: none; border: 0; color: var(--info); font: inherit; font-weight: 600; cursor: pointer; }
+.link:hover { text-decoration: underline; }
 .note { margin: 0; padding: 10px 12px; color: var(--muted); }
 
 .code { font: var(--code); border-radius: 0 0 10px 10px; overflow: hidden; }

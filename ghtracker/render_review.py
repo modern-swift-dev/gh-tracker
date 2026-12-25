@@ -12,7 +12,7 @@ from .git import ChangeKind, FileChange, Hunk, Line, LineKind, shown_path
 from .github import DetailedPR
 from .model import CheckOutcome, PullRequestState
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
-from .review import Gap, Layout, Shown
+from .review import Gap, Layout, ReviewedFile, Shown
 from .triage import TriagedPR
 
 
@@ -111,27 +111,40 @@ def render_problem(message: str, url: str) -> str:
 <p><a href="{escape(url)}" target="_blank" rel="noopener">Review it on GitHub ↗</a></p></div>"""
 
 
-def render_diff(shown: Shown, files: Sequence[FileChange], layout: Layout, bodies: Mapping[str, str], problem: str | None) -> str:
+def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bodies: Mapping[str, str], problem: str | None) -> str:
     """The list of files, then a place for each one's diff: review.js asks for those not in `bodies`. `problem` is why
     these may not be the latest commits."""
     warning = f'<p class="problem reason" role="alert"><strong>Its latest commits could not be fetched: this is as last fetched.</strong> {escape(problem)}</p>' if problem else ""
     if not files:
         return f'{warning}<p class="loading" data-new="{shown.new}">It changes no file.</p>'
-    links = "".join(f'<li><a href="#{file_key(file.path)}" title="{escape(shown_path(file.path))}">{_file_name(file)}</a>{_line_counts(file)}</li>' for file in files)
-    articles = "".join(_file(file, bodies.get(file.path)) for file in files)
+    articles = "".join(_file(file, bodies.get(file.change.path)) for file in files)
+    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + ("&space=hide" if shown.ignore_space else "")
+    space = '<p class="space">Whitespace-only changes are hidden (<kbd>w</kbd>).</p>' if shown.ignore_space else ""
     return f"""{warning}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}</h2>
-<input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off"><ul>{links}</ul></nav>
-<main class="diffs" data-layout="{layout.value}" data-base="{shown.base}" data-old="{shown.old}" data-new="{shown.new}">{articles}</main>"""
+<input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{space}{_file_list(files)}</nav>
+<main class="diffs" data-layout="{layout.value}" data-query="{escape(query)}" data-new="{shown.new}">{articles}</main>"""
+
+
+def _file_list(files: Sequence[ReviewedFile]) -> str:
+    """By folder. A test listed beside its source keeps its own folder's name in front."""
+    groups: list[tuple[str, list[str]]] = []
+    for file in files:
+        path = shown_path(file.change.path)
+        folder, _, name = path.rpartition("/")
+        shown = f'<span class="folder">{escape(folder)}/</span>{escape(name)}' if file.beside_source else escape(name)
+        link = (
+            f'<li{" class=beside" if file.beside_source else ""}><a href="#{file_key(file.change.path)}" title="{escape(path)}"{" class=noise" if file.noise else ""}>{shown}</a>'
+            f"{_line_counts(file.change)}</li>"
+        )
+        if not groups or (groups[-1][0] != folder and not file.beside_source):
+            groups.append((folder, []))
+        groups[-1][1].append(link)
+    return "".join(f'<section>{f"<h3>{escape(folder)}/</h3>" if folder else ""}<ul>{"".join(links)}</ul></section>' for folder, links in groups)
 
 
 def file_key(path: str) -> str:
     """How the page and its requests name a file: percent-encoded, as a name can be any bytes."""
     return quote(path, safe="", errors="surrogateescape")
-
-
-def _file_name(file: FileChange) -> str:
-    folder, _, name = shown_path(file.path).rpartition("/")
-    return f'<span class="folder">{escape(folder)}/</span>{escape(name)}' if folder else escape(name)
 
 
 def _line_counts(file: FileChange) -> str:
@@ -149,14 +162,21 @@ _KIND_TEXT: dict[ChangeKind, str] = {
 }
 
 
-def _file(file: FileChange, body: str | None) -> str:
+def _file(reviewed: ReviewedFile, body: str | None) -> str:
+    file = reviewed.change
     kind = _KIND_TEXT[file.kind]
     tag = f'<span class="kind kind-{file.kind.name.lower()}">{kind}</span>' if kind else ""
     renamed = f'<span class="old-name">{escape(shown_path(file.old_path))} → </span>' if file.kind is ChangeKind.RENAMED else ""
     waiting = f' data-waiting="{file.lines}"' if body is None else ""
-    return f"""<article class="file" data-file="{file_key(file.path)}" data-lines="{file.lines}">
-<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}</header>
+    noise = f"{reviewed.noise.value}: {_changed_lines(file)}" if reviewed.noise else _changed_lines(file).capitalize()
+    return f"""<article class="file{" folded" if reviewed.noise else ""}" data-file="{file_key(file.path)}" data-lines="{file.lines}">
+<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}<button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
+<p class="fold-note">{escape(noise)}. <button type="button" class="link unfold">Show it</button></p>
 <div class="body"{waiting}>{body or ""}</div></article>"""
+
+
+def _changed_lines(file: FileChange) -> str:
+    return "binary file" if file.is_binary else f"{plural(file.lines, 'line')} changed" if file.lines else "no line changed"
 
 
 def _mode(file: FileChange) -> str:
@@ -165,7 +185,7 @@ def _mode(file: FileChange) -> str:
     return f'<span class="kind">Mode {file.old_mode} → {file.new_mode}</span>'
 
 
-def render_file(file: FileChange, parts: Sequence[Hunk | Gap]) -> str:
+def render_file(file: FileChange, parts: Sequence[Hunk | Gap], ignore_space: bool) -> str:
     """One file's diff."""
     if file.is_submodule:
         old, new = (f"<code>{oid[:12]}</code>" if oid else "none" for oid in (file.old_oid, file.new_oid))
@@ -173,7 +193,9 @@ def render_file(file: FileChange, parts: Sequence[Hunk | Gap]) -> str:
     if file.is_binary:
         return '<p class="note">Binary file.</p>'
     if not parts:
-        return f'<p class="note">{"Renamed without changes." if file.kind is ChangeKind.RENAMED else "No line changed."}</p>'
+        same = file.old_oid == file.new_oid
+        text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if ignore_space and not same else "No line changed."
+        return f'<p class="note">{text}</p>'
     return f'<div class="code">{_chunks([row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _lines(part.lines))])}</div>'
 
 

@@ -164,6 +164,21 @@ The diff comes from Git on your Mac, not from GitHub. It runs from where the pul
 
 **How much a diff changes picks its layout,** never how many commits it has. Up to 1,000 lines, every file is on one page. Above, you see the list of files and one file at a time, with the next one loaded ahead. `l` switches, for that review in that tab.
 
+**Files are grouped by folder,** and a test comes right after the source file it's named after (`FooTests.swift`, `foo.test.ts`, `foo_test.go`, `test_foo.py`), even from another folder.
+
+**Noise is folded,** with how many lines it changes, and doesn't count towards the layout:
+
+- lockfiles (`package-lock.json`, `Package.resolved`, `go.sum`…)
+- snapshots (`__snapshots__/`, `*-snapshots/`, `*.snap`)
+- minified files and source maps (`*.min.js`, `*.js.map`…)
+- build output (`dist/`, `node_modules/`, `.next/`, `DerivedData/`)
+- what `.gitattributes` marks as `linguist-generated`. It has the last word: `-linguist-generated` keeps any of the above unfolded. It is read from the base branch, so a pull request can't fold its own files
+- files only renamed or moved
+
+Changed images are never folded. `e` unfolds a file, or folds any other.
+
+`w` hides whitespace-only changes. That stays in the page's address, `?space=hide`.
+
 ### Keys
 
 They do nothing while you type in a field, and none sends anything to GitHub by itself.
@@ -174,6 +189,8 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `n` / `p` | Next / previous change |
 | `↓` / `↑` | Move the current line, once `n` or `p` has set one; with `Shift`, select a range |
 | `l` | Switch between a single diff and one file at a time |
+| `w` | Hide or show whitespace-only changes |
+| `e` | Fold or unfold the file |
 | `f` | Filter the list of files |
 | `h` | Description |
 | `?` | List the keys |

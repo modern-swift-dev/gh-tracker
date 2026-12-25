@@ -48,14 +48,15 @@
     // The browser doesn't draw rows that are off screen: this is the room it leaves them until it does.
     for (const chunk of body.querySelectorAll(".chunk")) chunk.style.containIntrinsicSize = `auto ${chunk.dataset.rows * ROW}px`;
   };
-  const load = async (file) => {
+  const isFolded = (file) => file.classList.contains("folded");
+  const load = async (file) => { // Not a folded one: most stay so.
     const body = bodyOf(file);
+    if (isFolded(file)) return;
     if (!("waiting" in body.dataset)) return;
     body.loading ??= (async () => {
-      const { base, old, new: head } = main().dataset;
       try {
         // Its name is already percent-encoded: it can be bytes that aren't text.
-        const response = await fetch(`${review}/file?base=${base}&old=${old}&new=${head}&path=${file.dataset.file}`);
+        const response = await fetch(`${review}/file?${main().dataset.query}&path=${file.dataset.file}`);
         body.innerHTML = await response.text();
         delete body.dataset.waiting;
         body.style.minHeight = "";
@@ -133,7 +134,7 @@
     const isPast = (row) => !line || !!(line.compareDocumentPosition(row) & (by > 0 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING));
     let target = by > 0 ? starts.find(isPast) : starts.filter(isPast).at(-1);
     while (!target) {
-      const list = shownFiles().filter((other) => other === file || other.dataset.lines !== "0");
+      const list = shownFiles().filter((other) => other === file || (other.dataset.lines !== "0" && !isFolded(other)));
       file = list[list.indexOf(file) + by];
       if (!file) return;
       await load(file);
@@ -180,6 +181,24 @@
   const filterFiles = () => {
     const term = $("file-filter").value.trim().toLowerCase();
     for (const link of diff.querySelectorAll(".files a")) link.parentElement.hidden = !link.title.toLowerCase().includes(term);
+    for (const folder of diff.querySelectorAll(".files section")) folder.hidden = !folder.querySelector("li:not([hidden])");
+  };
+
+  const toggleFold = (file) => {
+    if (!file) return;
+    file.classList.toggle("folded");
+    if (isFolded(file) && line?.closest(".file") === file) clearLine();
+    load(file);
+  };
+  diff.addEventListener("click", (event) => event.target.closest(".fold, .unfold") && toggleFold(event.target.closest(".file")));
+
+  // What the diff is narrowed to is in the page's address, and in every request for it.
+  const query = () => new URLSearchParams(location.search);
+  const narrow = (changes) => {
+    const wanted = query();
+    for (const [name, value] of Object.entries(changes)) value === null ? wanted.delete(name) : wanted.set(name, value);
+    history.replaceState(null, "", `${location.pathname}${wanted.size ? `?${wanted}` : ""}${location.hash}`);
+    return loadDiff(diff.querySelector("[data-new]")?.dataset.new);
   };
 
   diff.addEventListener("input", (event) => event.target.id === "file-filter" && filterFiles());
@@ -196,12 +215,14 @@
   });
 
   const loadDiff = async (head) => {
+    const wanted = query();
+    if (head) wanted.set("head", head);
     const started = Date.now();
     const elapsed = setInterval(() => {
       if (Date.now() - started > 3000 && $("elapsed")) $("elapsed").textContent = ` ${Math.round((Date.now() - started) / 1000)} s`;
     }, 1000);
     try {
-      diff.innerHTML = await (await fetch(`${review}/diff${head ? `?head=${head}` : ""}`)).text(); // A problem comes as HTML too.
+      diff.innerHTML = await (await fetch(`${review}/diff?${wanted}`)).text(); // A problem comes as HTML too.
     } catch {
       diff.innerHTML = '<p class="loading">gh-tracker doesn’t answer. Is it still running?</p>';
       return;
@@ -213,8 +234,7 @@
     current = line = null;
     selected = [];
     // The file in the address, or the first one.
-    const wanted = location.hash.slice(1);
-    current = files().find((file) => file.dataset.file === wanted) ?? null;
+    current = files().find((file) => file.dataset.file === location.hash.slice(1)) ?? null;
     const isFirst = !current;
     current ??= files()[0];
     setCurrent(current);
@@ -273,6 +293,8 @@
     { keys: ["n", "p"], text: "n / p", does: "Next / previous change", run: (key) => stepChange(key === "n" ? 1 : -1) },
     { keys: ["ArrowDown", "ArrowUp"], text: "↓ / ↑", does: "Move the current line, once n or p has set one; with Shift, select a range", run: (key, event) => stepLine(key === "ArrowDown" ? 1 : -1, event.shiftKey) },
     { keys: ["l"], text: "l", does: "Switch between a single diff and one file at a time", run: () => switchLayout() },
+    { keys: ["w"], text: "w", does: "Hide or show whitespace-only changes", run: () => narrow({ space: query().has("space") ? null : "hide" }) },
+    { keys: ["e"], text: "e", does: "Fold or unfold the file", run: () => toggleFold(currentFile()) },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },
     { keys: ["?"], text: "?", does: "List the keys", run: () => showKeys() },

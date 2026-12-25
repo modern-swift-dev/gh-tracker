@@ -119,7 +119,11 @@ def _commit(query: dict[str, list[str]], name: str) -> str | None:
 
 def _shown(query: dict[str, list[str]]) -> Shown | None:
     base, old, new = (_commit(query, name) for name in ("base", "old", "new"))
-    return Shown(base, old, new) if base and old and new else None
+    return Shown(base, old, new, _ignores_space(query)) if base and old and new else None
+
+
+def _ignores_space(query: dict[str, list[str]]) -> bool:
+    return query.get("space") == ["hide"]
 
 
 def _follow_window(days: str) -> FollowWindow:
@@ -256,7 +260,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
                 case "diff":
                     try:
-                        status, html = HTTPStatus.OK, app.reviews.diff(key, _commit(query, "head"))
+                        status, html = HTTPStatus.OK, app.reviews.diff(key, _commit(query, "head"), _ignores_space(query))
                     except ReviewError as error:
                         status, html = HTTPStatus.BAD_GATEWAY, app.reviews.problem(key, error)
                     self._html_part(status, html)

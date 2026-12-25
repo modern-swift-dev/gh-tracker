@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
 import unittest
+from html import unescape
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
@@ -193,9 +195,22 @@ class ReviewCase(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return body
 
+    def file(self, number: int, diff: str, path: str) -> str:
+        """One file of that diff, as the page asks for it."""
+        status, body = self.get(f"/review/acme/app/{number}/file?{shown_query(diff)}&path={quote(path, safe='')}")
+        self.assertEqual(status, 200, body)
+        return body
+
 
 def git(path: Path, *arguments: str) -> str:
     return _run("git", "-C", str(path), *arguments)
+
+
+def shown_query(diff: str) -> str:
+    """What the page sends back to ask for a part of that diff."""
+    match = re.search(r'data-query="([^"]+)"', diff)
+    assert match is not None
+    return unescape(match[1])
 
 
 def file_part(html: str, path: str) -> str:
@@ -211,4 +226,4 @@ def _run(*command: str, stdin: bytes | None = None) -> str:
     return result.stdout.decode().strip()
 
 
-__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "git", "repository", "user"]
+__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "git", "shown_query", "repository", "user"]

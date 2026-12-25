@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from enum import Enum
 
-from .git import FileChange, Hunk
+from .git import ChangeKind, FileChange, Hunk
 from .triage import Size
 
 
@@ -17,6 +18,98 @@ class Shown:
     base: str  # Where the pull request starts from its base branch.
     old: str
     new: str
+    ignore_space: bool = False
+
+
+class Noise(Enum):
+    """Why a file starts folded: nobody wrote it by hand, or it only moved."""
+
+    LOCKFILE = "Lockfile"
+    SNAPSHOT = "Snapshot"
+    MINIFIED = "Minified"
+    BUILD_OUTPUT = "Build output"
+    GENERATED = "Generated"
+    RENAMED = "Only renamed"
+
+
+_LOCKFILES = frozenset(
+    ".terraform.lock.hcl bun.lock bun.lockb cargo.lock cartfile.resolved composer.lock conan.lock deno.lock flake.lock gemfile.lock go.sum gradle.lockfile mix.lock"
+    " module.bazel.lock npm-shrinkwrap.json package-lock.json package.resolved packages.lock.json paket.lock pdm.lock pipfile.lock pixi.lock pnpm-lock.yaml podfile.lock"
+    " poetry.lock pubspec.lock uv.lock yarn.lock".split()
+)
+_SNAPSHOTS = re.compile(r"(^|/)(__snapshots__|[^/]*-snapshots)/|\.(snap|ambr)$", re.IGNORECASE)  # Jest, swift-snapshot-testing, Playwright, syrupy.
+_MINIFIED = re.compile(r"[.-]min\.(js|mjs|cjs|css)$|\.(js|mjs|cjs|css)\.map$", re.IGNORECASE)
+_BUILD_OUTPUT = re.compile(r"(^|/)(dist|node_modules|\.next|DerivedData)/")
+_IMAGE = re.compile(r"\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ReviewedFile:
+    change: FileChange
+    noise: Noise | None  # None when it starts unfolded.
+    beside_source: bool = False  # A test, listed right after the source file it's named after, in another folder.
+
+
+def noise_of(file: FileChange, is_generated: bool | None) -> Noise | None:
+    """`is_generated` is what the base branch's .gitattributes say, if they do: they have the last word."""
+    path = file.path
+    if file.kind is ChangeKind.RENAMED and file.old_oid == file.new_oid and file.old_mode == file.new_mode:
+        return Noise.RENAMED
+    if _IMAGE.search(path) or file.is_submodule or is_generated is False:
+        return None
+    if is_generated:
+        return Noise.GENERATED
+    if path.rpartition("/")[2].lower() in _LOCKFILES:
+        return Noise.LOCKFILE
+    if _SNAPSHOTS.search(path):
+        return Noise.SNAPSHOT
+    if _MINIFIED.search(path):
+        return Noise.MINIFIED
+    return Noise.BUILD_OUTPUT if _BUILD_OUTPUT.search(path) else None
+
+
+# foo.test.ts, foo_test.go, foo-spec.js, FooTests.swift, FooTest.java, test_foo.py. A capital or a separator is
+# required, so that `latest.ts` isn't the test of `la.ts`.
+_TEST_SUFFIX = re.compile(r"(?:[._-](?:tests?|spec|specs)|(?<=[a-z0-9])(?:Tests?|Specs?))$")
+_TEST_PREFIX = re.compile(r"^test[_-]")
+
+
+def _tested_name(path: str) -> str | None:
+    """The name, without extension, of the source file a test is named after; None when it isn't a test."""
+    stem = path.rpartition("/")[2].rpartition(".")[0]
+    name = _TEST_SUFFIX.sub("", _TEST_PREFIX.sub("", stem))
+    return name.lower() if name and name != stem else None
+
+
+def _folder(path: str) -> str:
+    return path.rpartition("/")[0]
+
+
+def in_reading_order(files: Sequence[ReviewedFile]) -> list[ReviewedFile]:
+    """By folder, then by name, with each test right after the source file it's named after."""
+    sources: dict[str, list[str]] = {}
+    for file in files:
+        path = file.change.path
+        if _tested_name(path) is None:
+            sources.setdefault(path.rpartition("/")[2].rpartition(".")[0].lower(), []).append(path)
+
+    def order(file: ReviewedFile) -> tuple[str, str, bool, str]:
+        path = file.change.path
+        source = _source_of(path, sources)
+        return _folder(source or path), (source or path), source is not None, path
+
+    return [
+        replace(file, beside_source=(source := _source_of(file.change.path, sources)) is not None and _folder(source) != _folder(file.change.path))
+        for file in sorted(files, key=order)
+    ]
+
+
+def _source_of(path: str, sources: Mapping[str, Sequence[str]]) -> str | None:
+    """The changed source file a test is named after: with the same extension, and the closest by folder."""
+    extension = path.rpartition(".")[2]
+    candidates = [source for source in sources.get(_tested_name(path) or "", ()) if source.rpartition(".")[2][:2] == extension[:2]]  # .tsx for .ts.
+    parts = set(_folder(path).split("/"))
+    return max(candidates, key=lambda source: len(parts & set(_folder(source).split("/"))), default=None)
 
 
 class Layout(Enum):
@@ -24,9 +117,9 @@ class Layout(Enum):
     FILES = "files"  # One file's diff at a time.
 
     @classmethod
-    def of(cls, files: Sequence[FileChange]) -> Layout:
-        """By how many lines the diff changes, never by how many commits it has."""
-        return cls.FILES if Size.of_lines(sum(file.lines for file in files)) is Size.HUGE else cls.SINGLE
+    def of(cls, files: Sequence[ReviewedFile]) -> Layout:
+        """By how many lines the diff changes, without the folded files, never by how many commits it has."""
+        return cls.FILES if Size.of_lines(sum(file.change.lines for file in files if file.noise is None)) is Size.HUGE else cls.SINGLE
 
 
 @dataclass(frozen=True)
