@@ -257,6 +257,8 @@ GitHub only takes comments on the lines its own diff shows: the changed ones and
 - The pull request's row says how many there are. When a pull request leaves the page, because it was merged or closed for example, your drafts are kept until you delete or send them, and the page lists it at the bottom.
 - Comments go on the pull request's latest commit. When the diff doesn't end there, because you narrowed it to some commits or new ones arrived, `c` offers to go there instead.
 
+**New commits never lose a comment.** Yours stay as they are until you choose to show the new commits. Then each one goes where its lines are now, after a force-push or a rename too. When its lines changed, or are no longer part of the diff, the comment is listed with the code it was about, for you to place again, move to the summary or delete. No review is sent while some are left; the top of the page says how many.
+
 ### Sending your review
 
 `a`, or **Review…** at the top, opens a form to approve, request changes or only comment, with a summary in Markdown. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen, with all your comments: the author gets one notification. An approval can go without a summary, and so can the others when you wrote comments. On your own pull requests, you can only comment.

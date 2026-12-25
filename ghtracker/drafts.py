@@ -18,7 +18,8 @@ class Draft:
     path: str
     span: Span | None  # None for a comment on the whole file.
     body: str
-    commit: str  # The pull request's latest one when it was written.
+    base: str  # Where the pull request started from its base branch when it was written, and its latest commit then.
+    commit: str
     code: tuple[str, ...]  # The lines it is on, as they were.
 
 
@@ -98,11 +99,11 @@ class Drafts:
 
 def _json(draft: Draft) -> dict[str, Any]:
     lines = {"start": place_json(draft.span.start), "end": place_json(draft.span.end)} if draft.span else None
-    return {"id": draft.id, "path": draft.path, "lines": lines, "body": draft.body, "commit": draft.commit, "code": draft.code}
+    return {"id": draft.id, "path": draft.path, "lines": lines, "body": draft.body, "base": draft.base, "commit": draft.commit, "code": draft.code}
 
 
 def _draft(content: dict[str, Any]) -> Draft:
-    return Draft(content["id"], content["path"], span_from(content["lines"]), content["body"], content["commit"], tuple(content["code"]))
+    return Draft(content["id"], content["path"], span_from(content["lines"]), content["body"], content["base"], content["commit"], tuple(content["code"]))
 
 
 def place_json(place: Place) -> dict[str, str | int]:

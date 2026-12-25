@@ -573,6 +573,8 @@
     }
     clearLine();
     current = null;
+    const { base, head: latest } = diff.querySelector(".above")?.dataset ?? {};
+    if (draftsAt !== `${base} ${latest}`) loadDrafts();
     updateTimes();
     filterCommits();
     listCommits(commitsOpen);
@@ -635,8 +637,8 @@
       while (unsaved.has(saving)) {
         const sent = text;
         const { problem = null, again = false } = await send(sent);
-        saving.failed = problem !== null;
-        status.classList.toggle("failed", saving.failed);
+        saving.problem = problem;
+        status.classList.toggle("failed", problem !== null);
         if (problem) {
           status.textContent = `Not saved. ${problem}`;
           if (!sent.trim()) unsaved.delete(saving);
@@ -649,7 +651,7 @@
       }
     };
     const saving = {
-      failed: false,
+      problem: null, // Why the last text isn't saved, if it isn't.
       change: (value) => {
         text = value;
         unsaved.add(saving);
@@ -665,9 +667,10 @@
     return saving;
   };
   addEventListener("pagehide", () => { for (const saving of unsaved) saving.leave(); });
-  addEventListener("beforeunload", (event) => [...unsaved].some((saving) => saving.failed) && event.preventDefault());
+  addEventListener("beforeunload", (event) => [...unsaved].some((saving) => saving.problem) && event.preventDefault());
 
   // Your comments, by id. Each has one box, on its line, or at the top of its file when the diff doesn't show that line.
+  // Those on lines that new commits changed are lost: they wait for you to place them again.
   const drafts = new Map();
   const written = () => [...drafts.values()].filter((draft) => draft.body.trim());
   const whereText = ({ start, end }) => {
@@ -680,10 +683,23 @@
     const status = make("span", { className: "saved" });
     const [where, area] = [make("span"), make("textarea", { value: draft.body, placeholder: "Comment, in Markdown" })];
     const suggest = button("Suggest a change", () => suggestChange(draft, area), { title: "Adds the code, for you to change" });
+    const code = make("pre");
+    const forLost = [
+      button("Place it again", () => {
+        $("drafts").close();
+        place(draft);
+        if (fileNamed(draft.file)) show(fileNamed(draft.file));
+        say("Go to the line it is about now, or select a range, then press c or “Place it here”. Esc cancels.");
+      }),
+      button("Move it to the summary", () => moveToSummary(draft)),
+    ];
     draft.describe = () => {
-      where.textContent = whereText(draft);
+      where.textContent = !draft.isLost ? whereText(draft) : draft.end ? "The code it was on changed" : "The pull request doesn’t change this file anymore";
       area.ariaLabel = `Comment on ${draft.name}. ${where.textContent}`;
-      suggest.hidden = !draft.code.length || draft.start.side === "LEFT" || draft.end.side === "LEFT";
+      code.textContent = draft.code.join("\n");
+      code.hidden = !draft.code.length;
+      suggest.hidden = draft.isLost || !draft.code.length || draft.start.side === "LEFT" || draft.end.side === "LEFT";
+      for (const action of forLost) action.hidden = !draft.isLost;
     };
     draft.saving = saver(async (body, isLeaving) => {
       try {
@@ -699,7 +715,7 @@
       }
     }, status);
     const remove = button("Delete", () => (!area.value.trim() || confirm("Delete this comment?")) && dropDraft(draft));
-    draft.box = make("section", { className: "draft" }, make("p", { className: "where" }, where, status), area, make("p", {}, suggest, remove));
+    draft.box = make("section", { className: draft.isLost ? "draft lost" : "draft" }, make("p", { className: "where" }, where, status), code, area, make("p", {}, suggest, ...forLost, remove));
     area.addEventListener("input", () => {
       draft.body = area.value;
       draft.saving.change(area.value);
@@ -717,6 +733,22 @@
     drafts.delete(draft.id);
     countDrafts();
     if (!written().length) $("drafts").close();
+  };
+  let placing = null; // The lost comment that goes on the next line picked.
+  const place = (draft) => {
+    placing = draft;
+    commentHere.textContent = draft ? "Place it here" : "Comment";
+  };
+  const fenceFor = (code) => "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+  const moveToSummary = async (draft) => {
+    const code = draft.code.join("\n");
+    const fence = fenceFor(code);
+    const about = `\`${draft.name}\`:\n${code && `${fence}\n${code}\n${fence}\n`}`;
+    const { summary } = finishForm.elements;
+    summary.value = `${summary.value.trim()}\n\n${about}${draft.body}`.trim();
+    summarySaving.change(summary.value);
+    await summarySaving.now();
+    if (!summarySaving.problem) dropDraft(draft);
   };
   const isPlaced = ({ end, commit }) => {
     const shown = new URLSearchParams(main()?.dataset.query);
@@ -742,25 +774,34 @@
   };
   const countDrafts = () => {
     const count = written().length;
+    const lost = written().filter((draft) => draft.isLost).length;
     if ($("show-drafts")) {
       $("show-drafts").hidden = !count;
-      $("show-drafts").textContent = plural(count, "unsent comment");
+      $("show-drafts").textContent = plural(count, "unsent comment") + (lost ? `, ${lost} to place again` : "");
     }
     const withIt = finishForm.querySelector(".with-it");
     withIt.hidden = !count;
-    withIt.replaceChildren(`${plural(count, "comment")} will be sent with it. `, button("Read over", () => {
+    const text = lost ? `${lost} of your ${plural(count, "comment")} ${lost === 1 ? "is" : "are"} on code that changed: place again, move here or delete first. ` : `${plural(count, "comment")} will be sent with it. `;
+    withIt.replaceChildren(text, button("Read over", () => {
       finishing.close();
       listDrafts();
     }));
   };
+  let draftsAt = null; // The version of the pull request they are placed on.
   const loadDrafts = async () => {
-    const { summary, comments } = await (await fetch(`${review}/drafts`)).json();
+    await Promise.all([...unsaved].map((saving) => saving.now()));
+    const { base, head } = diff.querySelector(".above")?.dataset ?? {};
+    draftsAt = head && `${base} ${head}`;
+    const { summary, comments } = await (await fetch(`${review}/drafts${head ? `?base=${base}&old=${base}&new=${head}` : ""}`)).json();
     for (const draft of drafts.values()) draft.box.remove();
     drafts.clear();
     for (const comment of comments) addDraft(comment);
     finishForm.elements.summary.value = summary;
+    place(null);
     placeDrafts();
     countDrafts();
+    const lost = comments.filter((comment) => comment.isLost).length;
+    if (lost) say(`${plural(lost, "unsent comment")} on code that changed since.`, button("See them", listDrafts));
   };
   // On the current line or range, or on the whole of `onFile`, as for a submodule: its lines are another repository's.
   const comment = async (onFile) => {
@@ -775,16 +816,22 @@
     if (isFolded(file)) toggleFold(file);
     await load(file);
     const [start, end] = onFile || line.closest(".submodule") ? [null, null] : [placeOf(selected.start), placeOf(line)];
-    const place = JSON.stringify([start, end]);
-    const there = [...drafts.values()].find((draft) => draft.file === file.dataset.file && JSON.stringify([draft.start, draft.end]) === place);
-    if (there) return there.box.querySelector("textarea").focus();
-    const draft = { id: crypto.randomUUID().replaceAll("-", ""), file: file.dataset.file, name: file.querySelector(".name").textContent, start, end, body: "", commit: headShown(), code: [] };
+    const at = JSON.stringify([start, end]);
+    const there = [...drafts.values()].find((draft) => draft.file === file.dataset.file && JSON.stringify([draft.start, draft.end]) === at);
+    if (there && !placing) return there.box.querySelector("textarea").focus();
+    const draft = { id: crypto.randomUUID().replaceAll("-", ""), file: file.dataset.file, name: file.querySelector(".name").textContent, start, end, body: placing?.body ?? "", commit: headShown(), code: [], isLost: false };
     const area = addDraft(draft);
-    draft.saving.change(""); // Says whether GitHub takes a comment there, and gives the code to suggest.
-    draft.saving.now();
+    draft.saving.change(draft.body); // Says whether GitHub takes a comment there, and gives the code to suggest.
+    const saved = draft.saving.now();
     placeDrafts(file);
     area.focus({ preventScroll: true });
     draft.box.scrollIntoView({ block: "nearest" });
+    if (!placing) return;
+    const replaced = placing;
+    await saved;
+    const { problem } = draft.saving;
+    dropDraft(problem ? draft : replaced);
+    problem ? say(problem) : place(null);
   };
   const showLatest = () => {
     $("said").hidden = true;
@@ -794,7 +841,7 @@
   };
   const suggestChange = (draft, area) => {
     const code = draft.code.join("\n").replaceAll("\r", "");
-    const fence = "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+    const fence = fenceFor(code);
     const [from, to] = [area.selectionStart, area.selectionEnd];
     const opening = `${from && area.value[from - 1] !== "\n" ? "\n" : ""}${fence}suggestion\n`;
     area.setRangeText(`${opening}${code}\n${fence}\n`, from, to);
@@ -806,7 +853,7 @@
   const listDrafts = () => {
     const dialog = $("drafts");
     const order = files().map((file) => file.dataset.file);
-    const all = written().sort((a, b) => order.indexOf(a.file) - order.indexOf(b.file) || (a.end?.line ?? 0) - (b.end?.line ?? 0));
+    const all = written().sort((a, b) => b.isLost - a.isLost || order.indexOf(a.file) - order.indexOf(b.file) || (a.end?.line ?? 0) - (b.end?.line ?? 0));
     if (!all.length) return say("You have no unsent comment.");
     const items = all.map((draft) => {
       const file = fileNamed(draft.file);
@@ -815,7 +862,7 @@
         isPlaced(draft) ? reveal(file, draft.end.side, draft.end.line) : show(file);
       };
       const name = make("p", { className: "name" }, file ? button(draft.name, goTo, { title: "Go to it" }) : draft.name);
-      return make("li", {}, name, ...(draft.code.length ? [make("pre", { textContent: draft.code.join("\n") })] : []), draft.box);
+      return make("li", {}, name, draft.box);
     });
     dialog.replaceChildren(make("h2", { textContent: plural(all.length, "unsent comment") }), make("ol", {}, ...items));
     dialog.showModal();
@@ -860,7 +907,7 @@
       await Promise.all([...unsaved].map((saving) => saving.now()));
       if (unsaved.size) return refuse("Some of what you wrote isn’t saved, so nothing was sent. Close this to see why.");
       const { verdict, summary } = finishForm.elements;
-      const answer = await post("send", { verdict: verdict.value, summary: summary.value, commit: headShown(), despiteNewCommits });
+      const answer = await post("send", { verdict: verdict.value, summary: summary.value, base: diff.querySelector(".above").dataset.base, commit: headShown(), despiteNewCommits });
       if (answer.ok) return showSent(answer.next);
       const more = [];
       if (answer.pending) more.push(" ", Object.assign(link(answer.pending, "Open it ↗"), { target: "_blank", rel: "noopener" }));
@@ -983,7 +1030,10 @@
   document.addEventListener("click", (event) => event.target.closest("#show-keys") && showKeys());
   const escape = () => {
     const filter = $("file-filter");
-    if (filter?.value) {
+    if (placing) {
+      place(null);
+      $("said").hidden = true;
+    } else if (filter?.value) {
       filter.value = "";
       filterFiles();
     } else {
@@ -1003,6 +1053,5 @@
   });
 
   updateTimes();
-  loadDrafts();
   Promise.all([loadDiff(), loadDetails()]).then(checkNews);
 })();

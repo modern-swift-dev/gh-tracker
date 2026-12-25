@@ -1016,7 +1016,7 @@ class SendReviewTests(ReviewCase):
         self.refresh()
 
     def send(self, number: int = 2, verdict: str = "APPROVE", summary: str = "", **more: Any) -> tuple[int, dict[str, Any]]:
-        return self.post(f"/review/acme/app/{number}/send", {"verdict": verdict, "summary": summary, "commit": self.heads[number]} | more)
+        return self.post(f"/review/acme/app/{number}/send", {"verdict": verdict, "summary": summary, "base": self.origin.head, "commit": self.heads[number]} | more)
 
     def test_it_is_sent_with_the_commit_on_screen(self) -> None:
         status, answer = self.send(summary="Fine & <b>good</b>")
@@ -1067,7 +1067,7 @@ class SendReviewTests(ReviewCase):
         self.assertEqual(self.send(4, "COMMENT", "x")[0], 200)
 
     def test_nothing_is_sent_without_the_token_or_a_summary(self) -> None:
-        body = {"verdict": "APPROVE", "summary": "", "commit": self.heads[1]}
+        body = {"verdict": "APPROVE", "summary": "", "base": self.origin.head, "commit": self.heads[1]}
         self.assertEqual(self.fetch("POST", "/review/acme/app/1/send", None, body)[0], 403)
         self.assertEqual(self.fetch("GET", "/review/acme/app/1/send")[0], 404)
         self.assertEqual(self.send(verdict="COMMENT", summary=" ")[0], 409)

@@ -131,6 +131,12 @@ def _hex(value: str, length: int) -> str:
     return value
 
 
+def _whole(request: dict[str, Any]) -> Shown:
+    """The whole diff a page shows, for what it sends. Raises ValueError or KeyError."""
+    base = _hex(request["base"], 40)
+    return Shown(base, base, _hex(request["commit"], 40))
+
+
 def _shown(query: dict[str, list[str]]) -> Shown | None:
     base, old, new = (_commit(query, name) for name in ("base", "old", "new"))
     return Shown(base, old, new, _ignores_space(query), _is_split(query), _is_tree(query), old_base=_commit(query, "was")) if base and old and new else None
@@ -314,7 +320,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "writer" if (shown := _shown(query)) and "path" in query and (side := _side(query)):
                     self._answer(partial(app.reviews.writer, key, shown, _path(query), side, _number(query, "line")))
                 case "drafts":
-                    self._json(HTTPStatus.OK, app.reviews.drafts(key))
+                    self._json(HTTPStatus.OK, app.reviews.drafts(key, _shown(query)))
                 case "news" if commit := _commit(query, "shown"):
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
@@ -410,13 +416,12 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             """What a review page asks to do. Raises ValueError, KeyError or TypeError when the request is malformed."""
             match part:
                 case "draft":
-                    base, commit = _hex(request["base"], 40), _hex(request["commit"], 40)
                     path = unquote(request["file"], errors="surrogateescape")
-                    return partial(self._save_draft, key, _hex(request["id"], 32), Shown(base, base, commit), path, span_from(request["lines"]), str(request["body"]))
+                    return partial(self._save_draft, key, _hex(request["id"], 32), _whole(request), path, span_from(request["lines"]), str(request["body"]))
                 case "summary":
                     return partial(self._save_summary, key, str(request["body"]))
                 case "send":
-                    return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), str(request["commit"]), request.get("despiteNewCommits") is True)
+                    return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _whole(request), request.get("despiteNewCommits") is True)
                 case _:
                     return partial(self._json, HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
@@ -430,11 +435,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             app.reviews.save_summary(key, summary)
             self._json(HTTPStatus.OK, {})
 
-        def _send_review(self, key: PullKey, verdict: Verdict, summary: str, commit: str, despite_new_commits: bool) -> None:
+        def _send_review(self, key: PullKey, verdict: Verdict, summary: str, shown: Shown, despite_new_commits: bool) -> None:
             """Sends a review to GitHub, and answers with the next pull request that waits for yours."""
             order = _waiting_for_review(app)  # Before this one leaves it.
             try:
-                app.reviews.send(key, verdict, summary, commit, despite_new_commits)
+                app.reviews.send(key, verdict, summary, shown, despite_new_commits)
             except NotSent as error:
                 self._json(HTTPStatus.CONFLICT, {"error": error.reason, "pending": error.pending_url, "head": error.new_head})
                 return

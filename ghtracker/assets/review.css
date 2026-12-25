@@ -187,6 +187,9 @@
 .draft { margin: 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--focus); font: 13px/1.5 system-ui, sans-serif; }
 .draft textarea { min-height: 62px; max-height: 60vh; field-sizing: content; }
 .draft p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 6px; }
+.draft pre { max-height: 124px; margin: 0 0 8px; padding: 2px 10px; overflow: auto; background: var(--bg); font: var(--code); tab-size: 4; }
+.diffs .draft:not(.lost) pre, .draft pre[hidden] { display: none; } /* They are on it. */
+.draft.lost { border-left-color: var(--warning); }
 .draft p:last-child { margin: 6px 0 0; }
 .draft .where { font-weight: 600; }
 .saved { margin: 4px 0 0; color: var(--muted); font-size: 12px; font-weight: 400; }
@@ -230,7 +233,6 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 .drafts { width: min(820px, 92vw); max-height: 84vh; }
 .drafts ol { display: grid; gap: 18px; margin: 0; padding: 0; list-style: none; }
 .drafts .name { margin: 0 0 4px; font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
-.drafts pre { max-height: 124px; margin: 0; padding: 2px 12px; overflow: auto; background: var(--bg); font: var(--code); tab-size: 4; }
 
 .keys { padding: 16px 20px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; }
 .keys::backdrop { background: rgb(0 0 0 / .35); }

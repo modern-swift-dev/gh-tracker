@@ -18,7 +18,7 @@ from .github import DetailedPR, FetchError, Store
 from .model import PullRequestState, Review, Verdict
 from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
-from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, Side, Span, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, is_image, noise_of, with_gaps, within_gap
+from .review import CommitStrip, Folder, Layout, Place, ReviewedFile, Shown, Side, Span, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, is_image, moved_line, noise_of, with_gaps, within_gap
 from .triage import Role, TriagedPR
 
 
@@ -254,14 +254,54 @@ class Reviews:
         except GitError as error:
             raise ReviewError(str(error)) from error
 
-    def drafts(self, key: PullKey) -> dict[str, Any]:
-        """What you wrote and haven't sent."""
+    def drafts(self, key: PullKey, shown: Shown | None) -> dict[str, Any]:
+        """What you wrote and haven't sent: with the whole diff the page shows, on its lines, or lost when they changed."""
         with self._saving:
             drafts = self._drafts.of(key.repo, key.number)
-        return {"summary": drafts.summary, "comments": [
-            {"id": draft.id, "file": file_key(draft.path), "name": shown_path(draft.path), "body": draft.body, "commit": draft.commit} | _lines_json(draft.span, draft.code)
-            for draft in drafts.comments
-        ]}
+        comments = []
+        for draft in drafts.comments:
+            carried = self._carried(key, draft, shown) if shown else draft
+            at = carried or draft
+            comments.append({"id": at.id, "file": file_key(at.path), "name": shown_path(at.path), "body": at.body, "commit": at.commit, "isLost": carried is None} | _lines_json(at.span, at.code))
+        return {"summary": drafts.summary, "comments": comments}
+
+    def _carried(self, key: PullKey, draft: Draft, shown: Shown) -> Draft | None:
+        """The comment on another version of the pull request, whose whole diff is `shown`. None when the lines it is on
+        changed, or aren't in that diff."""
+        if (draft.base, draft.commit) == (shown.base, shown.new):
+            return draft
+        try:
+            clone = self._clones.find(key.repo)
+            self._clones.fetch_commit(clone, key.number, draft.commit)  # A force-push can have dropped it.
+            then, now = _changes(clone, Shown(draft.base, draft.base, draft.commit)), _changes(clone, shown)
+            names = frozenset(name for file in (*then, *now) for name in (file.path, file.old_path))
+            in_new, in_old = (changes(clone, old, new, attributes=shown.base, among=names) for old, new in ((draft.commit, shown.new), (draft.base, shown.base)))
+            path = next((file.path for file in in_new if file.old_path == draft.path), draft.path)
+            file = next((file for file in now if file.path == path), None)
+            if file is None:
+                return None
+            carried = replace(draft, path=path, base=shown.base, commit=shown.new)
+            if draft.span is None:
+                return carried
+            if file.is_binary or file.is_submodule:
+                return None
+            old_path = next(file.old_path for file in then if file.path == draft.path)
+
+            def moved(place: Place) -> int | None:
+                files, name, old, new = (in_new, draft.path, draft.commit, shown.new) if place.side is Side.NEW else (in_old, old_path, draft.base, shown.base)
+                change = next((file for file in files if file.old_path == name), None)
+                if change is None:
+                    return place.line
+                return None if change.is_binary else moved_line(hunks(clone, old, new, [change])[change.path], place.line)
+
+            start, end = moved(draft.span.start), moved(draft.span.end)
+            if start is None or end is None:
+                return None
+            span = Span(Place(draft.span.start.side, start), Place(draft.span.end.side, end))
+            found = commented_lines(hunks(clone, shown.old, shown.new, [file])[path], span)
+            return replace(carried, span=found[0]) if found and found[1] == draft.code else None
+        except GitError:
+            return None  # Its commit can't be read anymore.
 
     def save_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str) -> dict[str, Any]:
         """Keeps a comment, written on the whole diff `shown`, or deletes it when its text is empty. Returns the lines it
@@ -282,20 +322,20 @@ class Reviews:
             if file is None:
                 raise ReviewError("The pull request doesn’t change that file.")
             if span is None:
-                return Draft(id, path, None, body, shown.new, ())
+                return Draft(id, path, None, body, shown.base, shown.new, ())
             its_hunks = () if file.is_binary or file.is_submodule else hunks(clone, shown.old, shown.new, [file])[path]
         except GitError as error:
             raise ReviewError(str(error)) from error
         if (found := commented_lines(its_hunks, span)) is None:
             raise ReviewError("GitHub only takes comments on the changed lines and the 3 around them, and not across lines left out.")
-        return Draft(id, path, found[0], body, shown.new, found[1])
+        return Draft(id, path, found[0], body, shown.base, shown.new, found[1])
 
     def save_summary(self, key: PullKey, summary: str) -> None:
         self._drafts.save_summary(key.repo, key.number, self._title(key), summary)
 
-    def send(self, key: PullKey, verdict: Verdict, summary: str, commit: str, despite_new_commits: bool) -> None:
-        """Sends your review of that commit to GitHub, with the comments you wrote on it. Raises NotSent, and keeps
-        everything you wrote."""
+    def send(self, key: PullKey, verdict: Verdict, summary: str, shown: Shown, despite_new_commits: bool) -> None:
+        """Sends your review to GitHub, with the comments you wrote, on the commit that `shown`, the whole diff, ends at.
+        Raises NotSent, and keeps everything you wrote."""
         try:
             detailed = self._store.read_details(key.repo, key.number)
         except FetchError as error:
@@ -308,12 +348,13 @@ class Reviews:
         comments = self._drafts.of(key.repo, key.number).comments
         if not summary.strip() and not comments and verdict is not Verdict.APPROVE:
             raise NotSent("Write a summary or a comment first: only an approval can go without.")
-        if details.head_oid != commit and not despite_new_commits:
+        if details.head_oid != shown.new and not despite_new_commits:
             raise NotSent("It got new commits since the ones you see.", new_head=details.head_oid)
-        if any(draft.commit != commit for draft in comments):
-            raise NotSent("Some of your comments are on commits before the ones you see. Delete them, or write them again.")
+        placed = [carried for draft in comments if (carried := self._carried(key, draft, shown))]
+        if lost := len(comments) - len(placed):
+            raise NotSent(f"{lost} of your comments {'is' if lost == 1 else 'are'} on lines that changed since. Place them again, move them to the summary or delete them first.")
         try:
-            self._store.send_review(key.repo, key.number, details.id, verdict, summary, commit, comments)
+            self._store.send_review(key.repo, key.number, details.id, verdict, summary, shown.new, placed)
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
         self._drafts.forget_sent(key.repo, key.number, comments)

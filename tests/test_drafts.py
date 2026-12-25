@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from ghtracker.config import ROOT
 
-from .review_case import ReviewCase, shown_query
+from .review_case import Files, ReviewCase, shown_query
 
 OLD = "".join(f"line {number}\n" for number in range(1, 41))
 # Lines 10 and 11 become 10, new and 11b; line 30 goes.
@@ -32,8 +32,8 @@ class DraftCase(ReviewCase):
         request = {"id": f"{id:032x}", "file": quote(path, safe=""), "lines": lines, "body": body, "base": self.base, "commit": self.head}
         return self.post(f"/review/acme/app/{number}/draft", request | more)
 
-    def drafts(self, number: int = 7) -> dict[str, Any]:
-        status, body = self.get(f"/review/acme/app/{number}/drafts")
+    def drafts(self, number: int = 7, query: str = "") -> dict[str, Any]:
+        status, body = self.get(f"/review/acme/app/{number}/drafts{query}")
         self.assertEqual(status, 200)
         return json.loads(body)  # type: ignore[no-any-return]
 
@@ -41,7 +41,7 @@ class DraftCase(ReviewCase):
         return [comment["body"] for comment in self.drafts()["comments"]]
 
     def send(self, verdict: str = "COMMENT", summary: str = "", **more: Any) -> tuple[int, dict[str, Any]]:
-        return self.post("/review/acme/app/7/send", {"verdict": verdict, "summary": summary, "commit": self.head} | more)
+        return self.post("/review/acme/app/7/send", {"verdict": verdict, "summary": summary, "base": self.base, "commit": self.head} | more)
 
 
 class WriteTests(DraftCase):
@@ -49,7 +49,7 @@ class WriteTests(DraftCase):
         self.assertEqual(self.write("Why?"), (200, {"start": {"side": "RIGHT", "line": 11}, "end": {"side": "RIGHT", "line": 11}, "code": ["new"]}))
         self.assertEqual(self.drafts()["comments"], [{
             "id": f"{1:032x}", "file": "app.py", "name": "app.py", "body": "Why?", "commit": self.head,
-            "start": {"side": "RIGHT", "line": 11}, "end": {"side": "RIGHT", "line": 11}, "code": ["new"],
+            "start": {"side": "RIGHT", "line": 11}, "end": {"side": "RIGHT", "line": 11}, "code": ["new"], "isLost": False,
         }])
 
     def test_a_range_on_either_side(self) -> None:
@@ -174,12 +174,79 @@ class SendTests(DraftCase):
         self.assertEqual((status, self.github.sent, self.github.pending), (409, [], None))
         self.assertIn("refused.png", answer["error"])
 
-    def test_those_on_an_older_commit_are_not_sent_as_if_on_the_latest(self) -> None:
-        self.write("Why?")
-        self.head = self.origin.open_pull(7, self.origin.commit_aside({"app.py": "x\n" + NEW}))
-        self.github.details[7]["headRefOid"] = self.head
-        self.assertEqual(self.send()[0], 409)
-        self.assertEqual((self.github.sent, self.bodies()), ([], ["Why?"]))
+
+class NewCommitsTests(DraftCase):
+    """Comments written before a push, once the page shows its commits."""
+
+    def push(self, files: Files) -> None:
+        """Forced: the new commit doesn't have the last one."""
+        self.head = self.origin.open_pull(7, self.origin.commit_aside(files))
+        self.github.nodes[7]["headRefOid"] = self.github.details[7]["headRefOid"] = self.head
+        self.refresh()
+        self.base = shown_query(self.diff(7)).split("base=")[1][:40]
+
+    def shown(self) -> list[tuple[str, str, int | None, bool]]:
+        """Each comment's text, file, last line, and whether it is to be placed again."""
+        comments = self.drafts(query=f"?base={self.base}&old={self.base}&new={self.head}")["comments"]
+        return [(comment["body"], comment["name"], comment["end"] and comment["end"]["line"], comment["isLost"]) for comment in comments]
+
+    def test_unchanged_lines_take_their_comment_along(self) -> None:
+        self.write("new")
+        self.write("old", ("LEFT", 11), id=2)
+        self.write("range", ("RIGHT", 10), ("RIGHT", 12), id=3)
+        self.write("both", ("LEFT", 11), ("RIGHT", 12), id=4)
+        self.push({"app.py": "first\n" + NEW})
+        self.assertEqual(self.shown(), [("new", "app.py", 12, False), ("old", "app.py", 11, False), ("range", "app.py", 13, False), ("both", "app.py", 13, False)])
+        self.assertEqual(self.send()[0], 200)
+        self.assertEqual([(comment["body"], comment["line"], comment.get("start_line")) for comment in self.github.sent[0]["comments"]], [("new", 12, None), ("old", 11, None), ("range", 13, 11), ("both", 13, 11)])
+        self.assertEqual(self.github.sent[0]["commit_id"], self.head)
+
+    def test_changed_lines_leave_it_to_place_again(self) -> None:
+        self.write("changed")
+        self.write("fine", ("RIGHT", 12), id=2)
+        self.write("around", ("RIGHT", 10), ("RIGHT", 12), id=3)
+        self.push({"app.py": NEW.replace("new\n", "newer\n")})
+        self.assertEqual(self.shown(), [("changed", "app.py", 11, True), ("fine", "app.py", 12, False), ("around", "app.py", 12, True)])
+        self.assertEqual(self.drafts()["comments"][0]["code"], ["new"])
+        status, answer = self.send(summary="x")
+        self.assertEqual((status, self.github.sent, len(self.bodies())), (409, [], 3))
+        self.assertIn("2 of your comments", answer["error"])
+        self.write("", id=1)
+        self.write("", id=3)
+        self.assertEqual(self.send()[0], 200)
+
+    def test_a_line_that_left_the_diff(self) -> None:
+        self.write("gone", ("RIGHT", 29))
+        self.push({"app.py": NEW.replace("line 31\n", "line 30\nline 31\n")})  # Line 30 is back: nothing changes there.
+        self.assertEqual(self.shown(), [("gone", "app.py", 29, True)])
+
+    def test_a_file_that_was_renamed_or_dropped(self) -> None:
+        self.write("line")
+        self.write("dark", None, path="logo.png", id=2)
+        self.push({"app.py": None, "main.py": NEW, "logo.png": b"\x89PNG\0other"})
+        self.assertEqual(self.shown(), [("line", "main.py", 11, False), ("dark", "logo.png", None, False)])
+        self.push({"app.py": OLD + "more\n"})
+        self.assertEqual(self.shown(), [("line", "app.py", 11, True), ("dark", "logo.png", None, True)])
+
+    def test_a_rebase_moves_those_on_the_old_version(self) -> None:
+        self.write("old", ("LEFT", 11))
+        self.write("new", id=2)
+        self.origin.commit({"app.py": "top\n" + OLD}, "Meanwhile")
+        self.push({"app.py": "top\n" + NEW})
+        self.assertEqual(self.shown(), [("old", "app.py", 12, False), ("new", "app.py", 12, False)])
+
+    def test_until_then_they_stay_as_they_are(self) -> None:
+        self.write("changed")
+        before = self.drafts()
+        self.push({"app.py": NEW.replace("new\n", "newer\n")})
+        self.shown()
+        self.assertEqual(self.drafts(), before)
+
+    def test_the_commit_it_was_written_on_can_be_gone(self) -> None:
+        self.write("new")
+        path = next((self.tmp / "drafts").glob("*/*/7.json"))
+        path.write_text(path.read_text().replace(self.head, "1" * 40))
+        self.assertEqual(self.shown(), [("new", "app.py", 11, True)])
 
 
 class ListTests(DraftCase):

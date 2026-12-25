@@ -333,6 +333,18 @@ def commented_lines(hunks: Sequence[Hunk], span: Span) -> tuple[Span, tuple[str,
     return None
 
 
+def moved_line(hunks: Sequence[Hunk], number: int) -> int | None:
+    """Where a line of the old version of a file is in the new one; None when it changed or is gone."""
+    moved = number
+    for hunk in hunks:
+        if number < hunk.old_start:
+            break
+        if number < hunk.old_start + hunk.old_count:
+            return next(line.new for line in hunk.lines if line.old == number)
+        moved = number - (hunk.old_start + hunk.old_count) + hunk.new_start + hunk.new_count
+    return moved
+
+
 def _number(line: Line, side: Side) -> int | None:
     return line.old if side is Side.OLD else line.new
 
