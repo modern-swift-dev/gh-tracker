@@ -1,15 +1,36 @@
 // Colours code in the background, a whole version of a file at a time. It answers with where the colours go, never with
 // HTML: what is in the file stays text.
 
-importScripts("highlight.min.js");
+importScripts(
+  "highlight.min.js", "highlight-dockerfile.min.js", "highlight-gradle.min.js", "highlight-cmake.min.js",
+  "highlight-terraform.js", "highlight-zig.js",
+);
 
 const MOST_LINES = 10_000;
 const MOST_BYTES = 2_000_000;
 
-// highlight.js finds most languages by their file extension. These are the names it doesn't know.
+// highlight.js finds most languages by their file extension. These are the names it doesn't know, or the closest language
+// it has: what follows the last point, or a whole name without one.
 const LANGUAGES = {
   m: "objectivec", storyboard: "xml", xib: "xml", entitlements: "xml",
-  gemfile: "ruby", podfile: "ruby", rakefile: "ruby", fastfile: "ruby", brewfile: "ruby",
+  gemfile: "ruby", podfile: "ruby", rakefile: "ruby", fastfile: "ruby", brewfile: "ruby", rake: "ruby", ru: "ruby",
+  pyi: "python", pyw: "python", bzl: "python", bazel: "python", star: "python",
+  resolved: "json", jsonl: "json", json5: "json", geojson: "json", webmanifest: "json", ipynb: "json",
+  xcscheme: "xml", xcworkspacedata: "xml", csproj: "xml", fsproj: "xml", vbproj: "xml", props: "xml", targets: "xml", htm: "xml", vue: "xml", svelte: "xml",
+  bashrc: "bash", zshrc: "bash", profile: "bash", fish: "bash",
+  cfg: "ini", conf: "ini", properties: "ini", editorconfig: "ini", gitconfig: "ini", xcconfig: "ini",
+  ino: "cpp", ipp: "cpp", csx: "csharp", graphqls: "graphql", mdx: "markdown", mdown: "markdown", rmd: "r",
+  makefile: "makefile", gnumakefile: "makefile", dockerfile: "dockerfile", containerfile: "dockerfile",
+};
+// These only count as the whole name: meson.build isn't Bazel's.
+const WHOLE_NAMES = { build: "python", workspace: "python", "cmakelists.txt": "cmake" };
+const languageOf = (name) => {
+  const whole = name.toLowerCase();
+  const words = whole.split(".");
+  const word = words.at(-1);
+  const language = WHOLE_NAMES[whole] ?? LANGUAGES[word] ?? (words.length > 1 ? word : "");
+  if (hljs.getLanguage(language)) return language;
+  return /^(docker|container)file$/.test(words[0]) ? "dockerfile" : null; // Like Dockerfile.dev.
 };
 // It tells many kinds of code apart. A few colours are enough, and the others stay plain.
 const COLOURS = ["comment", "keyword", "string", "number", "type"];
@@ -53,9 +74,8 @@ const colour = (text, language) => {
 };
 
 const read = async (name, address) => {
-  const word = name.toLowerCase().split(".").at(-1); // A name without a point is taken whole.
-  const language = LANGUAGES[word] ?? (name.includes(".") || word === "makefile" ? word : "");
-  if (!hljs.getLanguage(language)) return null;
+  const language = languageOf(name);
+  if (!language) return null;
   const response = await fetch(address);
   if (!response.ok || Number(response.headers.get("Content-Length")) > MOST_BYTES) return null;
   const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer());

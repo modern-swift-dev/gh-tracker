@@ -1075,11 +1075,19 @@ class SendReviewTests(ReviewCase):
 
 class ColourTests(ReviewCase):
     def test_everything_it_takes_comes_from_the_server(self) -> None:
-        self.assertIn("Highlight.js v11.11.1", self.get("/assets/highlight.min.js")[1])
-        status, body, headers = self.fetch("GET", "/assets/highlight-worker.js")
-        self.assertEqual((status, headers["Content-Type"]), (200, "text/javascript; charset=utf-8"))
-        self.assertIn(b'importScripts("highlight.min.js")', body)
+        imports = re.findall(r"importScripts\(([^)]*)\)", self.get("/assets/highlight-worker.js")[1])
+        self.assertEqual(len(imports), 1)
+        scripts = re.findall(r'"([^"]*)"', imports[0])
+        modules = ["highlight-dockerfile.min.js", "highlight-gradle.min.js", "highlight-cmake.min.js"]
+        self.assertEqual(scripts, ["highlight.min.js", *modules, "highlight-terraform.js", "highlight-zig.js"])
+        for script in ("highlight-worker.js", *scripts):
+            status, _, headers = self.fetch("GET", f"/assets/{script}")
+            self.assertEqual((script, status, headers["Content-Type"]), (script, 200, "text/javascript; charset=utf-8"))
         self.assertEqual(self.get("/assets/highlight.LICENSE")[0], 404)
+
+        self.assertIn("Highlight.js v11.11.1 ", self.get("/assets/highlight.min.js")[1])
+        for module in modules:
+            self.assertIn("grammar compiled for Highlight.js 11.11.1 ", self.get(f"/assets/{module}")[1])
 
     def test_each_version_of_a_file_is_read_whole(self) -> None:
         old = "# <script>\n" + "x = 1\r\n" * 50
