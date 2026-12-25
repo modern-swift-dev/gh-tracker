@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from copy import deepcopy
 from html import unescape
 from http.client import HTTPConnection
 from pathlib import Path
@@ -75,6 +76,7 @@ class GitHub(Store):
     """Answers gh's commands about the pull requests in `nodes` and `details`, by number, all in acme/app."""
 
     mergeability_wait_seconds = 0.0
+    rerun_wait_seconds = 0.0
 
     def __init__(self, cache_dir: Path) -> None:
         super().__init__(cache_dir, ROOT / "queries", 10**9)
@@ -88,6 +90,10 @@ class GitHub(Store):
         self.viewed_files: dict[str, str] = {}  # Each file's viewed state, in the one pull request asked about.
         self.refused: str | None = None  # The one operation of queries/send.graphql it refuses; None for all.
         self.pending: dict[str, Any] | None = None  # The review started there and not submitted.
+        self.refused_runs: dict[int, str] = {}  # Workflow runs it refuses to re-run, and why.
+        self.reads_before_rerun_shows = 0  # How many times a pull request's checks are read without those that were just re-run, as GitHub does.
+        self.shows_old_failures = False  # Whether they are still there meanwhile.
+        self._to_show: list[int] = []  # Runs that are re-run, and don't show it yet.
 
     def _download(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:  # type: ignore[override]
         if self.down:
@@ -107,15 +113,19 @@ class GitHub(Store):
             if number not in self.details:
                 raise FetchError(f"Could not resolve to a PullRequest with the number of {number}.")
             return _answer({"repository": {"pullRequest": self.details[number]}})
+        if variables["query"].endswith("checks.graphql"):
+            return self._checks(int(variables["id"].removeprefix("PR_")), int(variables.get("after", "0")))
         ids = [part.removeprefix("ids[]=PR_") for part in command if part.startswith("ids[]=")]
         if ids:
-            return _answer({"nodes": [self.nodes[int(number)] for number in ids]})
+            return _answer({"nodes": [_first_checks(self.nodes[int(number)], are_missing=bool(self._to_show) and not self.shows_old_failures) for number in ids]})
         search = variables["q"]
         found = next((numbers for who, numbers in self.listed.items() if f" {who}" in search), []) if "is:open" in search else []
         return _answer(_search_data([{"id": f"PR_{number}"} for number in found]))
 
     def _posted(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
+        if match := re.fullmatch(r"repos/acme/app/actions/runs/(\d+)/rerun-failed-jobs", path):
+            return self._rerun(int(match[1]), path)
         if path == "graphql":
             return self._mutated(body["operationName"], body["variables"])
         if self.refusal and self.refused is None:
@@ -129,6 +139,39 @@ class GitHub(Store):
             return b"{}"
         self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"])
         return b"{}"
+
+    def _rerun(self, run: int, path: str) -> bytes:
+        if run in self.refused_runs:
+            raise FetchError("gh: HTTP 403", json.dumps({"message": self.refused_runs[run]}).encode())
+        self.sent.append({"path": path})
+        self._to_show.append(run)
+        return b"{}"
+
+    def _checks(self, number: int, start: int) -> bytes:
+        """A page of a pull request's checks. Runs that are re-run show it after a while."""
+        if self._to_show and self.reads_before_rerun_shows == 0:
+            self._show_reruns(number)
+        elif self._to_show:
+            self.reads_before_rerun_shows -= 1
+        commits = self.nodes[number]["commits"]["nodes"]
+        checks = commits[0]["commit"]["statusCheckRollup"]["contexts"]["nodes"] if commits else []
+        if self._to_show and not self.shows_old_failures:
+            checks = [check for check in checks if (check["checkSuite"]["workflowRun"] or {}).get("databaseId") not in self._to_show or check["conclusion"] != "FAILURE"]
+        page = {"pageInfo": {"hasNextPage": start + 100 < len(checks), "endCursor": str(start + 100)}, "nodes": checks[start : start + 100]}
+        return _answer({"node": {"commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": page}}}]}}})
+
+    def _show_reruns(self, number: int) -> None:
+        rollup = self.nodes[number]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]
+        for check in rollup["contexts"]["nodes"]:
+            run = check["checkSuite"]["workflowRun"]
+            if run and run["databaseId"] in self._to_show:
+                run["runAttempt"] += 1
+                check["checkSuite"]["status"] = "QUEUED"
+                if check["conclusion"] == "FAILURE":
+                    check |= {"databaseId": check["databaseId"] + 1, "status": "QUEUED", "conclusion": None}
+        if not any(check["conclusion"] == "FAILURE" for check in rollup["contexts"]["nodes"]):
+            rollup["state"] = "PENDING"
+        self._to_show = []
 
     def _mutated(self, operation: str, variables: dict[str, Any]) -> bytes:
         """As GitHub's GraphQL API does the steps of a pending review."""
@@ -207,6 +250,17 @@ class GitHub(Store):
         state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[event]
         node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=commit)]}
         node["reviewRequests"] = {"nodes": [request for request in node["reviewRequests"]["nodes"] if request["requestedReviewer"].get("login") != ME]}
+
+
+def _first_checks(node: dict[str, Any], are_missing: bool) -> dict[str, Any]:
+    """Only the first 100 come with a pull request, and none right after they are re-run."""
+    node = deepcopy(node)
+    for commit in node["commits"]["nodes"]:
+        if are_missing:
+            commit["commit"]["statusCheckRollup"] = None
+        elif rollup := commit["commit"]["statusCheckRollup"]:
+            rollup["contexts"]["nodes"] = rollup["contexts"]["nodes"][:100]
+    return node
 
 
 class ReviewCase(unittest.TestCase):

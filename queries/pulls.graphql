@@ -93,7 +93,8 @@ query($ids: [ID!]!) {
                 totalCount
                 nodes {
                   __typename
-                  ... on CheckRun { name status conclusion detailsUrl }
+                  # The workflow run is null for other apps' checks than GitHub Actions'.
+                  ... on CheckRun { databaseId name status conclusion detailsUrl checkSuite { status workflowRun { databaseId runAttempt workflow { name } } } }
                   ... on StatusContext { context state targetUrl }
                 }
               }

@@ -15,7 +15,7 @@ from .drafts import PullDrafts
 from .runs import Run
 from .tips import Tip
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
-from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks
+from .triage import Badge, FollowWindow, Lane, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -565,7 +565,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             "" if mine else _commits_stat(item),
             _unsent_link(drafts) if (drafts := rows.drafts.get(pr.url)) else "",
             labels,
-            _checks_toggle(item, panel_id) if mine else "",
+            _checks_toggle(item, panel_id) + rerun_button(item) if mine else "",
             _ask_again(item),
             _run_badges(item, rows),
             _wait(item, item.wait, rows) if item.wait else "",
@@ -580,7 +580,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
         else ""
     )
     return f"""
-        <li class="pr" data-search="{escape(search_text.lower())}" data-url="{escape(pr.url)}" data-ref="{escape(f"{pr.repo}#{pr.number}")}">
+        <li class="pr" data-search="{escape(search_text.lower())}" data-url="{escape(pr.url)}" data-ref="{escape(f"{pr.repo}#{pr.number}")}" data-review="{escape(review_path(pr.repo, pr.number))}">
           {status_icon(item)}
           <div class="main">
             <div class="line1">{_level(level)}<a class="title" href="{escape(review_path(pr.repo, pr.number))}" title="Review it here">{escape(pr.title)}</a></div>
@@ -721,6 +721,16 @@ def _checks_toggle(item: TriagedPR, panel_id: str) -> str:
         f'<button type="button" class="toggle checks-toggle" aria-expanded="false" aria-controls="{panel_id}-checks">'
         f"{_CHEVRON}{_ICON_CROSS}{text}</button>"
     )
+
+
+def rerun_button(item: TriagedPR) -> str:
+    """Off, and saying why, while one of the workflows that failed still runs. None when no failing check can be re-run."""
+    if not item.failed_runs:
+        return ""
+    obstacle = rerun_obstacle(item.failed_runs)
+    names = ", ".join(sorted({run.workflow for run in item.failed_runs}))
+    off = f' disabled title="{escape(obstacle)}"' if obstacle else f' title="Re-runs, on GitHub, the jobs that failed in {escape(names)}"'
+    return f'<button type="button" class="toggle rerun"{off}>{_ICON_AGAIN}Re-run failed checks</button>' + (f'<span class="rerun-off">{escape(obstacle)}</span>' if obstacle else "")
 
 
 _STATUS_TEXT: dict[MergeStatus, str] = {

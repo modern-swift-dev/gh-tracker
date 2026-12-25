@@ -153,10 +153,30 @@ class ReviewRequest:
 
 
 @dataclass(frozen=True)
+class WorkflowRun:
+    """A run of a GitHub Actions workflow."""
+
+    id: int
+    attempt: int  # 1, and one more each time it is re-run.
+    workflow: str  # The workflow's name.
+    is_running: bool  # One of its jobs can have failed already.
+
+
+@dataclass(frozen=True)
+class Job:
+    """What makes a check, in GitHub Actions."""
+
+    id: int  # A new one each time it is re-run.
+    name: str
+    run: WorkflowRun
+
+
+@dataclass(frozen=True)
 class Check:
     name: str
     outcome: CheckOutcome
     url: str | None
+    job: Job | None  # None for the checks of other services.
 
 
 @dataclass(frozen=True)
@@ -475,6 +495,22 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
     )
 
 
+def parse_checks(node: dict[str, Any]) -> tuple[Check, ...]:
+    """Reads a page of a pull request's checks read with queries/checks.graphql."""
+    rollups = [n["commit"]["statusCheckRollup"] for n in _nodes(node["commits"])]
+    return tuple(_check(n) for rollup in rollups if rollup for n in _nodes(rollup["contexts"]))
+
+
+def failed_jobs(checks: Iterable[Check]) -> tuple[Job, ...]:
+    """The failing checks that are from GitHub Actions."""
+    return tuple(check.job for check in checks if check.outcome is CheckOutcome.FAILED and check.job)
+
+
+def runs_of(jobs: Iterable[Job]) -> tuple[WorkflowRun, ...]:
+    """Each of their workflow runs once."""
+    return tuple({job.run.id: job.run for job in jobs}.values())
+
+
 def parse_details(node: dict[str, Any]) -> PullRequestDetails:
     """Reads a pull request read with queries/review.graphql."""
     state = PullRequestState(node["state"])
@@ -594,7 +630,9 @@ def _check(node: dict[str, Any]) -> Check:
             outcome = CheckOutcome.SKIPPED
         else:
             outcome = CheckOutcome.PASSED
-        return Check(name=node["name"], outcome=outcome, url=node["detailsUrl"])
+        run = node["checkSuite"]["workflowRun"]
+        job = Job(node["databaseId"], node["name"], WorkflowRun(run["databaseId"], run["runAttempt"], run["workflow"]["name"], node["checkSuite"]["status"] != "COMPLETED")) if run else None
+        return Check(name=node["name"], outcome=outcome, url=node["detailsUrl"], job=job)
 
     # StatusContext (commit statuses posted by external CI services).
     state = RollupState(node["state"])
@@ -603,4 +641,4 @@ def _check(node: dict[str, Any]) -> Check:
         RollupState.FAILURE: CheckOutcome.FAILED,
         RollupState.ERROR: CheckOutcome.FAILED,
     }.get(state, CheckOutcome.PENDING)
-    return Check(name=node["context"], outcome=status_outcome, url=node["targetUrl"])
+    return Check(name=node["context"], outcome=status_outcome, url=node["targetUrl"], job=None)

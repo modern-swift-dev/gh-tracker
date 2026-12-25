@@ -86,6 +86,14 @@ Rows show the **unanswered comments** from others, **failing checks** and the me
 
 Once you push commits after a reviewer requested changes, the row offers to **Ask @reviewer to review again**. It asks you to confirm, then requests the review on GitHub. It first checks on GitHub that they weren't asked, and didn't review, in the meantime. Bots aren't asked.
 
+#### Re-run failed checks
+
+**Re-run failed checks** is on a PR with failing GitHub Actions checks, and in its [review](#reviewing-a-pull-request), whoever opened it. One click re-runs, on GitHub, the jobs that failed in every workflow that failed on the latest commit. The PR is then read again, so its checks show as running and it moves to its new section.
+
+- **GitHub Actions only:** GitHub keeps re-running other services' checks for the apps that made them. Without a failing check from GitHub Actions, there is no button.
+- **While one of those workflows is still running,** the button is off and says which one: GitHub only re-runs a workflow once it ends.
+- **When GitHub refuses,** the page says why, and which workflows if it took the others. It re-runs a workflow for up to 30 days after its first run, at most 50 times, and only if you can write to the repository.
+
 ### My Reviews
 
 Others' PRs. The ones you're only involved in are limited to those updated during the **Period** (`?days=`). Each PR goes into the first section that matches:
@@ -321,6 +329,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - your general comments
 - marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
+- [re-running failed checks](#re-run-failed-checks)
 
 ### Fetched ahead
 
@@ -379,6 +388,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/history.graphql`: the query of the review statistics' history
 - `queries/review.graphql`: the query of what the review page needs besides code, for one pull request
 - `queries/viewed.graphql`: the query of the files you marked as viewed on GitHub
+- `queries/checks.graphql`: the query of every check of one pull request, to re-run those that failed
 - `queries/send.graphql`: what sends a review that comments on whole files, resolves threads and marks files as viewed
 - `ghtracker/github.py`: runs the searches with `gh` and caches them
 - `ghtracker/server.py`: the local web server

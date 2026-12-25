@@ -222,6 +222,17 @@
     toastTimer = setTimeout(() => (toast.hidden = true), isError ? 12000 : 6000);
   };
 
+  // What to say once the page is reloaded.
+  const notifyAfterReload = (text) => {
+    try { sessionStorage.setItem("ght-notice", text); } catch {}
+    location.reload();
+  };
+  try {
+    const notice = sessionStorage.getItem("ght-notice");
+    sessionStorage.removeItem("ght-notice");
+    if (notice) notify(notice, true);
+  } catch {}
+
   const refresh = document.getElementById("refresh");
   const refreshLabel = refresh.querySelector("span");
   const busy = (isBusy) => {
@@ -303,6 +314,19 @@
   onRowButton(".snooze", "/snooze");
   onRowButton(".wake", "/wake");
   onRowButton(".ask-again", "/ask-again", (button, ref) => `Ask ${button.dataset.names} on GitHub to review ${ref} again?`);
+
+  for (const button of document.querySelectorAll(".rerun")) {
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const { problem } = await post(`${button.closest(".pr").dataset.review}/rerun`);
+        problem ? notifyAfterReload(problem) : location.reload();
+      } catch (error) {
+        notify(error.message, true);
+        button.disabled = false;
+      }
+    });
+  }
 
   // Tips for first-time users, one at a time, each pointing at what it explains. A tip waits until that is
   // shown on the page (a stack, say), so later visits bring the ones not seen yet. "Hide tips" stops them all,

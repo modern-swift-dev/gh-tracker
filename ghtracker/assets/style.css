@@ -410,7 +410,9 @@ a.stat.unseen:hover { text-decoration: underline; text-underline-offset: 2px; }
 .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .comments-toggle { color: var(--reply); }
 .checks-toggle { color: var(--danger); }
-.ask-again { color: var(--info); }
+.ask-again, .rerun { color: var(--info); }
+.rerun:disabled { color: var(--faint); background: none; cursor: default; }
+.rerun-off { color: var(--muted); }
 
 .label {
   display: inline-flex; align-items: center; gap: 5px;

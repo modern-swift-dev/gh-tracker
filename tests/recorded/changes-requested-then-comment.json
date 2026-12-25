@@ -645,182 +645,457 @@
      "statusCheckRollup": {
       "state": "SUCCESS",
       "contexts": {
-       "totalCount": 34,
+       "totalCount": 30,
        "nodes": [
         {
          "__typename": "CheckRun",
+         "databaseId": 104666612346,
          "name": "Collect information & changes data",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666612346"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666612346",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666664407,
          "name": "Run prek checks",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664407"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664407",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666664422,
          "name": "Check GitHub Actions workflows",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664422"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664422",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666664394,
          "name": "Check Dockerfile",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664394"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664394",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666664436,
          "name": "Check Dockerfile.dev",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664436"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664436",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666664421,
          "name": "Check script/hassfest/docker/Dockerfile",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664421"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664421",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666664438,
          "name": "Prepare dependencies (3.14.5)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664438"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664438",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666664358,
          "name": "Check copilot instructions",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664358"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666664358",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666665226,
          "name": "Check recorder database versions",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666665226"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666665226",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666797931,
          "name": "Check hassfest",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797931"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797931",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666797949,
          "name": "Check all requirements",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797949"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797949",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666799307,
          "name": "Dependency review",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666799307"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666799307",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666799048,
          "name": "Audit licenses",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666799048"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666799048",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666797932,
          "name": "Check pylint",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797932"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797932",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666797921,
          "name": "Check pylint on tests",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797921"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797921",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666797968,
          "name": "Check mypy",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797968"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666797968",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666799095,
          "name": "Split tests for full run",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666799095"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666799095",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666990971,
          "name": "Run ${{ matrix.mariadb-group }} tests Python ${{ matrix.python-version }}",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666990971"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666990971",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666991344,
          "name": "Run ${{ matrix.postgresql-group }} tests Python ${{ matrix.python-version }}",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666991344"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666991344",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666990953,
          "name": "Run SQLite ${{ matrix.sqlite-group.version }} tests Python ${{ matrix.python-version }}",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666990953"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666990953",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666990079,
          "name": "Run tests Python 3.14.5 (my_pv)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666990079"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666990079",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666991222,
          "name": "Run tests Python ${{ matrix.python-version }} (${{ matrix.group }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666991222"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666991222",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104667206614,
          "name": "Upload test coverage to Codecov (partial suite)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104667206614"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104667206614",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104666991657,
          "name": "Upload test coverage to Codecov (full suite)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666991657"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104666991657",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104667207301,
          "name": "Upload test results to Codecov",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104667207301"
+         "detailsUrl": "https://github.com/home-assistant/core/actions/runs/35056134672/job/104667207301",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 35056134672,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CI"
+           }
+          }
+         }
         },
         {
          "__typename": "StatusContext",
@@ -830,55 +1105,51 @@
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104667294161,
          "name": "codecov/patch",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179"
-        },
-        {
-         "__typename": "StatusContext",
-         "context": "codecov/patch",
-         "state": "SUCCESS",
-         "targetUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179"
+         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104667297255,
          "name": "codecov/patch/required",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179"
-        },
-        {
-         "__typename": "StatusContext",
-         "context": "codecov/patch/required",
-         "state": "SUCCESS",
-         "targetUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179"
+         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104667285501,
          "name": "codecov/project",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179"
-        },
-        {
-         "__typename": "StatusContext",
-         "context": "codecov/project",
-         "state": "SUCCESS",
-         "targetUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179"
+         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 104667291233,
          "name": "codecov/project/required",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179"
-        },
-        {
-         "__typename": "StatusContext",
-         "context": "codecov/project/required",
-         "state": "SUCCESS",
-         "targetUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179"
+         "detailsUrl": "https://app.codecov.io/gh/home-assistant/core/pull/182179",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         }
        ]
       }

@@ -6,7 +6,7 @@
  "state": "OPEN",
  "isDraft": false,
  "createdAt": "2026-12-21T13:23:49Z",
- "updatedAt": "2026-12-21T13:41:14Z",
+ "updatedAt": "2026-12-22T22:22:48Z",
  "additions": 11,
  "deletions": 2,
  "headRefName": "topic",
@@ -28,7 +28,7 @@
  },
  "mergeable": "MERGEABLE",
  "mergeStateStatus": "UNSTABLE",
- "reviewDecision": null,
+ "reviewDecision": "APPROVED",
  "mergeQueueEntry": null,
  "autoMergeRequest": null,
  "repository": {
@@ -48,7 +48,20 @@
   "nodes": []
  },
  "reviews": {
-  "nodes": []
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person2"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-12-21T23:08:59Z",
+    "url": "https://github.com/radis/radis/pull/1100#pullrequestreview-6450162407",
+    "commit": {
+     "oid": "a866f4dce176b79540aca9cbdd6a3bfd33f84ce1"
+    }
+   }
+  ]
  },
  "reviewThreads": {
   "totalCount": 0,
@@ -92,66 +105,153 @@
        "nodes": [
         {
          "__typename": "CheckRun",
+         "databaseId": 156806740844,
          "name": "build (3.10)",
          "status": "COMPLETED",
          "conclusion": "FAILURE",
-         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396378/job/156806740844"
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396378/job/156806740844",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50810396378,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Linting with pre-commit"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 158083386163,
          "name": "build (ubuntu-latest, 3.10)",
          "status": "COMPLETED",
-         "conclusion": "FAILURE",
-         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806739724"
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/158083386163",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50810396121,
+           "runAttempt": 2,
+           "workflow": {
+            "name": "Tests on develop"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 158083389295,
          "name": "build (ubuntu-latest, 3.12)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740179"
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/158083389295",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50810396121,
+           "runAttempt": 2,
+           "workflow": {
+            "name": "Tests on develop"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 158083388184,
          "name": "build (ubuntu-latest, 3.13)",
          "status": "COMPLETED",
          "conclusion": "FAILURE",
-         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740213"
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/158083388184",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50810396121,
+           "runAttempt": 2,
+           "workflow": {
+            "name": "Tests on develop"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 158083474207,
          "name": "build (ubuntu-latest, 3.14)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740186"
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/158083474207",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50810396121,
+           "runAttempt": 2,
+           "workflow": {
+            "name": "Tests on develop"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 158083391182,
          "name": "build (windows-latest, 3.12)",
          "status": "COMPLETED",
          "conclusion": "FAILURE",
-         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740227"
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/158083391182",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50810396121,
+           "runAttempt": 2,
+           "workflow": {
+            "name": "Tests on develop"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 158083449304,
          "name": "build (macos-latest, 3.12)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/156806740421"
+         "detailsUrl": "https://github.com/radis/radis/actions/runs/50810396121/job/158083449304",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50810396121,
+           "runAttempt": 2,
+           "workflow": {
+            "name": "Tests on develop"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 158090648186,
          "name": "codecov/patch",
          "status": "COMPLETED",
          "conclusion": "FAILURE",
-         "detailsUrl": "https://app.codecov.io/gh/radis/radis/pull/1100"
+         "detailsUrl": "https://app.codecov.io/gh/radis/radis/pull/1100",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 158090642665,
          "name": "codecov/project",
          "status": "COMPLETED",
          "conclusion": "FAILURE",
-         "detailsUrl": "https://app.codecov.io/gh/radis/radis/pull/1100"
+         "detailsUrl": "https://app.codecov.io/gh/radis/radis/pull/1100",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         },
         {
          "__typename": "StatusContext",

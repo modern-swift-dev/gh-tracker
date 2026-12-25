@@ -1,0 +1,23 @@
+# Every check of a pull request's latest commit, a page at a time: queries/pulls.graphql only reads the first ones.
+query($id: ID!, $after: String) {
+  node(id: $id) {
+    ... on PullRequest {
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              contexts(first: 100, after: $after) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  __typename
+                  ... on CheckRun { databaseId name status conclusion detailsUrl checkSuite { status workflowRun { databaseId runAttempt workflow { name } } } }
+                  ... on StatusContext { context state targetUrl }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

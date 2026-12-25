@@ -6,12 +6,12 @@
  "state": "OPEN",
  "isDraft": false,
  "createdAt": "2026-12-18T16:17:38Z",
- "updatedAt": "2026-12-18T19:05:42Z",
+ "updatedAt": "2026-12-22T14:28:58Z",
  "additions": 3,
  "deletions": 3,
  "headRefName": "topic",
  "headRefOid": "a59467646d14b0f548b36d67f4e560f0f723c320",
- "baseRefName": "release-12.4.18",
+ "baseRefName": "release-12.4.19",
  "baseRef": {
   "associatedPullRequests": {
    "nodes": []
@@ -72,7 +72,17 @@
   "nodes": []
  },
  "comments": {
-  "nodes": []
+  "nodes": [
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "grafana-pr-automation"
+    },
+    "bodyText": "(left out)",
+    "createdAt": "2026-12-22T14:28:58Z",
+    "url": "https://github.com/grafana/grafana/pull/140942#issuecomment-7954709362"
+   }
+  ]
  },
  "timelineItems": {
   "nodes": [
@@ -104,703 +114,1785 @@
        "nodes": [
         {
          "__typename": "CheckRun",
+         "databaseId": 155276663595,
          "name": "add-comment",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238104/job/155276663595"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238104/job/155276663595",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336238104,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Add comment about adding a What's new note for either what's new or breaking changes"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276662731,
          "name": "add-comment",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238504/job/155276662731"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238504/job/155276662731",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336238504,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Add comment about adding a What's new note for either what's new or breaking changes"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276731875,
          "name": "add-comment",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238707/job/155276731875"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238707/job/155276731875",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336238707,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Add comment about adding a What's new note for either what's new or breaking changes"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276661048,
          "name": "trigger",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237975/job/155276661048"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237975/job/155276661048",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237975,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Backport (trigger)"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276664649,
          "name": "trigger",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238730/job/155276664649"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238730/job/155276664649",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336238730,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Backport (trigger)"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276664034,
          "name": "trigger",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238983/job/155276664034"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336238983/job/155276664034",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336238983,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Backport (trigger)"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276658278,
          "name": "dashboard-schema-v2-e2e",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236776/job/155276658278"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236776/job/155276658278",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236776,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Run dashboard schema v2 e2e"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276653772,
          "name": "Lint GitHub Actions files",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236405/job/155276653772"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236405/job/155276653772",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236405,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Actionlint"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276654037,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236022/job/155276654037"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236022/job/155276654037",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236022,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Backend Code Checks"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276653751,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276653751"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276653751",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236380,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Backend Unit Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276652692,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276652692"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276652692",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276652826,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236211/job/155276652826"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236211/job/155276652826",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236211,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Feature toggles CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276657013,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276657013"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276657013",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276653580,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276653580"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276653580",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276653495,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276653495"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276653495",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236075,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Lint Frontend"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276654128,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276654128"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276654128",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236513,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "PR build Docker image"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276655869,
          "name": "reject-gh-secrets",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236177/job/155276655869"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236177/job/155276655869",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236177,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Reject GitHub secrets"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155386028343,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236537/job/155386028343"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236537/job/155386028343",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236537,
+           "runAttempt": 2,
+           "workflow": {
+            "name": "Run Storybook a11y tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276691842,
          "name": "Shellcheck scripts",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336243888/job/155276691842"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336243888/job/155276691842",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336243888,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Shellcheck"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276653146,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236019/job/155276653146"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236019/job/155276653146",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236019,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Swagger generated code"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276654085,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236704/job/155276654085"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236704/job/155276654085",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236704,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Test Dockerfile"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276653455,
          "name": "Run Trufflehog",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236314/job/155276653455"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236314/job/155276653455",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236314,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Trufflehog"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276656112,
          "name": "verify-i18n / verify-i18n",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237349/job/155276656112"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237349/job/155276656112",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237349,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Verify i18n"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276653724,
          "name": "Detect whether code changed",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236543/job/155276653724"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236543/job/155276653724",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236543,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "golangci-lint"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276655683,
          "name": "Check whether there are things to scan",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155276655683"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155276655683",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237341,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "zizmor GitHub Actions static analysis"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155386102241,
          "name": "Run Storybook a11y tests (light theme)",
          "status": "COMPLETED",
          "conclusion": "FAILURE",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236537/job/155386102241"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236537/job/155386102241",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236537,
+           "runAttempt": 2,
+           "workflow": {
+            "name": "Run Storybook a11y tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276830330,
          "name": "Validate Backend Configs",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236022/job/155276830330"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236022/job/155276830330",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236022,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Backend Code Checks"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276834641,
          "name": "Grafana (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276834641"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276834641",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236380,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Backend Unit Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276656238,
          "name": "Publish metrics",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276656238"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276656238",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276851233,
          "name": "Feature toggles documentation is in sync with source",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236211/job/155276851233"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236211/job/155276851233",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236211,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Feature toggles CI"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276823356,
          "name": "Unit tests (${{ matrix.shard }} / ${{ matrix.total }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276823356"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276823356",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276870303,
          "name": "Sqlite (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276870303"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276870303",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276656067,
          "name": "Verify API clients",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276656067"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276656067",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236075,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Lint Frontend"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276786288,
          "name": "Verify committed API specs match",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236019/job/155276786288"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236019/job/155276786288",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236019,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Swagger generated code"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276867329,
          "name": "build-dockerfile",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236704/job/155276867329"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236704/job/155276867329",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236704,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Test Dockerfile"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276839135,
          "name": "go-fmt",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236543/job/155276839135"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236543/job/155276839135",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236543,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "golangci-lint"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276810981,
          "name": "setup",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276810981"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276810981",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236513,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "PR build Docker image"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276826600,
          "name": "Run zizmor / Generate and upload zizmor results \ud83c\udf08",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155276826600"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155276826600",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237341,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "zizmor GitHub Actions static analysis"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155386024747,
          "name": "Run Storybook a11y tests (dark theme)",
          "status": "COMPLETED",
          "conclusion": "FAILURE",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236537/job/155386024747"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236537/job/155386024747",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236537,
+           "runAttempt": 2,
+           "workflow": {
+            "name": "Run Storybook a11y tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276833454,
          "name": "Grafana Enterprise (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276833454"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276833454",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236380,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Backend Unit Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276870046,
          "name": "Sqlite Without CGo (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276870046"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276870046",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276840403,
          "name": "lint-go",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236543/job/155276840403"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236543/job/155276840403",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236543,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "golangci-lint"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276823790,
          "name": "Build backend",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276823790"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276823790",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820312,
          "name": "Unit tests (1 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820312"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820312",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276653029,
          "name": "Verify API clients (enterprise)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276653029"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276653029",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236075,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Lint Frontend"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276942180,
          "name": "build frontend",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276942180"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276942180",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236513,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "PR build Docker image"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155277278039,
          "name": "Run zizmor / Send zizmor metrics to Prometheus via Grafana Bench",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155277278039"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155277278039",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237341,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "zizmor GitHub Actions static analysis"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820331,
          "name": "Unit tests (2 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820331"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820331",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276821169,
          "name": "Unit tests (3 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276821169"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276821169",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820191,
          "name": "Unit tests (4 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820191"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820191",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820171,
          "name": "Unit tests (5 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820171"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820171",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820293,
          "name": "Unit tests (6 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820293"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820293",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820289,
          "name": "Unit tests (7 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820289"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820289",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820364,
          "name": "Unit tests (8 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820364"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820364",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820501,
          "name": "Unit tests (9 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820501"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820501",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820389,
          "name": "Unit tests (10 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820389"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820389",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820499,
          "name": "Unit tests (11 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820499"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820499",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820329,
          "name": "Unit tests (12 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820329"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820329",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820309,
          "name": "Unit tests (13 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820309"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820309",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820381,
          "name": "Unit tests (14 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820381"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820381",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820297,
          "name": "Unit tests (15 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820297"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820297",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276820274,
          "name": "Unit tests (16 / 16)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820274"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276820274",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276869954,
          "name": "MySQL (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869954"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869954",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276830612,
          "name": "Lint",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276830612"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276830612",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236075,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Lint Frontend"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155277281541,
          "name": "Run zizmor / Delete branch with dangerous-trigger vulnerability",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155277281541"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237341/job/155277281541",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237341,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "zizmor GitHub Actions static analysis"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276832576,
          "name": "All backend unit tests complete",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276832576"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236380/job/155276832576",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236380,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Backend Unit Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276823870,
          "name": "Build frontend",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276823870"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276823870",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276819744,
          "name": "Decoupled plugin tests",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276819744"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276819744",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276942213,
          "name": "build backend",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276942213"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155276942213",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236513,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "PR build Docker image"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276871095,
          "name": "Postgres (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276871095"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276871095",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276823820,
          "name": "Verify Storybook (Playwright)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276823820"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155276823820",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276819754,
          "name": "Packages unit tests",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276819754"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276819754",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276826259,
          "name": "Lint",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276826259"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276826259",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236075,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Lint Frontend"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155281563859,
          "name": "build targz",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155281563859"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155281563859",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236513,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "PR build Docker image"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276826695,
          "name": "Devenv frontend-service build",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276826695"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155276826695",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276869345,
          "name": "Sqlite Enterprise (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869345"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869345",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276830710,
          "name": "Typecheck",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276830710"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276830710",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236075,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Lint Frontend"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155281231599,
          "name": "Playwright E2E tests (1/8)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231599"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231599",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155283069704,
          "name": "build docker",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155283069704"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236513/job/155283069704",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236513,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "PR build Docker image"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155281231682,
          "name": "Playwright E2E tests (2/8)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231682"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231682",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155281231537,
          "name": "Playwright E2E tests (3/8)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231537"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231537",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155281231382,
          "name": "Playwright E2E tests (4/8)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231382"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231382",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155281231530,
          "name": "Playwright E2E tests (5/8)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231530"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231530",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155281231556,
          "name": "Playwright E2E tests (6/8)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231556"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231556",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155281231566,
          "name": "Playwright E2E tests (7/8)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231566"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231566",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155281231448,
          "name": "Playwright E2E tests (8/8)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231448"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155281231448",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276869434,
          "name": "Sqlite Without CGo Enterprise (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869434"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869434",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155285467991,
          "name": "All Playwright tests complete",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155285467991"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155285467991",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155283069621,
          "name": "All frontend unit tests complete",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155283069621"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336237418/job/155283069621",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336237418,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Frontend tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276826171,
          "name": "Typecheck",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276826171"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276826171",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236075,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Lint Frontend"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276870655,
          "name": "MySQL Enterprise (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276870655"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276870655",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276829936,
          "name": "Verify packed frontend packages",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276829936"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276829936",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236075,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Lint Frontend"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155285467928,
          "name": "Report Playwright benchmarks",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155285467928"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155285467928",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276869985,
          "name": "Postgres Enterprise (${{ matrix.shard }})",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869985"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276869985",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155285467950,
          "name": "All E2E tests complete",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155285467950"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236350/job/155285467950",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236350,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "End-to-end tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276826231,
          "name": "Check circular dependencies",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276826231"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236075/job/155276826231",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236075,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Lint Frontend"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276868061,
          "name": "All backend integration tests complete",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276868061"
+         "detailsUrl": "https://github.com/grafana/grafana/actions/runs/50336236295/job/155276868061",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 50336236295,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Integration Tests"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155276837119,
          "name": "GitHub Actions lint",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/runs/155276837119"
+         "detailsUrl": "https://github.com/grafana/grafana/runs/155276837119",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155277156049,
          "name": "zizmor",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/grafana/grafana/runs/155277156049"
+         "detailsUrl": "https://github.com/grafana/grafana/runs/155277156049",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 155285621621,
          "name": "Cursor Bugbot",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://cursor.com/docs/bugbot"
+         "detailsUrl": "https://cursor.com/docs/bugbot",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         }
        ]
       }

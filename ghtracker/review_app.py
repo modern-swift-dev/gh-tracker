@@ -17,12 +17,12 @@ from .drafts import GENERAL_COMMENT, Draft, Drafts, place_json
 from .findings import Finding, FindingsError, mark_handled, read_findings, stamp
 from .git import ChangeKind, Clone, Clones, FileChange, GitError, Hunk, PullRef, Tips, Whitespace, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, without_whitespace, writers
 from .github import DetailedPR, FetchError, Store
-from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState
+from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
 from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, left_out, moved_line, noise_of, with_gaps
 from .runs import recent_runs, runs_on
-from .triage import Role, TriagedPR
+from .triage import Role, TriagedPR, rerun_obstacle
 from .whitespace import WhitespaceView
 
 
@@ -63,6 +63,8 @@ class Reviews:
         self._saving = threading.Lock()  # A page asks for what you wrote right after the last one saved it.
         self._handling = threading.Lock()
         self._prefetching = threading.Lock()
+        self._rerunning = threading.Lock()  # Guards the next one.
+        self._reran: set[tuple[int, int]] = set()  # Each workflow run re-run, and its attempt then.
 
     def prefetch_in_background(self) -> None:
         """Fetches the code and the description of every pull request on the list that changed."""
@@ -437,6 +439,35 @@ class Reviews:
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
 
+    def rerun(self, key: PullKey) -> str | None:
+        """Re-runs the failed jobs of every GitHub Actions workflow that failed on the latest commit. Returns what GitHub
+        refused, if some of it. Raises NotSent when nothing is re-run."""
+        pr_id = self._id(key)
+        refusals: dict[WorkflowRun, str] = {}
+        with self._rerunning:
+            try:
+                jobs = failed_jobs(self._store.checks(pr_id))
+            except FetchError as error:
+                raise NotSent(f"GitHub can’t be reached: {error}") from error
+            failed = runs_of(jobs)
+            if not failed:
+                raise NotSent("None of its failing checks is from GitHub Actions anymore. Reload the page.")
+            if obstacle := rerun_obstacle(failed):
+                raise NotSent(obstacle)
+            if not (runs := [run for run in failed if (run.id, run.attempt) not in self._reran]):
+                raise NotSent("They were re-run already. GitHub is about to show them as running.")
+            for run in runs:
+                try:
+                    self._store.rerun_failed_jobs(key.repo, run)
+                    self._reran.add((run.id, run.attempt))
+                except FetchError as error:
+                    refusals[run] = str(error)
+        refused = " ".join(f"GitHub refused to re-run {run.workflow}: {_sentence(reason) if len(refusals) > 1 else reason}" for run, reason in refusals.items())
+        if len(refusals) == len(runs):
+            raise NotSent(refused)
+        self._store.reread_after_rerun(pr_id, [job for job in jobs if job.run in runs and job.run not in refusals])
+        return refused or None
+
     def send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], shown: Shown, despite_new_commits: bool) -> None:
         """Sends your review to GitHub, with the comments you wrote, on the commit that `shown`, the whole diff, ends at.
         `seen` is the text of those the page shows, by id. Raises NotSent, and keeps everything you wrote."""
@@ -531,6 +562,10 @@ class Reviews:
                 tips = self._clones.pull(clone, _detailed_ref(detailed))
                 base = merge_base(clone, tips.head, tips.base)
         return clone, item, tips, base
+
+
+def _sentence(text: str) -> str:
+    return text if text.endswith(".") else text + "."
 
 
 def _lines_json(span: Span | None, code: Sequence[str]) -> dict[str, Any]:

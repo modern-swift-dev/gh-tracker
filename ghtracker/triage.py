@@ -25,6 +25,9 @@ from .model import (
     ReviewState,
     RollupState,
     StackedOn,
+    WorkflowRun,
+    failed_jobs,
+    runs_of,
 )
 
 
@@ -232,6 +235,11 @@ class TriagedPR:
     @property
     def checks_url(self) -> str:
         return f"{self.pr.url}/checks"
+
+    @property
+    def failed_runs(self) -> tuple[WorkflowRun, ...]:
+        """What can be re-run: other services' checks can't."""
+        return runs_of(failed_jobs(self.pr.checks))
 
 
 @dataclass(frozen=True)
@@ -734,6 +742,15 @@ def _review_request_badges(pr: PullRequest, viewer: str) -> list[Badge]:
     if pr.is_draft:
         badges.append(Badge("Draft", Tone.NEUTRAL, pr.url))
     return badges
+
+
+def rerun_obstacle(runs: Sequence[WorkflowRun]) -> str | None:
+    """Why the failed jobs of those workflows can't be re-run now, if they can't."""
+    running = sorted({run.workflow for run in runs if run.is_running})
+    if not running:
+        return None
+    one = len(running) == 1
+    return f"{', '.join(running)} {'is' if one else 'are'} still running: GitHub only re-runs {'its' if one else 'their'} failed checks once {'it ends' if one else 'they end'}."
 
 
 def _unique_by_name(checks: list[Check]) -> list[Check]:

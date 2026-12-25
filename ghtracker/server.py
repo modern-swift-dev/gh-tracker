@@ -455,6 +455,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._change, partial(app.reviews.mark_viewed, key, _file(request), request["viewed"] is True))
                 case "resolve":
                     return partial(self._change, partial(app.reviews.resolve, key, _id(request["thread"]), request["resolved"] is True))
+                case "rerun":
+                    return partial(self._rerun, key)
                 case "send":
                     return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _texts(request["comments"]), _whole(request), request.get("despiteNewCommits") is True)
                 case _:
@@ -481,6 +483,12 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.CONFLICT, {"error": error.reason})
             else:
                 self._json(HTTPStatus.OK, {})
+
+        def _rerun(self, key: PullKey) -> None:
+            try:
+                self._json(HTTPStatus.OK, {"problem": app.reviews.rerun(key)})
+            except NotSent as error:
+                self._json(HTTPStatus.CONFLICT, {"error": error.reason})
 
         def _send_review(self, key: PullKey, verdict: Verdict, summary: str, seen: dict[str, str], shown: Shown, despite_new_commits: bool) -> None:
             """Sends a review to GitHub, and answers with the next pull request that waits for yours."""

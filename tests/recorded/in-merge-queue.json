@@ -1,16 +1,16 @@
 {
- "id": "PR_kwDOAn8RLM8AAAABYpaz2g",
- "number": 354461,
- "title": "fix(git): defer autofetch until the first successful status",
- "url": "https://github.com/microsoft/vscode/pull/354461",
+ "id": "PR_kwDOAn8RLM8AAAABaA_PMA",
+ "number": 354830,
+ "title": "remoteTunnel: Leave independent CLI tunnels running on startup",
+ "url": "https://github.com/microsoft/vscode/pull/354830",
  "state": "OPEN",
  "isDraft": false,
- "createdAt": "2026-12-21T09:29:31Z",
- "updatedAt": "2026-12-21T21:03:04Z",
- "additions": 88,
- "deletions": 14,
+ "createdAt": "2026-12-25T03:51:31Z",
+ "updatedAt": "2026-12-25T19:21:43Z",
+ "additions": 26,
+ "deletions": 0,
  "headRefName": "topic",
- "headRefOid": "e872f8c50f16c0e5a5b430f25767b6ec00bbc7b4",
+ "headRefOid": "cb61fd7bc2acbb5360eaa5c469cb305724679fd0",
  "baseRefName": "main",
  "baseRef": {
   "associatedPullRequests": {
@@ -98,8 +98,8 @@
    ]
   }
  },
- "mergeable": "UNKNOWN",
- "mergeStateStatus": "UNKNOWN",
+ "mergeable": "MERGEABLE",
+ "mergeStateStatus": "CLEAN",
  "reviewDecision": "APPROVED",
  "mergeQueueEntry": {
   "position": 1,
@@ -117,7 +117,12 @@
   "login": "person1"
  },
  "labels": {
-  "nodes": []
+  "nodes": [
+   {
+    "name": "remote-tunnel",
+    "color": "c5def5"
+   }
+  ]
  },
  "reviewRequests": {
   "nodes": []
@@ -130,22 +135,10 @@
      "login": "copilot-pull-request-reviewer"
     },
     "state": "COMMENTED",
-    "submittedAt": "2026-12-21T09:36:01Z",
-    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6437804979",
+    "submittedAt": "2026-12-25T03:55:44Z",
+    "url": "https://github.com/microsoft/vscode/pull/354830#pullrequestreview-6503907698",
     "commit": {
-     "oid": "a9e11bfab4379023ad28d88b0e7a00e1486201d7"
-    }
-   },
-   {
-    "author": {
-     "__typename": "User",
-     "login": "person1"
-    },
-    "state": "COMMENTED",
-    "submittedAt": "2026-12-21T09:41:18Z",
-    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6437872224",
-    "commit": {
-     "oid": "e605e002088c73478c056076698d495cbf078270"
+     "oid": "cb61fd7bc2acbb5360eaa5c469cb305724679fd0"
     }
    },
    {
@@ -153,23 +146,11 @@
      "__typename": "User",
      "login": "person2"
     },
-    "state": "DISMISSED",
-    "submittedAt": "2026-12-21T09:58:33Z",
-    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6438100985",
+    "state": "APPROVED",
+    "submittedAt": "2026-12-25T14:34:40Z",
+    "url": "https://github.com/microsoft/vscode/pull/354830#pullrequestreview-6508439998",
     "commit": {
-     "oid": "e605e002088c73478c056076698d495cbf078270"
-    }
-   },
-   {
-    "author": {
-     "__typename": "User",
-     "login": "person3"
-    },
-    "state": "DISMISSED",
-    "submittedAt": "2026-12-21T10:12:16Z",
-    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6438287219",
-    "commit": {
-     "oid": "e605e002088c73478c056076698d495cbf078270"
+     "oid": "cb61fd7bc2acbb5360eaa5c469cb305724679fd0"
     }
    },
    {
@@ -178,53 +159,17 @@
      "login": "person3"
     },
     "state": "APPROVED",
-    "submittedAt": "2026-12-21T15:58:58Z",
-    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6443755882",
+    "submittedAt": "2026-12-25T19:21:43Z",
+    "url": "https://github.com/microsoft/vscode/pull/354830#pullrequestreview-6509895644",
     "commit": {
-     "oid": "e872f8c50f16c0e5a5b430f25767b6ec00bbc7b4"
-    }
-   },
-   {
-    "author": {
-     "__typename": "User",
-     "login": "person4"
-    },
-    "state": "APPROVED",
-    "submittedAt": "2026-12-21T21:03:04Z",
-    "url": "https://github.com/microsoft/vscode/pull/354461#pullrequestreview-6448572264",
-    "commit": {
-     "oid": "e872f8c50f16c0e5a5b430f25767b6ec00bbc7b4"
+     "oid": "cb61fd7bc2acbb5360eaa5c469cb305724679fd0"
     }
    }
   ]
  },
  "reviewThreads": {
-  "totalCount": 1,
-  "nodes": [
-   {
-    "isResolved": true,
-    "path": "extensions/git/src/autofetch.ts",
-    "line": null,
-    "comments": {
-     "nodes": [
-      {
-       "author": {
-        "__typename": "User",
-        "login": "person1"
-       },
-       "bodyText": "(left out)",
-       "createdAt": "2026-12-21T09:41:18Z",
-       "url": "https://github.com/microsoft/vscode/pull/354461#discussion_r4999328027",
-       "replyTo": {
-        "author": {
-         "login": "person5"
-        }
-       }
-      }
-     ]
-    }
-   }
-  ]
+  "totalCount": 0,
+  "nodes": []
  },
  "comments": {
   "nodes": []
@@ -233,29 +178,23 @@
   "nodes": [
    {
     "__typename": "ReviewRequestedEvent",
-    "createdAt": "2026-12-21T09:29:33Z",
+    "createdAt": "2026-12-25T03:51:32Z",
     "requestedReviewer": {
      "__typename": "Bot"
     }
+   },
+   {
+    "__typename": "ReadyForReviewEvent",
+    "createdAt": "2026-12-25T03:53:16Z"
    }
   ]
  },
  "allCommits": {
-  "totalCount": 3,
+  "totalCount": 1,
   "nodes": [
    {
     "commit": {
-     "oid": "a9e11bfab4379023ad28d88b0e7a00e1486201d7"
-    }
-   },
-   {
-    "commit": {
-     "oid": "e605e002088c73478c056076698d495cbf078270"
-    }
-   },
-   {
-    "commit": {
-     "oid": "e872f8c50f16c0e5a5b430f25767b6ec00bbc7b4"
+     "oid": "cb61fd7bc2acbb5360eaa5c469cb305724679fd0"
     }
    }
   ]
@@ -264,7 +203,7 @@
   "nodes": [
    {
     "commit": {
-     "committedDate": "2026-12-21T10:34:16Z",
+     "committedDate": "2026-12-25T03:50:58Z",
      "statusCheckRollup": {
       "state": "SUCCESS",
       "contexts": {
@@ -272,388 +211,981 @@
        "nodes": [
         {
          "__typename": "CheckRun",
+         "databaseId": 159884193627,
          "name": "Detect Changes",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156708978356"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884193627",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884191517,
          "name": "Analyze (javascript-typescript)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558229/job/156708966102"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023512/job/159884191517",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023512,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CodeQL"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884192172,
          "name": "Detect Changes",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156708967052"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023604/job/159884192172",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023604,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Component Fixtures"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884191758,
          "name": "Analyze (rust)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558229/job/156708965736"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023512/job/159884191758",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023512,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "CodeQL"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884405093,
          "name": "Compile & Hygiene",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272367"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884405093",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884362520,
          "name": "Playwright Fixture Tests",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156709216677"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023604/job/159884362520",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023604,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Component Fixtures"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884405192,
          "name": "Monaco Editor",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272371"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884405192",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884362523,
          "name": "Screenshots",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156709216709"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023604/job/159884362523",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023604,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Component Fixtures"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159885791287,
          "name": "Publish Screenshots",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156711542355"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023604/job/159885791287",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023604,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Component Fixtures"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884405349,
          "name": "Telemetry",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272334"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884405349",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407335,
          "name": "Ripple",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709274542"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407335",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159886821899,
          "name": "Screenshots & Tests",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781558705/job/156713438297"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023604/job/159886821899",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023604,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Component Fixtures"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408112,
          "name": "Dependency Release Age",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276772"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408112",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407997,
          "name": "Linux / CLI",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276329"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407997",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408339,
          "name": "Linux / Copilot Shim",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276236"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408339",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884406155,
          "name": "Linux / Electron-Unit (electron)",
          "status": "COMPLETED",
-         "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275824"
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884406155",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884405898,
          "name": "Linux / Electron-Unit (node)",
          "status": "COMPLETED",
-         "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276574"
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884405898",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408225,
          "name": "Linux / Electron (node.js)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276805"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408225",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884406013,
          "name": "Linux / Electron (extension host)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272882"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884406013",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408401,
          "name": "Linux / Agent-Host-E2E",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275788"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408401",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884406069,
          "name": "Linux / Electron-Smoke (shard 1/3)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709273486"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884406069",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884405991,
          "name": "Linux / Electron-Smoke (shard 2/3)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709273276"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884405991",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884406009,
          "name": "Linux / Electron-Smoke (shard 3/3)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709273065"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884406009",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407687,
          "name": "Linux / Browser-Unit",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276287"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407687",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408695,
          "name": "Linux / Browser-Unit (WebKit)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709277005"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408695",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884405978,
          "name": "Linux / Browser",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272874"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884405978",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884406146,
          "name": "Linux / Remote (integration)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709273236"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884406146",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884406083,
          "name": "Linux / Remote (smoke)",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709272841"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884406083",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884406120,
          "name": "Windows / Electron-Unit (electron)",
          "status": "COMPLETED",
-         "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275821"
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884406120",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884406178,
          "name": "Windows / Electron-Unit (node)",
          "status": "COMPLETED",
-         "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275639"
+         "conclusion": "SUCCESS",
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884406178",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408705,
          "name": "Windows / Electron (node.js)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276380"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408705",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408049,
          "name": "Windows / Electron (extension host)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275483"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408049",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408513,
          "name": "Windows / Agent-Host-E2E (shard 1/3)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276480"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408513",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408072,
          "name": "Windows / Agent-Host-E2E (shard 2/3)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276900"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408072",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407979,
          "name": "Windows / Agent-Host-E2E (shard 3/3)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276366"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407979",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407936,
          "name": "Windows / Electron-Smoke (shard 1/3)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276314"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407936",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408114,
          "name": "Windows / Electron-Smoke (shard 2/3)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276183"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408114",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407667,
          "name": "Windows / Electron-Smoke (shard 3/3)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709277384"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407667",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407934,
          "name": "Windows / Electron-Smoke (WSL)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709277640"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407934",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407833,
          "name": "Windows / Browser-Unit",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276636"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407833",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407898,
          "name": "Windows / Browser (integration)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276539"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407898",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408942,
          "name": "Windows / Browser (smoke)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276344"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408942",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408037,
          "name": "Windows / Remote (integration)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276212"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408037",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408233,
          "name": "Windows / Remote (smoke, shard 1/2)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276238"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408233",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408586,
          "name": "Windows / Remote (smoke, shard 2/2)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276612"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408586",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407921,
          "name": "Copilot - Check Test Cache",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275675"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407921",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884406931,
          "name": "Copilot - Check Telemetry",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276682"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884406931",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407610,
          "name": "Copilot - Test (Linux)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709276304"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407610",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407549,
          "name": "Copilot - Test (Windows)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275235"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407549",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884408079,
          "name": "chat-lib - Test (Linux)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275935"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884408079",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159884407971,
          "name": "chat-lib - Test (Windows)",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156709275200"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159884407971",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159886450596,
          "name": "Cancel Run",
          "status": "COMPLETED",
          "conclusion": "SKIPPED",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156712111212"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159886450596",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159887160466,
          "name": "PR Gate",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/50781559543/job/156713193229"
+         "detailsUrl": "https://github.com/microsoft/vscode/actions/runs/51720023623/job/159887160466",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": {
+           "databaseId": 51720023623,
+           "runAttempt": 1,
+           "workflow": {
+            "name": "Code OSS"
+           }
+          }
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 159885829692,
          "name": "CodeQL",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/microsoft/vscode/runs/156711857672"
+         "detailsUrl": "https://github.com/microsoft/vscode/runs/159885829692",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         },
         {
          "__typename": "CheckRun",
+         "databaseId": 160254675485,
          "name": "license/cla",
          "status": "COMPLETED",
          "conclusion": "SUCCESS",
-         "detailsUrl": "https://github.com/apps/microsoft-github-policy-service"
+         "detailsUrl": "https://github.com/apps/microsoft-github-policy-service",
+         "checkSuite": {
+          "status": "COMPLETED",
+          "workflowRun": null
+         }
         }
        ]
       }

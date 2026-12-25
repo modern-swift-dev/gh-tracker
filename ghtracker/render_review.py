@@ -14,7 +14,7 @@ from urllib.parse import quote
 from .git import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace, shown_path
 from .github import DetailedPR
 from .model import Actor, CheckOutcome, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
-from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
+from .render import plural, rerun_button, review_path, size_chip, status_icon, status_text, time_tag
 from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
 from .triage import Role, TriagedPR
 from .whitespace import Language, WhitespaceView
@@ -218,7 +218,7 @@ def _checks(item: TriagedPR) -> str:
         f'<li><a href="{escape(check.url or item.checks_url)}" target="_blank" rel="noopener">{escape(check.name)}</a></li>' for check in item.failed_checks
     )
     return f"""<section><h2>Checks <a href="{escape(item.checks_url)}" target="_blank" rel="noopener">All ↗</a></h2>
-<p>{escape(", ".join(counts))}</p>{f'<ul class="failed-checks">{failed}</ul>' if failed else ""}</section>"""
+<p>{escape(", ".join(counts))}</p>{f'<ul class="failed-checks">{failed}</ul>' if failed else ""}{f'<p class="rerunning">{rerun}</p><div class="refusal" role="alert" hidden></div>' if (rerun := rerun_button(item)) else ""}</section>"""
 
 
 def render_problem(message: str, url: str) -> str:

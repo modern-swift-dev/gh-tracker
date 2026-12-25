@@ -130,7 +130,16 @@ def rollup(state: str, *contexts: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_run(name: str, conclusion: str | None, status: str = "COMPLETED") -> dict[str, Any]:
-    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion, "detailsUrl": f"https://ci/{name}"}
+    """Another app's than GitHub Actions."""
+    return {"__typename": "CheckRun", "databaseId": 1, "name": name, "status": status, "conclusion": conclusion, "detailsUrl": f"https://ci/{name}",
+            "checkSuite": {"status": status, "workflowRun": None}}
+
+
+def actions_check(name: str, run: int, conclusion: str | None = "FAILURE", *, workflow: str = "CI", job: int = 70, running: bool = False) -> dict[str, Any]:
+    """A job of GitHub Actions. `running` is about the rest of its workflow."""
+    return {"__typename": "CheckRun", "databaseId": job, "name": name, "status": "COMPLETED", "conclusion": conclusion,
+            "detailsUrl": f"https://github.com/acme/app/actions/runs/{run}/job/{job}",
+            "checkSuite": {"status": "IN_PROGRESS" if running else "COMPLETED", "workflowRun": {"databaseId": run, "runAttempt": 1, "workflow": {"name": workflow}}}}
 
 
 def unseen_of(pr: PullRequest, role: Role) -> UnseenCommits:

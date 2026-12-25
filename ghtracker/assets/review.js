@@ -1269,6 +1269,21 @@
     sendReply(threadOf(event.target));
   });
 
+  $("details").addEventListener("click", async (event) => {
+    const rerun = event.target.closest(".rerun");
+    if (!rerun) return;
+    rerun.disabled = true;
+    const answer = await post("rerun", {}).catch(() => ({ error: SILENT }));
+    if (answer.ok) await loadDetails();
+    else rerun.disabled = false;
+    const problem = answer.error ?? answer.problem;
+    const refusal = $("details").querySelector(".rerunning + .refusal");
+    if (problem && !refusal) say(problem);
+    if (!refusal) return;
+    refusal.textContent = problem ?? "";
+    refusal.hidden = !problem;
+  });
+
   // The conversation is beside the diff, with a form that stays when it is read again.
   const general = $("general");
   const generalSaving = textSaver("comment", general.querySelector(".saved"));

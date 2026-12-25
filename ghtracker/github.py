@@ -20,6 +20,8 @@ from typing import Any
 from .drafts import Draft
 from .git import shown_path
 from .model import (
+    Check,
+    Job,
     Mergeable,
     PullRequest,
     PullRequestDetails,
@@ -28,6 +30,8 @@ from .model import (
     Span,
     Verdict,
     ViewedState,
+    WorkflowRun,
+    parse_checks,
     parse_details,
     parse_history,
     parse_pull_request,
@@ -54,6 +58,7 @@ _OPENED = "opened.json"
 _TEAMS = "teams.json"
 # Pull requests read per request, by id. GitHub may time out on a request reading many more.
 _BATCH = 25
+_RERUN_READS = 6  # How many times checks that are re-run are read, at most, until they show it.
 _DETAILS_KEPT_SECONDS = 14 * 24 * 60 * 60
 
 
@@ -148,6 +153,7 @@ class Store:
     may lack fields the code now reads, so it is not used until fetched again."""
 
     mergeability_wait_seconds = 3.0  # GitHub works out whether a pull request can be merged once asked, in a few seconds.
+    rerun_wait_seconds = 1.0  # Checks can still show as failed for a moment after they are re-run.
 
     def __init__(self, cache_dir: Path, queries_dir: Path, ttl_seconds: int, long_lived_branches: frozenset[str] = frozenset()) -> None:
         self._paths = tuple(cache_dir / name for name, _, _ in _SEARCHES)
@@ -160,6 +166,7 @@ class Store:
         self._history_query = queries_dir / "history.graphql"
         self._review_query = queries_dir / "review.graphql"
         self._viewed_query = queries_dir / "viewed.graphql"
+        self._checks_query = queries_dir / "checks.graphql"
         self._send_queries = queries_dir / "send.graphql"
         self._details_dir = cache_dir / "details"
         self._ttl = ttl_seconds
@@ -561,6 +568,38 @@ class Store:
     def mark_viewed(self, pr_id: str, path: str, is_viewed: bool) -> None:
         """Raises FetchError when GitHub refuses."""
         self._mutate("MarkViewed" if is_viewed else "UnmarkViewed", pull=pr_id, path=path)
+
+    def checks(self, pr_id: str) -> tuple[Check, ...]:
+        """Every check of the pull request's latest commit. Asks GitHub each time. Raises FetchError."""
+        checks: list[Check] = []
+        after: tuple[str, ...] = ()
+        while True:
+            data, _ = self._graphql(self._checks_query, "-f", f"id={pr_id}", *after)
+            try:
+                checks += parse_checks(data["node"])
+                rollup = data["node"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]
+                if rollup is None or not rollup["contexts"]["pageInfo"]["hasNextPage"]:
+                    return tuple(checks)
+                after = ("-f", f"after={rollup['contexts']['pageInfo']['endCursor']}")
+            except _UNREADABLE as error:
+                raise _unreadable(error) from error
+
+    def rerun_failed_jobs(self, repo: str, run: WorkflowRun) -> None:
+        """Raises FetchError when GitHub refuses."""
+        self._post((f"repos/{repo}/actions/runs/{run.id}/rerun-failed-jobs",), {})
+
+    def reread_after_rerun(self, pr_id: str, failed: Collection[Job]) -> None:
+        """Reads the pull request again once GitHub shows new jobs in place of those that failed, or after a few seconds:
+        it shows none at first. When that fails, the next fetch does it."""
+        old, waited_for = {job.id for job in failed}, {(job.run.id, job.name) for job in failed}
+        try:
+            for _ in range(_RERUN_READS):
+                if waited_for <= {(check.job.run.id, check.job.name) for check in self.checks(pr_id) if check.job and check.job.id not in old}:
+                    break
+                time.sleep(self.rerun_wait_seconds)
+            self.reread([pr_id])
+        except FetchError:
+            pass
 
     def _reread_after_change(self, pr_id: str) -> None:
         """For its row on the list. When that fails, the next fetch does it."""
