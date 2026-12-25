@@ -7,7 +7,7 @@ from enum import Enum
 from functools import reduce
 from operator import or_
 
-from .git import Whitespace
+from .git.diffs import Whitespace
 
 
 class Language(Enum):

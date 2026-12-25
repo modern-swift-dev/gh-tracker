@@ -15,7 +15,15 @@ from typing import Any
 
 from .drafts import GENERAL_COMMENT, Draft, Drafts, place_json
 from .findings import Finding, FindingsError, mark_handled, read_findings, stamp
-from .git import ChangeKind, Clone, Clones, FileChange, GitError, Hunk, PullRef, Tips, Whitespace, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, without_whitespace, writers
+from .git.addresses import github_repo
+from .git.clones import Clones, PullRef, Tips
+from .git.command import Clone, GitError, shown_path
+from .git.contents import blob, blob_sizes, file_lines, search
+from .git.diffs import ChangeKind, FileChange, Hunk, Whitespace, changes, generated, hunks, without_whitespace
+from .git.history import commits, count_commits, is_ancestor, merge_base, touched, writers
+from .git.lfs import LfsDownloads, lfs_address, lfs_pointers
+from .git.submodules import submodule_addresses
+from .git.worktrees import Worktrees
 from .github import DetailedPR, FetchError, Store
 from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
 from .render import review_path
@@ -55,9 +63,11 @@ class NotSent(Exception):
 
 
 class Reviews:
-    def __init__(self, store: Store, clones: Clones, drafts: Drafts, runs_dir: Path) -> None:
+    def __init__(self, store: Store, clones: Clones, worktrees: Worktrees, lfs: LfsDownloads, drafts: Drafts, runs_dir: Path) -> None:
         self._store = store
         self._clones = clones
+        self._worktrees = worktrees
+        self._lfs = lfs
         self._drafts = drafts
         self._runs_dir = runs_dir
         self._saving = threading.Lock()  # A page asks for what you wrote right after the last one saved it.
@@ -82,8 +92,9 @@ class Reviews:
                 for item in items:
                     pool.submit(self._prefetch_details, item)
             now = datetime.now(UTC)
-            self._clones.forget_worktrees({run.workdir for run in recent_runs(self._runs_dir, now) if run.is_running}, now.timestamp())
+            self._worktrees.forget_old({run.workdir for run in recent_runs(self._runs_dir, now) if run.is_running}, now.timestamp())
             self._clones.forget_others(pulls, now.timestamp())
+            self._lfs.forget_old(now.timestamp())
             self._store.prune_details({item.pr.url for item in items}, now.timestamp())
 
     def _prefetch_code(self, repo: str, pulls: list[PullRef]) -> None:
@@ -102,7 +113,7 @@ class Reviews:
 
     def workdir(self, item: TriagedPR) -> Path:
         """Where an agent works on it. Raises GitError."""
-        return self._clones.workdir(item.pr.repo, _pull_ref(item))
+        return self._worktrees.workdir(item.pr.repo, _pull_ref(item))
 
     def page(self, key: PullKey, token: str) -> str:
         """The page without its diff, which it asks for next: it shows at once. Its description is as last read."""
@@ -234,7 +245,7 @@ class Reviews:
             if oid is None:
                 return None
             pointer = lfs_pointers(clone, [oid]).get(oid)
-            return name, self._clones.lfs_content(clone, pointer, shown.base) if pointer else blob(clone, oid)
+            return name, self._lfs.content(clone, pointer, shown.base) if pointer else blob(clone, oid)
         except GitError as error:
             raise ReviewError(str(error)) from error
 

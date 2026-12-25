@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .drafts import Draft
-from .git import shown_path
+from .git.command import shown_path
 from .logs import end_of_step, failed_step
 from .model import (
     Branch,

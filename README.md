@@ -448,7 +448,13 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal
 - `ghtracker/runs.py`: which agents were started, and which still run
-- `ghtracker/git.py`: everything about clones: finding them, fetching pull requests, reading commits, diffs and files. Nothing else runs Git to read code
+- `ghtracker/git/`: everything about clones. Nothing else runs Git to read code
+  - `command.py`: runs Git, safely
+  - `clones.py`: finds or makes the clones, and fetches pull requests into them
+  - `addresses.py`: where repositories and submodules are downloaded from
+  - `history.py`, `diffs.py` and `contents.py`: read commits, compare two of them, and read and search their files
+  - `submodules.py` and `lfs.py`: the submodules, and the files kept in Git LFS
+  - `worktrees.py`: the folders that agents work in
 - `ghtracker/review.py`: decides what a review shows
 - `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
 - `ghtracker/merge.py`: merges your pull requests, alone or with those under them in their stack

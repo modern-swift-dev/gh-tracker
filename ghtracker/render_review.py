@@ -11,7 +11,8 @@ from itertools import groupby, zip_longest
 from mimetypes import guess_type
 from urllib.parse import quote
 
-from .git import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace, shown_path
+from .git.command import shown_path
+from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace
 from .github import DetailedPR
 from .model import Actor, CheckOutcome, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
 from .render import failed_checks, plural, rerun_button, review_path, size_chip, status_icon, status_text, time_tag

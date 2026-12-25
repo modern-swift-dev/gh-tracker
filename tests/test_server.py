@@ -17,7 +17,8 @@ from unittest import mock
 
 from ghtracker.config import Config, load_actions, load_config
 from ghtracker.github import FetchError, Store
-from ghtracker.git import GitError, resolve_workdir
+from ghtracker.git.clones import resolve_workdir
+from ghtracker.git.command import GitError
 from ghtracker.launch import render_prompt
 from ghtracker.runs import prune_runs, recent_runs, record_run
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app

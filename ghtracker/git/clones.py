@@ -1,0 +1,351 @@
+"""Finds or makes the clones of repositories, and fetches pull requests into them."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Literal
+from urllib.parse import quote
+
+from .addresses import github_url, https_address
+from .command import FETCH_TIMEOUT, NO_OBJECT, OWN_KEPT_SECONDS, SUBMODULE, Clone, GitError, call, git
+from .history import commits, has_commit, is_ancestor, merge_base
+
+REFS = "refs/gh-tracker"
+
+
+@dataclass(frozen=True)
+class PullRef:
+    """What to fetch of a pull request."""
+
+    number: int
+    head_oid: str  # Its head, as last read from GitHub.
+    base_branch: str
+    base_oid: str | None  # Once merged or closed, the base branch's commit from before: the branch moved on, or is gone.
+
+    @property
+    def _head_ref(self) -> str:
+        return f"{REFS}/{self.number}/head"
+
+    @property
+    def _base_ref(self) -> str:
+        """Named after what it was fetched from: a pull request can change base branch."""
+        return f"{REFS}/{self.number}/base/{quote(self.base_oid or self.base_branch, safe='')}"
+
+    @property
+    def refspecs(self) -> tuple[str, str]:
+        return f"+refs/pull/{self.number}/head:{self._head_ref}", f"+{self.base_oid or f'refs/heads/{self.base_branch}'}:{self._base_ref}"
+
+
+@dataclass(frozen=True)
+class Tips:
+    """A fetched pull request's head, and its base branch's."""
+
+    head: str
+    base: str
+    problem: str | None = None  # Why these may not be its latest commits.
+
+
+class Clones:
+    """Finds the clones of repositories and fetches pull requests into them."""
+
+    def __init__(self, workdir_template: str, build_dir: Path) -> None:
+        self._workdir_template = workdir_template
+        self._state = build_dir / "fetched.json"  # The repositories pull requests were fetched for.
+        self._own_dir = build_dir / "clones"
+        self._own: dict[str, Clone] = {}
+        self._lock = threading.Lock()  # Guards the locks.
+        self._locks: dict[str, threading.Lock] = {}  # One fetch at a time per repository.
+
+    def find(self, repo: str) -> Clone:
+        """Yours, or else gh-tracker's own. A shallow one lacks the history a diff needs. Raises GitError when there is
+        none."""
+        try:
+            path = resolve_workdir(self._workdir_template, repo)
+        except GitError:
+            path = None
+        if path and (path / ".git").exists():
+            clone = Clone(repo, path)
+            if git(clone, "rev-parse", "--is-shallow-repository").strip() == b"false":
+                return _with_promisor(clone)
+        own = self._own.get(repo.lower()) or Clone(repo, self._own_dir / f"{repo.lower()}.git", is_own=True)
+        if not own.path.is_dir():
+            raise GitError(f"There is no clone of {repo} yet.")
+        return self._own.setdefault(repo.lower(), own if own.promisor else _with_promisor(own))
+
+    def find_or_make(self, repo: str) -> Clone:
+        """Raises GitError when it can't be made."""
+        try:
+            return self.find(repo)
+        except GitError:
+            with self.fetching(repo):
+                path = self._own_dir / f"{repo.lower()}.git"
+                if not path.is_dir():
+                    _make(Clone(repo, path, is_own=True))
+            return self.find(repo)
+
+    def is_new(self, repo: str) -> bool:
+        """Whether all of the repository is still to be downloaded."""
+        try:
+            clone = self.find(repo)
+        except GitError:
+            return True
+        return clone.is_own and not _refs(clone)
+
+    def pull(self, clone: Clone, pull: PullRef) -> Tips:
+        """The pull request's commits, fetched unless they already were. When that fails, the ones fetched before, if
+        any. Raises GitError."""
+        if tips := self.fetched(clone, pull):
+            return tips  # Without waiting for others being fetched.
+        with self.fetching(clone.repo):
+            if tips := self.fetched(clone, pull):
+                return tips
+            self._remember(clone.repo)
+            problem = None
+            try:
+                _fetch(clone, pull.refspecs)
+            except GitError as error:
+                problem = str(error)
+            else:
+                _fetch_contents(clone, _tips(clone, [pull]))
+            refs = _refs(clone, pull.number)
+        head, base = refs.get(pull._head_ref), refs.get(pull._base_ref)
+        if head is None or base is None:
+            raise GitError(problem or f"GitHub did not send #{pull.number}.")
+        return Tips(head, base, problem)
+
+    def pull_at(self, clone: Clone, pull: PullRef, commit: str) -> Tips:
+        """The pull request as it was at one of its commits, or as it is when GitHub no longer has that one. Raises
+        GitError."""
+        base = _refs(clone, pull.number).get(pull._base_ref)
+        if base and has_commit(clone, commit):
+            return Tips(commit, base)
+        tips = self.pull(clone, replace(pull, head_oid=commit))
+        return replace(tips, head=commit) if has_commit(clone, commit) else tips
+
+    def submodule(self, repo: str, old: str, new: str) -> Clone:
+        """A submodule's clone, with those two commits. Raises GitError."""
+        clone = self.find_or_make(repo)
+        if clone.is_own:
+            os.utime(clone.path / "HEAD")
+        for oid in (old, new):
+            self.fetch_commit(clone, "submodule", oid)
+        _fetch_contents(clone, [Tips(head=new, base=old)])
+        return clone
+
+    def fetch_commit(self, clone: Clone, name: int | Literal["submodule"], oid: str) -> None:
+        """Makes sure the clone has a commit that no branch may have, like one a pull request had once. `name` is what
+        it is kept under. Raises GitError."""
+        if not has_commit(clone, oid):
+            with self.fetching(clone.repo):
+                self._remember(clone.repo)
+                _fetch(clone, [f"+{oid}:{REFS}/{name}/commit/{oid}"])
+
+    def prefetch(self, repo: str, pulls: Sequence[PullRef]) -> None:
+        """Fetches, all at once, the pull requests whose head or base branch changed, and forgets every other one.
+        Raises GitError; what was fetched before is kept then."""
+        clone = self.find_or_make(repo) if pulls else self.find(repo)
+        with self.fetching(repo):
+            refs = _refs(clone)
+            numbers = {str(pull.number) for pull in pulls}
+            _delete_refs(clone, [ref for ref in refs if ref.removeprefix(f"{REFS}/").split("/")[0] not in numbers])
+            new = [pull for pull in pulls if refs.get(pull._head_ref) != pull.head_oid or pull._base_ref not in refs]
+            if not new:
+                return
+            self._remember(repo)
+            _fetch_contents(clone, _tips(clone, _fetch_all(clone, new)))
+
+    def forget_others(self, repos: Collection[str], now: float) -> None:
+        """Deletes what was fetched for repositories other than those, and gh-tracker's own clones of the ones that
+        weren't among them for two weeks, unless an agent's worktree still needs them."""
+        listed = {repo.lower() for repo in repos}
+        for head in self._own_dir.glob("*/*.git/HEAD"):  # Git never changes it here, so it dates the clone's last use.
+            repo = f"{head.parent.parent.name}/{head.parent.name.removesuffix('.git')}"
+            if repo in listed and self.find(repo).is_own:
+                os.utime(head)
+            elif now - head.stat().st_mtime > OWN_KEPT_SECONDS:
+                with self.fetching(repo):
+                    call(Clone(repo, head.parent, is_own=True), "worktree", "prune", "--expire=now")  # Those deleted by hand.
+                    if not any((head.parent / "worktrees").glob("*")):
+                        shutil.rmtree(head.parent, ignore_errors=True)
+        for repo in self._fetched_repos() - listed:
+            try:
+                self.prefetch(repo, ())
+            except GitError:
+                pass  # The clone is gone, most likely.
+            with self._lock:
+                self._write_state(self._read_state() - {repo})
+
+    def _fetched_repos(self) -> set[str]:
+        with self._lock:
+            return self._read_state()
+
+    def _remember(self, repo: str) -> None:
+        with self._lock:
+            if repo.lower() not in (repos := self._read_state()):
+                self._write_state(repos | {repo.lower()})
+
+    def _read_state(self) -> set[str]:
+        try:
+            return set(json.loads(self._state.read_text()))
+        except (OSError, ValueError, TypeError):
+            return set()
+
+    def _write_state(self, repos: set[str]) -> None:
+        self._state.parent.mkdir(parents=True, exist_ok=True)
+        self._state.write_text(json.dumps(sorted(repos)))
+
+    def head(self, clone: Clone, number: int) -> str | None:
+        """The pull request's latest commit when it was last fetched, if it was."""
+        return _refs(clone, number).get(PullRef(number, "", "", None)._head_ref)
+
+    def fetched(self, clone: Clone, pull: PullRef) -> Tips | None:
+        """The pull request's commits if they are in the clone, at the head GitHub last gave or a later one."""
+        refs = _refs(clone, pull.number)
+        head, base = refs.get(pull._head_ref), refs.get(pull._base_ref)
+        if head is None or base is None:
+            return None
+        return Tips(head, base) if head == pull.head_oid or is_ancestor(clone, pull.head_oid, head) else None
+
+    def fetching(self, repo: str) -> threading.Lock:
+        with self._lock:
+            return self._locks.setdefault(repo.lower(), threading.Lock())
+
+
+def resolve_workdir(template: str, repo: str) -> Path | None:
+    """The clone of `repo` named by GHT_WORKDIR, or a sibling clone whose origin is `repo`, if there is one. Raises
+    GitError when the setting is wrong."""
+    owner, name = repo.split("/", 1)
+    try:
+        path = Path(template.format(owner=owner, name=name)).expanduser()
+    except (KeyError, IndexError, ValueError) as error:
+        raise GitError(f"GHT_WORKDIR={template!r} is invalid; use {{owner}} and {{name}}") from error
+    if path.is_dir():
+        return path
+    # The clone may use another directory name (e.g. gh-tracker cloned as ghtracker).
+    if path.parent.is_dir():
+        for candidate in sorted(path.parent.iterdir()):
+            if (candidate / ".git").exists() and _origin_is(candidate, repo):
+                return candidate
+    return None
+
+
+def _origin_is(clone: Path, repo: str) -> bool:
+    result = subprocess.run(["git", "-C", str(clone), "remote", "get-url", "origin"], capture_output=True, text=True)
+    pattern = rf"github\.com[:/]{re.escape(repo)}(\.git)?/?$"
+    return result.returncode == 0 and re.search(pattern, result.stdout.strip(), re.IGNORECASE) is not None
+
+
+def _make(clone: Clone) -> None:
+    """Bare, and without files' contents. Its commits come with its first pull request. Raises GitError."""
+    path = clone.path.with_name(f"{clone.path.name}.new")  # Until it is ready.
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)
+    new = replace(clone, path=path)
+    git(new, "init", "--quiet", "--bare", "--template=")
+    for name, value in (("url", github_url(clone.repo)), ("promisor", "true"), ("partialCloneFilter", "blob:none")):
+        git(new, "config", f"remote.origin.{name}", value)
+    path.rename(clone.path)
+
+
+def _with_promisor(clone: Clone) -> Clone:
+    """Partial clones fetch from their own remote, by name. Its address is replaced: it can be an SSH one."""
+    found = call(clone, "config", "--type=bool", "--get-regexp", r"^remote\..*\.promisor$").stdout.decode().splitlines()
+    name = next((line.removesuffix(".promisor true").removeprefix("remote.") for line in found if line.endswith(" true")), None)
+    if name is None:
+        return clone
+    address = git(clone, "config", "--get-all", f"remote.{name}.url").decode().splitlines()[0]
+    wanted, settings = https_address(clone, github_url(clone.repo))
+    if git(clone, "ls-remote", "--get-url", name).decode().strip() != wanted:
+        settings = (f"url.{wanted}.insteadOf={address}",)
+    return replace(clone, promisor=name, settings=(*settings, f"remote.{name}.followRemoteHEAD=never"))
+
+
+def _refs(clone: Clone, number: int | None = None) -> dict[str, str]:
+    """What was fetched for one pull request, or for all of them: each ref and its commit."""
+    pattern = f"{REFS}/{number}/" if number else f"{REFS}/"
+    listed = git(clone, "for-each-ref", "--format=%(refname) %(objectname)", pattern).decode().splitlines()
+    return dict((line.split(" ", 1)[0], line.split(" ", 1)[1]) for line in listed)
+
+
+def _delete_refs(clone: Clone, refs: Sequence[str]) -> None:
+    if refs:
+        git(clone, "update-ref", "--stdin", stdin="".join(f"delete {ref}\n" for ref in refs).encode())
+
+
+_NO_REF = re.compile(r"couldn't find remote ref (\S+)")
+
+
+def _fetch_all(clone: Clone, pulls: Sequence[PullRef]) -> list[PullRef]:
+    """In one go. One that GitHub no longer has would stop the others: it is left out. Returns those fetched."""
+    pulls = list(pulls)
+    while pulls:
+        try:
+            _fetch(clone, [refspec for pull in pulls for refspec in pull.refspecs])
+            break
+        except GitError as error:
+            missing = _NO_REF.search(str(error))
+            left = [pull for pull in pulls if missing and not any(spec.startswith(f"+{missing[1]}:") for spec in pull.refspecs)]
+            if not missing or len(left) == len(pulls):
+                raise
+            pulls = left
+    return pulls
+
+
+def _fetch(clone: Clone, refspecs: Sequence[str]) -> None:
+    """Over HTTPS with your gh login, whatever the clone's remote. Leaves its branches, tags and FETCH_HEAD alone."""
+    url = github_url(clone.repo)
+    settings = () if clone.promisor else https_address(clone, url)[1]
+    source = clone.promisor or url
+    git(replace(clone, settings=clone.settings + settings), "fetch", *_FETCH_OPTIONS, source, *refspecs, timeout=FETCH_TIMEOUT)
+
+
+_FETCH_OPTIONS = ("--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--no-prune", "--no-recurse-submodules", "--no-write-commit-graph", "--refmap=")
+
+
+def _tips(clone: Clone, pulls: Sequence[PullRef]) -> list[Tips]:
+    refs = _refs(clone)
+    return [Tips(refs[pull._head_ref], refs[pull._base_ref]) for pull in pulls if pull._head_ref in refs and pull._base_ref in refs]
+
+
+def _fetch_contents(clone: Clone, pulls: Sequence[Tips]) -> None:
+    """For a partial clone, what reading those pull requests, commit by commit too, takes. In one request: git would
+    make many as it needs them, which it still does for what is missing."""
+    if clone.promisor is None:
+        return
+    try:
+        needed = {oid for pull in pulls for oid in _contents(clone, pull.head, pull.base)}
+        found = git(clone, "cat-file", "--batch-check", stdin="".join(f"{oid}\n" for oid in needed).encode(), is_local=True).decode().splitlines()
+        if missing := [line.split()[0] for line in found if line.endswith(" missing")]:
+            # This is how git itself gets them.
+            git(
+                clone, "-c", "fetch.negotiationAlgorithm=noop", "fetch", *_FETCH_OPTIONS, "--filter=blob:none", "--stdin", clone.promisor,
+                stdin="".join(f"{oid}\n" for oid in missing).encode(), timeout=FETCH_TIMEOUT,
+            )
+    except GitError:
+        pass  # Reading them tries again.
+
+
+def _contents(clone: Clone, head: str, base: str) -> set[str]:
+    """Both versions of every file the pull request's commits change, and the settings files that apply."""
+    start = merge_base(clone, head, base)
+    options = ("diff-tree", "-r", "--raw", "--no-renames", "--no-abbrev", "-z")
+    each = "".join(f"{commit.oid}\n" for commit in commits(clone, (start,), head)).encode()
+    fields = (git(clone, *options, start, head) + git(clone, *options, "--stdin", "-c", "--root", "--no-commit-id", stdin=each)).split(b"\0")
+    result = set()
+    for entry in fields[:-1:2]:  # Each is followed by its path.
+        words = entry.decode().lstrip(":").split()
+        versions = len(words) // 2  # As many modes, then as many hashes, then a status.
+        result |= {oid for mode, oid in zip(words[:versions], words[versions : 2 * versions], strict=True) if mode != SUBMODULE and oid != NO_OBJECT}
+    for entry in git(clone, "ls-tree", "-r", "-z", start).split(b"\0")[:-1]:
+        about, path = entry.split(b"\t", 1)
+        if path.rpartition(b"/")[2] == b".gitattributes" or path in (b".lfsconfig", b".gitmodules"):
+            result.add(about.split()[2].decode())
+    return result

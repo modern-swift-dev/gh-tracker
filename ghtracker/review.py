@@ -10,7 +10,9 @@ from enum import Enum
 from itertools import accumulate
 from posixpath import commonpath
 
-from .git import ChangeKind, Commit, FileChange, Hunk, Line, LineKind, Match
+from .git.contents import Match
+from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind
+from .git.history import Commit
 from .model import Place, Side, Span
 from .triage import Size
 from .whitespace import WhitespaceView

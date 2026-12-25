@@ -24,7 +24,10 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from .config import ROOT, Config, load_actions
 from .drafts import Drafts, span_from
 from .github import FetchError, Snapshot, Store
-from .git import Clones, GitError, shown_path
+from .git.clones import Clones
+from .git.command import GitError, shown_path
+from .git.lfs import LfsDownloads
+from .git.worktrees import Worktrees
 from .launch import LaunchError, launch
 from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
@@ -74,8 +77,10 @@ class App:
 
 def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, token: str, notifier: Notifier | None) -> App:
     clones = Clones(config.workdir_template, build_dir)
+    lfs = LfsDownloads(build_dir)
+    worktrees = Worktrees(config.workdir_template, build_dir, clones, lfs)
     drafts = Drafts(drafts_dir)
-    reviews = Reviews(store, clones, drafts, build_dir / "runs")
+    reviews = Reviews(store, clones, worktrees, lfs, drafts, build_dir / "runs")
     snoozes = Snoozes(build_dir / "snoozed.json")
     watch = Watch(store, snoozes, notifier.notify if notifier else lambda notification: None)
     store.on_page_saved = reviews.prefetch_in_background
