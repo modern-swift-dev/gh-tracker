@@ -86,7 +86,7 @@ class GitHub(Store):
     rerun_wait_seconds = 0.0
 
     def __init__(self, cache_dir: Path) -> None:
-        super().__init__(cache_dir, ROOT / "queries", 10**9)
+        super().__init__(cache_dir, ROOT / "queries", 10**9, frozenset({"develop"}))
         self.nodes: dict[int, dict[str, Any]] = {}  # As queries/pulls.graphql reads them.
         self.details: dict[int, dict[str, Any]] = {}  # As queries/review.graphql does.
         self.listed: dict[str, list[int]] = {"author:@me": [], "review-requested:@me": [], "involves:@me": []}
@@ -104,6 +104,11 @@ class GitHub(Store):
         self.failing_search: str | None = None  # The one it refuses, among those of `listed`.
         self.logs: dict[int, bytes | FetchError] = {}  # Their logs, or why gh can't get them.
         self.downloaded: list[int] = []  # Jobs whose logs were asked for.
+        self.settings: dict[str, Any] = {"mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True, "viewerDefaultMergeMethod": "SQUASH", "deleteBranchOnMerge": False}
+        self.head_repository: dict[str, Any] = {"id": "R_1", "viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}}
+        self.head_branch: dict[str, Any] = {"refUpdateRule": None, "rules": {"nodes": []}}
+        self.settles: dict[int, dict[str, Any]] = {}  # What it says of a pull request after it was read once more.
+        self.pushed_last: str | None = None  # The commit somebody pushes to the pull request right before it is merged.
         self._to_show: list[int] = []  # Runs that are re-run, and don't show it yet.
 
     def _download(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:  # type: ignore[override]
@@ -128,9 +133,14 @@ class GitHub(Store):
             return _answer({"repository": {"pullRequest": self.details[number]}})
         if variables["query"].endswith("checks.graphql"):
             return self._checks(int(variables["id"].removeprefix("PR_")), int(variables.get("after", "0")))
+        if variables["query"].endswith("merge.graphql"):
+            return self._merge_options(self.nodes[int(variables["id"].removeprefix("PR_"))], variables["branch"])
         ids = [part.removeprefix("ids[]=PR_") for part in command if part.startswith("ids[]=")]
         if ids:
-            return _answer({"nodes": [_first_checks(self.nodes[int(number)], are_missing=bool(self._to_show) and not self.shows_old_failures) for number in ids]})
+            answer = _answer({"nodes": [_first_checks(self.nodes[int(number)], are_missing=bool(self._to_show) and not self.shows_old_failures) for number in ids]})
+            for id in ids:
+                self.nodes[int(id)] |= self.settles.pop(int(id), {})
+            return answer
         search = variables["q"]
         if self.failing_search and f" {self.failing_search}" in search:
             raise FetchError("gh: Bad Gateway (HTTP 502)")
@@ -154,6 +164,22 @@ class GitHub(Store):
             return b"{}"
         self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"])
         return b"{}"
+
+    def _merge_options(self, node: dict[str, Any], branch: str) -> bytes:
+        based_on_it = [{"number": other["number"]} for other in self.nodes.values() if other["baseRefName"] == branch and other["state"] == "OPEN"]
+        return _answer({"node": {
+            "isCrossRepository": self.head_repository["id"] != "R_1", "repository": self.settings, "headRef": self.head_branch,
+            "headRepository": self.head_repository | {"pullRequests": {"nodes": based_on_it}},
+        }})
+
+    def _merge_pull(self, variables: dict[str, Any]) -> bytes:
+        number = int(variables["pull"].removeprefix("PR_"))
+        self.nodes[number]["headRefOid"] = self.pushed_last or self.nodes[number]["headRefOid"]
+        if variables["head"] != self.nodes[number]["headRefOid"]:
+            raise _refused("Head branch was modified. Review and try the merge again.")
+        self.sent.append({"operation": "Merge"} | variables)
+        self.nodes[number]["state"] = self.details[number]["state"] = "MERGED"
+        return _answer({})
 
     def _job(self, job: int, command: tuple[str, ...]) -> bytes:
         if job not in self.jobs:
@@ -205,7 +231,12 @@ class GitHub(Store):
     def _mutated(self, operation: str, variables: dict[str, Any]) -> bytes:
         """As GitHub's GraphQL API does the steps of a pending review."""
         if self.refusal and self.refused in (None, operation):
-            raise FetchError("gh: " + self.refusal, json.dumps({"data": None, "errors": [{"message": self.refusal}]}).encode())
+            raise _refused(self.refusal)
+        if operation == "Merge":
+            return self._merge_pull(variables)
+        if operation == "DeleteBranch":
+            self.sent.append({"operation": operation} | variables)
+            return _answer({})
         if operation in ("Resolve", "Unresolve"):
             self.sent.append({"operation": operation} | variables)
             for number, details in self.details.items():
@@ -279,6 +310,10 @@ class GitHub(Store):
         state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[event]
         node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=commit)]}
         node["reviewRequests"] = {"nodes": [request for request in node["reviewRequests"]["nodes"] if request["requestedReviewer"].get("login") != ME]}
+
+
+def _refused(reason: str) -> FetchError:
+    return FetchError("gh: " + reason, json.dumps({"data": None, "errors": [{"message": reason}]}).encode())
 
 
 def _first_checks(node: dict[str, Any], are_missing: bool) -> dict[str, Any]:

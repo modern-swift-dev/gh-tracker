@@ -1,0 +1,71 @@
+// Merging a pull request, on the list and in a review: it is read again on GitHub, which gives what to confirm.
+(() => {
+  const SILENT = "gh-tracker doesn’t answer. Is it still running?";
+  const dialog = document.createElement("dialog");
+  dialog.className = "box merging";
+  dialog.setAttribute("aria-label", "Merge");
+  document.body.append(dialog);
+  let address; // Of the pull request it is about.
+  let isMerging = false;
+
+  const ask = async (options, query = "") => {
+    let response;
+    try {
+      response = await fetch(`${address}/merge${query}`, options);
+    } catch {
+      throw new Error(SILENT);
+    }
+    const answer = await response.json();
+    if (!response.ok) throw new Error(answer.error);
+    return answer;
+  };
+  const show = (text, isProblem) => {
+    const said = Object.assign(document.createElement("p"), { textContent: text, className: isProblem ? "refusal" : "loading" });
+    said.setAttribute("role", isProblem ? "alert" : "status");
+    const buttons = Object.assign(document.createElement("p"), { className: "buttons" });
+    buttons.append(Object.assign(document.createElement("button"), { type: "button", className: "button cancel", textContent: isProblem ? "Close" : "Cancel" }));
+    dialog.replaceChildren(said, buttons);
+  };
+
+  document.addEventListener("click", async (event) => {
+    if (event.target.closest(".merging .cancel")) return dialog.close();
+    const opener = event.target.closest(".merge-button");
+    if (!opener) return;
+    const asked = address = opener.closest("[data-review]").dataset.review;
+    const head = document.querySelector("#diff .above")?.dataset.head ?? opener.dataset.head; // The latest commit you see.
+    show("Reading it again on GitHub…");
+    dialog.showModal();
+    try {
+      const { form } = await ask({}, `?head=${head}`);
+      if (!dialog.open || address !== asked) return;
+      dialog.innerHTML = form; // Written by render_merge.py.
+      dialog.querySelector("[type=submit]").focus();
+    } catch (error) {
+      if (address === asked) show(error.message, true);
+    }
+  });
+
+  dialog.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (isMerging) return;
+    const form = event.target;
+    const [submit, refusal] = [form.querySelector("[type=submit]"), form.querySelector(".refusal")];
+    const body = JSON.stringify({ head: form.dataset.head, method: form.elements.method.value, deleteBranch: form.elements.deleteBranch?.checked ?? false });
+    isMerging = submit.disabled = form.querySelector(".cancel").disabled = true;
+    submit.textContent = "Merging…";
+    refusal.hidden = true;
+    try {
+      const { problem } = await ask({ method: "POST", headers: { "X-GHT-Token": document.querySelector('meta[name="ght-token"]').content }, body });
+      if (!problem) return location.reload();
+      show(problem, true);
+      dialog.addEventListener("close", () => location.reload());
+    } catch (error) {
+      refusal.textContent = error.message;
+      refusal.hidden = false;
+      submit.disabled = form.querySelector(".cancel").disabled = false;
+      submit.textContent = "Merge on GitHub";
+    }
+    isMerging = false;
+  });
+  dialog.addEventListener("cancel", (event) => isMerging && event.preventDefault()); // Escape doesn't stop a merge.
+})();

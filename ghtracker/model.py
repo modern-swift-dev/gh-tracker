@@ -201,6 +201,34 @@ class MergeQueueEntry:
     state: MergeQueueState
 
 
+class MergeMethod(Enum):
+    """In the order GitHub offers them."""
+
+    MERGE = "MERGE"
+    SQUASH = "SQUASH"
+    REBASE = "REBASE"
+
+    @property
+    def title(self) -> str:
+        return {MergeMethod.MERGE: "Create a merge commit", MergeMethod.SQUASH: "Squash and merge", MergeMethod.REBASE: "Rebase and merge"}[self]
+
+
+@dataclass(frozen=True)
+class Branch:
+    repository_id: str  # GitHub's.
+    name: str
+
+
+@dataclass(frozen=True)
+class MergeOptions:
+    """How a pull request can be merged."""
+
+    methods: tuple[MergeMethod, ...]  # Those its repository allows.
+    preferred: MergeMethod  # The one you last used there, if it's still allowed.
+    deletable: Branch | None  # Its branch, when you can delete it, GitHub doesn't by itself, and nothing else needs it.
+    stacked_on_it: tuple[int, ...]  # Open pull requests, whoever opened them.
+
+
 @dataclass(frozen=True)
 class PullRequest:
     id: str  # GitHub's, to read it again.
@@ -221,6 +249,7 @@ class PullRequest:
     mergeable: Mergeable
     merge_state: MergeState
     merge_queue: MergeQueueEntry | None  # None when it isn't queued.
+    has_merge_queue: bool  # Its base branch does: it is only merged through it.
     auto_merge: bool  # GitHub merges it on its own once it can.
     review_decision: ReviewDecision | None
     author: Actor | None
@@ -432,6 +461,32 @@ def parse_search(content: bytes, long_lived_branches: frozenset[str] = frozenset
     )
 
 
+def parse_merge_options(node: dict[str, Any], branch: str, long_lived_branches: frozenset[str]) -> MergeOptions:
+    """`branch` is the pull request's."""
+    repository, head = node["repository"], node["headRepository"]  # The latter is null once deleted.
+    allowed = {MergeMethod.MERGE: "mergeCommitAllowed", MergeMethod.SQUASH: "squashMergeAllowed", MergeMethod.REBASE: "rebaseMergeAllowed"}
+    methods = tuple(method for method in MergeMethod if repository[allowed[method]])
+    last_used = MergeMethod(repository["viewerDefaultMergeMethod"])
+    is_fork = node["isCrossRepository"]
+    based_on_it = tuple(pull["number"] for pull in _nodes(head["pullRequests"])) if head else ()
+    default_branch = head["defaultBranchRef"] if head else None
+    is_long_lived = branch in long_lived_branches or (default_branch is not None and branch == default_branch["name"])
+    can_delete = (
+        head is not None
+        and node["headRef"] is not None
+        and head["viewerPermission"] in ("ADMIN", "MAINTAIN", "WRITE")
+        and (node["headRef"]["refUpdateRule"] or {"allowsDeletions": True})["allowsDeletions"]
+        and not any(rule["type"] == "DELETION" for rule in _nodes(node["headRef"]["rules"]))
+        and (is_fork or not repository["deleteBranchOnMerge"])
+    )
+    return MergeOptions(
+        methods=methods,
+        preferred=last_used if last_used in methods else methods[0],
+        deletable=Branch(head["id"], branch) if can_delete and not is_long_lived and not based_on_it else None,
+        stacked_on_it=() if is_fork or is_long_lived else based_on_it,
+    )
+
+
 def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str] = frozenset()) -> PullRequest:
     """Nothing is stacked on a pull request from one of `long_lived_branches`, or from the repository's default branch."""
     head_commit = _nodes(node["commits"])[0]["commit"] if _nodes(node["commits"]) else None
@@ -460,6 +515,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         mergeable=Mergeable(node["mergeable"]),
         merge_state=MergeState(node["mergeStateStatus"]),
         merge_queue=MergeQueueEntry(queue_entry["position"], MergeQueueState(queue_entry["state"])) if queue_entry else None,
+        has_merge_queue=node["isMergeQueueEnabled"],
         auto_merge=node["autoMergeRequest"] is not None,
         review_decision=ReviewDecision(node["reviewDecision"]) if node["reviewDecision"] else None,
         author=_actor(node["author"]),

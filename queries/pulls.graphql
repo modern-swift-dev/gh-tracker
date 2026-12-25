@@ -27,6 +27,7 @@ query($ids: [ID!]!) {
       reviewDecision
       # Null when it isn't in a merge queue, or when nobody turned auto-merge on.
       mergeQueueEntry { position state }
+      isMergeQueueEnabled
       autoMergeRequest { enabledAt }
       # Its default branch: an open pull request from it (develop to main, say) is a release, not the bottom of a stack.
       repository { nameWithOwner defaultBranchRef { name } }

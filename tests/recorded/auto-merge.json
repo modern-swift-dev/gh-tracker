@@ -78,6 +78,7 @@
  "mergeStateStatus": "BLOCKED",
  "reviewDecision": "APPROVED",
  "mergeQueueEntry": null,
+ "isMergeQueueEnabled": false,
  "autoMergeRequest": {
   "enabledAt": "2026-12-14T17:42:51Z"
  },

@@ -744,6 +744,16 @@ def _review_request_badges(pr: PullRequest, viewer: str) -> list[Badge]:
     return badges
 
 
+def to_merge(items: Sequence[TriagedPR]) -> dict[str, TriagedPR]:
+    """Those of yours that can be merged now, by URL: they are ready, and in no stack. `items` is the whole list."""
+    under = {item.pr.stacked_on.url for item in items if item.pr.stacked_on}
+    return {
+        item.pr.url: item
+        for item in items
+        if item.role is Role.AUTHOR and item.merge_status is MergeStatus.MERGEABLE and item.pr.stacked_on is None and item.pr.url not in under
+    }
+
+
 def rerun_obstacle(runs: Sequence[WorkflowRun]) -> str | None:
     """Why the failed jobs of those workflows can't be re-run now, if they can't."""
     running = sorted({run.workflow for run in runs if run.is_running})

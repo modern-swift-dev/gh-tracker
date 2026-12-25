@@ -108,6 +108,18 @@ When there is nothing to show, the page says why:
 - **While one of those workflows is still running,** the button is off and says which one: GitHub only re-runs a workflow once it ends.
 - **When GitHub refuses,** the page says why, and which workflows if it took the others. It re-runs a workflow for up to 30 days after its first run, at most 50 times, and only if you can write to the repository.
 
+#### Merge
+
+**Merge…** is on each of your PRs that can be merged now, and at the top of its [review](#reviewing-a-pull-request): GitHub would merge it, and it's approved or nobody is still asked to review it. There is no way around what blocks a PR. Those in a [stack](#stacks) don't have it.
+
+It reads the PR again on GitHub, then asks you to confirm:
+
+- **How to merge it:** the ways its repository allows, with the one you last used there picked. GitHub writes the commit message.
+- **Delete the branch:** ticked. It isn't offered where GitHub deletes branches itself, when you can't delete it, for a long-lived branch (the repository's default one and those in `GHT_LONG_LIVED_BRANCHES`), or while an open PR is based on it. Your local branch isn't touched.
+- **Warnings,** which don't stop you: optional checks that fail, an agent still running on it, and comments you haven't sent, which are kept.
+
+Only the commit you saw is merged: with new commits, or when it isn't ready anymore, nothing is, and the page says why. Once merged, it leaves the list at once. Where the base branch has a merge queue, a link to GitHub replaces the button.
+
 ### My Reviews
 
 Others' PRs. The ones you're only involved in are limited to those updated during the **Period** (`?days=`). Each PR goes into the first section that matches:
@@ -357,6 +369,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
 - [re-running failed checks](#re-run-failed-checks)
+- [merging your pull requests](#merge), and deleting their branches
 
 ### Fetched ahead
 
@@ -416,7 +429,8 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/review.graphql`: the query of what the review page needs besides code, for one pull request
 - `queries/viewed.graphql`: the query of the files you marked as viewed on GitHub
 - `queries/checks.graphql`: the query of every check of one pull request, to re-run those that failed
-- `queries/send.graphql`: what sends a review that comments on whole files, resolves threads and marks files as viewed
+- `queries/merge.graphql`: the query of how a pull request can be merged
+- `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed, merges and deletes branches
 - `ghtracker/github.py`: runs the searches with `gh` and caches them
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
@@ -425,6 +439,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/git.py`: everything about clones: finding them, fetching pull requests, reading commits, diffs and files. Nothing else runs Git to read code
 - `ghtracker/review.py`: decides what a review shows
 - `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
+- `ghtracker/merge.py`: merges your pull requests
 - `ghtracker/drafts.py`: the comments you wrote and haven't sent
 - `ghtracker/findings.py`: reads what review agents found
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
@@ -436,6 +451,6 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render.py`, `ghtracker/render_review.py` and `ghtracker/assets/`: the HTML of the list and of a review. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
+- `ghtracker/render.py`, `ghtracker/render_review.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list, of a review and of what to confirm before a merge. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/recorded/`: GitHub's real answers about public PRs, with people's names replaced. `python3 -m tests.record <name> <PR URL>` adds one; record them again when `queries/pulls.graphql` reads more fields

@@ -23,9 +23,12 @@ from .drafts import Draft
 from .git import shown_path
 from .logs import end_of_step, failed_step
 from .model import (
+    Branch,
     Check,
     Job,
     Mergeable,
+    MergeMethod,
+    MergeOptions,
     PullRequest,
     PullRequestDetails,
     PullRequestHistory,
@@ -37,6 +40,7 @@ from .model import (
     parse_checks,
     parse_details,
     parse_history,
+    parse_merge_options,
     parse_pull_request,
     parse_search,
     parse_teams,
@@ -178,6 +182,7 @@ class Store:
         self._review_query = queries_dir / "review.graphql"
         self._viewed_query = queries_dir / "viewed.graphql"
         self._checks_query = queries_dir / "checks.graphql"
+        self._merge_query = queries_dir / "merge.graphql"
         self._send_queries = queries_dir / "send.graphql"
         self._details_dir = cache_dir / "details"
         self._ttl = ttl_seconds
@@ -188,6 +193,7 @@ class Store:
         self._running: _Fetch | None = None  # One fetch at a time.
         self._failed_at = float("-inf")
         self._last_error: str | None = None
+        self._merged: set[str] = set()  # The ids of those merged here: a fetch that started before still finds them open.
         self.on_page_saved: Callable[[], None] = lambda: None  # Called in a fetch once the page's pull requests are saved.
         self.on_fetched: Callable[[], None] = lambda: None  # Called at the end of a fetch, whatever failed.
 
@@ -271,7 +277,7 @@ class Store:
             fetched_at = self.fetched_at()
         assert fetched_at is not None, "snapshot() requires has_cache()"
         viewer = next(result.viewer for result in results if result is not None)
-        searches = [(role, result.pull_requests if result else ()) for (_, _, role), result in zip(_SEARCHES, results, strict=True)]
+        searches = [(role, [pr for pr in result.pull_requests if pr.id not in self._merged] if result else []) for (_, _, role), result in zip(_SEARCHES, results, strict=True)]
         searched = frozenset(role for (_, _, role), result in zip(_SEARCHES, results, strict=True) if result)
         return Snapshot(viewer=viewer, items=tuple(triage_all(searches, viewer, teams)), history=history, fetched_at=fetched_at, searched=searched, teams=teams)
 
@@ -639,6 +645,29 @@ class Store:
         except FetchError:
             pass
 
+    def reread_settled(self, ids: Sequence[str]) -> None:
+        """Like reread, but gives GitHub time to work out whether they can be merged. Raises FetchError."""
+        self.reread(ids)
+        self._reread_unknown_mergeability(ids)
+
+    def merge_options(self, pr: PullRequest) -> MergeOptions:
+        """Asks GitHub each time. Raises FetchError."""
+        data, _ = self._graphql(self._merge_query, "-f", f"id={pr.id}", "-f", f"branch={pr.head_ref}")
+        try:
+            return parse_merge_options(data["node"], pr.head_ref, self._long_lived_branches)
+        except _UNREADABLE as error:
+            raise _unreadable(error) from error
+
+    def merge(self, pr_id: str, head: str, method: MergeMethod) -> None:
+        """Merges the pull request if `head` is still its latest commit; it then leaves the list. Raises FetchError when GitHub refuses."""
+        self._mutate("Merge", pull=pr_id, head=head, method=method.value)
+        self._merged.add(pr_id)
+        self._reread_after_change(pr_id)
+
+    def delete_branch(self, branch: Branch, head: str) -> None:
+        """Only if `head` is still its latest commit. Raises FetchError when GitHub refuses."""
+        self._mutate("DeleteBranch", repository=branch.repository_id, branch=f"refs/heads/{branch.name}", head=head)
+
     def _reread_after_change(self, pr_id: str) -> None:
         """For its row on the list. When that fails, the next fetch does it."""
         try:
@@ -666,9 +695,10 @@ class Store:
                 data["pullRequests"] = list(found.values())
                 _write(path, json.dumps(data).encode(), modified_at=path.stat().st_mtime)
 
-    def _reread_unknown_mergeability(self) -> None:
-        """GitHub starts working out whether a pull request can be merged when asked, and answers UNKNOWN meanwhile."""
-        nodes = [node for path in self._paths for node in self._cached_nodes(path).values()]
+    def _reread_unknown_mergeability(self, among: Collection[str] | None = None) -> None:
+        """GitHub starts working out whether a pull request can be merged when asked, and answers UNKNOWN meanwhile.
+        `among` is the ids of those that matter; None for all."""
+        nodes = [node for path in self._paths for node in self._cached_nodes(path).values() if among is None or node["id"] in among]
         open_nodes = [n for n in nodes if n["state"] == PullRequestState.OPEN and not n["mergeQueueEntry"]]  # Queued ones stay UNKNOWN.
         ids = {n["id"] for n in open_nodes if n["mergeable"] == Mergeable.UNKNOWN}
         if not ids:

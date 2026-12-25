@@ -253,10 +253,10 @@
     }
   });
 
-  // Newer data, or a failed fetch to report: reload, unless you're filtering or have a menu open;
+  // Newer data, or a failed fetch to report: reload, unless you're filtering or have a menu or a dialog open;
   // then the button offers it. An open tip doesn't count: it shows again after the reload.
   const showNewData = () => {
-    const idle = !input.value && document.activeElement !== input && !document.querySelector(":popover-open:not(#tip)");
+    const idle = !input.value && document.activeElement !== input && !document.querySelector(":popover-open:not(#tip), dialog[open]");
     if (idle) return location.reload();
     busy(false);
     newData = true;

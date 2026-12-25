@@ -26,7 +26,8 @@ from .drafts import Drafts, span_from
 from .github import FetchError, Snapshot, Store
 from .git import Clones, GitError, shown_path
 from .launch import LaunchError, launch
-from .model import Side, Span, Verdict
+from .merge import Merges
+from .model import MergeMethod, Side, Span, Verdict
 from .notifier import Notifier
 from .render import ASSETS, Controls, render_page, review_path
 from .review import Shown, image_type
@@ -34,7 +35,7 @@ from .review_app import NotSent, PullKey, ReviewError, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
-from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, within_window, without_failing_checks
+from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, to_merge, within_window, without_failing_checks
 from .watch import Watch
 from .whitespace import WhitespaceView
 
@@ -44,12 +45,12 @@ TOKEN_HEADER = "X-GHT-Token"
 _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 # /review/<owner>/<name>/<number>, and the parts of that page.
 _REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})(?:/(?P<part>[a-z-]+))?")
-_CHANGING = {"reply", "comment", "resolve", "rerun", "send"}  # Those that can move a pull request to another section.
+_CHANGING = {"reply", "comment", "resolve", "rerun", "send", "merge"}  # Those that can move a pull request to another section.
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the review page loads: what it runs is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "review.js": "text/javascript", "check-logs.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "review.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -61,6 +62,7 @@ class App:
     store: Store
     snoozes: Snoozes
     reviews: Reviews
+    merges: Merges
     drafts: Drafts
     runs_dir: Path
     watch: Watch
@@ -83,6 +85,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, to
         store=store,
         snoozes=snoozes,
         reviews=reviews,
+        merges=Merges(store, drafts, build_dir / "runs"),
         drafts=drafts,
         runs_dir=build_dir / "runs",
         watch=watch,
@@ -278,6 +281,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         needs_you=dict(Counter(item.lane.view for item in picked if item.lane.needs_you)),
         runs=recent_runs(app.runs_dir, now),
         drafts=drafts,
+        to_merge=to_merge(snapshot.items),
         left_with_drafts=tuple(drafts[url] for url in drafts.keys() - {item.pr.url for item in listed}),
     )
     items = [item for item in picked if item.lane.view is query.view]
@@ -393,6 +397,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
                 case "log" if re.fullmatch(r"[1-9]\d{0,18}", job := query.get("job", [""])[0]):
                     self._answer(partial(app.reviews.log, key, int(job)))
+                case "merge" if head := _commit(query, "head"):
+                    self._merge_form(key, head)
                 case "diff":
                     self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), since_review=query.get("since") == ["review"], whitespace=_whitespace(query), split=_is_split(query), tree=_is_tree(query)))
                 case "file" if (shown := _shown(query)) and "path" in query:
@@ -505,6 +511,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._change, partial(app.reviews.resolve, key, _id(request["thread"]), request["resolved"] is True))
                 case "rerun":
                     return partial(self._rerun, key)
+                case "merge":
+                    return partial(self._merge, key, _hex(request["head"], 40), MergeMethod(request["method"]), request["deleteBranch"] is True)
                 case "send":
                     return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _texts(request["comments"]), _whole(request), request.get("despiteNewCommits") is True)
                 case _:
@@ -535,6 +543,18 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _rerun(self, key: PullKey) -> None:
             try:
                 self._json(HTTPStatus.OK, {"problem": app.reviews.rerun(key)})
+            except NotSent as error:
+                self._json(HTTPStatus.CONFLICT, {"error": error.reason})
+
+        def _merge_form(self, key: PullKey, head: str) -> None:
+            try:
+                self._json(HTTPStatus.OK, {"form": app.merges.form(key, head)})
+            except NotSent as error:
+                self._json(HTTPStatus.CONFLICT, {"error": error.reason})
+
+        def _merge(self, key: PullKey, head: str, method: MergeMethod, delete_branch: bool) -> None:
+            try:
+                self._json(HTTPStatus.OK, {"problem": app.merges.merge(key, head, method, delete_branch)})
             except NotSent as error:
                 self._json(HTTPStatus.CONFLICT, {"error": error.reason})
 

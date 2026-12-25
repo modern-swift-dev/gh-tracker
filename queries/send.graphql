@@ -1,4 +1,4 @@
-# What the review page changes on GitHub, but for what its REST API does in one request. Each is run by its name.
+# What gh-tracker changes on GitHub, but for what its REST API does in one request. Each is run by its name.
 
 # The first four send a review with comments on whole files, which GitHub only takes one by one, through a pending review.
 
@@ -32,4 +32,14 @@ mutation MarkViewed($pull: ID!, $path: String!) {
 
 mutation UnmarkViewed($pull: ID!, $path: String!) {
   unmarkFileAsViewed(input: { pullRequestId: $pull, path: $path }) { pullRequest { id } }
+}
+
+# Only when $head is still its latest commit.
+mutation Merge($pull: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
+  mergePullRequest(input: { pullRequestId: $pull, expectedHeadOid: $head, mergeMethod: $method }) { pullRequest { id } }
+}
+
+# Not deleteRef: it would delete commits pushed since $head too.
+mutation DeleteBranch($repository: ID!, $branch: GitRefname!, $head: GitObjectID!) {
+  updateRefs(input: { repositoryId: $repository, refUpdates: [{ name: $branch, beforeOid: $head, afterOid: "0000000000000000000000000000000000000000" }] }) { clientMutationId }
 }

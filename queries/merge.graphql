@@ -1,0 +1,20 @@
+# How a pull request can be merged, and whether its branch can be deleted then. $branch is that branch.
+query($id: ID!, $branch: String!) {
+  node(id: $id) {
+    ... on PullRequest {
+      isCrossRepository
+      repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod deleteBranchOnMerge }
+      # Not viewerCanDeleteHeadRef: it says no while the pull request is open.
+      headRef {
+        refUpdateRule { allowsDeletions }
+        rules(first: 100) { nodes { type } }
+      }
+      headRepository {
+        id
+        viewerPermission
+        defaultBranchRef { name }
+        pullRequests(states: OPEN, baseRefName: $branch, first: 10) { nodes { number } }
+      }
+    }
+  }
+}

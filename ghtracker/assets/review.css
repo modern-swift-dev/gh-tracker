@@ -41,7 +41,7 @@
 .news { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 20px; background: color-mix(in srgb, var(--info) 14%, var(--bg)); border-bottom: 1px solid var(--border); font-weight: 600; }
 .news[hidden] { display: none; }
 .news .button { padding: 3px 10px; }
-.loading, .none { margin: 0; color: var(--muted); }
+.none { margin: 0; color: var(--muted); }
 .problem { padding: 16px; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--danger); border-radius: 10px; }
 .problem p { margin: 0 0 8px; }
 .problem p:last-child { margin: 0; }
@@ -226,17 +226,7 @@ mark [class^="hl-"] { color: color-mix(in srgb, var(--hl), var(--text)); } /* Re
 #search-results code { flex: 1; min-width: 0; overflow: hidden; font: inherit; text-overflow: ellipsis; white-space: pre; }
 #search-results mark { color: inherit; background: color-mix(in srgb, var(--reply) 45%, transparent); border-radius: 2px; }
 
-.box { width: min(620px, 92vw); padding: 16px 20px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; }
-.box::backdrop { background: rgb(0 0 0 / .35); }
-.box h2 { margin: 0 0 12px; font-size: 16px; }
-.box fieldset { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 12px; padding: 0; border: 0; }
-.box legend { position: absolute; clip-path: inset(50%); }
-.box label:has(:disabled) { color: var(--faint); }
 textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
-.buttons { display: flex; justify-content: flex-end; gap: 8px; margin: 12px 0 0; }
-.primary { color: #fff; background: #1f6f3d; border-color: transparent; }
-.refusal { margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--danger); border-radius: 8px; overflow-wrap: anywhere; }
-.refusal[hidden] { display: none; }
 .refusal button { margin-left: 10px; }
 .refusal a, .sent a { color: var(--info); font-weight: 600; }
 

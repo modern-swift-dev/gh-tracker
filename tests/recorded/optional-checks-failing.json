@@ -21,6 +21,7 @@
  "mergeStateStatus": "UNSTABLE",
  "reviewDecision": "APPROVED",
  "mergeQueueEntry": null,
+ "isMergeQueueEnabled": false,
  "autoMergeRequest": null,
  "repository": {
   "nameWithOwner": "grafana/grafana",

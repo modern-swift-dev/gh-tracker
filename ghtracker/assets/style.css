@@ -555,6 +555,23 @@ footer .link:hover { text-decoration: underline; }
 .tip-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .tip-target { outline: 2px solid var(--focus); outline-offset: 3px; }
 
+/* The dialogs of the review page, and the one that merges. */
+.box { width: min(620px, 92vw); padding: 16px 20px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; }
+.box::backdrop { background: rgb(0 0 0 / .35); }
+.box h2 { margin: 0 0 12px; font-size: 16px; }
+.box fieldset { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 12px; padding: 0; border: 0; }
+.box legend { position: absolute; clip-path: inset(50%); }
+.box label:has(:disabled) { color: var(--faint); }
+.buttons { display: flex; justify-content: flex-end; gap: 8px; margin: 12px 0 0; }
+.primary { color: #fff; background: #1f6f3d; border-color: transparent; }
+.refusal { margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--danger); border-radius: 8px; overflow-wrap: anywhere; }
+.refusal[hidden] { display: none; }
+.loading { margin: 0; color: var(--muted); }
+.merging code { font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.merged-title { margin: 0 0 12px; font-weight: 600; }
+.merging fieldset { flex-direction: column; }
+.warnings { margin: 0 0 12px; padding: 8px 12px 8px 28px; border: 1px solid var(--border); border-left: 3px solid var(--warning); border-radius: 8px; }
+
 @media (max-width: 720px) {
   .wrap { padding-top: 20px; }
   .pr { grid-template-columns: 20px minmax(0, 1fr); }

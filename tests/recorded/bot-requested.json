@@ -102,6 +102,7 @@
  "mergeStateStatus": "UNKNOWN",
  "reviewDecision": "CHANGES_REQUESTED",
  "mergeQueueEntry": null,
+ "isMergeQueueEnabled": false,
  "autoMergeRequest": null,
  "repository": {
   "nameWithOwner": "home-assistant/core",

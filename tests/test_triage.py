@@ -54,6 +54,7 @@ def make_pr(**overrides: Any) -> PullRequest:
         "mergeStateStatus": "BLOCKED",
         "reviewDecision": "REVIEW_REQUIRED",
         "mergeQueueEntry": None,
+        "isMergeQueueEnabled": False,
         "autoMergeRequest": None,
         "repository": repository("acme/app"),
         "author": user(ME),
