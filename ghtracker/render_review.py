@@ -208,7 +208,7 @@ def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bod
     count = sum(is_image(file.change) for file in files)
     images = f'<button type="button" class="link" id="show-images" title="See them all on one screen (i)">{plural(count, "image")}</button>' if count else ""
     space = '<p class="space">Whitespace-only changes are hidden (<kbd>w</kbd>).</p>' if shown.ignore_space else ""
-    return f"""{above}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}{images}<button type="button" class="link" id="switch-files" title="Switch between list and tree (t)">{"List" if shown.tree else "Tree"}</button></h2>
+    return f"""{above}<nav class="files" aria-label="Files"><h2><span>{plural(len(files), "file")}<span id="files-left"></span></span>{images}<button type="button" class="link" id="switch-files" title="Switch between list and tree (t)">{"List" if shown.tree else "Tree"}</button></h2>
 <input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{space}{_file_tree(Folder.tree(files)) if shown.tree else _file_list(files)}</nav>
 <main class="diffs" data-layout="{layout.value}" data-query="{escape(_query(shown))}">{articles}</main>"""
 
@@ -304,7 +304,7 @@ def _file(reviewed: ReviewedFile, body: str | None) -> str:
     waiting = f' data-waiting="{file.lines}"' if body is None else ""
     noise = f"{reviewed.noise.value}: {_changed_lines(file)}" if reviewed.noise else _changed_lines(file).capitalize()
     return f"""<article class="file{" folded" if reviewed.noise else ""}" data-file="{file_key(file.path)}" data-lines="{file.lines}"{_image_sides(file)}>
-<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="link comment-on" title="Comment on the whole file (C)">Comment</button><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
+<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="link comment-on" title="Comment on the whole file (C)">Comment</button><label class="viewed" title="Mark it as viewed on GitHub, and fold it (v)"><input type="checkbox"> Viewed</label><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
 <p class="fold-note">{escape(noise)}. <button type="button" class="link unfold">Show it</button></p>
 <div class="body"{waiting}>{body or ""}</div></article>"""
 

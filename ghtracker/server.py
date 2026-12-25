@@ -138,6 +138,11 @@ def _id(value: str) -> str:
     return value
 
 
+def _file(request: dict[str, Any]) -> str:
+    """The path of the file a page names. Raises KeyError or TypeError."""
+    return unquote(request["file"], errors="surrogateescape")
+
+
 def _whole(request: dict[str, Any]) -> Shown:
     """The whole diff a page shows, for what it sends. Raises ValueError or KeyError."""
     base = _hex(request["base"], 40)
@@ -326,6 +331,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._answer(partial(app.reviews.commits, key, shown, _path(query)))
                 case "writer" if (shown := _shown(query)) and "path" in query and (side := _side(query)):
                     self._answer(partial(app.reviews.writer, key, shown, _path(query), side, _number(query, "line")))
+                case "viewed":
+                    self._answer(partial(app.reviews.viewed, key))
                 case "drafts":
                     self._json(HTTPStatus.OK, app.reviews.drafts(key, _shown(query)))
                 case "news" if commit := _commit(query, "shown"):
@@ -423,12 +430,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             """What a review page asks to do. Raises ValueError, KeyError or TypeError when the request is malformed."""
             match part:
                 case "draft":
-                    path = unquote(request["file"], errors="surrogateescape")
-                    return partial(self._save_draft, key, _hex(request["id"], 32), _whole(request), path, span_from(request["lines"]), str(request["body"]))
+                    return partial(self._save_draft, key, _hex(request["id"], 32), _whole(request), _file(request), span_from(request["lines"]), str(request["body"]))
                 case "text":
                     return partial(self._save_text, key, _id(request["about"]), str(request["body"]))
                 case "reply":
                     return partial(self._change, partial(app.reviews.reply, key, _id(request["thread"]), int(request["comment"]), str(request["body"])))
+                case "viewed":
+                    return partial(self._change, partial(app.reviews.mark_viewed, key, _file(request), request["viewed"] is True))
                 case "resolve":
                     return partial(self._change, partial(app.reviews.resolve, key, _id(request["thread"]), request["resolved"] is True))
                 case "send":

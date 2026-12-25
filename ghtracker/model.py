@@ -264,6 +264,15 @@ class Span:
     end: Place
 
 
+class ViewedState(_GraphQLEnum):
+    """Whether you marked a file of a pull request as viewed."""
+
+    VIEWED = "VIEWED"
+    DISMISSED = "DISMISSED"  # It changed since.
+    UNVIEWED = "UNVIEWED"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
 @dataclass(frozen=True)
 class ThreadComment:
     id: int  # What GitHub's REST API calls it, to reply to it.

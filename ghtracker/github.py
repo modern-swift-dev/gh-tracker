@@ -27,6 +27,7 @@ from .model import (
     PullRequestState,
     Span,
     Verdict,
+    ViewedState,
     parse_details,
     parse_history,
     parse_pull_request,
@@ -158,6 +159,7 @@ class Store:
         self._pulls_query = queries_dir / "pulls.graphql"
         self._history_query = queries_dir / "history.graphql"
         self._review_query = queries_dir / "review.graphql"
+        self._viewed_query = queries_dir / "viewed.graphql"
         self._send_queries = queries_dir / "send.graphql"
         self._details_dir = cache_dir / "details"
         self._ttl = ttl_seconds
@@ -534,6 +536,26 @@ class Store:
         """Marks a thread as resolved or not. Raises FetchError when GitHub refuses."""
         self._mutate("Resolve" if is_resolved else "Unresolve", thread=thread)
         self._reread_after_change(pr_id)
+
+    def viewed(self, repo: str, number: int) -> dict[str, ViewedState]:
+        """Whether you marked each file of the pull request as viewed, by path. Asks GitHub each time. Raises FetchError."""
+        owner, name = repo.split("/")
+        states: dict[str, ViewedState] = {}
+        after: tuple[str, ...] = ()
+        while True:
+            data, _ = self._graphql(self._viewed_query, "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}", *after)
+            try:
+                files = data["repository"]["pullRequest"]["files"]
+                states |= {node["path"]: ViewedState(node["viewerViewedState"]) for node in files["nodes"]}
+                if not files["pageInfo"]["hasNextPage"]:
+                    return states
+                after = ("-f", f"after={files['pageInfo']['endCursor']}")
+            except _UNREADABLE as error:
+                raise _unreadable(error) from error
+
+    def mark_viewed(self, pr_id: str, path: str, is_viewed: bool) -> None:
+        """Raises FetchError when GitHub refuses."""
+        self._mutate("MarkViewed" if is_viewed else "UnmarkViewed", pull=pr_id, path=path)
 
     def _reread_after_change(self, pr_id: str) -> None:
         """For its row on the list. When that fails, the next fetch does it."""

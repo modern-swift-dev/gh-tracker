@@ -251,6 +251,12 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 .markdown .blob-wrapper td { padding: 0 8px; border: 0; white-space: pre-wrap; }
 .markdown .blob-code-deletion { background: var(--deleted); }
 .markdown .blob-code-addition { background: var(--added); }
+.viewed { flex: none; display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; cursor: pointer; }
+.viewed input { margin: 0; }
+.viewed.changed { color: var(--warning); }
+.files a.is-viewed { color: var(--faint); }
+.files a.is-viewed::before { content: "✓ "; }
+.files a.is-changed::before { content: "● "; color: var(--warning); }
 .with-it { margin: 10px 0 0; }
 .with-it[hidden] { display: none; }
 .drafts { width: min(820px, 92vw); max-height: 84vh; }

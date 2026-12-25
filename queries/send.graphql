@@ -25,3 +25,11 @@ mutation Resolve($thread: ID!) {
 mutation Unresolve($thread: ID!) {
   unresolveReviewThread(input: { threadId: $thread }) { thread { id } }
 }
+
+mutation MarkViewed($pull: ID!, $path: String!) {
+  markFileAsViewed(input: { pullRequestId: $pull, path: $path }) { pullRequest { id } }
+}
+
+mutation UnmarkViewed($pull: ID!, $path: String!) {
+  unmarkFileAsViewed(input: { pullRequestId: $pull, path: $path }) { pullRequest { id } }
+}

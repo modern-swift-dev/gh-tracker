@@ -84,6 +84,7 @@ class GitHub(Store):
         self.down: str | None = None  # Why GitHub can't be reached, if it can't.
         self.reads: list[int] = []  # Pull requests whose details were read.
         self.refusal: str | None = None  # Why it refuses what is posted, if it does.
+        self.viewed_files: dict[str, str] = {}  # Each file's viewed state, in the one pull request asked about.
         self.refused: str | None = None  # The one operation of queries/send.graphql it refuses; None for all.
         self.pending: dict[str, Any] | None = None  # The review started there and not submitted.
 
@@ -95,6 +96,10 @@ class GitHub(Store):
         if "user/teams" in command:
             return b"[[]]"
         variables = dict(part.split("=", 1) for part in command if "=" in part)
+        if variables["query"].endswith("viewed.graphql"):
+            start, files = int(variables.get("after", "0")), list(self.viewed_files.items())
+            page = {"hasNextPage": start + 2 < len(files), "endCursor": str(start + 2)}
+            return _answer({"repository": {"pullRequest": {"files": {"pageInfo": page, "nodes": [{"path": path, "viewerViewedState": state} for path, state in files[start : start + 2]]}}}})
         if variables["query"].endswith("review.graphql"):
             number = int(variables["number"])
             self.reads.append(number)
@@ -131,6 +136,10 @@ class GitHub(Store):
                 for index, thread in enumerate(details["reviewThreads"]["nodes"]):
                     if thread["id"] == variables["thread"]:
                         thread["isResolved"] = self.nodes[number]["reviewThreads"]["nodes"][index]["isResolved"] = operation == "Resolve"
+            return _answer({})
+        if operation in ("MarkViewed", "UnmarkViewed"):
+            self.sent.append({"operation": operation} | variables)
+            self.viewed_files[variables["path"]] = "VIEWED" if operation == "MarkViewed" else "UNVIEWED"
             return _answer({})
         done = {"pullRequestReview": {"id": "PRR_1"}}
         if operation == "Start":

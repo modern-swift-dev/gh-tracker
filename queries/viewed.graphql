@@ -1,0 +1,11 @@
+# Which files of a pull request you marked as viewed, a page at a time. Read each time its review is opened, and not kept.
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      files(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { path viewerViewedState }
+      }
+    }
+  }
+}

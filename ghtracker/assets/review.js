@@ -576,13 +576,17 @@
     clearLine();
     current = null;
     const { base, head: latest } = diff.querySelector(".above")?.dataset ?? {};
-    if (draftsAt !== `${base} ${latest}`) loadDrafts();
+    if (draftsAt !== `${base} ${latest}`) {
+      loadDrafts();
+      loadViewed();
+    }
     updateTimes();
     filterCommits();
     listCommits(commitsOpen);
     if (!main()) return;
     settle(diff);
     placeBoxes();
+    placeViewed();
     // The file in the address, or the first one.
     current = fileNamed(location.hash.slice(1)) ?? null;
     const isFirst = !current;
@@ -1058,6 +1062,65 @@
     sendReply(threadOf(event.target));
   });
 
+  // Files you marked as viewed: GitHub knows, and nothing else does. They are folded.
+  let viewed = new Set();
+  let changedSince = new Set(); // Since you viewed them.
+  const showViewed = (file) => {
+    const [isViewed, isChanged] = [viewed.has(file.dataset.file), changedSince.has(file.dataset.file)];
+    const label = file.querySelector(".viewed");
+    label.querySelector("input").checked = isViewed;
+    label.classList.toggle("changed", isChanged);
+    label.lastChild.textContent = isChanged ? " Changed since you viewed it" : " Viewed";
+    linkOf(file).classList.toggle("is-viewed", isViewed);
+    linkOf(file).classList.toggle("is-changed", isChanged);
+    if (isViewed && !isFolded(file) && !file.contains(document.activeElement?.closest("textarea"))) toggleFold(file);
+  };
+  const countLeft = () => {
+    if (!$("files-left")) return;
+    const left = files().filter((file) => !viewed.has(file.dataset.file)).length;
+    $("files-left").textContent = left === files().length ? "" : left ? `, ${left} left` : ", all viewed";
+  };
+  const loadViewed = async () => {
+    try {
+      const answer = await (await fetch(`${review}/viewed`)).json();
+      if (answer.error) return say(answer.error);
+      [viewed, changedSince] = [new Set(answer.viewed), new Set(answer.changed)];
+    } catch {
+      return; // The diff says that gh-tracker doesn't answer.
+    }
+    placeViewed();
+  };
+  const placeViewed = () => {
+    for (const file of files()) if (viewed.has(file.dataset.file) || changedSince.has(file.dataset.file)) showViewed(file);
+    countLeft();
+  };
+  const markViewed = async (file) => {
+    const box = file?.querySelector(".viewed input");
+    if (!box || box.disabled) return;
+    const [name, isViewed, wasChanged] = [file.dataset.file, !viewed.has(file.dataset.file), changedSince.has(file.dataset.file)];
+    const mark = (is, changed) => {
+      is ? viewed.add(name) : viewed.delete(name);
+      changed ? changedSince.add(name) : changedSince.delete(name);
+      const file = fileNamed(name); // The diff can have been replaced since.
+      if (file) showViewed(file);
+      if (file && !is && isFolded(file)) toggleFold(file);
+      countLeft();
+    };
+    mark(isViewed, false);
+    box.disabled = true;
+    let problem = null;
+    try {
+      problem = (await post("viewed", { file: name, viewed: isViewed })).error ?? null;
+    } catch {
+      problem = SILENT;
+    }
+    box.disabled = false;
+    if (!problem) return;
+    mark(!isViewed, wasChanged);
+    say(problem);
+  };
+  diff.addEventListener("change", (event) => event.target.matches(".viewed input") && markViewed(event.target.closest(".file")));
+
   // Sending to GitHub: only ever from a button, or ⌘Enter in its form.
   const link = (href, textContent) => Object.assign(document.createElement("a"), { href, textContent });
   const sendingKey = (event) => event.key === "Enter" && (event.metaKey || event.ctrlKey);
@@ -1179,6 +1242,7 @@
     { keys: ["u"], text: "u", does: "Switch between what’s new since your last review and the whole diff", run: () => (query().has("since") ? showWhole() : showSince()) },
     { keys: ["c", "C"], text: "c / C", does: "Comment on the current line or range / on the file", run: (key) => comment(key === "C" ? currentFile() : undefined) },
     { keys: ["r"], text: "r", does: "Reply to the current thread: on the current line, or on screen", run: () => replyHere() },
+    { keys: ["v"], text: "v", does: "Mark the file as viewed or not", run: () => markViewed(currentFile()) },
     { keys: ["d"], text: "d", does: "List your drafts", run: () => listDrafts() },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },

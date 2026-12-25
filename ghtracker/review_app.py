@@ -15,7 +15,7 @@ from typing import Any
 from .drafts import Draft, Drafts, place_json
 from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, writers
 from .github import DetailedPR, FetchError, Store
-from .model import Place, PullRequestState, Review, Side, Span, Verdict
+from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState
 from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, is_image, moved_line, noise_of, with_gaps, within_gap
@@ -253,6 +253,21 @@ class Reviews:
             return {"commit": found.oid, "title": found.title, "author": found.author, "date": found.authored_at.isoformat()}
         except GitError as error:
             raise ReviewError(str(error)) from error
+
+    def viewed(self, key: PullKey) -> dict[str, Any]:
+        """The files you marked as viewed on GitHub, and those that changed since you did. Raises ReviewError."""
+        try:
+            states = self._store.viewed(key.repo, key.number)
+        except FetchError as error:
+            raise ReviewError(f"Which files you viewed couldn’t be read from GitHub: {error}") from error
+        return {name: [file_key(path) for path, state in states.items() if state is wanted] for name, wanted in (("viewed", ViewedState.VIEWED), ("changed", ViewedState.DISMISSED))}
+
+    def mark_viewed(self, key: PullKey, path: str, is_viewed: bool) -> None:
+        """Raises NotSent."""
+        try:
+            self._store.mark_viewed(self._id(key), path, is_viewed)
+        except FetchError as error:
+            raise NotSent(f"GitHub refused it: {error}") from error
 
     def drafts(self, key: PullKey, shown: Shown | None) -> dict[str, Any]:
         """What you wrote and haven't sent: with the whole diff the page shows, on its lines, or lost when they changed."""

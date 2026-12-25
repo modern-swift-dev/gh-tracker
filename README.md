@@ -235,6 +235,7 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `t` | Switch the files between list and tree |
 | `c` / `C` | Comment on the current line or range / on the file |
 | `r` | Reply to the current thread: on the current line, or on screen |
+| `v` | Mark the file as viewed or not |
 | `d` | List your drafts |
 | `f` | Filter the list of files |
 | `/` | Search the whole pull request |
@@ -244,6 +245,10 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `⌘Enter` | Send, from the form you are in |
 | `?` | List the keys |
 | `Esc` | Close what is open |
+
+### Viewed files
+
+`v`, or **Viewed** next to a file's name, marks the file as viewed and folds it. The list of files says how many are left. The marks are GitHub's own, read each time you open a review and written at once, so they are the same there; gh-tracker keeps no copy. A file that changed since you viewed it says so, and the others stay viewed. When GitHub refuses a mark, it is put back and the page says why.
 
 ### Commenting
 
@@ -284,6 +289,7 @@ Only what you ask for, with a button that says so or `⌘Enter` in a form:
 
 - your review and its comments, when you send it
 - your replies to threads, and marking them as resolved or not
+- marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
 
 ### Fetched ahead

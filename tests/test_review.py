@@ -1075,6 +1075,41 @@ class SendReviewTests(ReviewCase):
         self.assertEqual(self.github.sent, [])
 
 
+class ViewedTests(ReviewCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_pull(7, self.origin.open_pull(7, self.origin.commit_aside({"a.py": "a\n", "b c.py": "b\n", "d.py": "d\n"})))
+        self.refresh()
+        self.github.viewed_files = {"a.py": "VIEWED", "b c.py": "DISMISSED", "d.py": "UNVIEWED", "e.py": "VIEWED"}
+
+    def viewed(self) -> dict[str, Any]:
+        status, body = self.get("/review/acme/app/7/viewed")
+        self.assertEqual(status, 200)
+        return json.loads(body)  # type: ignore[no-any-return]
+
+    def mark(self, file: str, viewed: bool) -> tuple[int, dict[str, Any]]:
+        return self.post("/review/acme/app/7/viewed", {"file": file, "viewed": viewed})
+
+    def test_every_page_is_read(self) -> None:
+        self.assertEqual(self.viewed(), {"viewed": ["a.py", "e.py"], "changed": ["b%20c.py"]})
+
+    def test_it_is_marked_on_github_and_kept_nowhere_else(self) -> None:
+        self.assertEqual(self.mark("b%20c.py", True), (200, {}))
+        self.assertEqual(self.mark("a.py", False), (200, {}))
+        self.assertEqual(self.github.sent, [{"operation": "MarkViewed", "pull": "PR_7", "path": "b c.py"}, {"operation": "UnmarkViewed", "pull": "PR_7", "path": "a.py"}])
+        self.assertEqual(self.viewed(), {"viewed": ["b%20c.py", "e.py"], "changed": []})
+        self.github.viewed_files = {}  # Unmarked on github.com.
+        self.assertEqual(self.viewed(), {"viewed": [], "changed": []})
+
+    def test_a_failure_says_why(self) -> None:
+        self.github.refusal = "Resource not accessible"
+        self.assertEqual(self.mark("a.py", False), (409, {"error": "GitHub refused it: Resource not accessible"}))
+        self.github.down = "offline"
+        status, body = self.get("/review/acme/app/7/viewed")
+        self.assertEqual(status, 502)
+        self.assertIn("offline", json.loads(body)["error"])
+
+
 class PrefetchTests(ReviewCase):
     """What a refresh fetches ahead, and what it leaves alone."""
 
