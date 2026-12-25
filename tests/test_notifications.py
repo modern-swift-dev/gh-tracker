@@ -56,9 +56,8 @@ class NotificationTests(ReviewCase):
         self.assertEqual(self.fetched(), [])
         self.assertEqual(self.fetched(**READY), [Notification("Mine 1", "Ready to merge\nacme/app#1", "/review/acme/app/1")])
         self.assertEqual(self.fetched(), [])
-        self.assertEqual(self.bodies(commits=red(), mergeStateStatus="BLOCKED"), [])  # It already needed you.
         self.assertEqual(self.bodies(isDraft=True), [])
-        self.assertEqual(self.bodies(isDraft=False), ["Checks failing\nacme/app#1"])
+        self.assertEqual(self.bodies(isDraft=False, commits=red(), mergeStateStatus="BLOCKED"), ["Checks failing\nacme/app#1"])
         self.theirs(2)
         self.assertEqual(self.bodies(2), ["Review requested\nacme/app#2"])
 
@@ -85,6 +84,33 @@ class NotificationTests(ReviewCase):
         self.assertEqual(self.bodies(2, timelineItems={"nodes": [requested("2026-12-20T10:00:00Z", ME), requested("2026-12-22T10:00:00Z", ME)]}), ["Review requested\nacme/app#2"])
         replying: dict[str, Any] = {"reviews": {"nodes": [review("bob", "COMMENTED"), review(ME, "COMMENTED")]}}  # What GitHub makes of the author's replies, and your own.
         self.assertEqual(self.bodies(2, **replying), [])
+
+    def test_one_that_already_needed_you_is_notified_when_it_fails_or_becomes_ready(self) -> None:
+        self.mine(commits=red())
+        self.fetched()
+        green: dict[str, Any] = {"commits": rollup("SUCCESS", actions_check("test", 7, "SUCCESS"))}
+        self.assertEqual(self.bodies(**green | READY), ["Ready to merge\nacme/app#1"])  # You pushed, and nothing was fetched meanwhile.
+        self.assertEqual(self.bodies(), [])
+        self.assertEqual(self.bodies(commits=red(), mergeStateStatus="BLOCKED"), ["Checks failing\nacme/app#1"])
+        self.assertEqual(self.bodies(headRefOid="c9"), [])  # They fail again.
+        self.assertEqual(self.bodies(mergeable="CONFLICTING", mergeStateStatus="DIRTY"), [])  # Another section, but not one of those two.
+
+    def test_a_conflict_that_github_works_out_again_is_silent(self) -> None:
+        """Failing checks show meanwhile."""
+        conflict: dict[str, Any] = {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}
+        self.mine(commits=red(), **conflict)
+        self.fetched()
+        self.assertEqual(self.bodies(**UNKNOWN), [])
+        self.assertEqual(self.bodies(**conflict), [])
+        self.assertEqual(self.bodies(mergeable="MERGEABLE", mergeStateStatus="BLOCKED"), ["Checks failing\nacme/app#1"])
+
+    def test_answering_what_hid_that_it_is_ready_is_silent(self) -> None:
+        self.mine(**READY)
+        self.github.discuss(1, 100, "alice", "Why?")
+        self.fetched()
+        self.assertEqual(self.post("/review/acme/app/1/resolve", {"thread": "PRRT_100", "resolved": True})[0], 200)
+        self.assertIn("lane-ready", self.get("/")[1])
+        self.assertEqual(self.bodies(), [])
 
     def test_a_snoozed_one_is_silent_until_it_comes_back(self) -> None:
         self.mine(commits=red())

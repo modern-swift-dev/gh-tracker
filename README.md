@@ -152,7 +152,7 @@ Rows show the **replies to you**, **unseen commits** and the merge status.
 
 ### Notifications
 
-While the server runs, macOS notifies you when a PR newly needs you, even with no page open: it entered a section that asks something of you, such as **Review requested** or **Checks failing**, or it was in one already and got a comment waiting for you, a review or a review request. More commits alone don't count.
+While the server runs, macOS notifies you when a PR newly needs you, even with no page open: it entered a section that asks something of you, such as **Review requested** or **Checks failing**, or it was in one already and got a comment waiting for you, a review or a review request, or moved to **Checks failing** or **Ready to merge**. More commits alone don't count, even when checks fail again.
 
 - **One per fetch:** for one PR, it gives its title and the reason, and a click opens its review page. For several, it says how many need you and names them, and a click opens the list.
 - **The same PRs as the page,** with its default period and no filter. A snoozed PR is silent until it comes back by itself.

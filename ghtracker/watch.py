@@ -16,6 +16,9 @@ from .snooze import Snoozes
 from .triage import FollowWindow, Lane, Role, TriagedPR, View, within_window
 
 
+_OUTCOMES = (Lane.CHECKS_FAILING, Lane.READY_TO_MERGE)  # Of a push or a re-run: news even about one that already needed you.
+
+
 @dataclass(frozen=True)
 class Notification:
     title: str
@@ -114,6 +117,8 @@ class Watch:
                         news.append(_News(item, item.lane.title))
                     elif new := [said for name, said in _events(item, snapshot).items() if name not in before.said]:
                         news.append(_News(item, new[-1]))
+                    elif item.lane in _OUTCOMES and item.lane is not before.lane:
+                        news.append(_News(item, item.lane.title))
         self._known = known
         self._searched |= snapshot.searched
         self._undecided &= {item.pr.url for item in snapshot.items}
@@ -144,7 +149,8 @@ def _is_undecided(item: TriagedPR, before: _Known | None) -> bool:
         return False
     if item.lane is Lane.WAITING:  # Is it ready, or does it conflict? One that failed or had a comment has really changed.
         return before is None or before.lane in (Lane.READY_TO_MERGE, Lane.NEEDS_REBASE)
-    return item.lane is Lane.CHECKS_FAILING and pr.review_decision is ReviewDecision.APPROVED  # They may be optional.
+    # They may be optional, or it may still conflict, which comes first.
+    return item.lane is Lane.CHECKS_FAILING and (pr.review_decision is ReviewDecision.APPROVED or (before is not None and before.lane is Lane.NEEDS_REBASE))
 
 
 _VERDICTS = {ReviewState.APPROVED: ": approved", ReviewState.CHANGES_REQUESTED: ": changes requested"}

@@ -9,7 +9,7 @@ A pull request in a section that asks something of you, such as Review requested
 _Avoid_: Pending, actionable
 
 **Newly needs you**:
-A pull request that started to **need you**, or that already did and got a comment waiting for you, a review or a review request. More commits alone don't count.
+A pull request that started to **need you**, or that already did and got a comment waiting for you, a review or a review request, or whose checks now fail or that became ready to merge. More commits alone don't count.
 _Avoid_: Updated, unread
 
 **Stack**:
