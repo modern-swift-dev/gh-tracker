@@ -21,11 +21,12 @@ class Run:
     agent: str
     started_at: datetime
     is_running: bool  # Its script still runs, in a terminal somewhere.
+    workdir: Path  # Where it works.
     findings: Path  # Where its prompt asks for what it finds, if it does.
 
 
-def record_run(script: Path, url: str, action: str, agent: str, started_at: datetime) -> None:
-    record = {"url": url, "action": action, "agent": agent, "started_at": started_at.isoformat()}
+def record_run(script: Path, url: str, action: str, agent: str, started_at: datetime, workdir: Path) -> None:
+    record = {"url": url, "action": action, "agent": agent, "started_at": started_at.isoformat(), "workdir": str(workdir)}
     script.with_suffix(".json").write_text(json.dumps(record))
 
 
@@ -70,6 +71,7 @@ def _all_runs(runs_dir: Path) -> list[Run]:
                     agent=record["agent"],
                     started_at=datetime.fromisoformat(record["started_at"]),
                     is_running=any(command.endswith(str(path.with_suffix(".command"))) for command in commands),
+                    workdir=Path(record.get("workdir", "")),  # Runs of earlier versions don't say.
                     findings=findings_path(path),
                 )
             )

@@ -310,7 +310,7 @@ A refresh never reloads an open review. When new commits arrive, a line at the t
 
 ### Clones
 
-The code is read from your clone of the repository, found through `GHT_WORKDIR` as for [actions](#actions). When there is none, or a shallow one, gh-tracker makes its own in `build/clones/`: bare, with every commit but only the file contents that the pull requests need, all downloaded in one request. It is deleted once the page had no open pull request of that repository for two weeks; your clones never are. The page says when a clone is being made. When that or a fetch fails, it says why and links to the pull request on GitHub.
+The code is read from your clone of the repository, found through `GHT_WORKDIR` as for [actions](#actions). When there is none, or a shallow one, gh-tracker makes its own in `build/clones/`: bare, with every commit but only the file contents that the pull requests need, all downloaded in one request. It is deleted once the page had no open pull request of that repository for two weeks, unless an agent has a [folder](#repositories-you-havent-cloned) of it; your clones never are. The page says when a clone is being made. When that or a fetch fails, it says why and links to the pull request on GitHub.
 
 - **Your clone is left as it is:** only objects and refs under `refs/gh-tracker/` are added to it, and the refs are deleted once their pull request leaves the page. Its branches, tags, index, working files, stashes and `FETCH_HEAD` don't change, and no maintenance is started.
 - **Fetches use HTTPS and your `gh` login,** whatever the clone's remote, and never ask for a password: they fail with a message instead.
@@ -332,9 +332,17 @@ Every Markdown file in `prompts/` is an action in a pull request's **Run** menu,
 
 Prompts can use `{{url}}`, `{{repo}}`, `{{number}}`, `{{title}}`, `{{head_ref}}`, `{{base_ref}}`, `{{lane}}`, `{{workdir}}` and `{{findings}}`: the file where an agent can write [what it finds](#what-agents-find), in the form `review-pr.md` describes.
 
-Running an action opens a new terminal window in your clone of the repository and starts the agent picked in the menu, with the filled-in prompt in `$GHT_PROMPT` (and in a file at `$GHT_PROMPT_FILE`). Agents are shell commands set in `.env`. `claude`, `codex` and `copilot` are built in, and `GHT_AGENT_<NAME>=…` overrides one or adds your own (see `.env.example`). The clone is found through `GHT_WORKDIR` (`~/dev/{owner}/{name}` by default), or failing that, a clone of the same repository in that directory under another name. The script and prompt of each run are kept in `build/runs/` for two weeks.
+Running an action opens a new terminal window in your clone of the repository, or in [a folder made for it](#repositories-you-havent-cloned), and starts the agent picked in the menu, with the filled-in prompt in `$GHT_PROMPT` (and in a file at `$GHT_PROMPT_FILE`). Agents are shell commands set in `.env`. `claude`, `codex` and `copilot` are built in, and `GHT_AGENT_<NAME>=…` overrides one or adds your own (see `.env.example`). The clone is found through `GHT_WORKDIR` (`~/dev/{owner}/{name}` by default), or failing that, a clone of the same repository in that directory under another name. The script and prompt of each run are kept in `build/runs/` for two weeks.
 
 A badge on the PR says which agents are **running** on it and since when, so you don't start a second one. A run counts as running until the agent exits or its window is closed; after that, the badge says the last one **ended**, for a day after it started.
+
+### Repositories you haven't cloned
+
+Without a clone of yours, each run gets its own folder in `build/worktrees/`: a Git worktree of [gh-tracker's clone](#clones), on the pull request's latest commit, with its submodules and Git LFS files. The agent can commit, fetch and push there as in any clone.
+
+- **Submodules and Git LFS files** come over HTTPS, only from the addresses that the base branch gives. When one can't be fetched, or when the pull request adds the submodule, a message names it and the agent isn't started. Clone the repository yourself to go on.
+- **Folders are deleted after two weeks.** One stays as long as its agent runs, or if it has changes that aren't committed or commits that aren't pushed, in a submodule too. Files that Git ignores don't count. Commits left on a branch or stashed keep every folder of that repository, as they share them.
+- To delete one yourself, delete the folder. `make clean` stops while there are any.
 
 ## Commands
 
@@ -342,7 +350,7 @@ A badge on the PR says which agents are **running** on it and since when, so you
 | --- | --- |
 | `make test` | Unit tests (`unittest`) |
 | `make check` | `mypy --strict`, run through `uvx` |
-| `make clean` | Delete `build/`: the cache, gh-tracker's own clones, past runs and snoozes. Not `drafts/`, your unsent comments |
+| `make clean` | Delete `build/`: the cache, gh-tracker's own clones, past runs and snoozes. Not `drafts/`, your unsent comments. Stops if agents have [folders](#repositories-you-havent-cloned) there |
 
 ## Layout
 

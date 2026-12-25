@@ -44,7 +44,7 @@ def launch(action: Action, agent: Agent, item: TriagedPR, workdir: Path, runs_di
     result = subprocess.run(["open", str(script)], capture_output=True, text=True)
     if result.returncode != 0:
         raise LaunchError(f"Could not open a terminal: {result.stderr.strip()}")
-    record_run(script, pr.url, action.label, agent.name, now)
+    record_run(script, pr.url, action.label, agent.name, now, workdir)
 
 
 def render_prompt(template: str, item: TriagedPR, workdir: Path, findings: Path) -> str:

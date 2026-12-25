@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import lru_cache, partial
 from itertools import accumulate
 from pathlib import Path
@@ -21,7 +22,7 @@ from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedS
 from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, is_image, moved_line, noise_of, with_gaps, within_gap
-from .runs import runs_on
+from .runs import recent_runs, runs_on
 from .triage import Role, TriagedPR
 
 
@@ -76,8 +77,10 @@ class Reviews:
                     pool.submit(self._prefetch_code, repo, its_pulls)
                 for item in items:
                     pool.submit(self._prefetch_details, item)
-            self._clones.forget_others(pulls, time.time())
-            self._store.prune_details({item.pr.url for item in items}, time.time())
+            now = datetime.now(UTC)
+            self._clones.forget_worktrees({run.workdir for run in recent_runs(self._runs_dir, now) if run.is_running}, now.timestamp())
+            self._clones.forget_others(pulls, now.timestamp())
+            self._store.prune_details({item.pr.url for item in items}, now.timestamp())
 
     def _prefetch_code(self, repo: str, pulls: list[PullRef]) -> None:
         try:
@@ -92,6 +95,10 @@ class Reviews:
                 self._store.read_details(item.pr.repo, item.pr.number)
             except FetchError:
                 pass  # Likewise.
+
+    def workdir(self, item: TriagedPR) -> Path:
+        """Where an agent works on it. Raises GitError."""
+        return self._clones.workdir(item.pr.repo, _pull_ref(item))
 
     def page(self, key: PullKey, token: str) -> str:
         """The page without its diff, which it asks for next: it shows at once. Its description is as last read."""

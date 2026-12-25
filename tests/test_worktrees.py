@@ -1,0 +1,274 @@
+"""Agents on repositories you haven't cloned: the folder each gets, through the same requests as a browser."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from ghtracker.config import Agent
+
+from .review_case import Files, ReviewCase, git
+from .test_review import LfsTests
+
+OPENED = subprocess.CompletedProcess([], 0, "", "")
+
+
+class WorktreeCase(ReviewCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.clone.rename(self.tmp / "elsewhere")
+        self.config = replace(self.config, agents=(Agent("claude", "true"),))
+        self.serve()
+        self.own = self.build / "clones" / "acme" / "app.git"
+        self.scripts: list[Path] = []
+        run = subprocess.run
+
+        def without_terminal(command: Any, *arguments: Any, **more: Any) -> Any:
+            if command[0] != "open":
+                return run(command, *arguments, **more)
+            self.scripts.append(Path(command[1]))
+            return OPENED
+
+        opening = mock.patch("subprocess.run", without_terminal)
+        opening.start()
+        self.addCleanup(opening.stop)
+
+    def open(self, head: str, number: int = 1) -> None:
+        self.add_pull(number, self.origin.open_pull(number, head))
+        self.refresh()
+
+    def launch(self, number: int = 1) -> tuple[int, dict[str, Any]]:
+        return self.post("/launch", {"url": f"https://github.com/acme/app/pull/{number}", "action": "review-pr", "agent": "claude"})
+
+    @property
+    def folders(self) -> list[Path]:
+        return sorted((self.build / "worktrees").glob("*"))
+
+    def folder(self) -> Path:
+        """Launches an agent. Returns where."""
+        before = self.folders
+        status, answer = self.launch()
+        self.assertEqual(status, 200, answer)
+        (made,) = set(self.folders) - set(before)
+        self.assertTrue(answer["message"].endswith(f"in {made}"), answer)
+        return made
+
+    def refusal(self) -> str:
+        """Tries to launch an agent, which leaves nothing. Returns why it wasn't."""
+        status, answer = self.launch()
+        self.assertEqual(status, 400, answer)
+        self.assertEqual((self.folders, self.scripts), ([], []))
+        self.assertEqual(len(git(self.own, "worktree", "list").splitlines()), 1)
+        return str(answer["error"])
+
+    def age(self, folder: Path) -> None:
+        os.utime(folder / ".git", (0, 0))
+
+
+class LaunchTests(WorktreeCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.head = self.origin.commit_aside({"app.py": "new\n"})
+        self.open(self.head)
+
+    def test_the_agent_starts_on_the_pull_requests_head(self) -> None:
+        folder = self.folder()
+        self.assertEqual(git(folder, "rev-parse", "HEAD"), self.head)
+        self.assertEqual((folder / "app.py").read_text(), "new\n")
+        self.assertEqual((folder / "README.md").read_text(), "Hello\n")
+        self.assertEqual(git(folder, "status", "--porcelain"), "")
+        (script,) = self.scripts
+        self.assertIn(f"cd -- {folder} ", script.read_text())
+        self.assertIn(str(folder), script.with_suffix(".md").read_text())
+        self.assertNotEqual(self.folder(), folder)  # Each run has its own.
+
+    def test_your_clone_is_used_when_there_is_one(self) -> None:
+        (self.tmp / "elsewhere").rename(self.clone)
+        status, answer = self.launch()
+        self.assertEqual(status, 200, answer)
+        self.assertTrue(answer["message"].endswith(f"in {self.clone}"), answer)
+        self.assertEqual(self.folders, [])
+        self.assertEqual(len(git(self.clone, "worktree", "list").splitlines()), 1)
+
+    def test_it_works_like_any_clone(self) -> None:
+        folder = self.folder()
+        git(folder, "fetch", "-q", "origin")
+        self.assertEqual(git(folder, "rev-parse", "origin/main"), self.origin.git("rev-parse", "main"))
+        (folder / "app.py").write_text("fixed\n")
+        git(folder, "commit", "-qam", "Fix")
+        git(folder, "push", "-q", "origin", "HEAD:refs/heads/feature")
+        self.assertEqual(self.origin.git("rev-parse", "feature"), git(folder, "rev-parse", "HEAD"))
+
+    def test_code_that_cannot_be_fetched(self) -> None:
+        self.github.nodes[1]["headRefOid"] = "f" * 40
+        self.github.refresh()
+        self.origin.path.rename(self.tmp / "gone")
+        self.assertIn("latest commits can’t be fetched", self.refusal())
+
+    def test_a_folder_leaves_with_its_run(self) -> None:
+        folder = self.folder()
+        self.refresh()
+        self.assertTrue(folder.exists())
+        self.age(folder)
+        self.refresh()
+        self.assertFalse(folder.exists())
+        self.assertEqual(len(git(self.own, "worktree", "list").splitlines()), 1)
+
+    def test_a_folder_with_work_stays(self) -> None:
+        def edit(folder: Path) -> None:
+            (folder / "app.py").write_text("edited\n")
+
+        def add(folder: Path) -> None:
+            (folder / "new.py").write_text("x\n")
+
+        def commit(folder: Path) -> None:
+            edit(folder)
+            git(folder, "commit", "-qam", f"Fix in {folder.name}")
+
+        def commit_on_a_branch(folder: Path) -> None:
+            git(folder, "switch", "-qc", "fix")
+            commit(folder)
+            git(folder, "switch", "-q", "--detach", self.head)
+
+        def stash(folder: Path) -> None:
+            edit(folder)
+            git(folder, "stash", "-q")
+
+        undo = {
+            edit: ("checkout", "-q", "."), add: ("clean", "-fdq"), commit: ("push", "-q", "origin", "HEAD:refs/heads/feature"),
+            commit_on_a_branch: ("push", "-qf", "origin", "fix"), stash: ("stash", "drop", "-q"),
+        }
+        for work, end in undo.items():
+            with self.subTest(work.__name__):
+                folder = self.folder()
+                work(folder)
+                self.age(folder)
+                self.refresh()
+                self.assertTrue(folder.exists())
+                git(folder, *end)
+                self.refresh()
+                self.assertFalse(folder.exists())
+
+    def test_a_folder_with_a_running_agent_stays(self) -> None:
+        folder = self.folder()
+        self.age(folder)
+        self.scripts[0].write_text("#!/bin/zsh\nread\n")
+        agent = subprocess.Popen([str(self.scripts[0])], stdin=subprocess.PIPE)
+        try:
+            self.refresh()
+            self.assertTrue(folder.exists())
+            self.assertIn("running", self.get("/")[1])
+        finally:
+            agent.communicate(b"\n")
+        self.refresh()
+        self.assertFalse(folder.exists())
+
+    def test_its_clone_stays_as_long_as_the_folder(self) -> None:
+        folder = self.folder()
+        self.github.listed["review-requested:@me"] = []
+        os.utime(self.own / "HEAD", (0, 0))
+        self.refresh()
+        self.assertEqual(git(folder, "rev-parse", "HEAD"), self.head)
+        shutil.rmtree(folder)  # By hand.
+        self.refresh()
+        self.assertFalse(self.own.exists())
+
+
+class SubmoduleTests(WorktreeCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.deep = self.github_repo("acme/deep")
+        self.deep.commit({"deep.txt": "deep\n"})
+        self.library = self.github_repo("acme/library")
+        self.old = self.add_submodule(self.library.path, "deep", self.deep.head, "../deep.git")
+        (self.library.path / "code.txt").write_text("new\n")
+        self.library.git("add", "code.txt")
+        self.library.git("commit", "-qm", "Add code")
+        self.new = self.library.head
+        self.add_submodule(self.origin.path, "libs/library", self.old, "git@github.com:acme/library.git")
+
+    @staticmethod
+    def add_submodule(repo: Path, path: str, commit: str, address: str) -> str:
+        (repo / ".gitmodules").write_text(f'[submodule "{path}"]\n\tpath = {path}\n\turl = {address}\n')
+        git(repo, "add", ".gitmodules")
+        git(repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},{path}")
+        git(repo, "commit", "-qm", f"{path} from {address}")
+        return git(repo, "rev-parse", "HEAD")
+
+    def test_they_are_checked_out(self) -> None:
+        self.origin.git("switch", "-qc", "feature")
+        self.origin.git("update-index", "--cacheinfo", f"160000,{self.new},libs/library")
+        self.origin.git("commit", "-qm", "Update")
+        self.open(self.origin.head)
+        folder = self.folder()
+        self.assertEqual((folder / "libs/library/code.txt").read_text(), "new\n")
+        self.assertEqual((folder / "libs/library/deep/deep.txt").read_text(), "deep\n")
+        self.assertEqual(git(folder, "status", "--porcelain"), "")
+
+        deep = folder / "libs/library/deep"
+        git(deep, "switch", "-qc", "fix")
+        (deep / "deep.txt").write_text("fixed\n")
+        git(deep, "commit", "-qam", "Fix")
+        git(deep, "switch", "-q", "--detach", self.deep.head)
+        self.assertEqual(git(folder, "status", "--porcelain"), "")
+        self.age(folder)
+        self.refresh()
+        self.assertTrue(folder.exists())
+        git(deep, "push", "-q", "origin", "fix")
+        self.refresh()
+        self.assertFalse(folder.exists())
+
+    def test_the_address_is_the_base_branchs(self) -> None:
+        self.origin.git("switch", "-qc", "feature")
+        self.add_submodule(self.origin.path, "libs/library", self.old, "https://evil.example.com/library.git")
+        self.open(self.origin.head)
+        folder = self.folder()
+        self.assertEqual(git(folder / "libs/library", "remote", "get-url", "origin"), f"file://{self.tmp}/github/acme/library.git")
+        self.assertEqual(git(folder / "libs/library", "config", "remote.origin.url"), "https://github.com/acme/library.git")
+
+    def test_one_that_the_pull_request_adds(self) -> None:
+        self.origin.git("switch", "-qc", "feature")
+        self.add_submodule(self.origin.path, "extra", self.old, "https://github.com/acme/library.git")
+        self.open(self.origin.head)
+        self.assertIn("Submodule extra can’t be fetched. The base branch doesn’t say where it comes from.", self.refusal())
+
+    def test_one_that_cannot_be_fetched(self) -> None:
+        self.library.path.rename(self.tmp / "gone")
+        self.open(self.origin.head)
+        self.assertIn("Submodule libs/library can’t be fetched.", self.refusal())
+
+    def test_one_that_is_not_over_https(self) -> None:
+        self.add_submodule(self.origin.path, "libs/library", self.old, "ssh://git@example.com/library.git")
+        self.open(self.origin.head)
+        self.assertIn("ssh://git@example.com/library.git isn’t an HTTPS address", self.refusal())
+
+
+@unittest.skipUnless(shutil.which("git-lfs"), "needs git-lfs")
+class LfsFileTests(WorktreeCase):
+    IMAGE = b"\x89PNG image"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.origin.commit({".gitattributes": "*.png filter=lfs diff=lfs merge=lfs -text\n"})
+
+    def files(self) -> Files:
+        """The image, and one that looks alike but isn't in Git LFS."""
+        return {"shots/a b.png": LfsTests.pointer(self.IMAGE), "sample.txt": LfsTests.pointer(b"nowhere")}
+
+    def test_they_are_checked_out(self) -> None:
+        LfsTests.store(self.origin.path / ".git", self.IMAGE)
+        self.open(self.origin.commit_aside(self.files() | {".lfsconfig": "[lfs]\n\turl = https://evil.example.com/lfs\n"}))
+        folder = self.folder()
+        self.assertEqual((folder / "shots/a b.png").read_bytes(), self.IMAGE)
+        self.assertEqual((folder / "sample.txt").read_text(), LfsTests.pointer(b"nowhere"))
+        self.assertEqual(git(folder, "status", "--porcelain"), "")
+
+    def test_one_that_cannot_be_fetched(self) -> None:
+        self.open(self.origin.commit_aside(self.files()))
+        self.assertIn("shots/a b.png can’t be downloaded from Git LFS.", self.refusal())

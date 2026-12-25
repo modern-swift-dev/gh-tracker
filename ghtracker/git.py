@@ -1,7 +1,8 @@
 """Everything about clones: finding or making one, fetching pull requests into it, and reading its commits, diffs and files.
 
 Nothing else runs git to read code. Pull requests are untrusted, and the clone may be yours: git never prompts, never
-runs a program the repository configures, and only ever writes objects and refs under refs/gh-tracker/."""
+runs a program the repository configures, and only ever writes objects and refs under refs/gh-tracker/. Agents work in
+your clone too, or else in a worktree of gh-tracker's own."""
 
 from __future__ import annotations
 
@@ -11,20 +12,23 @@ import posixpath
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from collections.abc import Collection, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 _REFS = "refs/gh-tracker"
 _FETCH_TIMEOUT = 600
 _READ_TIMEOUT = 60
 _MAX_PATHS = 200
+_AT_ONCE = 4  # Submodules cloned at the same time.
 _OWN_KEPT_SECONDS = 14 * 24 * 60 * 60
 
 # Command-line settings win over the repository's. Hooks can come from its config too, whatever core.hooksPath says.
@@ -32,6 +36,8 @@ _SETTINGS = (
     "core.hooksPath=/dev/null",
     "hook.reference-transaction.enabled=false",
     "hook.pre-auto-gc.enabled=false",
+    "hook.post-checkout.enabled=false",
+    "hook.post-index-change.enabled=false",
     "core.fsmonitor=false",
     "core.askPass=",
     "credential.helper=",  # Forgets the others.
@@ -43,6 +49,9 @@ _SETTINGS = (
     "diff.suppressBlankEmpty=false",
     "core.quotePath=false",
 )
+# Leaves pointers in place of Git LFS's files: its own way would take their address from the pull request.
+_WITHOUT_LFS = ("filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false")
+_STARTED = "refs/worktree/gh-tracker"  # The commit that a worktree or a submodule in one was made on. Each has its own.
 # Variables that would point git elsewhere than the clone it is given, or run a program.
 _DROPPED = ("GIT_LFS_SKIP_SMUDGE", "GIT_LFS_SKIP_DOWNLOAD_ERRORS", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_EXTERNAL_DIFF", "GIT_SSH", "GIT_SSH_COMMAND")
 
@@ -170,6 +179,7 @@ class Clones:
         self._workdir_template = workdir_template
         self._state = build_dir / "fetched.json"  # The repositories pull requests were fetched for.
         self._own_dir = build_dir / "clones"
+        self._worktrees_dir = build_dir / "worktrees"
         self._own: dict[str, Clone] = {}
         self._lfs = Clone("", build_dir / "lfs.git", is_own=True)  # Only for Git LFS's downloads: it writes to its repository's settings.
         self._lock = threading.Lock()  # Guards the locks.
@@ -179,11 +189,12 @@ class Clones:
         """Yours, or else gh-tracker's own. A shallow one lacks the history a diff needs. Raises GitError when there is
         none."""
         try:
-            clone = Clone(repo, resolve_workdir(self._workdir_template, repo))
+            path = resolve_workdir(self._workdir_template, repo)
         except GitError:
-            pass
-        else:
-            if (clone.path / ".git").exists() and _git(clone, "rev-parse", "--is-shallow-repository").strip() == b"false":
+            path = None
+        if path and (path / ".git").exists():
+            clone = Clone(repo, path)
+            if _git(clone, "rev-parse", "--is-shallow-repository").strip() == b"false":
                 return _with_promisor(clone)
         own = self._own.get(repo.lower()) or Clone(repo, self._own_dir / f"{repo.lower()}.git", is_own=True)
         if not own.path.is_dir():
@@ -264,7 +275,7 @@ class Clones:
 
     def forget_others(self, repos: Collection[str], now: float) -> None:
         """Deletes what was fetched for repositories other than those, and gh-tracker's own clones of the ones that
-        weren't among them for two weeks."""
+        weren't among them for two weeks, unless an agent's worktree still needs them."""
         listed = {repo.lower() for repo in repos}
         for head in self._own_dir.glob("*/*.git/HEAD"):  # Git never changes it here, so it dates the clone's last use.
             repo = f"{head.parent.parent.name}/{head.parent.name.removesuffix('.git')}"
@@ -272,7 +283,9 @@ class Clones:
                 os.utime(head)
             elif now - head.stat().st_mtime > _OWN_KEPT_SECONDS:
                 with self._fetching(repo):
-                    shutil.rmtree(head.parent, ignore_errors=True)
+                    _call(Clone(repo, head.parent, is_own=True), "worktree", "prune", "--expire=now")  # Those deleted by hand.
+                    if not any((head.parent / "worktrees").glob("*")):
+                        shutil.rmtree(head.parent, ignore_errors=True)
         for file in self._lfs.path.glob("lfs/**/*"):
             if file.is_file() and now - file.stat().st_mtime > _OWN_KEPT_SECONDS:
                 file.unlink(missing_ok=True)
@@ -287,10 +300,17 @@ class Clones:
     def lfs_content(self, clone: Clone, pointer: LfsPointer, base: str) -> bytes:
         """What a file kept in Git LFS holds, downloaded unless it is stored already. Its address is only ever the one in
         `base`, a commit of the base branch. Raises GitError."""
-        common = Path(_git(clone, "rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip())
-        for stored in (common / pointer.stored_at, self._lfs.path / pointer.stored_at):
+        for stored in (_common_dir(clone) / pointer.stored_at, self._lfs.path / pointer.stored_at):
             if stored.is_file():
                 return stored.read_bytes()
+        # Not `git lfs fetch`, which looks up every file of the repository.
+        result = _call(self._lfs_for(clone, base, _url(clone.repo)), "lfs", "smudge", stdin=pointer.text, timeout=_FETCH_TIMEOUT)
+        if result.returncode != 0:
+            raise GitError(_lfs_problem(result.stderr.decode(errors="replace")))
+        return result.stdout
+
+    def _lfs_for(self, clone: Clone, base: str, url: str) -> Clone:
+        """Git LFS's downloads, set to come from where `base` says for the repository at `url`. Raises GitError."""
         address = lfs_address(clone, base)
         if address is not None and not address.startswith("https://"):
             raise GitError(f"Git LFS files are only downloaded over HTTPS, not from {address}.")
@@ -298,12 +318,114 @@ class Clones:
             if not self._lfs.path.is_dir():
                 self._lfs.path.mkdir(parents=True)
                 _git(self._lfs, "init", "--quiet", "--bare", "--template=")
-        settings = [*_address(clone)[1], f"remote.origin.url=https://github.com/{clone.repo}.git", *([f"lfs.url={address}"] if address else [])]
-        # Not `git lfs fetch`, which looks up every file of the repository.
-        result = _call(replace(self._lfs, settings=tuple(settings)), "lfs", "smudge", stdin=pointer.text, timeout=_FETCH_TIMEOUT)
-        if result.returncode != 0:
-            raise GitError(_lfs_problem(result.stderr.decode(errors="replace")))
-        return result.stdout
+        return replace(self._lfs, settings=(*_address(clone, url)[1], f"remote.origin.url={url}", *([f"lfs.url={address}"] if address else [])))
+
+    def workdir(self, repo: str, pull: PullRef) -> Path:
+        """Where an agent works on the pull request: your clone, or else a new worktree of gh-tracker's own, on its head
+        and with all its files. Raises GitError when it can't have one of them."""
+        yours = resolve_workdir(self._workdir_template, repo)
+        if yours is not None:
+            return yours
+        clone = self.find_or_make(repo)
+        tips = self.pull(clone, pull)
+        if tips.problem:
+            raise GitError(f"Its latest commits can’t be fetched. {tips.problem}")
+        self._worktrees_dir.mkdir(parents=True, exist_ok=True)
+        path = Path(tempfile.mkdtemp(prefix=f"{repo.split('/')[1]}-{pull.number}-", dir=self._worktrees_dir))
+        try:
+            with self._fetching(repo):
+                _git(clone, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")  # As in any clone: agents count on it.
+                _git(clone, "worktree", "add", "--quiet", "--detach", "--no-checkout", str(path), tips.head)
+            self._check_out(replace(clone, path=path, is_own=False), tips.head, merge_base(clone, tips.head, tips.base), _url(repo))
+        except Exception:
+            _call(clone, "worktree", "remove", "--force", str(path))
+            shutil.rmtree(path, ignore_errors=True)  # When it wasn't one yet.
+            raise
+        return path
+
+    def _check_out(self, tree: Clone, commit: str, base: str, url: str) -> None:
+        """Fills a new worktree, or a submodule in one, with a commit's files, those in Git LFS and its submodules'
+        included. Their addresses are the ones in `base`, never the commit's. Raises GitError."""
+        _git(replace(tree, settings=(*tree.settings, *_WITHOUT_LFS)), "reset", "--quiet", "--hard", commit, timeout=_FETCH_TIMEOUT)
+        _git(tree, "update-ref", _STARTED, commit)
+        _git(tree, "config", "credential.https://github.com.helper", "!gh auth git-credential")  # For the agent.
+        self._check_out_lfs(tree, commit, base, url)
+
+        links, links_before = _submodules(tree, commit), _submodules(tree, base)
+        known = {module.name: module for module in _modules(tree, base)}
+        modules = [module for module in _modules(tree, commit) if module.path in links]
+        urls = {}
+        for module in modules:
+            before = known.get(module.name)
+            if before is None or before.path not in links_before:
+                raise GitError(f"Submodule {module.path} can’t be fetched. The base branch doesn’t say where it comes from.")
+            urls[module.path] = its_url = _submodule_url(before.address, url)
+            if its_url is None:
+                raise GitError(f"Submodule {module.path} can’t be fetched. {before.address} isn’t an HTTPS address.")
+            _git(tree, "config", f"submodule.{module.name}.url", its_url)
+        if not modules:
+            return
+        _git(tree, "--literal-pathspecs", "submodule", "--quiet", "init", "--", *(module.path for module in modules))
+
+        def fill(module: _Module) -> None:
+            its_url = urls[module.path]
+            assert its_url is not None
+            inner = Clone("", tree.path / module.path, promisor="origin", settings=_address(tree, its_url)[1])
+            try:
+                _git(
+                    replace(tree, settings=(*inner.settings, *_WITHOUT_LFS)), "--literal-pathspecs", "submodule", "--quiet", "update", "--init", "--filter=blob:none", "--", module.path,
+                    timeout=_FETCH_TIMEOUT,
+                )
+                if (inner.path / ".git").exists():  # Some are left out unless asked for: .gitmodules says so.
+                    self._check_out(inner, links[module.path], links_before[known[module.name].path], its_url)
+            except GitError as error:
+                raise GitError(f"Submodule {module.path} can’t be fetched. {error}") from error
+
+        with ThreadPoolExecutor(max_workers=_AT_ONCE) as pool:
+            list(pool.map(fill, modules))
+
+    def _check_out_lfs(self, tree: Clone, commit: str, base: str, url: str) -> None:
+        listed = _git(tree, "ls-files", "--stage", "-z", "--", ":(attr:filter=lfs)").split(b"\0")[:-1]
+        oids = {os.fsdecode(path): about.split()[1].decode() for about, _, path in (entry.partition(b"\t") for entry in listed)}
+        pointers = lfs_pointers(tree, set(oids.values()))
+        files = {path: pointers[oid] for path, oid in oids.items() if oid in pointers}
+        if not files:
+            return
+        common = _common_dir(tree)
+
+        def link() -> list[str]:
+            """Puts those already downloaded in place. Returns the others."""
+            for pointer in files.values():
+                if (downloaded := self._lfs.path / pointer.stored_at).is_file() and not (stored := common / pointer.stored_at).exists():
+                    stored.parent.mkdir(parents=True, exist_ok=True)
+                    os.link(downloaded, stored)
+            return [path for path, pointer in files.items() if not (common / pointer.stored_at).is_file()]
+
+        problem = ""
+        if wanted := link():
+            lfs = self._lfs_for(tree, base, url)
+            # Only these: any other pointer of the commit, like a test's, may be nowhere, and it stops the rest.
+            only = _git(lfs, "mktree", "--missing", stdin="".join(f"100644 blob {oid}\t{oid}\n" for oid in {oids[path] for path in wanted}).encode())
+            problem = _call(lfs, "lfs", "fetch", "origin", only.strip(), timeout=_FETCH_TIMEOUT, objects=common / "objects").stderr.decode(errors="replace")
+        if left := link():
+            others = f" and {len(left) - 1} more" if len(left) > 1 else ""
+            raise GitError(f"{shown_path(left[0])}{others} can’t be downloaded from Git LFS. {_lfs_problem(problem)}")
+        # With its hooks, so that what the agent pushes reaches Git LFS too.
+        installed = _call(replace(tree, settings=(*tree.settings, f"core.hooksPath={common / 'hooks'}")), "lfs", "install", "--local")
+        if installed.returncode != 0:
+            raise GitError(_lfs_problem(installed.stderr.decode(errors="replace")))
+        _git(tree, "read-tree", "--empty")  # Git then writes every file again: it takes the pointers for up to date.
+        _git(tree, "reset", "--quiet", "--hard", commit, timeout=_FETCH_TIMEOUT)
+
+    def forget_worktrees(self, in_use: Collection[Path], now: float) -> None:
+        """Deletes the worktrees made more than two weeks ago, except those in use or with work that is nowhere else."""
+        for path in self._worktrees_dir.glob("*"):
+            tree = Clone("", path)
+            try:
+                if path not in in_use and now - (path / ".git").stat().st_mtime > _OWN_KEPT_SECONDS and not _has_work(tree):
+                    _git(Clone("", _common_dir(tree), is_own=True), "worktree", "remove", "--force", str(path))
+            except (GitError, OSError):
+                pass  # It can't be told: it stays.
 
     def _fetched_repos(self) -> set[str]:
         with self._lock:
@@ -337,8 +459,9 @@ class Clones:
             return self._locks.setdefault(repo.lower(), threading.Lock())
 
 
-def resolve_workdir(template: str, repo: str) -> Path:
-    """The clone of `repo` named by GHT_WORKDIR, or a sibling clone whose origin is `repo`. Raises GitError."""
+def resolve_workdir(template: str, repo: str) -> Path | None:
+    """The clone of `repo` named by GHT_WORKDIR, or a sibling clone whose origin is `repo`, if there is one. Raises
+    GitError when the setting is wrong."""
     owner, name = repo.split("/", 1)
     try:
         path = Path(template.format(owner=owner, name=name)).expanduser()
@@ -351,7 +474,7 @@ def resolve_workdir(template: str, repo: str) -> Path:
         for candidate in sorted(path.parent.iterdir()):
             if (candidate / ".git").exists() and _origin_is(candidate, repo):
                 return candidate
-    raise GitError(f"No local clone of {repo}: looked for {path} and for another clone in {path.parent}. Clone it there or change GHT_WORKDIR in .env.")
+    return None
 
 
 def _origin_is(clone: Path, repo: str) -> bool:
@@ -367,7 +490,7 @@ def _make(clone: Clone) -> None:
     path.mkdir(parents=True)
     new = replace(clone, path=path)
     _git(new, "init", "--quiet", "--bare", "--template=")
-    for name, value in (("url", f"https://github.com/{clone.repo}.git"), ("promisor", "true"), ("partialCloneFilter", "blob:none")):
+    for name, value in (("url", _url(clone.repo)), ("promisor", "true"), ("partialCloneFilter", "blob:none")):
         _git(new, "config", f"remote.origin.{name}", value)
     path.rename(clone.path)
 
@@ -379,15 +502,18 @@ def _with_promisor(clone: Clone) -> Clone:
     if name is None:
         return clone
     address = _git(clone, "config", "--get-all", f"remote.{name}.url").decode().splitlines()[0]
-    wanted, settings = _address(clone)
+    wanted, settings = _address(clone, _url(clone.repo))
     if _git(clone, "ls-remote", "--get-url", name).decode().strip() != wanted:
         settings = (f"url.{wanted}.insteadOf={address}",)
     return replace(clone, promisor=name, settings=(*settings, f"remote.{name}.followRemoteHEAD=never"))
 
 
-def _address(clone: Clone) -> tuple[str, tuple[str, ...]]:
-    """Where to fetch the repository from, over HTTPS, and the settings it takes."""
-    url = f"https://github.com/{clone.repo}.git"
+def _url(repo: str) -> str:
+    return f"https://github.com/{repo}.git"
+
+
+def _address(clone: Clone, url: str) -> tuple[str, tuple[str, ...]]:
+    """Where to fetch the repository at `url` from, over HTTPS, and the settings it takes."""
     # Your own Git settings can turn GitHub's addresses into SSH ones: this one stays as it is.
     rewritten = _git(clone, "ls-remote", "--get-url", url).decode().strip()
     return (rewritten, ()) if rewritten.startswith(("https://", "file://")) else (url, (f"url.{url}.insteadOf={url}",))
@@ -652,14 +778,42 @@ def lfs_pointers(clone: Clone, oids: Collection[str]) -> dict[str, LfsPointer]:
 
 def submodule_addresses(clone: Clone, commit: str) -> dict[str, str]:
     """Where that commit says each submodule comes from, by path."""
-    names: dict[str, str] = {}
+    return {module.path: module.address for module in _modules(clone, commit)}
+
+
+@dataclass(frozen=True)
+class _Module:
+    """What .gitmodules says of a submodule."""
+
+    name: str  # Often its first path. It stays when it moves.
+    path: str
+    address: str
+
+
+def _modules(clone: Clone, commit: str) -> list[_Module]:
+    paths: dict[str, str] = {}
     addresses: dict[str, str] = {}
     for name, value in _settings_in(clone, commit, ".gitmodules"):
         if name.startswith("submodule.") and name.endswith(".path"):
-            names[name.removesuffix(".path")] = value
+            paths[name.removesuffix(".path")] = value
         elif name.startswith("submodule.") and name.endswith(".url"):
             addresses[name.removesuffix(".url")] = value
-    return {path: addresses[name] for name, path in names.items() if name in addresses}
+    return [_Module(name.removeprefix("submodule."), path, addresses[name]) for name, path in paths.items() if name in addresses]
+
+
+def _submodules(clone: Clone, commit: str) -> dict[str, str]:
+    """The commit of each submodule, by path."""
+    entries = (entry.partition(b"\t") for entry in _git(clone, "ls-tree", "-r", "-z", commit).split(b"\0")[:-1])
+    return {os.fsdecode(path): about.split()[2].decode() for about, _, path in entries if about.startswith(_SUBMODULE.encode())}
+
+
+def _submodule_url(address: str, beside: str) -> str | None:
+    """Where to get it over HTTPS, if that is possible. Its address can be given from the one it is used in."""
+    if address.startswith(("./", "../")):
+        address = urljoin(f"{beside}/", address)
+    if repo := github_repo(address, ""):
+        return _url(repo)
+    return address if address.startswith("https://") else None
 
 
 _ON_GITHUB = re.compile(r"(?:https?://(?:[^/@]*@)?|git://|ssh://git@|git@)github\.com[:/]+(?P<repo>[^:]+?)(?:\.git)?/?", re.IGNORECASE)
@@ -689,10 +843,26 @@ def lfs_address(clone: Clone, commit: str) -> str | None:
     return settings.get("lfs.url") or settings.get("remote.origin.lfsurl")
 
 
+def _common_dir(tree: Clone) -> Path:
+    """What the worktrees of a repository share: its objects, settings and most refs."""
+    return Path(os.fsdecode(_git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")).strip())
+
+
+def _has_work(tree: Clone) -> bool:
+    """Whether a worktree or its submodules have changes that aren't committed, or commits that weren't pushed. A
+    branch counts wherever it was made: which worktree it is from can't be told."""
+    if _git(tree, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames", is_local=True):
+        return True
+    if _git(tree, "rev-list", "--max-count=1", "HEAD", "--branches", "--glob=refs/stash*", "--not", "--remotes", f"--glob={_REFS}/*", _STARTED, is_local=True):
+        return True
+    inner = (Clone("", tree.path / path) for path in _submodules(tree, "HEAD"))
+    return any(_has_work(module) for module in inner if (module.path / ".git").exists())
+
+
 def _lfs_problem(output: str) -> str:
     if "'lfs' is not a git command" in output:
         return "git-lfs isn't installed. Install it, for example with `brew install git-lfs`."
-    lines = [line for line in output.splitlines() if line.startswith("Error")] or output.strip().splitlines()[-1:]
+    lines = [line for line in output.splitlines() if line.lower().startswith(("error", "batch response"))] or output.strip().splitlines()[-1:]
     return re.sub(r"^Error downloading object: .*?(batch re\w+|error \w+)", r"\1", lines[0]) if lines else "git-lfs failed without saying why."
 
 
@@ -745,8 +915,9 @@ def _fetch_all(clone: Clone, pulls: Sequence[PullRef]) -> list[PullRef]:
 
 def _fetch(clone: Clone, refspecs: Sequence[str]) -> None:
     """Over HTTPS with your gh login, whatever the clone's remote. Leaves its branches, tags and FETCH_HEAD alone."""
-    settings = () if clone.promisor else _address(clone)[1]
-    source = clone.promisor or f"https://github.com/{clone.repo}.git"
+    url = _url(clone.repo)
+    settings = () if clone.promisor else _address(clone, url)[1]
+    source = clone.promisor or url
     _git(replace(clone, settings=clone.settings + settings), "fetch", *_FETCH_OPTIONS, source, *refspecs, timeout=_FETCH_TIMEOUT)
 
 
@@ -801,8 +972,8 @@ def _git(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: flo
     return result.stdout
 
 
-def _call(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: float = _READ_TIMEOUT, is_local: bool = False) -> subprocess.CompletedProcess[bytes]:
-    """`is_local` keeps a partial clone from fetching what it lacks."""
+def _call(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: float = _READ_TIMEOUT, is_local: bool = False, objects: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+    """`is_local` keeps a partial clone from fetching what it lacks. `objects` are another repository's, to read too."""
     settings = [part for setting in (*_SETTINGS, *clone.settings) for part in ("-c", setting)]
     git_dir = ("--git-dir=.",) if clone.is_own else ()  # Your own Git settings can keep it from looking for a bare one.
     environment = {name: value for name, value in os.environ.items() if name not in _DROPPED}
@@ -812,7 +983,7 @@ def _call(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: fl
         "GIT_ALLOW_PROTOCOL": "https:file",  # SSH could ask for a password or a touch.
         "GIT_OPTIONAL_LOCKS": "0",
         "LC_ALL": "C",
-    } | ({"GIT_NO_LAZY_FETCH": "1"} if is_local else {})
+    } | ({"GIT_NO_LAZY_FETCH": "1"} if is_local else {}) | ({"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)} if objects else {})
     try:
         return subprocess.run(["git", "-C", str(clone.path), *git_dir, *settings, *arguments], capture_output=True, input=stdin, env=environment, timeout=timeout)
     except subprocess.TimeoutExpired as error:

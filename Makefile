@@ -23,4 +23,5 @@ check:
 	@uvx mypy --strict ghtracker tests
 
 clean:
+	@if [ -n "$$(ls build/worktrees 2>/dev/null)" ]; then echo "Agents have worked in these folders. Delete them first if you need nothing in them:"; ls -d build/worktrees/*; exit 1; fi
 	rm -rf build

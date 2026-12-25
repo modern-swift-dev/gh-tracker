@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from .config import ROOT, Config, load_actions
 from .drafts import Drafts, span_from
 from .github import FetchError, Snapshot, Store
-from .git import Clones, GitError, resolve_workdir, shown_path
+from .git import Clones, GitError, shown_path
 from .launch import LaunchError, launch
 from .model import Side, Span, Verdict
 from .render import ASSETS, Controls, render_page, review_path
@@ -484,7 +484,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {'action' if action is None else 'agent'}: reload the page."})
                 return
             try:
-                workdir = resolve_workdir(app.config.workdir_template, item.pr.repo)
+                workdir = app.reviews.workdir(item)
                 launch(action, agent, item, workdir, app.runs_dir)
             except (LaunchError, GitError) as e:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})

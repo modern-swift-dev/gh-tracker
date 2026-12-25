@@ -83,8 +83,9 @@ class LaunchTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", "git@github.com:acme/app.git"], check=True)
             template = f"{tmp}/{{owner}}/{{name}}"
             self.assertEqual(resolve_workdir(template, "acme/app"), clone)
+            self.assertIsNone(resolve_workdir(template, "acme/other"))
             with self.assertRaises(GitError):
-                resolve_workdir(template, "acme/other")
+                resolve_workdir("{oops}", "acme/app")
 
 
 def _free_port() -> int:
@@ -612,7 +613,7 @@ class RunTests(unittest.TestCase):
             script = Path(tmp) / "with space.command"
             script.write_text("#!/bin/zsh\nread\n")
             script.chmod(0o755)
-            record_run(script, "https://x/1", "Babysit PR", "claude", self.NOW)
+            record_run(script, "https://x/1", "Babysit PR", "claude", self.NOW, Path("/w"))
             process = subprocess.Popen([str(script)], stdin=subprocess.PIPE)
             try:
                 (run,) = recent_runs(Path(tmp), self.NOW)

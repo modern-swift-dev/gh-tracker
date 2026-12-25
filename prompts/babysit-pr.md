@@ -3,8 +3,11 @@
 Babysit my pull request {{url}} ("{{title}}", `{{head_ref}}` → `{{base_ref}}`) until it is ready to merge.
 It is currently in the "{{lane}}" lane of my PR tracker.
 
-You are in my clone of {{repo}} at {{workdir}}. Do not change my current checkout there: fetch the
-branch and work in a new `git worktree` next to it, and remove that worktree when you are done.
+You are in {{repo}} at {{workdir}}. If that is in a `build/worktrees/` folder, it was made for you, on the
+pull request's latest commit: work right there, push `HEAD` to `{{head_ref}}` in the repository the pull
+request comes from, and leave the folder in place. Otherwise it is my clone. Do not change my current
+checkout there: fetch the branch and work in a new `git worktree` next to it, and remove that worktree
+when you are done.
 
 Loop until the pull request is green and conflict-free, or until you are stuck:
 

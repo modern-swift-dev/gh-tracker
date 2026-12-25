@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -19,7 +20,7 @@ class FindingsTests(DraftCase):
         super().setUp()
         self.script = self.build / "runs" / "20261225-review-pr-acme-app-7.command"
         self.script.parent.mkdir()
-        record_run(self.script, "https://github.com/acme/app/pull/7", "Review PR", "claude", datetime.now(UTC))
+        record_run(self.script, "https://github.com/acme/app/pull/7", "Review PR", "claude", datetime.now(UTC), Path("/w"))
 
     def report(self, *findings: Any, **more: Any) -> None:
         """What the agent writes."""
@@ -100,7 +101,7 @@ class FindingsTests(DraftCase):
         self.assertEqual(self.read(first["stamp"])["findings"], [])
 
     def test_those_of_other_pull_requests_are_not_shown(self) -> None:
-        record_run(self.script, "https://github.com/acme/app/pull/8", "Review PR", "claude", datetime.now(UTC))
+        record_run(self.script, "https://github.com/acme/app/pull/8", "Review PR", "claude", datetime.now(UTC), Path("/w"))
         self.report({"file": "app.py", "line": 11, "severity": "high", "text": "x"})
         self.assertEqual(self.read(), {"stamp": ""})
 
