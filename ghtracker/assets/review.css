@@ -32,7 +32,7 @@
 .state-merged { background: #6d4fd8; }
 .state-closed { background: #c8243a; }
 
-.columns-3 { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) minmax(220px, 320px); gap: 16px; padding: 16px 20px 48px; align-items: start; }
+.columns-3 { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) minmax(220px, 320px); grid-template-rows: auto 1fr; gap: 16px; padding: 16px 20px 48px; align-items: start; }
 .diff { display: contents; }
 .diff > .loading, .diff > .problem, .above { grid-column: 1 / 3; }
 .above:empty { display: none; }
@@ -98,8 +98,6 @@
 .details .merge { display: flex; gap: 8px; }
 .details p { margin: 0 0 8px; }
 .details h2 a { color: var(--info); }
-.failed-checks { margin: 0; padding: 0; list-style: none; }
-.failed-checks a { color: var(--danger); overflow-wrap: anywhere; }
 .details .rerunning { margin: 8px 0 0; }
 .markdown { overflow-wrap: anywhere; }
 .markdown a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }

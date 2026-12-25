@@ -450,6 +450,17 @@ a.badge:hover { background: color-mix(in srgb, var(--tone) 20%, transparent); }
 .check { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; color: var(--text); font-weight: 500; }
 .check svg { width: 13px; height: 13px; flex: none; fill: none; stroke: var(--danger); stroke-width: 2; stroke-linecap: round; }
 .check:hover span { color: var(--focus); text-decoration: underline; text-underline-offset: 2px; }
+.checks { margin: 0; padding: 0; list-style: none; }
+.checks > li { position: relative; overflow-wrap: anywhere; }
+.check-log > .check { padding-right: 90px; cursor: pointer; list-style: none; }
+.check-log > .check::-webkit-details-marker { display: none; }
+.check-log > .check .chev { margin: 0; transition: transform .15s ease; }
+.check-log[open] > .check .chev { transform: rotate(90deg); }
+.check-log p { margin: 4px 0; color: var(--muted); }
+.check-log p:empty { display: none; }
+.check-log pre { max-height: 420px; margin: 4px 0 8px; padding: 10px 12px; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+.whole-log { position: absolute; top: 2px; right: 0; color: var(--info); font-weight: 600; }
+.whole-log:hover { text-decoration: underline; }
 
 .comment {
   display: grid; gap: 3px;

@@ -95,7 +95,7 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.FAILING_CHECKS: (
         ".pr .checks-toggle",
         "What failed",
-        "Click to list every failing check, each linking to its own log.",
+        "Click to list every failing check. Open one of GitHub Actions to read the end of its log; the others link to their own page.",
     ),
     Tip.STACK: (
         ".stack-head",

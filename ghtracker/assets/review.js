@@ -743,7 +743,9 @@
       const parts = await response.json();
       if (!response.ok) throw new Error(parts.error);
       $("header").innerHTML = parts.header;
+      const openChecks = [...$("details").querySelectorAll(".check-log[open]")]; // With the logs they show.
       $("details").innerHTML = parts.details;
+      for (const check of openChecks) $("details").querySelector(`.check-log[data-job="${check.dataset.job}"]`)?.replaceWith(check);
       takeThreads();
       countDrafts();
     } catch (error) {

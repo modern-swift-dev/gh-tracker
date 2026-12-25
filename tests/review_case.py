@@ -29,6 +29,11 @@ from .test_triage import ME, repository, review, user
 Files = dict[str, str | bytes | None]
 
 
+def not_answered(status: int, message: str) -> FetchError:
+    """How gh says that GitHub answered with an error."""
+    return FetchError(f"gh: {message} (HTTP {status})", json.dumps({"message": message, "status": str(status)}).encode())
+
+
 class Repo:
     """A repository on the pretend github.com. Pull requests are its refs/pull/<number>/head."""
 
@@ -93,6 +98,9 @@ class GitHub(Store):
         self.refused_runs: dict[int, str] = {}  # Workflow runs it refuses to re-run, and why.
         self.reads_before_rerun_shows = 0  # How many times a pull request's checks are read without those that were just re-run, as GitHub does.
         self.shows_old_failures = False  # Whether they are still there meanwhile.
+        self.jobs: dict[int, dict[str, Any]] = {}  # GitHub Actions jobs, by id.
+        self.logs: dict[int, bytes | FetchError] = {}  # Their logs, or why gh can't get them.
+        self.downloaded: list[int] = []  # Jobs whose logs were asked for.
         self._to_show: list[int] = []  # Runs that are re-run, and don't show it yet.
 
     def _download(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:  # type: ignore[override]
@@ -102,6 +110,8 @@ class GitHub(Store):
             return self._posted(command, json.loads(stdin or b""))
         if "user/teams" in command:
             return b"[[]]"
+        if match := re.fullmatch(r"repos/acme/app/actions/jobs/(\d+)(/logs)?", command[-1]):
+            return self._job(int(match[1]), command) if match[2] is None else self._log(int(match[1]), command)
         variables = dict(part.split("=", 1) for part in command if "=" in part)
         if variables["query"].endswith("viewed.graphql"):
             start, files = int(variables.get("after", "0")), list(self.viewed_files.items())
@@ -139,6 +149,20 @@ class GitHub(Store):
             return b"{}"
         self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"])
         return b"{}"
+
+    def _job(self, job: int, command: tuple[str, ...]) -> bytes:
+        if job not in self.jobs:
+            raise not_answered(404, "Not Found")
+        return json.dumps(self.jobs[job]).encode()
+
+    def _log(self, job: int, command: tuple[str, ...]) -> bytes:
+        self.downloaded.append(job)
+        log = self.logs[job]
+        if isinstance(log, FetchError):
+            raise log
+        if b"\x1b" in log and "--allow-escape-sequences" not in command:
+            raise FetchError("the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway")
+        return log
 
     def _rerun(self, run: int, path: str) -> bytes:
         if run in self.refused_runs:
@@ -399,4 +423,4 @@ def _run(*command: str, stdin: bytes | None = None) -> str:
     return result.stdout.decode().strip()
 
 
-__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "git", "lfs_pointer", "lfs_store", "shown_query", "repository", "user"]
+__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "git", "lfs_pointer", "lfs_store", "not_answered", "shown_query", "repository", "user"]

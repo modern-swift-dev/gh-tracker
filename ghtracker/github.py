@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -14,11 +15,13 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
 from .drafts import Draft
 from .git import shown_path
+from .logs import end_of_step, failed_step
 from .model import (
     Check,
     Job,
@@ -66,6 +69,12 @@ class FetchError(Exception):
     def __init__(self, message: str, output: bytes = b"") -> None:
         super().__init__(message)
         self.output = output  # What gh printed all the same: GitHub can answer in part.
+
+    @property
+    def status(self) -> int | None:
+        """The HTTP status of GitHub's refusal; None when it wasn't reached."""
+        match = re.search(r"\(HTTP (\d{3})\)", str(self))
+        return int(match[1]) if match else None
 
 
 # What reading an answer of another shape than expected raises, such as an error page instead of JSON.
@@ -584,6 +593,30 @@ class Store:
             except _UNREADABLE as error:
                 raise _unreadable(error) from error
 
+    def why_it_failed(self, repo: str, job_id: int) -> str:
+        """The end of the log of a GitHub Actions job's failed step. Raises FetchError, which says why there is none."""
+        no_step = FetchError("None of its steps failed, so no log says why it did.")
+        try:
+            job = json.loads(self._download(("gh", "api", f"repos/{repo}/actions/jobs/{job_id}")))
+            step, has_steps = failed_step(job), bool(job["steps"])
+        except FetchError as error:
+            raise FetchError(f"GitHub doesn’t let you read this check: {_refusal(error)}" if error.status else str(error)) from error
+        except _UNREADABLE as error:
+            raise _unreadable(error) from error
+        if step is None and has_steps:
+            raise no_step
+        try:
+            log = self._download(("gh", "api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job_id}/logs"))
+        except FetchError as error:
+            if error.status is None:
+                raise _not_downloaded(error) from error
+            if error.status == HTTPStatus.GONE:  # GitHub forgets its steps too.
+                raise FetchError("GitHub deleted this log: it only keeps them for some time.") from error
+            raise no_step if step is None else FetchError(f"GitHub doesn’t let you read this log: {_refusal(error)}") from error
+        if step is None:
+            raise no_step
+        return end_of_step(log, step)
+
     def rerun_failed_jobs(self, repo: str, run: WorkflowRun) -> None:
         """Raises FetchError when GitHub refuses."""
         self._post((f"repos/{repo}/actions/runs/{run.id}/rerun-failed-jobs",), {})
@@ -707,6 +740,16 @@ def _refusal(error: FetchError) -> str:
         return ". ".join(reasons) or str(answer["message"])
     except _UNREADABLE:
         return str(error)
+
+
+def _not_downloaded(error: FetchError) -> FetchError:
+    """GitHub sends logs from another address, which gh gives with a key to the log: only its host is shown."""
+    match = re.match(r'\w+ "https://([\w.-]+)[^"]*": (.*)', str(error), re.DOTALL)
+    host, reason = (match[1], match[2]) if match else ("*.blob.core.windows.net", str(error))
+    return FetchError(
+        f"The log couldn’t be downloaded from {host}: {reason.rstrip('.')}. A firewall such as Little Snitch can block that address while the rest of GitHub works: "
+        "allow *.blob.core.windows.net."
+    )
 
 
 def _unreadable(error: Exception) -> FetchError:

@@ -86,6 +86,19 @@ Rows show the **unanswered comments** from others, **failing checks** and the me
 
 Once you push commits after a reviewer requested changes, the row offers to **Ask @reviewer to review again**. It asks you to confirm, then requests the review on GitHub. It first checks on GitHub that they weren't asked, and didn't review, in the meantime. Bots aren't asked.
 
+#### Why a check failed
+
+Open a failing GitHub Actions check, in the list of failing checks or in the pull request's [review](#reviewing-a-pull-request), to read the last 100 lines of the step that failed, as plain text. **Whole log** opens it on GitHub, and other services' checks only link to their page. The log is downloaded when you open the check, not before. This takes `gh` 2.97 or later.
+
+GitHub's logs don't say which step a line is from, only when it was written. When the step before ended within the same second, some of its lines can come first.
+
+When there is nothing to show, the page says why:
+
+- **GitHub deleted it:** it keeps logs for 90 days, or as long as the repository says.
+- **No step failed:** the job was stopped before it started one, for example.
+- **You can't read it.**
+- **It couldn't be downloaded:** GitHub sends logs from `*.blob.core.windows.net`, not from its own domains, so a firewall like Little Snitch can block them while everything else works. Allow that address for `gh`.
+
 #### Re-run failed checks
 
 **Re-run failed checks** is on a PR with failing GitHub Actions checks, and in its [review](#reviewing-a-pull-request), whoever opened it. One click re-runs, on GitHub, the jobs that failed in every workflow that failed on the latest commit. The PR is then read again, so its checks show as running and it moves to its new section.
@@ -134,7 +147,7 @@ Two badges in **Review requested** say when your review unblocks more than itsel
 - **Your approval unblocks it**: others approved and nobody requested changes, checks are green, there are no conflicts, and GitHub still blocks it for want of a review. It's a guess: GitHub doesn't tell how many approvals a branch needs without admin access.
 - **Unblocks N stacked**: N of the open PRs found by the page's searches (yours, review requests, and ones you're involved in) are [stacked](#stacks) on it, directly or not, so they can only merge after it. Others' PRs you're not involved in aren't known.
 
-Click a comment count to read them; click one to open the review at its [thread](#threads), or in the [conversation](#conversation). Click the failing-checks count to list every failing check, each linking to that check's page.
+Click a comment count to read them; click one to open the review at its [thread](#threads), or in the [conversation](#conversation). Click the failing-checks count to list every failing check, to [read why it failed](#why-a-check-failed) or go to its page.
 
 **Unseen commits** are the commits pushed since your last review. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
 
@@ -400,6 +413,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
 - `ghtracker/drafts.py`: the comments you wrote and haven't sent
 - `ghtracker/findings.py`: reads what review agents found
+- `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
 - `ghtracker/snooze.py`: the PRs you snoozed
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, and groups stacks

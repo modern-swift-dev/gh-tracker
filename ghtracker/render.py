@@ -112,6 +112,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
 {_run_menu(controls) if rows.has_actions else ""}
 {_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
+<script>{(ASSETS / "check-logs.js").read_text()}</script>
 <script>{(ASSETS / "app.js").read_text()}</script>
 </body>
 </html>
@@ -723,6 +724,18 @@ def _checks_toggle(item: TriagedPR, panel_id: str) -> str:
     )
 
 
+def failed_checks(item: TriagedPR) -> str:
+    """Those of GitHub Actions open to show why they failed (see check-logs.js); the others are links."""
+    items = "".join(
+        f'<li><details class="check-log" data-job="{check.job.id}"><summary class="check">{_CHEVRON}<span>{escape(check.name)}</span></summary><pre tabindex="0" hidden></pre><p role="status"></p></details>'
+        f'<a class="whole-log" href="{escape(check.url or item.checks_url)}" target="_blank" rel="noopener">Whole log ↗</a></li>'
+        if check.job
+        else f'<li><a class="check" href="{escape(check.url or item.checks_url)}" target="_blank" rel="noopener">{_ICON_CROSS}<span>{escape(check.name)}</span></a></li>'
+        for check in item.failed_checks
+    )
+    return f'<ul class="checks">{items}</ul>' if items else ""
+
+
 def rerun_button(item: TriagedPR) -> str:
     """Off, and saying why, while one of the workflows that failed still runs. None when no failing check can be re-run."""
     if not item.failed_runs:
@@ -770,15 +783,10 @@ def _panels(item: TriagedPR, panel_id: str) -> str:
     """Hidden panels, opened by the toggles on line 3: each failing check and each unanswered comment."""
     panels: list[str] = []
     if item.checks_failing and item.role is Role.AUTHOR:
-        links = "".join(
-            f'<li><a class="check" href="{escape(c.url or item.checks_url)}" target="_blank" rel="noopener">'
-            f"{_ICON_CROSS}<span>{escape(c.name)}</span></a></li>"
-            for c in item.failed_checks
-        )
         panels.append(
             f'<div class="panel" id="{panel_id}-checks" hidden><h3>Failing checks '
             f'<a href="{escape(item.checks_url)}" target="_blank" rel="noopener">All checks ↗</a></h3>'
-            f'<ul class="checks">{links}</ul>{_unlisted_checks_note(item)}</div>'
+            f'{failed_checks(item)}{_unlisted_checks_note(item)}</div>'
         )
     if item.pending_comments:
         comments = "".join(_comment(c, review_path(item.pr.repo, item.pr.number)) for c in item.pending_comments)

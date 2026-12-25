@@ -44,7 +44,7 @@ _REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the review page loads: what it runs is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "review.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "review.js": "text/javascript", "check-logs.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -350,6 +350,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "news" if commit := _commit(query, "shown"):
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
+                case "log" if re.fullmatch(r"[1-9]\d{0,18}", job := query.get("job", [""])[0]):
+                    self._answer(partial(app.reviews.log, key, int(job)))
                 case "diff":
                     self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), since_review=query.get("since") == ["review"], whitespace=_whitespace(query), split=_is_split(query), tree=_is_tree(query)))
                 case "file" if (shown := _shown(query)) and "path" in query:

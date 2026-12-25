@@ -439,6 +439,13 @@ class Reviews:
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
 
+    def log(self, key: PullKey, job: int) -> dict[str, str]:
+        """Why a GitHub Actions job of the pull request's repository failed. Raises ReviewError."""
+        try:
+            return {"log": self._store.why_it_failed(key.repo, job)}
+        except FetchError as error:
+            raise ReviewError(str(error)) from error
+
     def rerun(self, key: PullKey) -> str | None:
         """Re-runs the failed jobs of every GitHub Actions workflow that failed on the latest commit. Returns what GitHub
         refused, if some of it. Raises NotSent when nothing is re-run."""
