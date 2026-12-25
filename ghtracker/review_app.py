@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import threading
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 
-from .git import Clone, Clones, FileChange, GitError, PullRef, changes, file_lines, hunks, merge_base
+from .git import Clone, Clones, FileChange, GitError, PullRef, changes, count_commits, file_lines, hunks, is_ancestor, merge_base
 from .github import DetailedPR, FetchError, Store
 from .model import PullRequestState
 from .render_review import render_details, render_diff, render_header, render_problem, render_review_page
 from .review import Shown, with_gaps
 from .triage import TriagedPR
+
+
+_AT_ONCE = 4  # Repositories and descriptions fetched ahead at the same time.
 
 
 @dataclass(frozen=True)
@@ -30,28 +37,78 @@ class Reviews:
     def __init__(self, store: Store, clones: Clones) -> None:
         self._store = store
         self._clones = clones
+        self._prefetching = threading.Lock()
+
+    def prefetch_in_background(self) -> None:
+        """Fetches the code and the description of every pull request on the list that changed."""
+        threading.Thread(target=self._prefetch, name="prefetch", daemon=True).start()
+
+    def _prefetch(self) -> None:
+        with self._prefetching:  # The last one to start sees the latest list, so it can't be skipped.
+            items = self._store.snapshot().items
+            pulls: defaultdict[str, list[PullRef]] = defaultdict(list)
+            for item in items:
+                pulls[item.pr.repo].append(_pull_ref(item))
+            with ThreadPoolExecutor(max_workers=_AT_ONCE) as pool:
+                for repo, its_pulls in pulls.items():
+                    pool.submit(self._prefetch_code, repo, its_pulls)
+                for item in items:
+                    pool.submit(self._prefetch_details, item)
+            self._clones.forget_others(pulls)
+            self._store.prune_details({item.pr.url for item in items}, time.time())
+
+    def _prefetch_code(self, repo: str, pulls: list[PullRef]) -> None:
+        try:
+            self._clones.prefetch(repo, pulls)
+        except GitError:
+            pass  # Opening one tries again, and says why it fails.
+
+    def _prefetch_details(self, item: TriagedPR) -> None:
+        cached = self._store.cached_details(item.pr.repo, item.pr.number)
+        if cached is None or cached.details.updated_at < item.pr.updated_at:
+            try:
+                self._store.read_details(item.pr.repo, item.pr.number)
+            except FetchError:
+                pass  # Likewise.
 
     def page(self, key: PullKey, token: str) -> str:
-        """The page without its diff nor description, which it asks for next: it shows at once."""
-        item = self._store.snapshot().find(key.url)
-        if item is None:
-            cached = self._store.cached_details(key.repo, key.number)
-            item = cached.item if cached else None
-        return render_review_page(key.repo, key.number, item, token)
+        """The page without its diff, which it asks for next: it shows at once. Its description is as last read."""
+        cached = self._store.cached_details(key.repo, key.number)
+        item = cached.item if cached else self._store.snapshot().find(key.url)
+        return render_review_page(key.repo, key.number, item, cached, token)
 
     def details(self, key: PullKey) -> dict[str, str]:
         """The header, and the description, checks and merge status, as HTML. Raises ReviewError."""
         detailed = self._read(key)
         return {"header": render_header(key.repo, key.number, detailed.item, detailed.details.state), "details": render_details(detailed)}
 
-    def diff(self, key: PullKey) -> str:
-        """The files and their diffs, as HTML. Raises ReviewError."""
+    def news(self, key: PullKey, shown: str) -> dict[str, str | int | None]:
+        """Whether the pull request has commits since `shown`, the one the page shows: its latest commit, and how many
+        there are, if they were fetched. Never waits for GitHub."""
+        listed, cached = self._store.snapshot().find(key.url), self._store.cached_details(key.repo, key.number)
+        if listed and (cached is None or cached.details.updated_at <= listed.pr.updated_at):
+            head = listed.pr.head_oid
+        elif cached:
+            head = cached.details.head_oid
+        else:
+            return {"head": shown, "count": 0}
         try:
-            clone, shown = self._shown(key)
+            clone = self._clones.find(key.repo)
+            if is_ancestor(clone, head, shown):
+                return {"head": shown, "count": 0}
+            return {"head": head, "count": count_commits(clone, shown, head)}
+        except GitError:
+            return {"head": head, "count": None}
+
+    def diff(self, key: PullKey, wanted: str | None = None) -> str:
+        """The files and their diffs, as HTML. `wanted` is a commit it must at least have, when GitHub gave a later one
+        than the list. Raises ReviewError."""
+        try:
+            clone, shown, problem = self._shown(key, wanted)
             files = changes(clone, shown.old, shown.new, attributes=shown.base)
             in_text = [file for file in files if not file.is_binary and not file.is_submodule]
             by_path = hunks(clone, shown.old, shown.new, in_text)
-            return render_diff(shown, [(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file))) for file in files])
+            return render_diff(shown, [(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file))) for file in files], problem)
         except GitError as error:
             raise ReviewError(str(error)) from error
 
@@ -65,11 +122,12 @@ class Reviews:
         except FetchError as error:
             raise ReviewError(f"Could not read it from GitHub: {error}") from error
 
-    def _shown(self, key: PullKey) -> tuple[Clone, Shown]:
+    def _shown(self, key: PullKey, wanted: str | None) -> tuple[Clone, Shown, str | None]:
+        """What to show, where it is, and why it may not be the latest."""
         clone = self._clones.find(key.repo)
         item = self._store.snapshot().find(key.url)
         pull = _pull_ref(item) if item else _detailed_ref(self._read(key))
-        tips = self._clones.pull(clone, pull)
+        tips = self._clones.pull(clone, replace(pull, head_oid=wanted) if wanted else pull)
         base = merge_base(clone, tips.head, tips.base)
         if base == tips.head and pull.base_oid is None:
             # The base branch has it all: it was probably merged since the list was fetched.
@@ -80,7 +138,7 @@ class Reviews:
             if detailed is not None and detailed.details.state is not PullRequestState.OPEN:
                 tips = self._clones.pull(clone, _detailed_ref(detailed))
                 base = merge_base(clone, tips.head, tips.base)
-        return clone, Shown(base=base, old=base, new=tips.head)
+        return clone, Shown(base=base, old=base, new=tips.head), tips.problem
 
 
 def _pull_ref(item: TriagedPR) -> PullRef:

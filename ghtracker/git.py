@@ -5,11 +5,12 @@ runs a program the repository configures, and only ever writes objects and refs 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import threading
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import lru_cache
@@ -80,6 +81,7 @@ class Tips:
 
     head: str
     base: str
+    problem: str | None = None  # Why these may not be its latest commits.
 
 
 class ChangeKind(Enum):
@@ -156,8 +158,10 @@ def shown_path(path: str) -> str:
 class Clones:
     """Finds the clones of repositories and fetches pull requests into them."""
 
-    def __init__(self, workdir_template: str) -> None:
+    def __init__(self, workdir_template: str, state: Path) -> None:
+        """`state` is a file that says which repositories pull requests were fetched for."""
         self._workdir_template = workdir_template
+        self._state = state
         self._lock = threading.Lock()  # Guards the locks.
         self._locks: dict[str, threading.Lock] = {}  # One fetch at a time per repository.
 
@@ -171,20 +175,70 @@ class Clones:
         return clone
 
     def pull(self, clone: Clone, pull: PullRef) -> Tips:
-        """The pull request's commits, fetched unless they already were. Raises GitError."""
+        """The pull request's commits, fetched unless they already were. When that fails, the ones fetched before, if
+        any. Raises GitError."""
         with self._fetching(clone.repo):
             tips = self.fetched(clone, pull)
-            if tips is None:
+            if tips is not None:
+                return tips
+            self._remember(clone.repo)
+            problem = None
+            try:
                 _fetch(clone, pull.refspecs)
-                tips = self.fetched(clone, pull)
-        if tips is None:
-            raise GitError(f"GitHub did not send #{pull.number}.")
-        return tips
+            except GitError as error:
+                problem = str(error)
+            refs = _refs(clone, pull.number)
+        head, base = refs.get(pull._head_ref), refs.get(pull._base_ref)
+        if head is None or base is None:
+            raise GitError(problem or f"GitHub did not send #{pull.number}.")
+        return Tips(head, base, problem)
+
+    def prefetch(self, repo: str, pulls: Sequence[PullRef]) -> None:
+        """Fetches, all at once, the pull requests whose head or base branch changed, and forgets every other one.
+        Raises GitError; what was fetched before is kept then."""
+        clone = self.find(repo)
+        with self._fetching(repo):
+            refs = _refs(clone)
+            numbers = {str(pull.number) for pull in pulls}
+            _delete_refs(clone, [ref for ref in refs if ref.removeprefix(f"{_REFS}/").split("/")[0] not in numbers])
+            new = [pull for pull in pulls if refs.get(pull._head_ref) != pull.head_oid or pull._base_ref not in refs]
+            if not new:
+                return
+            self._remember(repo)
+            _fetch_all(clone, new)
+
+    def forget_others(self, repos: Collection[str]) -> None:
+        """Deletes what was fetched for repositories other than those."""
+        for repo in self._fetched_repos() - {repo.lower() for repo in repos}:
+            try:
+                self.prefetch(repo, ())
+            except GitError:
+                pass  # The clone is gone, most likely.
+            with self._lock:
+                self._write_state(self._read_state() - {repo})
+
+    def _fetched_repos(self) -> set[str]:
+        with self._lock:
+            return self._read_state()
+
+    def _remember(self, repo: str) -> None:
+        with self._lock:
+            if repo.lower() not in (repos := self._read_state()):
+                self._write_state(repos | {repo.lower()})
+
+    def _read_state(self) -> set[str]:
+        try:
+            return set(json.loads(self._state.read_text()))
+        except (OSError, ValueError, TypeError):
+            return set()
+
+    def _write_state(self, repos: set[str]) -> None:
+        self._state.parent.mkdir(parents=True, exist_ok=True)
+        self._state.write_text(json.dumps(sorted(repos)))
 
     def fetched(self, clone: Clone, pull: PullRef) -> Tips | None:
         """The pull request's commits if they are in the clone, at the head GitHub last gave or a later one."""
-        listed = _git(clone, "for-each-ref", "--format=%(refname) %(objectname)", f"{_REFS}/{pull.number}/").decode().splitlines()
-        refs = dict(line.split(" ", 1) for line in listed)
+        refs = _refs(clone, pull.number)
         head, base = refs.get(pull._head_ref), refs.get(pull._base_ref)
         if head is None or base is None:
             return None
@@ -218,6 +272,18 @@ def _origin_is(clone: Path, repo: str) -> bool:
     return result.returncode == 0 and re.search(pattern, result.stdout.strip(), re.IGNORECASE) is not None
 
 
+def _refs(clone: Clone, number: int | None = None) -> dict[str, str]:
+    """What was fetched for one pull request, or for all of them: each ref and its commit."""
+    pattern = f"{_REFS}/{number}/" if number else f"{_REFS}/"
+    listed = _git(clone, "for-each-ref", "--format=%(refname) %(objectname)", pattern).decode().splitlines()
+    return dict((line.split(" ", 1)[0], line.split(" ", 1)[1]) for line in listed)
+
+
+def _delete_refs(clone: Clone, refs: Sequence[str]) -> None:
+    if refs:
+        _git(clone, "update-ref", "--stdin", stdin="".join(f"delete {ref}\n" for ref in refs).encode())
+
+
 def merge_base(clone: Clone, one: str, other: str) -> str:
     try:
         return _git(clone, "merge-base", one, other).decode().split()[0]
@@ -228,6 +294,11 @@ def merge_base(clone: Clone, one: str, other: str) -> str:
 def is_ancestor(clone: Clone, commit: str, of: str) -> bool:
     """False too when the clone doesn't have the commit."""
     return _call(clone, "merge-base", "--is-ancestor", commit, of).returncode == 0
+
+
+def count_commits(clone: Clone, since: str, until: str) -> int:
+    """How many commits `until` has that `since` doesn't."""
+    return int(_git(clone, "rev-list", "--count", f"{since}..{until}"))
 
 
 @lru_cache(maxsize=256)  # Commits never change.
@@ -343,6 +414,23 @@ def _text(line: bytes) -> str:
         return line.decode("latin-1")
 
 
+_NO_REF = re.compile(r"couldn't find remote ref (\S+)")
+
+
+def _fetch_all(clone: Clone, pulls: Sequence[PullRef]) -> None:
+    """In one go. One that GitHub no longer has would stop the others: it is left out."""
+    pulls = list(pulls)
+    while pulls:
+        try:
+            return _fetch(clone, [refspec for pull in pulls for refspec in pull.refspecs])
+        except GitError as error:
+            missing = _NO_REF.search(str(error))
+            left = [pull for pull in pulls if missing and not any(spec.startswith(f"+{missing[1]}:") for spec in pull.refspecs)]
+            if not missing or len(left) == len(pulls):
+                raise
+            pulls = left
+
+
 def _fetch(clone: Clone, refspecs: Sequence[str]) -> None:
     """Over HTTPS with your gh login, whatever the clone's remote. Leaves its branches, tags and FETCH_HEAD alone."""
     url = f"https://github.com/{clone.repo}.git"
@@ -355,14 +443,14 @@ def _fetch(clone: Clone, refspecs: Sequence[str]) -> None:
     )
 
 
-def _git(clone: Clone, *arguments: str | bytes, timeout: float = _READ_TIMEOUT) -> bytes:
-    result = _call(clone, *arguments, timeout=timeout)
+def _git(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: float = _READ_TIMEOUT) -> bytes:
+    result = _call(clone, *arguments, stdin=stdin, timeout=timeout)
     if result.returncode != 0:
         raise GitError(result.stderr.decode(errors="replace").strip() or f"git exited with {result.returncode}")
     return result.stdout
 
 
-def _call(clone: Clone, *arguments: str | bytes, timeout: float = _READ_TIMEOUT) -> subprocess.CompletedProcess[bytes]:
+def _call(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: float = _READ_TIMEOUT) -> subprocess.CompletedProcess[bytes]:
     settings = [part for setting in _SETTINGS for part in ("-c", setting)]
     environment = {name: value for name, value in os.environ.items() if name not in _DROPPED}
     environment |= {
@@ -373,7 +461,7 @@ def _call(clone: Clone, *arguments: str | bytes, timeout: float = _READ_TIMEOUT)
         "LC_ALL": "C",
     }
     try:
-        return subprocess.run(["git", "-C", str(clone.path), *settings, *arguments], capture_output=True, stdin=subprocess.DEVNULL, env=environment, timeout=timeout)
+        return subprocess.run(["git", "-C", str(clone.path), *settings, *arguments], capture_output=True, input=stdin, env=environment, timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise GitError(f"git took more than {timeout:.0f} seconds and was stopped.") from error
     except OSError as error:

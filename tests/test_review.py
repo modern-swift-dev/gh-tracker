@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import os
 from pathlib import Path
+from unittest import mock
 
-from .review_case import ReviewCase, file_part
+from .review_case import ReviewCase, file_part, git, repository
 
 
 class SingleDiffTests(ReviewCase):
@@ -22,7 +23,6 @@ class SingleDiffTests(ReviewCase):
         self.assertIn("Add &lt;b&gt;feature&lt;/b&gt;", page)
         self.assertNotIn("<b>feature", page)
         self.assertIn("Fetching the code…", page)
-        self.assertEqual(self.github.reads, [])  # It didn't wait for GitHub.
         policy = headers["Content-Security-Policy"]
         self.assertIn("default-src 'none'", policy)
         self.assertIn(f"script-src http://localhost:{self.port}/assets/;", policy)
@@ -60,7 +60,7 @@ class SingleDiffTests(ReviewCase):
         lines = [f"line {n}\n" for n in range(1, 101)]
         self.origin.commit({"long.txt": "".join(lines)})
         lines[49] = "changed\n"
-        self.add_pull(1, self.origin.open_pull(1, self._on_branch({"long.txt": "".join(lines)})))
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"long.txt": "".join(lines)})))
         self.refresh()
         diff = file_part(self.diff(1), "long.txt")
         self.assertIn("⋯ 46 unchanged lines", diff)  # Before.
@@ -120,18 +120,18 @@ class SingleDiffTests(ReviewCase):
 
     def test_the_clone_only_gains_private_refs(self) -> None:
         (self.clone / "README.md").write_text("Work in progress\n")
-        self._git("stash")
+        git(self.clone, "stash")
         (self.clone / "README.md").write_text("More work\n")
-        self._git("add", "README.md")
+        git(self.clone, "add", "README.md")
         self.origin.git("tag", "v1")
-        self.add_pull(1, self.origin.open_pull(1, self._on_branch({"new.txt": "x\n"})))
-        self.refresh()
-        self._git("config", "gc.auto", "1")
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})))
+        git(self.clone, "config", "gc.auto", "1")
 
         def state() -> tuple[str, bytes, str]:
-            return self._git("for-each-ref"), (self.clone / ".git" / "index").read_bytes(), self._git("status", "--porcelain", "-uall")
+            return git(self.clone, "for-each-ref"), (self.clone / ".git" / "index").read_bytes(), git(self.clone, "status", "--porcelain", "-uall")
 
         refs, index, status = state()
+        self.refresh()
         self.diff(1)
         after, index_after, status_after = state()
         self.assertEqual((index_after, status_after), (index, status))
@@ -146,12 +146,12 @@ class SingleDiffTests(ReviewCase):
         trap.write_text(f"#!/bin/sh\ntouch {ran}\ncat\n")
         trap.chmod(0o755)
         self.origin.commit({".gitattributes": "*.txt diff=trap filter=trap\n", "a.txt": "1\n"})
-        self.add_pull(1, self.origin.open_pull(1, self._on_branch({"a.txt": "2\n"})))
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"a.txt": "2\n"})))
         self.refresh()
         for name in ("diff.external", "diff.trap.command", "diff.trap.textconv", "filter.trap.smudge", "filter.trap.clean", "core.fsmonitor", "core.sshCommand", "core.askPass", "hook.trap.command"):
-            self._git("config", name, str(trap))
-        self._git("config", "hook.trap.event", "reference-transaction")
-        self._git("config", "credential.helper", f"!{trap}")
+            git(self.clone, "config", name, str(trap))
+        git(self.clone, "config", "hook.trap.event", "reference-transaction")
+        git(self.clone, "config", "credential.helper", f"!{trap}")
         hook = self.clone / ".git" / "hooks" / "reference-transaction"
         hook.parent.mkdir(exist_ok=True)
         hook.write_text(trap.read_text())
@@ -161,8 +161,8 @@ class SingleDiffTests(ReviewCase):
         self.assertFalse(ran.exists())
 
     def test_fetches_go_over_https_whatever_the_remote(self) -> None:
-        self._git("remote", "set-url", "origin", "git@github.com:acme/app.git")  # Can't be reached.
-        self.add_pull(1, self.origin.open_pull(1, self._on_branch({"new.txt": "x\n"})))
+        git(self.clone, "remote", "set-url", "origin", "git@github.com:acme/app.git")  # Can't be reached.
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})))
         self.refresh()
         self.assertIn("new.txt", self.diff(1))
 
@@ -174,14 +174,14 @@ class SingleDiffTests(ReviewCase):
         self.assertIn("refs/pull/1/head", body)
         self.assertIn('href="https://github.com/acme/app/pull/1"', body)
 
-        (self.clone / ".git" / "shallow").write_text(self._git("rev-parse", "HEAD") + "\n")
+        (self.clone / ".git" / "shallow").write_text(git(self.clone, "rev-parse", "HEAD") + "\n")
         self.assertIn("is shallow", self.get("/review/acme/app/1/diff")[1])
         self.clone.rename(self.tmp / "elsewhere")
         self.assertIn("No local clone of acme/app", self.get("/review/acme/app/1/diff")[1])
         self.assertEqual(self.get("/review/acme/app/1")[0], 200)
 
     def test_the_description_is_read_when_opened_as_github_rendered_it(self) -> None:
-        self.add_pull(1, self.origin.open_pull(1, self._on_branch({"new.txt": "x\n"})), details={"bodyHTML": '<p>See <img src="https://private-user-images.githubusercontent.com/1.png"></p>'})
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})), details={"bodyHTML": '<p>See <img src="https://private-user-images.githubusercontent.com/1.png"></p>'})
         self.refresh()
         status, body = self.get("/review/acme/app/1/details")
         self.assertEqual(status, 200)
@@ -197,7 +197,7 @@ class SingleDiffTests(ReviewCase):
     def test_a_merged_pull_request_still_opens_and_says_so(self) -> None:
         for number, squash in ((1, False), (2, True)):
             with self.subTest(squash=squash):
-                head = self._on_branch({f"new-{number}.txt": "x\n"})
+                head = self.origin.commit_aside({f"new-{number}.txt": "x\n"})
                 self.origin.open_pull(number, head)
                 before = self.origin.head
                 self.origin.git("merge", "-q", *(("--squash",) if squash else ("--no-ff", "-m", "Merge")), head)
@@ -215,7 +215,7 @@ class SingleDiffTests(ReviewCase):
                 self.assertIn("Not on the list", self.get(f"/review/acme/app/{number}")[1])  # Known from then on.
 
     def test_a_pull_request_merged_since_the_list_was_fetched(self) -> None:
-        head = self._on_branch({"new.txt": "x\n"})
+        head = self.origin.commit_aside({"new.txt": "x\n"})
         self.origin.open_pull(1, head)
         self.add_pull(1, head)
         self.refresh()
@@ -225,7 +225,7 @@ class SingleDiffTests(ReviewCase):
         self.assertIn("new.txt", self.diff(1))
 
     def test_a_closed_pull_request_whose_base_branch_is_gone(self) -> None:
-        head = self._on_branch({"new.txt": "x\n"})
+        head = self.origin.commit_aside({"new.txt": "x\n"})
         self.origin.open_pull(1, head)
         self.add_pull(1, head, search=None, base="deleted", details={"state": "CLOSED"}, state="CLOSED")
         self.refresh()
@@ -246,12 +246,104 @@ class SingleDiffTests(ReviewCase):
         self.assertEqual(self.get("/review/acme/app/1/diff", {"Sec-Fetch-Site": "cross-site"})[0], 403)
         self.assertEqual(self.get("/review/acme/app/1/diff", {"Sec-Fetch-Site": "same-origin"})[0], 200)
 
-    def _on_branch(self, files: dict[str, str | bytes | None]) -> str:
-        """Commits on a branch of its own, and goes back to main. Returns the commit's hash."""
-        self.origin.git("switch", "-q", "--detach")
-        commit = self.origin.commit(files)
-        self.origin.git("switch", "-q", "main")
-        return commit
 
-    def _git(self, *arguments: str, cwd: Path | None = None) -> str:
-        return subprocess.run(["git", "-C", str(cwd or self.clone), *arguments], check=True, capture_output=True, text=True).stdout.strip()
+class PrefetchTests(ReviewCase):
+    """What a refresh fetches ahead, and what it leaves alone."""
+
+    def test_opening_a_fetched_pull_request_needs_no_network(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})))
+        self.refresh()
+        self.github.down = "offline"
+        (self.tmp / "github").rename(self.tmp / "gone")
+        self.assertIn("<p>What it does</p>", self.get("/review/acme/app/1")[1])  # The description was fetched ahead too.
+        self.assertIn("new.txt", self.diff(1))
+
+    def test_one_fetch_per_repository_and_only_for_what_changed(self) -> None:
+        one, two = (self.origin.open_pull(n, self.origin.commit_aside({f"{n}.txt": "x\n"})) for n in (1, 2))
+        self.add_pull(1, one)
+        self.add_pull(2, two)
+        trace = self.tmp / "trace"
+        with mock.patch.dict(os.environ, {"GIT_TRACE": str(trace)}):
+            self.refresh()
+            self.assertEqual(self._fetches(trace), 1)
+            self.refresh()
+            self.assertEqual(self._fetches(trace), 1)
+            self.assertEqual(sorted(self.github.reads), [1, 2])  # Nor descriptions.
+            self.github.nodes[2] |= {"headRefOid": self.origin.open_pull(2, self.origin.commit_aside({"2.txt": "y\n"})), "updatedAt": "2026-12-03T10:00:00Z"}
+            self.github.details[2] |= {"updatedAt": "2026-12-03T10:00:00Z"}
+            self.refresh()
+            self.assertEqual(self._fetches(trace), 2)
+            self.assertEqual(sorted(self.github.reads), [1, 2, 2])
+
+    def test_a_repository_that_fails_keeps_what_it_had_and_does_not_stop_others(self) -> None:
+        head = self.origin.open_pull(1, self.origin.commit_aside({"old.txt": "x\n"}))
+        self.add_pull(1, head)
+        web = self.github_repo("acme/web")
+        web.commit({"web.txt": "1\n"})
+        git(self.tmp / "work", "clone", "-q", "https://github.com/acme/web.git", "acme/web")
+        self.refresh()
+        self.github.nodes[1] |= {"headRefOid": "f" * 40}  # Not there to fetch.
+        web.open_pull(7, web_head := web.commit_aside({"web.txt": "2\n"}))
+        self.add_pull(7, web_head, url="https://github.com/acme/web/pull/7", repository=repository("acme/web"))
+        (self.origin.path / ".git").rename(self.origin.path / "broken")
+        self.refresh()
+        self.assertIn("<code>2</code>", self.get("/review/acme/web/7/diff")[1])
+        diff = self.diff(1)
+        self.assertIn("old.txt", diff)
+        self.assertIn("could not be fetched: this is as last fetched", diff)
+
+    def test_a_pull_request_github_no_longer_has_does_not_stop_the_others(self) -> None:
+        self.add_pull(1, "f" * 40)
+        self.add_pull(2, self.origin.open_pull(2, self.origin.commit_aside({"new.txt": "x\n"})))
+        self.refresh()
+        self.assertEqual(self._refs(), {"2/head", "2/base/main"})
+
+    def test_pull_requests_that_left_the_page_are_forgotten(self) -> None:
+        for number in (1, 2):
+            self.add_pull(number, self.origin.open_pull(number, self.origin.commit_aside({f"{number}.txt": "x\n"})))
+        self.refresh()
+        self.assertEqual(self._refs(), {"1/head", "1/base/main", "2/head", "2/base/main"})
+        self.github.listed["review-requested:@me"].remove(1)
+        self.refresh()
+        self.assertEqual(self._refs(), {"2/head", "2/base/main"})
+        self.github.listed["review-requested:@me"].remove(2)  # The last one of its repository.
+        self.refresh()
+        self.assertEqual(self._refs(), set())
+
+    def test_a_new_base_branch_is_fetched(self) -> None:
+        self.origin.git("branch", "team/next")
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})))
+        self.refresh()
+        self.github.nodes[1] |= {"baseRefName": "team/next"}
+        self.refresh()
+        self.assertIn("1/base/team%2Fnext", self._refs())
+
+    def test_new_commits_show_only_when_asked(self) -> None:
+        first = self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "first\n"}))
+        self.add_pull(1, first)
+        self.refresh()
+        self.assertIn(f'data-new="{first}"', self.diff(1))
+        self.assertEqual(self._news(first), {"head": first, "count": 0})
+        self.origin.git("switch", "-q", "--detach", first)
+        second = self.origin.open_pull(1, self.origin.commit({"new.txt": "second\n"}))
+        # GitHub's answer about this one, read on opening it, is ahead of the list.
+        self.github.details[1] |= {"headRefOid": second, "updatedAt": "2026-12-09T10:00:00Z"}
+        self.get("/review/acme/app/1/details")
+        self.assertEqual(self._news(first), {"head": second, "count": None})  # Not fetched yet.
+        self.assertIn("<code>first</code>", self.diff(1))
+        self.assertIn("<code>second</code>", self.diff(1, f"?head={second}"))
+        self.assertEqual(self._news(first), {"head": second, "count": 1})
+        self.assertEqual(self._news(second), {"head": second, "count": 0})  # Though the list still has the first.
+        self.assertEqual(self.get("/review/acme/app/1/news?shown=--all")[0], 404)
+
+    def _news(self, shown: str) -> dict[str, str | int | None]:
+        answer: dict[str, str | int | None] = json.loads(self.get(f"/review/acme/app/1/news?shown={shown}")[1])
+        return answer
+
+    def _refs(self) -> set[str]:
+        """What is kept in your clone for pull requests."""
+        return {line.removeprefix("refs/gh-tracker/") for line in git(self.clone, "for-each-ref", "--format=%(refname)", "refs/gh-tracker").splitlines()}
+
+    @staticmethod
+    def _fetches(trace: Path) -> int:
+        return sum("built-in: git fetch " in line for line in trace.read_text().splitlines())

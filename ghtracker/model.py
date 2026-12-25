@@ -223,6 +223,7 @@ class PullRequestDetails:
 
     id: str
     state: PullRequestState
+    updated_at: datetime
     body_html: str  # Made safe by GitHub.
     head_oid: str
     base_ref: str
@@ -404,7 +405,7 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
     else:
         base_oid = node["baseRefOid"]
     return PullRequestDetails(
-        id=node["id"], state=state, body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid
+        id=node["id"], state=state, updated_at=_date(node["updatedAt"]), body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid
     )
 
 

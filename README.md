@@ -162,11 +162,17 @@ Click a pull request's title, on either view, to open its review: title, checks,
 
 The diff comes from Git on your Mac, not from GitHub. It runs from where the pull request left its base branch to its latest commit, so it leaves out what the base branch got since, and a [stacked](#stacks) pull request shows only its own changes. It shows the changed lines and 3 unchanged ones around them; a row in place of the others says how many are left out. Files that aren't UTF-8 are read as Latin-1.
 
+### Fetched ahead
+
+After each refresh, the code of every open pull request on the page is fetched in the background, one fetch per repository and only for those that changed, along with their descriptions. Opening one then doesn't wait for the network; one still being fetched says so, and shows its diff once it's there. A repository that fails doesn't stop the others, and keeps what it had: its reviews say why, and show the commits last fetched.
+
+A refresh never reloads an open review. When new commits arrive, a line at the top says so, and shows them when you ask. The description is read again each time a review is opened, as the addresses of images in private repositories expire.
+
 ### Your clones
 
 The code is read from your clone of the repository, found through `GHT_WORKDIR` as for [actions](#actions). When there is none, when it is shallow, or when the fetch fails, the page says why and links to the pull request on GitHub.
 
-- **Your clone is left as it is:** only objects and refs under `refs/gh-tracker/` are added to it. Its branches, tags, index, working files, stashes and `FETCH_HEAD` don't change, and no maintenance is started.
+- **Your clone is left as it is:** only objects and refs under `refs/gh-tracker/` are added to it, and the refs are deleted once their pull request leaves the page. Its branches, tags, index, working files, stashes and `FETCH_HEAD` don't change, and no maintenance is started.
 - **Fetches use HTTPS and your `gh` login,** whatever the clone's remote, and never ask for a password: they fail with a message instead.
 - **Nothing the repository configures is run:** no external diff, text conversion, filter or hook.
 

@@ -16,9 +16,10 @@ from .review import Gap, Shown
 from .triage import TriagedPR
 
 
-def render_review_page(repo: str, number: int, item: TriagedPR | None, token: str) -> str:
-    """The page at once, before its code or its description are read: review.js asks for those. `item` is None when
-    nothing is known of the pull request yet."""
+def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: DetailedPR | None, token: str) -> str:
+    """The page at once, before its code is read: review.js asks for it, and for its description again. `item` is None
+    when nothing is known of the pull request yet, `cached` when its description wasn't read yet."""
+    details = render_details(cached) if cached else '<p class="loading" role="status">Reading the description…</p>'
     title = f"{item.pr.title} · {repo}#{number}" if item else f"{repo}#{number}"
     return f"""<!doctype html>
 <html lang="en">
@@ -31,10 +32,11 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, token: st
 <link rel="stylesheet" href="/assets/review.css">
 </head>
 <body class="review" data-review="{escape(review_path(repo, number))}">
-<header id="header">{render_header(repo, number, item)}</header>
+<header id="header">{render_header(repo, number, item, cached.details.state if cached else None)}</header>
+<div id="news" class="news" role="status" hidden><span></span><button type="button" class="button">Show them</button></div>
 <div class="columns-3">
-  <div id="diff" class="diff"><p class="loading" role="status">Fetching the code…</p></div>
-  <aside id="details" class="details" aria-label="Description"><p class="loading" role="status">Reading the description…</p></aside>
+  <div id="diff" class="diff"><p class="loading" role="status">Fetching the code…<span id="elapsed"></span></p></div>
+  <aside id="details" class="details" aria-label="Description">{details}</aside>
 </div>
 <script src="/assets/review.js"></script>
 </body>
@@ -108,13 +110,14 @@ def render_problem(message: str, url: str) -> str:
 <p><a href="{escape(url)}" target="_blank" rel="noopener">Review it on GitHub ↗</a></p></div>"""
 
 
-def render_diff(shown: Shown, files: Sequence[tuple[FileChange, Sequence[Hunk | Gap]]]) -> str:
-    """The list of files, then each one's diff."""
+def render_diff(shown: Shown, files: Sequence[tuple[FileChange, Sequence[Hunk | Gap]]], problem: str | None) -> str:
+    """The list of files, then each one's diff. `problem` is why these may not be the latest commits."""
+    warning = f'<p class="problem reason" role="alert"><strong>Its latest commits could not be fetched: this is as last fetched.</strong> {escape(problem)}</p>' if problem else ""
     if not files:
-        return '<p class="loading">It changes no file.</p>'
+        return f'{warning}<p class="loading" data-new="{shown.new}">It changes no file.</p>'
     links = "".join(f'<li><a href="#file-{index}" title="{escape(shown_path(file.path))}">{_file_name(file)}</a>{_line_counts(file)}</li>' for index, (file, _) in enumerate(files))
     articles = "".join(_file(index, file, parts) for index, (file, parts) in enumerate(files))
-    return f"""<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}</h2><ul>{links}</ul></nav>
+    return f"""{warning}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}</h2><ul>{links}</ul></nav>
 <main class="diffs" data-old="{shown.old}" data-new="{shown.new}">{articles}</main>"""
 
 

@@ -30,12 +30,18 @@
     if (url.protocol === "https:" || url.protocol === "http:") open(url, "_blank", "noopener");
   });
 
-  const loadDiff = async () => {
+  const loadDiff = async (head) => {
+    const started = Date.now();
+    const elapsed = setInterval(() => {
+      if (Date.now() - started > 3000 && $("elapsed")) $("elapsed").textContent = ` ${Math.round((Date.now() - started) / 1000)} s`;
+    }, 1000);
     try {
-      $("diff").innerHTML = await (await fetch(`${review}/diff`)).text(); // A problem comes as HTML too.
+      $("diff").innerHTML = await (await fetch(`${review}/diff${head ? `?head=${head}` : ""}`)).text(); // A problem comes as HTML too.
     } catch {
       $("diff").innerHTML = '<p class="loading">gh-tracker doesn’t answer. Is it still running?</p>';
       return;
+    } finally {
+      clearInterval(elapsed);
     }
     if (location.hash) $(location.hash.slice(1))?.scrollIntoView();
   };
@@ -56,7 +62,28 @@
     updateTimes();
   };
 
+  // New commits never replace the ones on screen by themselves: a line says they are there, and shows them when asked.
+  const news = $("news");
+  const checkNews = async () => {
+    const shown = $("diff").querySelector("[data-new]")?.dataset.new;
+    if (!shown) return;
+    try {
+      const { head, count } = await (await fetch(`${review}/news?shown=${shown}`)).json();
+      news.hidden = head === shown;
+      news.dataset.head = head;
+      news.querySelector("span").textContent = count ? `${count} new commit${count === 1 ? "" : "s"} since you opened this.` : "New commits since you opened this.";
+    } catch {
+      // The server is gone; the next check tries again.
+    }
+  };
+  news.querySelector("button").addEventListener("click", async () => {
+    news.hidden = true;
+    await loadDiff(news.dataset.head);
+    checkNews();
+  });
+  setInterval(() => document.visibilityState === "visible" && checkNews(), 60 * 1000);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && checkNews());
+
   updateTimes();
-  loadDiff();
-  loadDetails();
+  Promise.all([loadDiff(), loadDetails()]).then(checkNews);
 })();

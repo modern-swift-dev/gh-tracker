@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -49,6 +49,7 @@ _OPENED = "opened.json"
 _TEAMS = "teams.json"
 # Pull requests read per request, by id. GitHub may time out on a request reading many more.
 _BATCH = 25
+_DETAILS_KEPT_SECONDS = 14 * 24 * 60 * 60
 
 
 class FetchError(Exception):
@@ -162,6 +163,7 @@ class Store:
         self._running: _Fetch | None = None  # One fetch at a time.
         self._failed_at = float("-inf")
         self._last_error: str | None = None
+        self.on_page_saved: Callable[[], None] = lambda: None  # Called in a fetch once the page's pull requests are saved.
 
     @property
     def last_error(self) -> str | None:
@@ -315,6 +317,8 @@ class Store:
             futures = [pool.submit(d.run) for d in downloads]
             errors = self._save(downloads[:page], futures[:page])
             page_saved.set()
+            if self.has_cache():
+                self.on_page_saved()
             errors += self._save(downloads[page:], futures[page:])
             if self._usable(self._reviewed_path):
                 opened = _Download(self._opened_path, self._opened, parse_history, history)
@@ -431,6 +435,13 @@ class Store:
             return self._detailed(repo, number, content) if content["queries"] == self._details_digest() else None
         except (OSError, *_UNREADABLE):
             return None
+
+    def prune_details(self, urls: Collection[str], now: float) -> None:
+        """Forgets the pull requests read by read_details over two weeks ago, but for those at `urls`."""
+        for path in self._details_dir.glob("*/*/*.json"):
+            repo, number = path.parent.relative_to(self._details_dir), path.stem
+            if now - path.stat().st_mtime > _DETAILS_KEPT_SECONDS and f"https://github.com/{repo}/pull/{number}" not in urls:
+                path.unlink()
 
     def _detailed(self, repo: str, number: int, content: dict[str, Any]) -> DetailedPR:
         details = parse_details(content["details"])

@@ -4,6 +4,7 @@ query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       id
       state
+      updatedAt
       # Rendered from Markdown and made safe by GitHub. Addresses of images in private repositories expire.
       bodyHTML
       headRefOid

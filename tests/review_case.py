@@ -53,6 +53,14 @@ class Repo:
     def head(self) -> str:
         return self.git("rev-parse", "HEAD")
 
+    def commit_aside(self, files: Files, message: str = "Change") -> str:
+        """Commits on top of the current branch without moving it, as on a branch of its own. Returns the hash."""
+        branch = self.git("branch", "--show-current")
+        self.git("switch", "-q", "--detach")
+        commit = self.commit(files, message)
+        self.git("switch", "-q", branch)
+        return commit
+
     def open_pull(self, number: int, commit: str | None = None) -> str:
         """Points the pull request at the commit, the current one by default. Returns its hash."""
         commit = commit or self.head
@@ -98,7 +106,7 @@ class ReviewCase(unittest.TestCase):
     """acme/app has a file on main, and is cloned where GHT_WORKDIR says. Tests add pull requests."""
 
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name).resolve()
         config = self.tmp / "gitconfig"
@@ -150,15 +158,19 @@ class ReviewCase(unittest.TestCase):
             "headRefOid": head, "baseRefName": base, "allCommits": {"totalCount": 1, "nodes": [{"commit": {"oid": head}}]},
         } | node
         self.github.details[number] = {
-            "id": f"PR_{number}", "state": "OPEN", "bodyHTML": "<p>What it does</p>", "headRefOid": head, "baseRefName": base,
+            "id": f"PR_{number}", "state": "OPEN", "updatedAt": self.github.nodes[number]["updatedAt"], "bodyHTML": "<p>What it does</p>", "headRefOid": head, "baseRefName": base,
             "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None,
         } | (details or {})
         if search:
             self.github.listed[search].append(number)
 
     def refresh(self) -> None:
+        """Fetches the list, then the code and descriptions of its pull requests."""
         self.github.refresh()
         self.assertIsNone(self.github.last_error)
+        for thread in threading.enumerate():
+            if thread.name == "prefetch":
+                thread.join(30)
 
     def get(self, path: str, headers: dict[str, str] | None = None) -> tuple[int, str]:
         status, body, _ = self.fetch("GET", path, headers)
@@ -182,6 +194,10 @@ class ReviewCase(unittest.TestCase):
         return body
 
 
+def git(path: Path, *arguments: str) -> str:
+    return _run("git", "-C", str(path), *arguments)
+
+
 def file_part(html: str, path: str) -> str:
     """The part of a diff about one file."""
     start = html.index(f'data-file="{quote(path, safe="")}"')
@@ -195,4 +211,4 @@ def _run(*command: str, stdin: bytes | None = None) -> str:
     return result.stdout.decode().strip()
 
 
-__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "repository", "user"]
+__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "git", "repository", "user"]

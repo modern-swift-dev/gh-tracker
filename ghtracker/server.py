@@ -54,13 +54,15 @@ class App:
 
 
 def make_app(config: Config, store: Store, build_dir: Path, token: str) -> App:
-    clones = Clones(config.workdir_template)
+    clones = Clones(config.workdir_template, build_dir / "fetched.json")
+    reviews = Reviews(store, clones)
+    store.on_page_saved = reviews.prefetch_in_background
     return App(
         config=config,
         store=store,
         snoozes=Snoozes(build_dir / "snoozed.json"),
         clones=clones,
-        reviews=Reviews(store, clones),
+        reviews=reviews,
         runs_dir=build_dir / "runs",
         token=token,
     )
@@ -106,6 +108,12 @@ class PageQuery:
             authors=frozenset(values.get("author", [])),
             hide_failing=values.get("failing") == ["hide"],
         )
+
+
+def _commit(query: dict[str, list[str]], name: str) -> str | None:
+    """A commit's hash in the address; None for anything else, which must not reach git."""
+    value = query.get(name, [""])[0]
+    return value if re.fullmatch(r"[0-9a-f]{40}", value) else None
 
 
 def _follow_window(days: str) -> FollowWindow:
@@ -191,7 +199,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             elif (name := url.path.removeprefix("/assets/")) in _ASSET_TYPES:
                 self._send(HTTPStatus.OK, f"{_ASSET_TYPES[name]}; charset=utf-8", (ASSETS / name).read_bytes())
             elif match := _REVIEW_PATH.fullmatch(url.path):
-                self._review(PullKey(match["repo"], int(match["number"])), match["part"])
+                self._review(PullKey(match["repo"], int(match["number"])), match["part"], parse_qs(url.query))
             else:
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 
@@ -215,7 +223,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._send(HTTPStatus.BAD_GATEWAY, "text/html; charset=utf-8", body.encode())
             return False
 
-        def _review(self, key: PullKey, part: str | None) -> None:
+        def _review(self, key: PullKey, part: str | None, query: dict[str, list[str]]) -> None:
             if part is not None and self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
                 # Its parts are only for its own page: another site's must not make this server fetch code.
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
@@ -237,9 +245,12 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                         self._json(HTTPStatus.OK, app.reviews.details(key))
                     except ReviewError as error:
                         self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+                case "news" if shown := _commit(query, "shown"):
+                    app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
+                    self._json(HTTPStatus.OK, app.reviews.news(key, shown))
                 case "diff":
                     try:
-                        status, html = HTTPStatus.OK, app.reviews.diff(key)
+                        status, html = HTTPStatus.OK, app.reviews.diff(key, _commit(query, "head"))
                     except ReviewError as error:
                         status, html = HTTPStatus.BAD_GATEWAY, app.reviews.problem(key, error)
                     self._send(status, "text/html; charset=utf-8", html.encode(), {"Content-Security-Policy": "default-src 'none'; sandbox"})
