@@ -277,7 +277,7 @@ class LayoutTests(ReviewCase):
         diff = self.diff(1)
         self.assertIn("2 files", diff)
         self.assertIn('data-waiting="1200"', file_part(diff, "big.txt"))
-        self.assertNotIn("<code>", diff)
+        self.assertNotIn('class="code"', diff)
         body = self.file(1, diff, "sp ace é.txt")
         self.assertIn("<code>&lt;b&gt;one&lt;/b&gt;</code>", body)
         self.assertNotIn("<code>x</code>", body)
@@ -426,6 +426,137 @@ class SearchTests(ReviewCase):
         self.assertEqual(self.get(f"/review/acme/app/1/search?{self.shown}&q=")[0], 404)
 
 
+class CommitTests(ReviewCase):
+    """main moves on while the pull request, on `feature`, adds one.txt, merges main, then changes one.txt again."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.origin.commit({"shared.txt": "a\nb\nc\n", "old name.txt": "kept\n" * 20})
+        self.origin.git("switch", "-qc", "feature")
+        self.first = self.origin.commit({"one.txt": "1\n", "shared.txt": "a\nb\nfeature\n"}, "Add one <b>\n\nBecause <i>two</i>.")
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"base.txt": "from main\n", "shared.txt": "main\nb\nc\n"}, "On main")
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.merge = self.origin.head
+        self.origin.git("mv", "old name.txt", "new name.txt")
+        self.second = self.origin.commit({"one.txt": "1\n2\n"}, "Change one")
+        self.third = self.origin.commit({"new name.txt": "kept\n" * 20 + "more\n"}, "Change the other")
+        self.add_pull(1, self.origin.open_pull(1))
+        self.refresh()
+
+    def listed(self, html: str) -> list[str]:
+        return re.findall(r'<li data-commit="(\w+)"', html)
+
+    def picked(self, html: str) -> list[str]:
+        return re.findall(r'<li data-commit="(\w+)" class=picked>', html)
+
+    def files(self, html: str) -> list[str]:
+        return sorted(unquote(name) for name in re.findall(r'<article [^>]*data-file="([^"]+)"', html))
+
+    def test_the_commits_are_folded_and_all_listed_but_merges_of_the_base_branch(self) -> None:
+        html = self.diff(1)
+        self.assertEqual(self.listed(html), [self.first, self.second, self.third])
+        self.assertIn(">3 commits</button>", html)
+        self.assertIn('id="commit-list" hidden', html)
+        self.assertIn("1 merge of the base branch isn’t listed", html)
+        self.assertIn("Add one &lt;b&gt;", html)
+        self.assertEqual(self.picked(html), [])
+
+    def test_a_merge_of_another_branch_is_listed(self) -> None:
+        self.origin.git("switch", "-qc", "side", self.second)
+        side = self.origin.commit({"side.txt": "x\n"}, "Aside")
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "side")
+        self.add_pull(2, self.origin.open_pull(2))
+        html = self.diff(2)
+        self.assertEqual(set(self.listed(html)), {self.first, self.second, self.third, side, self.origin.head})
+        # Neither of the two has the other's changes.
+        html = self.diff(2, f"?commits={self.third}..{side}")
+        self.assertIn("on two branches merged later", html)
+        self.assertEqual(self.files(html), self.files(self.diff(2)))
+
+    def test_one_commit(self) -> None:
+        html = self.diff(1, f"?commits={self.first}")
+        self.assertEqual(self.files(html), ["one.txt", "shared.txt"])
+        self.assertEqual(self.picked(html), [self.first])
+        self.assertIn("Commit 1 of 3", html)
+        self.assertIn("Because &lt;i&gt;two&lt;/i&gt;.", html)
+        self.assertNotIn("main", file_part(html, "shared.txt"))
+        self.assertIn(f'data-head="{self.third}"', html)
+
+    def test_a_range_leaves_out_files_only_the_base_branch_changed(self) -> None:
+        for commits in (f"{self.first}..{self.second}", f"{self.second}..{self.first}"):
+            html = self.diff(1, f"?commits={commits}")
+            self.assertEqual(self.files(html), ["new name.txt", "one.txt", "shared.txt"])
+            self.assertEqual(self.picked(html), [self.first, self.second])
+            self.assertIn("Commits 1 to 2 of 3", html)
+        self.assertEqual(self.get(f"/review/acme/app/1/file?{shown_query(html)}&path=base.txt")[0], 404)
+        self.assertIn("feature", self.file(1, html, "shared.txt"))
+        self.assertNotIn("from main", self.get(f"/review/acme/app/1/search?{shown_query(html)}&q=from+main")[1])
+
+    def test_conflicts_settled_by_merging_the_base_branch_are_in_a_range(self) -> None:
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"base.txt": "again\n"})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-commit", "main")
+        self.origin.commit({"base.txt": "settled\n"}, "Merge main")
+        last = self.origin.commit({"one.txt": "3\n"}, "Last")
+        self.add_pull(2, self.origin.open_pull(2))
+        self.assertEqual(self.files(self.diff(2, f"?commits={self.third}..{last}")), ["base.txt", "new name.txt", "one.txt"])
+
+    def test_commits_no_longer_there(self) -> None:
+        html = self.diff(1, f"?commits={'1' * 40}")
+        self.assertIn("This is the whole diff.", html)
+        self.assertEqual(self.files(html), ["new name.txt", "one.txt", "shared.txt"])
+        self.assertEqual(self.picked(self.diff(1, "?commits=--help")), [])
+
+    def test_the_layout_follows_the_size_of_what_is_shown(self) -> None:
+        big = self.origin.commit({"big.txt": "x\n" * 2000}, "Big")
+        self.add_pull(2, self.origin.open_pull(2))
+        self.assertIn('data-layout="files"', self.diff(2))
+        self.assertIn('data-layout="files"', self.diff(2, f"?commits={big}"))
+        self.assertIn('data-layout="single"', self.diff(2, f"?commits={self.second}"))
+
+    def test_hundreds_of_commits(self) -> None:
+        stream = "".join(
+            f"commit refs/heads/many\ncommitter A <a@example.com> {1700000000 + n} +0000\ndata <<END\nCommit {n}\nEND\n" + (f"from {self.third}\n" if n == 0 else "")
+            + f"M 644 inline many.txt\ndata <<END\n{n}\nEND\n\n"
+            for n in range(300)
+        )
+        self.origin.git("fast-import", "--quiet", stdin=stream.encode())
+        self.add_pull(2, self.origin.open_pull(2, self.origin.git("rev-parse", "many")))
+        html = self.diff(2)
+        self.assertEqual(len(self.listed(html)), 303)
+        self.assertIn('data-layout="single"', html)
+
+    def touching(self, path: str) -> list[str]:
+        status, body = self.get(f"/review/acme/app/1/commits?{shown_query(self.diff(1))}&path={quote(path)}")
+        self.assertEqual(status, 200, body)
+        return [commit for commit in json.loads(body)["commits"] if commit != self.merge]
+
+    def test_the_commits_that_touched_a_file(self) -> None:
+        self.assertEqual(self.touching("one.txt"), [self.first, self.second])
+        self.assertEqual(self.touching("shared.txt"), [self.first])
+        self.assertEqual(self.touching("new name.txt"), [self.second, self.third])
+
+    def writer(self, html: str, path: str, side: str, line: int) -> str | None:
+        status, body = self.get(f"/review/acme/app/1/writer?{shown_query(html)}&path={quote(path)}&side={side}&line={line}")
+        self.assertEqual(status, 200, body)
+        commit: str | None = json.loads(body).get("commit")
+        return commit
+
+    def test_the_commit_that_wrote_a_line(self) -> None:
+        html = self.diff(1)
+        self.assertEqual([self.writer(html, "one.txt", "RIGHT", line) for line in (1, 2, 3)], [self.first, self.second, None])
+        self.assertEqual([self.writer(html, "shared.txt", "RIGHT", line) for line in (1, 2, 3)], [None, None, self.first])
+        self.assertEqual(self.writer(html, "new name.txt", "RIGHT", 21), self.third)
+        self.assertIsNone(self.writer(html, "shared.txt", "LEFT", 3))
+        narrowed = self.diff(1, f"?commits={self.second}")
+        self.assertEqual(self.writer(narrowed, "one.txt", "LEFT", 1), self.first)
+        self.assertIsNone(self.writer(self.diff(1, f"?commits={self.first}"), "shared.txt", "LEFT", 1))
+
+
 class PrefetchTests(ReviewCase):
     """What a refresh fetches ahead, and what it leaves alone."""
 
@@ -501,7 +632,7 @@ class PrefetchTests(ReviewCase):
         first = self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "first\n"}))
         self.add_pull(1, first)
         self.refresh()
-        self.assertIn(f'data-new="{first}"', self.diff(1))
+        self.assertIn(f'data-head="{first}"', self.diff(1))
         self.assertEqual(self._news(first), {"head": first, "count": 0})
         self.origin.git("switch", "-q", "--detach", first)
         second = self.origin.open_pull(1, self.origin.commit({"new.txt": "second\n"}))

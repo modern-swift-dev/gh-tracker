@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 from enum import Enum
 from itertools import accumulate
 
-from .git import ChangeKind, FileChange, Hunk, LineKind, Match
+from .git import ChangeKind, Commit, FileChange, Hunk, LineKind, Match
 from .triage import Size
 
 
@@ -22,6 +22,31 @@ class Shown:
     new: str
     ignore_space: bool = False
     split: bool = False  # Old and new versions side by side.
+
+    @property
+    def is_whole(self) -> bool:
+        """Whether it starts where the pull request does."""
+        return self.old == self.base
+
+
+@dataclass(frozen=True)
+class CommitStrip:
+    """The pull request's commits, and those the diff is narrowed to."""
+
+    listed: tuple[Commit, ...]
+    hidden: int  # Merges of the base branch.
+    picked: tuple[Commit, ...] = ()  # In a row; none for the whole diff.
+
+    @classmethod
+    def of(cls, commits: Sequence[Commit]) -> CommitStrip:
+        own = {commit.oid for commit in commits}
+        listed = tuple(commit for commit in commits if all(parent in own for parent in commit.parents[1:]))
+        return cls(listed, len(commits) - len(listed))
+
+    def pick(self, first: str, last: str) -> CommitStrip:
+        """Narrowed to the commits between two of them, in either order; to none when it lacks one."""
+        places = sorted(index for index, commit in enumerate(self.listed) if commit.oid in (first, last))
+        return replace(self, picked=self.listed[places[0] : places[-1] + 1] if len(places) == len({first, last}) else ())
 
 
 class Noise(Enum):

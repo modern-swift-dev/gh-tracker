@@ -37,6 +37,7 @@
   // The diff: every file's place is in the page from the start, and its lines are asked for when it's about to show.
   const diff = $("diff");
   const main = () => diff.querySelector(".diffs");
+  const headShown = () => diff.querySelector(".above")?.dataset.head; // The pull request's latest commit, as shown.
   const files = () => [...diff.querySelectorAll(".file")];
   const shownFiles = () => files().filter((file) => !linkOf(file).parentElement.hidden);
   const linkOf = (file) => diff.querySelector(`.files a[href="#${CSS.escape(file.dataset.file)}"]`);
@@ -116,14 +117,48 @@
     line?.classList.remove("at");
     line = row;
     selected = [];
+    $("writer").hidden = true;
     if (!row) return;
     const rows = rowsOf(row.closest(".file"));
     const [first, last] = [rows.indexOf(from), rows.indexOf(row)].sort((a, b) => a - b);
     selected = first < 0 || from === row ? [row] : rows.slice(first, last + 1);
     selected.start = from;
     row.classList.add("at");
+    showWriter(row);
     if (selected.length > 1) for (const el of selected) el.classList.add("selected");
   };
+  // Which line of the file a row is: the new version's, unless it only shows one that was removed.
+  const placeOf = (row) => {
+    const numbers = [...row.querySelectorAll("i")].map((el) => el.dataset.n);
+    return numbers.at(-1) ? { side: "RIGHT", number: Number(numbers.at(-1)) } : { side: "LEFT", number: Number(numbers[0]) };
+  };
+  let writerTimer;
+  const showWriter = (row) => { // Once it stays the current one.
+    clearTimeout(writerTimer);
+    writerTimer = setTimeout(async () => {
+      const { side, number } = placeOf(row);
+      const response = await fetch(`${review}/writer?${main().dataset.query}&path=${row.closest(".file").dataset.file}&side=${side}&line=${number}`);
+      const { commit, title, author, date } = await response.json();
+      if (line !== row || !response.ok) return;
+      const bar = $("writer");
+      if (commit) {
+        const by = Object.assign(document.createElement("span"), { className: "by", textContent: `${author}, ${relative(new Date(date))}` });
+        const pick = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: commit.slice(0, 7), title: "Show only this commit" });
+        pick.addEventListener("click", () => narrow({ commits: commit }));
+        bar.replaceChildren("Written by ", pick, Object.assign(document.createElement("span"), { textContent: title }), by);
+      } else {
+        bar.textContent = "This line is older than the pull request.";
+      }
+      bar.hidden = false;
+    }, 150);
+  };
+  diff.addEventListener("click", (event) => {
+    const row = event.target.closest(".line i")?.parentElement;
+    if (!row) return;
+    const extend = event.shiftKey && line?.closest(".file") === row.closest(".file");
+    if (row.closest(".file") !== current) setCurrent(row.closest(".file"));
+    setLine(row, extend ? selected.start : row);
+  });
   const rowsOf = (file) => [...file.querySelectorAll(".line")];
   const stepChange = async (by) => {
     let file = line?.closest(".file") ?? currentFile();
@@ -318,7 +353,7 @@
 
   const switchView = () => {
     remember(localStorage, "ght-review-view", recall(localStorage, "ght-review-view") === "split" ? null : "split");
-    return loadDiff(diff.querySelector("[data-new]")?.dataset.new);
+    return loadDiff(headShown());
   };
 
   // What the diff is narrowed to is in the page's address, and in every request for it.
@@ -327,8 +362,55 @@
     const wanted = query();
     for (const [name, value] of Object.entries(changes)) value === null ? wanted.delete(name) : wanted.set(name, value);
     history.replaceState(null, "", `${location.pathname}${wanted.size ? `?${wanted}` : ""}${location.hash}`);
-    return loadDiff(diff.querySelector("[data-new]")?.dataset.new);
+    return loadDiff(headShown());
   };
+
+  // The commits: picking some narrows the diff to them. The list stays as it was when the diff changes.
+  let commitsOpen = false;
+  const listCommits = (open) => {
+    if (!$("commit-list")) return;
+    commitsOpen = open;
+    $("commit-list").hidden = !open;
+    $("show-commits").setAttribute("aria-expanded", open);
+    if (open) diff.querySelector("#commit-list .picked")?.scrollIntoView({ block: "nearest" });
+  };
+  let touching = null; // The file whose commits are the only ones listed, and their hashes.
+  const filterCommits = () => {
+    if (!$("commit-list")) return;
+    for (const item of diff.querySelectorAll("#commit-list li")) item.hidden = !!touching && !touching.commits.includes(item.dataset.commit);
+    $("touching").hidden = !touching;
+    if (touching) $("touching").querySelector("code").textContent = touching.name;
+  };
+  const listTouching = async (file) => {
+    const { base, head } = diff.querySelector(".above").dataset;
+    const response = await fetch(`${review}/commits?base=${base}&old=${base}&new=${head}&path=${file.dataset.file}`);
+    if (!response.ok) return;
+    touching = { name: file.querySelector(".name").textContent, commits: (await response.json()).commits };
+    filterCommits();
+    listCommits(true);
+    scrollTo(0, 0);
+  };
+  const stepCommit = (by) => {
+    const items = [...diff.querySelectorAll("#commit-list li:not([hidden])")];
+    const picked = items.map((item, index) => (item.classList.contains("picked") ? index : -1)).filter((index) => index >= 0);
+    const next = items[picked.length ? (by > 0 ? picked.at(-1) : picked[0]) + by : by > 0 ? 0 : items.length - 1];
+    if (next) narrow({ commits: next.dataset.commit });
+  };
+  const pickCommit = (item, extend) => {
+    const from = query().get("commits")?.split("..")[0];
+    narrow({ commits: extend && from ? `${from}..${item.dataset.commit}` : item.dataset.commit });
+  };
+  diff.addEventListener("click", (event) => {
+    const target = (selector) => event.target.closest(selector);
+    if (target("#show-commits")) listCommits(!commitsOpen);
+    else if (target("#whole-diff")) narrow({ commits: null });
+    else if (target("#commit-list li")) pickCommit(target("#commit-list li"), event.shiftKey);
+    else if (target(".touched-by")) listTouching(target(".file"));
+    else if (target("#touching button")) {
+      touching = null;
+      filterCommits();
+    }
+  });
 
   diff.addEventListener("input", (event) => event.target.id === "file-filter" && filterFiles());
   diff.addEventListener("keydown", (event) => {
@@ -359,10 +441,14 @@
     } finally {
       clearInterval(elapsed);
     }
-    if (!main()) return;
-    settle(diff);
     current = line = null;
     selected = [];
+    $("writer").hidden = true;
+    updateTimes();
+    filterCommits();
+    listCommits(commitsOpen);
+    if (!main()) return;
+    settle(diff);
     // The file in the address, or the first one.
     current = fileNamed(location.hash.slice(1)) ?? null;
     const isFirst = !current;
@@ -398,7 +484,7 @@
   // New commits never replace the ones on screen by themselves: a line says they are there, and shows them when asked.
   const news = $("news");
   const checkNews = async () => {
-    const shown = $("diff").querySelector("[data-new]")?.dataset.new;
+    const shown = headShown();
     if (!shown) return;
     try {
       const { head, count } = await (await fetch(`${review}/news?shown=${shown}`)).json();
@@ -422,11 +508,13 @@
     { keys: ["j", "k"], text: "j / k", does: "Next / previous file", run: (key) => step(key === "j" ? 1 : -1) },
     { keys: ["n", "p"], text: "n / p", does: "Next / previous change", run: (key) => stepChange(key === "n" ? 1 : -1) },
     { keys: ["ArrowDown", "ArrowUp"], text: "↓ / ↑", does: "Move the current line, once n or p has set one; with Shift, select a range", run: (key, event) => stepLine(key === "ArrowDown" ? 1 : -1, event.shiftKey) },
+    { keys: ["J", "K"], text: "J / K", does: "Next / previous commit", run: (key) => stepCommit(key === "J" ? 1 : -1) },
     { keys: ["l"], text: "l", does: "Switch between a single diff and one file at a time", run: () => switchLayout() },
     { keys: ["s"], text: "s", does: "Switch between unified and side by side", run: () => switchView() },
     { keys: ["w"], text: "w", does: "Hide or show whitespace-only changes", run: () => narrow({ space: query().has("space") ? null : "hide" }) },
     { keys: ["e"], text: "e", does: "Fold or unfold the file", run: () => toggleFold(currentFile()) },
     { keys: ["m"], text: "m", does: "Show more lines around the change", run: () => showAround() },
+    { keys: ["o"], text: "o", does: "Open or close the list of commits", run: () => listCommits(!commitsOpen) },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },
     { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },

@@ -183,6 +183,16 @@ Changed images are never folded. `e` unfolds a file, or folds any other.
 
 **`/` searches the whole pull request:** every line of every file it changes, on screen or not, not only the changed ones, which are marked. The text is taken as it is, and capitals only matter when it has some. Arrows pick a result and `Enter` goes to it.
 
+### Commits
+
+The whole diff is what opens. A line above it says how many commits there are, and `o` lists them all, oldest first; merges of the base branch are left out, and counted. Click a commit to see only its changes, and `Shift`-click another for the changes of all those between them, or go through them with `J` and `K`. Commits on two branches merged later have no diff of their own: the page says so.
+
+- **The commits picked stay in the page's address:** `?commits=<commit>` or `?commits=<commit>..<commit>`. If they left the pull request since, the page says so and shows the whole diff.
+- **Files only changed by merging the base branch are left out** of a range. The changes of such a merge still show in the files that one of its commits changed too.
+- **The layout follows the size of what is shown,** not of the whole pull request.
+- **Commits,** next to a file's name, lists only the commits that touched it.
+- **The commit that wrote the current line** is at the bottom of the page, for lines the pull request wrote. A line is current after `n` or `p`, or a click on its number.
+
 ### Keys
 
 They do nothing while you type in a field, and none sends anything to GitHub by itself.
@@ -192,11 +202,13 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `j` / `k` | Next / previous file |
 | `n` / `p` | Next / previous change |
 | `↓` / `↑` | Move the current line, once `n` or `p` has set one; with `Shift`, select a range |
+| `J` / `K` | Next / previous commit |
 | `l` | Switch between a single diff and one file at a time |
 | `s` | Switch between unified and side by side |
 | `w` | Hide or show whitespace-only changes |
 | `e` | Fold or unfold the file |
 | `m` | Show more lines around the change |
+| `o` | Open or close the list of commits |
 | `f` | Filter the list of files |
 | `/` | Search the whole pull request |
 | `h` | Description |

@@ -12,6 +12,7 @@ import subprocess
 import threading
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
@@ -409,6 +410,62 @@ def _parse_patch(patch: bytes) -> dict[tuple[str, str], tuple[Hunk, ...]]:
             old_line, new_line = old_start + (left_old == 0), new_start + (left_new == 0)
             lines, start = [], (old_line, left_old, new_line, left_new)
     return {contents: tuple(found) for contents, found in result.items()}
+
+
+@dataclass(frozen=True)
+class Commit:
+    oid: str
+    parents: tuple[str, ...]
+    author: str
+    authored_at: datetime
+    title: str
+    body: str
+
+
+@lru_cache(maxsize=64)
+def commits(clone: Clone, since: tuple[str, ...], until: str) -> tuple[Commit, ...]:
+    """The commits `until` has that none of `since` does, parents first."""
+    form = "%x00".join(("%H", "%P", "%an", "%at", "%s", "%b", ""))  # A commit message can't have a NUL.
+    output = _git(clone, "rev-list", "--topo-order", "--reverse", "--no-commit-header", "--encoding=UTF-8", f"--format={form}", until, *(f"^{commit}" for commit in since))
+    fields = output.decode(errors="replace").split("\0")
+    entries = zip(*(fields[start::6] for start in range(6)), strict=False)
+    return tuple(
+        Commit(oid.lstrip("\n"), tuple(parents.split()), author, datetime.fromtimestamp(int(seconds), UTC), title, body.strip())
+        for oid, parents, author, seconds, title, body in entries
+    )
+
+
+@lru_cache(maxsize=64)
+def touched(clone: Clone, commits: tuple[str, ...]) -> dict[str, frozenset[str]]:
+    """The files each of these commits changed, by its hash. A merge only changes those that differ from all its
+    parents, like where it settled a conflict. A file renamed is there under both names."""
+    output = _git(clone, "diff-tree", "--stdin", "-r", "-c", "--root", "--name-only", "--no-renames", "-z", stdin="".join(f"{commit}\n" for commit in commits).encode())
+    result: dict[str, set[str]] = {}
+    left = dict.fromkeys(commits)  # A file can be named like a commit, but not like one that comes after it.
+    current: set[str] = set()
+    for field in output.decode("utf-8", "surrogateescape").split("\0")[:-1]:
+        if field in left:
+            current = result[field] = set()
+            for commit in list(left):
+                del left[commit]
+                if commit == field:
+                    break
+        else:
+            current.add(field)
+    return {commit: frozenset(paths) for commit, paths in result.items()}
+
+
+@lru_cache(maxsize=64)
+def writers(clone: Clone, base: str, commit: str, path: str) -> tuple[str, ...]:
+    """The commit that wrote each line of a file, as it is in `commit`. For lines older than `base`, any earlier one."""
+    output = _git(clone, "-c", "blame.ignoreRevsFile=", "blame", "--porcelain", "--no-textconv", f"{base}..{commit}", "--", path.encode("utf-8", "surrogateescape"))
+    result = []
+    is_header = True
+    for line in output.split(b"\n")[:-1]:
+        if is_header:
+            result.append(line.split(b" ", 1)[0].decode())
+        is_header = line.startswith(b"\t")  # The line itself, which ends its entry.
+    return tuple(result)
 
 
 @dataclass(frozen=True)

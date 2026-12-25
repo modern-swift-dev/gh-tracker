@@ -9,11 +9,11 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
-from .git import Clone, Clones, FileChange, GitError, PullRef, changes, count_commits, file_lines, generated, hunks, is_ancestor, merge_base, search
+from .git import Clone, Clones, FileChange, GitError, PullRef, changes, commits, count_commits, file_lines, generated, hunks, is_ancestor, merge_base, search, touched, writers
 from .github import DetailedPR, FetchError, Store
 from .model import PullRequestState
-from .render_review import render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_unchanged
-from .review import Layout, ReviewedFile, Shown, found_lines, in_reading_order, noise_of, with_gaps, within_gap
+from .render_review import Notice, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_unchanged
+from .review import CommitStrip, Layout, ReviewedFile, Shown, Side, found_lines, in_reading_order, noise_of, with_gaps, within_gap
 from .triage import TriagedPR
 
 
@@ -101,17 +101,24 @@ class Reviews:
         except GitError:
             return {"head": head, "count": None}
 
-    def diff(self, key: PullKey, wanted: str | None = None, ignore_space: bool = False, split: bool = False) -> str:
+    def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, ignore_space: bool = False, split: bool = False) -> str:
         """The files, as HTML, and their diffs unless there is too much to read on one page: the page then asks for
-        them one at a time. `wanted` is a commit it must at least have, when GitHub gave a later one than the list.
-        Raises ReviewError."""
+        them one at a time. `wanted` is a commit it must at least have, when GitHub gave a later one than the list, and
+        `picked` the first and last commits to narrow it to. Raises ReviewError."""
         try:
-            clone, shown, problem = self._shown(key, wanted)
-            shown = replace(shown, ignore_space=ignore_space, split=split)
+            clone, whole, problem = self._shown(key, wanted)
+            notices = [Notice("Its latest commits could not be fetched: this is as last fetched.", problem)] if problem else []
+            strip = CommitStrip.of(commits(clone, (whole.base,), whole.new))
+            shown = replace(whole, ignore_space=ignore_space, split=split)
+            if picked:
+                try:
+                    strip, shown = _narrowed(clone, shown, strip.pick(*picked))
+                except ReviewError as error:
+                    notices.append(Notice("This is the whole diff.", str(error)))
             files = _files(clone, shown)
             layout = Layout.of(files)
             bodies = _bodies(clone, shown, [file.change for file in files if file.noise is None]) if layout is Layout.SINGLE else {}
-            return render_diff(shown, files, layout, bodies, problem)
+            return render_diff(shown, files, layout, bodies, strip, whole.new, notices)
         except GitError as error:
             raise ReviewError(str(error)) from error
 
@@ -148,6 +155,30 @@ class Reviews:
             named = {match.path for match in (*in_new, *in_old)}
             matching = [file for file in files if file.path in named or file.old_path in named]
             return render_search(text, found_lines(files, in_new, in_old, hunks(clone, shown.old, shown.new, matching)))
+        except GitError as error:
+            raise ReviewError(str(error)) from error
+
+    def commits(self, key: PullKey, shown: Shown, path: str) -> dict[str, list[str]]:
+        """The commits that touched one file. `shown` is the whole diff. Raises ReviewError."""
+        try:
+            clone = self._clones.find(key.repo)
+            names = {name for file in _changes(clone, shown) if path in (file.path, file.old_path) for name in (file.path, file.old_path)} | {path}
+            files = touched(clone, tuple(commit.oid for commit in commits(clone, (shown.base,), shown.new)))
+            return {"commits": [commit for commit, its_files in files.items() if names & its_files]}
+        except GitError as error:
+            raise ReviewError(str(error)) from error
+
+    def writer(self, key: PullKey, shown: Shown, path: str, side: Side, line: int) -> dict[str, str]:
+        """The commit of the pull request that wrote a line; empty when the line is older. Raises ReviewError."""
+        try:
+            clone = self._clones.find(key.repo)
+            file = next((file for file in _changes(clone, shown) if file.path == path), None)
+            commit, name = (shown.new, path) if side is Side.NEW else (shown.old, file.old_path if file else path)
+            own = {commit.oid: commit for commit in commits(clone, (shown.base,), commit)}
+            by_line = writers(clone, shown.base, commit, name) if own else ()
+            if not 1 <= line <= len(by_line) or (found := own.get(by_line[line - 1])) is None:
+                return {}
+            return {"commit": found.oid, "title": found.title, "author": found.author, "date": found.authored_at.isoformat()}
         except GitError as error:
             raise ReviewError(str(error)) from error
 
@@ -195,8 +226,24 @@ def _detailed_ref(detailed: DetailedPR) -> PullRef:
     return PullRef(number=detailed.item.pr.number, head_oid=details.head_oid, base_branch=details.base_ref, base_oid=details.base_oid)
 
 
+def _narrowed(clone: Clone, shown: Shown, strip: CommitStrip) -> tuple[CommitStrip, Shown]:
+    """The diff of the commits picked. Raises ReviewError when they have none."""
+    if not strip.picked:
+        raise ReviewError("The commits picked are not in the pull request, or no longer.")
+    first, last = strip.picked[0], strip.picked[-1]
+    if not is_ancestor(clone, first.oid, last.oid):
+        raise ReviewError("The commits picked are on two branches merged later, so nothing has the changes of both and no others.")
+    return strip, replace(shown, old=first.parents[0] if first.parents else shown.base, new=last.oid)
+
+
 def _changes(clone: Clone, shown: Shown) -> tuple[FileChange, ...]:
-    return changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space)
+    """The files that differ. Between two of its commits, those only changed by merging the base branch are left out."""
+    files = changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space)
+    if shown.is_whole:
+        return files
+    by_commit = touched(clone, tuple(commit.oid for commit in commits(clone, (shown.old, shown.base), shown.new)))
+    names = frozenset[str]().union(*by_commit.values())
+    return tuple(file for file in files if file.path in names or file.old_path in names)
 
 
 def _files(clone: Clone, shown: Shown) -> list[ReviewedFile]:

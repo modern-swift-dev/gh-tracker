@@ -5,6 +5,7 @@ Everything in a pull request is untrusted: it is escaped, except the HTML GitHub
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from html import escape
 from itertools import groupby, zip_longest
 from urllib.parse import quote
@@ -13,7 +14,7 @@ from .git import ChangeKind, FileChange, Hunk, Line, LineKind, shown_path
 from .github import DetailedPR
 from .model import CheckOutcome, PullRequestState
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
-from .review import Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, changed_words
+from .review import CommitStrip, Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, changed_words
 from .triage import TriagedPR
 
 
@@ -39,6 +40,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
   <div id="diff" class="diff"><p class="loading" role="status">Fetching the code…<span id="elapsed"></span></p></div>
   <aside id="details" class="details" aria-label="Description">{details}</aside>
 </div>
+<p id="writer" class="writer" role="status" hidden></p>
 <dialog id="search" class="search-box" aria-label="Search the pull request">
   <input id="search-text" type="search" placeholder="Search every file it changes" aria-label="Text to search for" autocomplete="off">
   <div id="search-results"></div>
@@ -116,18 +118,50 @@ def render_problem(message: str, url: str) -> str:
 <p><a href="{escape(url)}" target="_blank" rel="noopener">Review it on GitHub ↗</a></p></div>"""
 
 
-def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bodies: Mapping[str, str], problem: str | None) -> str:
-    """The list of files, then a place for each one's diff: review.js asks for those not in `bodies`. `problem` is why
-    these may not be the latest commits."""
-    warning = f'<p class="problem reason" role="alert"><strong>Its latest commits could not be fetched: this is as last fetched.</strong> {escape(problem)}</p>' if problem else ""
+@dataclass(frozen=True)
+class Notice:
+    """Why the diff isn't the one asked for."""
+
+    what: str
+    reason: str
+
+
+def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bodies: Mapping[str, str], strip: CommitStrip, head: str, notices: Sequence[Notice]) -> str:
+    """The commits, the list of files, then a place for each one's diff: review.js asks for those not in `bodies`.
+    `head` is the pull request's latest commit, wherever the diff ends."""
+    warnings = "".join(f'<p class="problem reason" role="alert"><strong>{escape(notice.what)}</strong> {escape(notice.reason)}</p>' for notice in notices)
+    above = f'<div class="above" data-base="{shown.base}" data-head="{head}">{warnings}{_commit_strip(strip)}</div>'
     if not files:
-        return f'{warning}<p class="loading" data-new="{shown.new}">It changes no file.</p>'
+        return f'{above}<p class="loading">{"They change" if len(strip.picked) > 1 else "It changes"} no file.</p>'
     articles = "".join(_file(file, bodies.get(file.change.path)) for file in files)
     query = f"base={shown.base}&old={shown.old}&new={shown.new}" + ("&space=hide" if shown.ignore_space else "") + ("&view=split" if shown.split else "")
     space = '<p class="space">Whitespace-only changes are hidden (<kbd>w</kbd>).</p>' if shown.ignore_space else ""
-    return f"""{warning}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}</h2>
+    return f"""{above}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}</h2>
 <input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{space}{_file_list(files)}</nav>
-<main class="diffs" data-layout="{layout.value}" data-query="{escape(query)}" data-new="{shown.new}">{articles}</main>"""
+<main class="diffs" data-layout="{layout.value}" data-query="{escape(query)}">{articles}</main>"""
+
+
+def _commit_strip(strip: CommitStrip) -> str:
+    """One line until it is opened."""
+    if not strip.listed:
+        return ""
+    picked = strip.picked
+    items = "".join(
+        f'<li data-commit="{commit.oid}"{" class=picked" if commit in picked else ""}><button type="button"><code>{commit.oid[:7]}</code><span>{escape(commit.title)}</span>'
+        f'<span class="by">{escape(commit.author)}, {time_tag(commit.authored_at)}</span></button></li>'
+        for commit in strip.listed
+    )
+    which = message = ""
+    if picked:
+        first, last = (strip.listed.index(commit) + 1 for commit in (picked[0], picked[-1]))
+        which = f"<strong>{f'Commit {first}' if first == last else f'Commits {first} to {last}'} of {len(strip.listed)}</strong>"
+        which += f"<span>{escape(picked[0].title)}</span>" if first == last else ""
+        which += '<button type="button" class="link" id="whole-diff">Show the whole diff</button>'
+        message = f'<p class="message">{escape(picked[0].body)}</p>' if first == last and picked[0].body else ""
+    hidden = f'<p class="none">{plural(strip.hidden, "merge")} of the base branch {"isn’t" if strip.hidden == 1 else "aren’t"} listed.</p>' if strip.hidden else ""
+    return f"""<section class="commits" aria-label="Commits"><p class="summary"><button type="button" class="link" id="show-commits" aria-expanded="false" title="List the commits (o)">{plural(len(strip.listed), "commit")}</button>{which}</p>{message}
+<div id="commit-list" hidden><p class="none">Click one to see only its changes, then Shift-click another for all those between them.</p>
+<p id="touching" hidden>Only those that touched <code></code>. <button type="button" class="link">List them all</button></p><ol>{items}</ol>{hidden}</div></section>"""
 
 
 def _file_list(files: Sequence[ReviewedFile]) -> str:
@@ -175,7 +209,7 @@ def _file(reviewed: ReviewedFile, body: str | None) -> str:
     waiting = f' data-waiting="{file.lines}"' if body is None else ""
     noise = f"{reviewed.noise.value}: {_changed_lines(file)}" if reviewed.noise else _changed_lines(file).capitalize()
     return f"""<article class="file{" folded" if reviewed.noise else ""}" data-file="{file_key(file.path)}" data-lines="{file.lines}">
-<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}<button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
+<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
 <p class="fold-note">{escape(noise)}. <button type="button" class="link unfold">Show it</button></p>
 <div class="body"{waiting}>{body or ""}</div></article>"""
 

@@ -25,7 +25,7 @@ from .github import FetchError, Snapshot, Store
 from .git import Clones, GitError, resolve_workdir
 from .launch import LaunchError, launch
 from .render import ASSETS, Controls, render_page
-from .review import Shown
+from .review import Shown, Side
 from .review_app import PullKey, ReviewError, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
@@ -121,6 +121,21 @@ def _commit(query: dict[str, list[str]], name: str) -> str | None:
 def _shown(query: dict[str, list[str]]) -> Shown | None:
     base, old, new = (_commit(query, name) for name in ("base", "old", "new"))
     return Shown(base, old, new, _ignores_space(query), _is_split(query)) if base and old and new else None
+
+
+def _picked(query: dict[str, list[str]]) -> tuple[str, str] | None:
+    """The first and last commits to narrow a diff to: `<commit>` or `<commit>..<commit>`."""
+    match = re.fullmatch(r"([0-9a-f]{40})(?:\.\.([0-9a-f]{40}))?", query.get("commits", [""])[0])
+    return (match[1], match[2] or match[1]) if match else None
+
+
+def _path(query: dict[str, list[str]]) -> str:
+    return query["path"][0]
+
+
+def _side(query: dict[str, list[str]]) -> Side | None:
+    value = query.get("side", [""])[0]
+    return next((side for side in Side if side.value == value), None)
 
 
 def _ignores_space(query: dict[str, list[str]]) -> bool:
@@ -262,23 +277,30 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     )
                     self._send(HTTPStatus.OK, "text/html; charset=utf-8", app.reviews.page(key, app.token).encode(), {"Content-Security-Policy": policy})
                 case "details":
-                    try:
-                        self._json(HTTPStatus.OK, app.reviews.details(key))
-                    except ReviewError as error:
-                        self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+                    self._answer(partial(app.reviews.details, key))
+                case "commits" if (shown := _shown(query)) and "path" in query:
+                    self._answer(partial(app.reviews.commits, key, shown, _path(query)))
+                case "writer" if (shown := _shown(query)) and "path" in query and (side := _side(query)):
+                    self._answer(partial(app.reviews.writer, key, shown, _path(query), side, _number(query, "line")))
                 case "news" if commit := _commit(query, "shown"):
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
                 case "diff":
-                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _ignores_space(query), _is_split(query)))
+                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), _ignores_space(query), _is_split(query)))
                 case "file" if (shown := _shown(query)) and "path" in query:
-                    self._found(key, partial(app.reviews.file, key, shown, query["path"][0]))
+                    self._found(key, partial(app.reviews.file, key, shown, _path(query)))
                 case "lines" if (shown := _shown(query)) and "path" in query:
-                    self._found(key, partial(app.reviews.lines, key, shown, query["path"][0], _number(query, "from"), _number(query, "count")))
+                    self._found(key, partial(app.reviews.lines, key, shown, _path(query), _number(query, "from"), _number(query, "count")))
                 case "search" if (shown := _shown(query)) and (text := query.get("q", [""])[0]) and not set(text) & set("\0\n"):
                     self._found(key, partial(app.reviews.search, key, shown, text))
                 case _:
                     self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
+
+        def _answer(self, read: Callable[[], dict[str, Any]]) -> None:
+            try:
+                self._json(HTTPStatus.OK, read())
+            except ReviewError as error:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
 
         def _found(self, key: PullKey, read: Callable[[], str | None]) -> None:
             """Answers with a part of the diff, which may not be there."""
