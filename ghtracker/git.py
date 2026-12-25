@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote
 
 _REFS = "refs/gh-tracker"
@@ -221,19 +223,30 @@ class Clones:
             except GitError as error:
                 problem = str(error)
             else:
-                _fetch_contents(clone, [pull])
+                _fetch_contents(clone, _tips(clone, [pull]))
             refs = _refs(clone, pull.number)
         head, base = refs.get(pull._head_ref), refs.get(pull._base_ref)
         if head is None or base is None:
             raise GitError(problem or f"GitHub did not send #{pull.number}.")
         return Tips(head, base, problem)
 
-    def fetch_commit(self, clone: Clone, number: int, oid: str) -> None:
-        """Makes sure the clone has a commit the pull request had once. Raises GitError."""
+    def submodule(self, repo: str, old: str, new: str) -> Clone:
+        """A submodule's clone, with those two commits. Raises GitError."""
+        clone = self.find_or_make(repo)
+        if clone.is_own:
+            os.utime(clone.path / "HEAD")
+        for oid in (old, new):
+            self.fetch_commit(clone, "submodule", oid)
+        _fetch_contents(clone, [Tips(head=new, base=old)])
+        return clone
+
+    def fetch_commit(self, clone: Clone, name: int | Literal["submodule"], oid: str) -> None:
+        """Makes sure the clone has a commit that no branch may have, like one a pull request had once. `name` is what
+        it is kept under. Raises GitError."""
         if _call(clone, "cat-file", "-e", f"{oid}^{{commit}}", is_local=True).returncode != 0:
             with self._fetching(clone.repo):
                 self._remember(clone.repo)
-                _fetch(clone, [f"+{oid}:{_REFS}/{number}/reviewed/{oid}"])
+                _fetch(clone, [f"+{oid}:{_REFS}/{name}/commit/{oid}"])
 
     def prefetch(self, repo: str, pulls: Sequence[PullRef]) -> None:
         """Fetches, all at once, the pull requests whose head or base branch changed, and forgets every other one.
@@ -247,7 +260,7 @@ class Clones:
             if not new:
                 return
             self._remember(repo)
-            _fetch_contents(clone, _fetch_all(clone, new))
+            _fetch_contents(clone, _tips(clone, _fetch_all(clone, new)))
 
     def forget_others(self, repos: Collection[str], now: float) -> None:
         """Deletes what was fetched for repositories other than those, and gh-tracker's own clones of the ones that
@@ -637,10 +650,42 @@ def lfs_pointers(clone: Clone, oids: Collection[str]) -> dict[str, LfsPointer]:
     return result
 
 
+def submodule_addresses(clone: Clone, commit: str) -> dict[str, str]:
+    """Where that commit says each submodule comes from, by path."""
+    names: dict[str, str] = {}
+    addresses: dict[str, str] = {}
+    for name, value in _settings_in(clone, commit, ".gitmodules"):
+        if name.startswith("submodule.") and name.endswith(".path"):
+            names[name.removesuffix(".path")] = value
+        elif name.startswith("submodule.") and name.endswith(".url"):
+            addresses[name.removesuffix(".url")] = value
+    return {path: addresses[name] for name, path in names.items() if name in addresses}
+
+
+_ON_GITHUB = re.compile(r"(?:https?://(?:[^/@]*@)?|git://|ssh://git@|git@)github\.com[:/]+(?P<repo>[^:]+?)(?:\.git)?/?", re.IGNORECASE)
+_REPO = re.compile(r"[A-Za-z0-9][\w-]*/(?!\.\.?$)[\w.-]+", re.ASCII)
+
+
+def github_repo(address: str, beside: str) -> str | None:
+    """The repository a submodule's address is for, if it is on GitHub. It can be given from the one it is used in."""
+    if address.startswith(("./", "../")):
+        name = posixpath.normpath(posixpath.join(beside, address)).removesuffix(".git")
+    elif match := _ON_GITHUB.fullmatch(address):
+        name = match["repo"]
+    else:
+        return None
+    return name if _REPO.fullmatch(name) else None
+
+
+def _settings_in(clone: Clone, commit: str, file: str) -> list[tuple[str, str]]:
+    """What a commit's file in the format of Git's settings has; nothing when it isn't there or can't be read."""
+    listed = _call(clone, "config", "--blob", f"{commit}:{file}", "--null", "--list").stdout.decode(errors="replace").split("\0")
+    return [(name, value) for name, separator, value in (entry.partition("\n") for entry in listed) if separator]
+
+
 def lfs_address(clone: Clone, commit: str) -> str | None:
     """Where that commit says the repository's Git LFS files are, if not on GitHub."""
-    listed = _call(clone, "config", "--blob", f"{commit}:.lfsconfig", "--null", "--list").stdout.decode(errors="replace").split("\0")
-    settings = dict((name, value) for name, separator, value in (entry.partition("\n") for entry in listed) if separator)
+    settings = dict(_settings_in(clone, commit, ".lfsconfig"))
     return settings.get("lfs.url") or settings.get("remote.origin.lfsurl")
 
 
@@ -708,16 +753,18 @@ def _fetch(clone: Clone, refspecs: Sequence[str]) -> None:
 _FETCH_OPTIONS = ("--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--no-prune", "--no-recurse-submodules", "--no-write-commit-graph", "--refmap=")
 
 
-def _fetch_contents(clone: Clone, pulls: Sequence[PullRef]) -> None:
+def _tips(clone: Clone, pulls: Sequence[PullRef]) -> list[Tips]:
+    refs = _refs(clone)
+    return [Tips(refs[pull._head_ref], refs[pull._base_ref]) for pull in pulls if pull._head_ref in refs and pull._base_ref in refs]
+
+
+def _fetch_contents(clone: Clone, pulls: Sequence[Tips]) -> None:
     """For a partial clone, what reading those pull requests, commit by commit too, takes. In one request: git would
     make many as it needs them, which it still does for what is missing."""
     if clone.promisor is None:
         return
     try:
-        refs = _refs(clone)
-        needed: set[str] = set()
-        for pull in pulls:
-            needed |= _contents(clone, refs[pull._head_ref], refs[pull._base_ref])
+        needed = {oid for pull in pulls for oid in _contents(clone, pull.head, pull.base)}
         found = _git(clone, "cat-file", "--batch-check", stdin="".join(f"{oid}\n" for oid in needed).encode(), is_local=True).decode().splitlines()
         if missing := [line.split()[0] for line in found if line.endswith(" missing")]:
             # This is how git itself gets them.
@@ -730,7 +777,7 @@ def _fetch_contents(clone: Clone, pulls: Sequence[PullRef]) -> None:
 
 
 def _contents(clone: Clone, head: str, base: str) -> set[str]:
-    """Both versions of every file the pull request's commits change, and the .gitattributes and .lfsconfig files that apply."""
+    """Both versions of every file the pull request's commits change, and the settings files that apply."""
     start = merge_base(clone, head, base)
     options = ("diff-tree", "-r", "--raw", "--no-renames", "--no-abbrev", "-z")
     each = "".join(f"{commit.oid}\n" for commit in commits(clone, (start,), head)).encode()
@@ -742,7 +789,7 @@ def _contents(clone: Clone, head: str, base: str) -> set[str]:
         result |= {oid for mode, oid in zip(words[:versions], words[versions : 2 * versions], strict=True) if mode != _SUBMODULE and oid != _NO_OBJECT}
     for entry in _git(clone, "ls-tree", "-r", "-z", start).split(b"\0")[:-1]:
         about, path = entry.split(b"\t", 1)
-        if path.rpartition(b"/")[2] == b".gitattributes" or path == b".lfsconfig":
+        if path.rpartition(b"/")[2] == b".gitattributes" or path in (b".lfsconfig", b".gitmodules"):
             result.add(about.split()[2].decode())
     return result
 

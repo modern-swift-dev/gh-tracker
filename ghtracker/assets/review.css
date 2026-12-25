@@ -148,6 +148,14 @@
 .gallery img:only-child { max-width: 100%; }
 .gallery li span { overflow-wrap: anywhere; }
 
+.submodule ol { max-height: 240px; margin: 0; padding: 0 12px 10px; overflow-y: auto; list-style: none; }
+.submodule li { display: flex; gap: 10px; }
+.submodule li code { color: var(--muted); font: var(--code); }
+.submodule li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.submodule li .by { flex: none; color: var(--faint); font-size: 12px; }
+.submodule h4 { display: flex; gap: 10px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--border); font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.submodule .note a { color: var(--info); font-weight: 600; }
+
 .code { font: var(--code); border-radius: 0 0 10px 10px; overflow: hidden; }
 .line { display: grid; grid-template-columns: 5ch 5ch minmax(0, 1fr); }
 .line i { padding-right: 1ch; color: var(--faint); font-style: normal; text-align: right; user-select: none; cursor: pointer; }

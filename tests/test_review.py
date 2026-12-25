@@ -539,6 +539,86 @@ class LfsTests(ReviewCase):
         self.assertIn("only downloaded over HTTPS, not from ssh://git@example.com/lfs", body.decode())
 
 
+class SubmoduleTests(ReviewCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.library = self.github_repo("acme/library")
+        self.old = self.library.commit({"code.txt": "one\n"}, "Start")
+        self.library.commit({"code.txt": "one\ntwo\n"}, "Add <two>")
+        self.library.git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},deep")
+        self.library.git("commit", "-qm", "Go deeper")
+        self.new = self.library.head
+        self.modules = '[submodule "lib"]\n\tpath = libs/library\n\turl = ../library.git\n'
+
+    def commit(self, oid: str | None, files: Files, message: str = "Change") -> str:
+        """Commits the submodule at that version, and the files."""
+        for name, content in files.items():
+            (self.origin.path / name).write_text(str(content))
+        self.origin.git("add", "-A")
+        if oid:
+            self.origin.git("update-index", "--add", "--cacheinfo", f"160000,{oid},libs/library")
+        self.origin.git("commit", "-qm", message)
+        self.origin.git("reset", "-q", "--hard")
+        return self.origin.head
+
+    def update(self, files: Files | None = None, new: str | None = None) -> str:
+        """A pull request that updates the submodule. Returns its diff."""
+        self.commit(self.old, {".gitmodules": self.modules})
+        self.origin.git("switch", "-qc", "feature")
+        self.add_pull(1, self.origin.open_pull(1, self.commit(new or self.new, (files or {}) | {"other.txt": "still here\n"})))
+        self.refresh()
+        return self.diff(1)
+
+    def test_an_update_shows_its_commits_and_code(self) -> None:
+        html = self.update()
+        self.assertIn("still here", html)
+        self.assertNotIn("problem reason", html)
+        part = self.file(1, html, "libs/library")
+        self.assertIn("It brings in 2 commits, and changes 2 files.", part)
+        self.assertIn("Add &lt;two&gt;", part)
+        self.assertIn("<code>two</code>", part)
+        self.assertIn(f"Submodule: none → <code>{'a' * 12}</code>", part)  # Its own submodule.
+        self.assertIn(f"https://github.com/acme/library/compare/{self.old}...{self.new}", part)
+        own = self.build / "clones" / "acme" / "library.git"
+        self.assertTrue(own.exists())
+        os.utime(own / "HEAD", (0, 0))
+        self.refresh()
+        self.assertFalse(own.exists())
+
+    def test_your_clone_of_it_is_used(self) -> None:
+        git(self.tmp, "clone", "-q", "https://github.com/acme/library.git", str(self.tmp / "work" / "acme" / "library"))
+        self.assertIn("<code>two</code>", self.file(1, self.update(), "libs/library"))
+        self.assertFalse((self.build / "clones").exists())
+
+    def test_a_new_one_is_a_warning(self) -> None:
+        self.origin.git("switch", "-qc", "feature")
+        self.add_pull(1, self.origin.open_pull(1, self.commit(self.new, {".gitmodules": self.modules})))
+        self.refresh()
+        html = self.diff(1)
+        self.assertIn("It adds a submodule.", html)
+        self.assertIn("libs/library comes from ../library.git", html)
+        self.assertIn(f"none → <code>{self.new[:12]}</code>", self.file(1, html, "libs/library"))
+        self.assertFalse((self.build / "clones").exists())
+
+    def test_a_new_address_is_a_warning(self) -> None:
+        html = self.update({".gitmodules": self.modules.replace("../library", "https://evil.example.com/library")})
+        self.assertIn("It changes where a submodule comes from.", html)
+        self.assertIn("https://evil.example.com/library.git", html)
+        self.assertIn("so it isn’t fetched", self.file(1, html, "libs/library"))
+        self.assertFalse((self.build / "clones").exists())
+
+    def test_one_that_cannot_be_read_says_so(self) -> None:
+        self.library.path.rename(self.tmp / "gone")
+        html = self.update()
+        part = self.file(1, html, "libs/library")
+        self.assertIn(f"<code>{self.old[:12]}</code> → <code>{self.new[:12]}</code>. acme/library can’t be read.", part)
+        self.assertIn("still here", html)
+
+    def test_one_that_is_not_on_github(self) -> None:
+        self.modules = self.modules.replace("../library.git", "https://example.com/library.git")
+        self.assertIn("It isn’t on GitHub, but at https://example.com/library.git.", self.file(1, self.update(), "libs/library"))
+
+
 class SearchTests(ReviewCase):
     def setUp(self) -> None:
         super().setUp()

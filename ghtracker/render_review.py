@@ -15,7 +15,7 @@ from .git import ChangeKind, FileChange, Hunk, Line, LineKind, shown_path
 from .github import DetailedPR
 from .model import CheckOutcome, PullRequestState
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
-from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, changed_words, is_image
+from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, SubmoduleUpdate, changed_words, is_image
 from .triage import TriagedPR
 
 
@@ -260,9 +260,6 @@ def _mode(file: FileChange) -> str:
 def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, review: str, sizes: Mapping[str, int], in_lfs: Collection[str]) -> str:
     """One file's diff. `review` is the address of the review, and `sizes` those of its contents, by hash. `in_lfs` are
     those kept in Git LFS."""
-    if file.is_submodule:
-        old, new = (f"<code>{oid[:12]}</code>" if oid else "none" for oid in (file.old_oid, file.new_oid))
-        return f'<p class="note">Submodule: {old} → {new}</p>'
     is_lfs = file.old_oid in in_lfs or file.new_oid in in_lfs
     image = _versions(file, shown, review, sizes, is_lfs) if file.is_binary or is_lfs or is_image(file) else ""
     if file.is_binary or is_lfs or (image and not parts):
@@ -273,6 +270,37 @@ def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, rev
         return f'<p class="note">{text}</p>'
     rows = [row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, shown.split))]
     return f'{image}<div class="code{" split" if shown.split else ""}">{_chunks(rows)}</div>'
+
+
+def _submodule_versions(file: FileChange) -> str:
+    old, new = (f"<code>{oid[:12]}</code>" if oid else "none" for oid in (file.old_oid, file.new_oid))
+    return f"Submodule: {old} → {new}"
+
+
+def render_submodule(file: FileChange, update: SubmoduleUpdate | None, problem: str) -> str:
+    """A submodule's new version, and what it brings in unless there was a problem. Its own submodules only show their
+    versions."""
+    if update is None:
+        return f'<p class="note">{_submodule_versions(file)}{f". {escape(problem)}" if problem else ""}</p>'
+    link = escape(f"https://github.com/{update.repo}/compare/{file.old_oid}...{file.new_oid}")
+    items = "".join(f'<li><code>{commit.oid[:7]}</code><span>{escape(commit.title)}</span><span class="by">{escape(commit.author)}, {time_tag(commit.authored_at)}</span></li>' for commit in update.commits)
+    dropped = f' and drops {plural(update.dropped, "commit")} of the old version' if update.dropped else ""
+    files = "".join(_submodule_file(inside, update) for inside in update.files)
+    return f"""<div class="submodule"><p class="note">{_submodule_versions(file)} of {escape(update.repo)}. It brings in {plural(len(update.commits), "commit")}{dropped}, and changes {plural(len(update.files), "file")}. <a href="{link}" target="_blank" rel="noopener">Compare on GitHub ↗</a></p>
+<ol>{items}</ol>{files}</div>"""
+
+
+def _submodule_file(file: FileChange, update: SubmoduleUpdate) -> str:
+    if file.is_submodule:
+        body = f'<p class="note">{_submodule_versions(file)}</p>'
+    elif file.is_binary:
+        body = '<p class="note">Binary file.</p>'
+    elif file.path not in update.hunks:
+        body = '<p class="note">Not shown: the update is too big. It is on GitHub.</p>'
+    else:
+        rows = [row for hunk in update.hunks[file.path] for row in ('<div class="gap">⋯</div>', *_rows(hunk.lines, split=False))]
+        body = f'<div class="code">{_chunks(rows)}</div>' if rows else '<p class="note">No line changed.</p>'
+    return f'<h4><span class="name">{escape(shown_path(file.path))}</span>{_line_counts(file)}</h4>{body}'
 
 
 _MODES = (("side", "Side by side"), ("swipe", "Swipe"), ("overlay", "Overlay"), ("changes", "Changed pixels"))

@@ -62,6 +62,7 @@
         delete body.dataset.waiting;
         body.style.minHeight = "";
         settle(body);
+        updateTimes();
       } catch {
         body.loading = null; // Showing it again tries again.
       }
@@ -136,6 +137,7 @@
   let writerTimer;
   const showWriter = (row) => { // Once it stays the current one.
     clearTimeout(writerTimer);
+    if (row.closest(".submodule")) return; // Its lines are another repository's.
     writerTimer = setTimeout(async () => {
       const { side, number } = placeOf(row);
       const response = await fetch(`${review}/writer?${main().dataset.query}&path=${row.closest(".file").dataset.file}&side=${side}&line=${number}`);

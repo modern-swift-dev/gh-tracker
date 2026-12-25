@@ -9,16 +9,18 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from itertools import accumulate
 
-from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, touched, writers
+from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, submodule_addresses, touched, writers
 from .github import DetailedPR, FetchError, Store
 from .model import PullRequestState, Review
 from .render import review_path
-from .render_review import Notice, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_unchanged
-from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, Side, changes_differ, found_lines, in_reading_order, is_image, noise_of, with_gaps, within_gap
+from .render_review import Notice, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
+from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, Side, SubmoduleUpdate, changes_differ, found_lines, in_reading_order, is_image, noise_of, with_gaps, within_gap
 from .triage import TriagedPR
 
 
+_MOST_SUBMODULE_LINES = 5000
 _AT_ONCE = 4  # Repositories and descriptions fetched ahead at the same time.
 
 
@@ -105,7 +107,7 @@ class Reviews:
 
     def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, since_review: bool = False, ignore_space: bool = False, split: bool = False, tree: bool = False) -> str:
         """The files, as HTML, and their diffs unless there is too much to read on one page: the page then asks for
-        them one at a time. `wanted` is a commit it must at least have, when GitHub gave a later one than the list, and
+        them one at a time, as for submodules, which may need fetching. `wanted` is a commit it must at least have, when GitHub gave a later one than the list, and
         `picked` the first and last commits to narrow it to; `since_review`, to what changed since you last reviewed it.
         Raises ReviewError."""
         try:
@@ -125,9 +127,15 @@ class Reviews:
                 notices.append(Notice("This is the whole diff.", str(error)))
             if (address := lfs_address(clone, whole.new)) != (used := lfs_address(clone, whole.base)):
                 notices.append(Notice("It changes where Git LFS files come from.", f"{used or 'GitHub'} becomes {address or 'GitHub'}, which gh-tracker doesn’t use."))
+            before, after = submodule_addresses(clone, whole.base), submodule_addresses(clone, whole.new)
+            for path, address in after.items():
+                if path not in before:
+                    notices.append(Notice("It adds a submodule.", f"{path} comes from {address}, which gh-tracker doesn’t fetch."))
+                elif before[path] != address:
+                    notices.append(Notice("It changes where a submodule comes from.", f"For {path}, {before[path]} becomes {address}, which gh-tracker doesn’t use."))
             files = _files(clone, shown)
             layout = Layout.of(files)
-            bodies = _bodies(key, clone, shown, [file.change for file in files if file.noise is None]) if layout is Layout.SINGLE else {}
+            bodies = _bodies(key, clone, shown, [file.change for file in files if file.noise is None and not file.change.is_submodule]) if layout is Layout.SINGLE else {}
             return render_diff(shown, files, layout, bodies, strip, whole.new, notices)
         except GitError as error:
             raise ReviewError(str(error)) from error
@@ -137,9 +145,34 @@ class Reviews:
         try:
             clone = self._clones.find(key.repo)
             file = next((file for file in _changes(clone, shown) if file.path == path), None)
-            return _bodies(key, clone, shown, [file])[path] if file else None
+            if file is None:
+                return None
+            return self._submodule(clone, shown, file) if file.is_submodule else _bodies(key, clone, shown, [file])[path]
         except GitError as error:
             raise ReviewError(str(error)) from error
+
+    def _submodule(self, clone: Clone, shown: Shown, file: FileChange) -> str:
+        """The commits and the code its new version brings in, as HTML, or why they aren't shown."""
+        if file.old_oid is None or file.new_oid is None or file.old_mode != file.new_mode:
+            return render_submodule(file, None, "")
+        address, latest = (submodule_addresses(clone, commit).get(path) for commit, path in ((shown.base, file.old_path), (shown.new, file.path)))
+        if address is None:
+            return render_submodule(file, None, "The base branch doesn’t say where it comes from.")
+        if latest != address:
+            return render_submodule(file, None, "The pull request changes where it comes from, so it isn’t fetched.")
+        repo = github_repo(address, clone.repo)
+        if repo is None:
+            return render_submodule(file, None, f"It isn’t on GitHub, but at {address}.")
+        try:
+            inner = self._clones.submodule(repo, file.old_oid, file.new_oid)
+            files = changes(inner, file.old_oid, file.new_oid, attributes=file.old_oid)
+            readable = [inside for inside in files if not inside.is_binary and not inside.is_submodule]
+            lines = accumulate(inside.lines for inside in readable)
+            its_hunks = hunks(inner, file.old_oid, file.new_oid, [inside for inside, total in zip(readable, lines) if total <= _MOST_SUBMODULE_LINES])
+            update = SubmoduleUpdate(repo, commits(inner, (file.old_oid,), file.new_oid), count_commits(inner, file.new_oid, file.old_oid), files, its_hunks)
+        except GitError as error:
+            return render_submodule(file, None, f"{repo} can’t be read. {error}")
+        return render_submodule(file, update, "")
 
     def lines(self, key: PullKey, shown: Shown, path: str, start: int, count: int) -> str | None:
         """Unchanged lines a file's diff left out, as HTML, from line `start` of the new version on. None when they

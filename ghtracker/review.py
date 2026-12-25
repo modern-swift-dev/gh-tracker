@@ -68,6 +68,17 @@ def _changed_lines(hunks: Sequence[Hunk]) -> list[tuple[LineKind, str, bool]]:
     return [(line.kind, line.text, line.ends_file) for hunk in hunks for line in hunk.lines if line.kind is not LineKind.CONTEXT]
 
 
+@dataclass(frozen=True)
+class SubmoduleUpdate:
+    """What a submodule's new version brings in."""
+
+    repo: str
+    commits: tuple[Commit, ...]
+    dropped: int  # Commits its old version had that the new one doesn't.
+    files: tuple[FileChange, ...]
+    hunks: Mapping[str, Sequence[Hunk]]  # Without the files after which there was too much to show.
+
+
 class Noise(Enum):
     """Why a file starts folded: nobody wrote it by hand, or it only moved."""
 

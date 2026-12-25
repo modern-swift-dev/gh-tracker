@@ -193,6 +193,12 @@ Other binary files show their type and both sizes, and either version can be dow
 
 **Files kept in Git LFS** are shown like any other, instead of their pointer. Each is downloaded when it is about to show, with [git-lfs](https://git-lfs.com) and your `gh` login, unless your clone has it. Downloads are kept in `build/lfs.git` for two weeks. Without git-lfs, access or a connection, the file says that it is unavailable and why; a firewall like Little Snitch can block `git-lfs` while it lets `git` through. Files only come from GitHub, or from the address in the base branch's `.lfsconfig`: when a pull request changes that address, the page warns you and doesn't use it.
 
+### Submodules
+
+A submodule's new version shows the commits it brings in and its code changes, inside the pull request's diff. They are read from a clone of the submodule's repository: yours, or one gh-tracker makes, deleted two weeks after you last looked at it. A submodule of a submodule only shows both versions' hashes, and so does one that isn't on GitHub or that you can't access, which says why.
+
+Where a submodule comes from is only read from the base branch. When a pull request adds a submodule, or changes where one comes from, the page warns you and fetches nothing from there.
+
 ### Commits
 
 The whole diff is what opens. A line above it says how many commits there are, and `o` lists them all, oldest first; merges of the base branch are left out, and counted. Click a commit to see only its changes, and `Shift`-click another for the changes of all those between them, or go through them with `J` and `K`. Commits on two branches merged later have no diff of their own: the page says so.
