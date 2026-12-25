@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import time
+import unittest
 from html import escape
 from pathlib import Path
 from unittest import mock
@@ -447,6 +449,94 @@ class BinaryTests(ReviewCase):
         _, _, headers = self.content("page.html", "RIGHT")
         self.assertEqual(headers["Content-Type"], "application/octet-stream")
         self.assertIn("attachment", headers["Content-Disposition"])
+
+
+class LfsTests(ReviewCase):
+    OLD, NEW = b"\x89PNG old", b"\x89PNG newer"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.origin.commit({"shot.png": self.pointer(self.OLD), "movie.mp4": self.pointer(self.OLD), "text.txt": "1\n"})
+        self.head = self.origin.commit_aside({"shot.png": self.pointer(self.NEW), "movie.mp4": self.pointer(self.NEW), "text.txt": "2\n"})
+
+    @staticmethod
+    def pointer(content: bytes) -> str:
+        return f"version https://git-lfs.github.com/spec/v1\noid sha256:{hashlib.sha256(content).hexdigest()}\nsize {len(content)}\n"
+
+    @staticmethod
+    def store(git_dir: Path, content: bytes) -> None:
+        oid = hashlib.sha256(content).hexdigest()
+        path = git_dir / "lfs" / "objects" / oid[:2] / oid[2:4] / oid
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def open(self) -> str:
+        self.add_pull(1, self.origin.open_pull(1, self.head))
+        self.refresh()
+        return self.diff(1)
+
+    def content(self, html: str, path: str, side: str) -> tuple[int, bytes]:
+        return self.fetch("GET", f"/review/acme/app/1/content?{shown_query(html)}&path={path}&side={side}")[:2]
+
+    def test_what_is_stored_locally_is_used(self) -> None:
+        for content in (self.OLD, self.NEW):
+            self.store(self.clone / ".git", content)
+        html = self.open()
+        part = file_part(html, "shot.png")
+        self.assertIn("In Git LFS", part)
+        self.assertIn(f"{len(self.NEW)} bytes", part)
+        self.assertIn("<img", part)
+        self.assertNotIn("oid sha256", html)
+        self.assertIn("In Git LFS, video/mp4.", file_part(html, "movie.mp4"))
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):  # Without git-lfs, most likely.
+            self.assertEqual(self.content(html, "shot.png", "LEFT"), (200, self.OLD))
+        self.assertEqual(self.content(html, "shot.png", "RIGHT"), (200, self.NEW))
+        self.assertEqual(self.content(html, "movie.mp4", "RIGHT"), (200, self.NEW))
+        self.assertFalse((self.build / "lfs.git").exists())
+
+    @unittest.skipUnless(shutil.which("git-lfs"), "needs git-lfs")
+    def test_the_others_are_downloaded_and_your_clone_is_left_alone(self) -> None:
+        for content in (self.OLD, self.NEW):
+            self.store(self.origin.path / ".git", content)
+        settings = git(self.clone, "config", "--list", "--local")
+        html = self.open()
+        self.assertEqual(self.content(html, "shot.png", "RIGHT"), (200, self.NEW))
+        (self.origin.path / ".git" / "lfs").rename(self.tmp / "gone")
+        self.assertEqual(self.content(html, "shot.png", "RIGHT"), (200, self.NEW))  # Kept.
+        self.assertFalse((self.clone / ".git" / "lfs").exists())
+        self.assertEqual(git(self.clone, "config", "--list", "--local"), settings)
+
+        kept = next(path for path in (self.build / "lfs.git" / "lfs" / "objects").rglob("*") if path.is_file())
+        os.utime(kept, (0, 0))
+        self.refresh()
+        self.assertFalse(kept.exists())
+
+    def test_one_that_is_unavailable_says_why(self) -> None:
+        html = self.open()
+        status, body = self.content(html, "shot.png", "RIGHT")
+        self.assertEqual(status, 502)
+        self.assertRegex(body.decode(), "remote missing object|isn't installed")
+        self.assertIn("<code>2</code>", html)
+
+    def test_the_address_only_comes_from_the_base_branch(self) -> None:
+        self.origin.git("switch", "-qc", "feature", self.head)
+        self.head = self.origin.commit({".lfsconfig": "[lfs]\n\turl = https://evil.example.com/lfs\n"})
+        self.store(self.origin.path / ".git", self.NEW)
+        html = self.open()
+        self.assertIn("It changes where Git LFS files come from.", html)
+        self.assertIn("https://evil.example.com/lfs", html)
+        if shutil.which("git-lfs"):
+            self.assertEqual(self.content(html, "shot.png", "RIGHT"), (200, self.NEW))
+
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({".lfsconfig": "[lfs]\n\turl = ssh://git@example.com/lfs\n"})
+        self.add_pull(2, self.origin.open_pull(2, self.origin.commit_aside({"shot.png": self.pointer(self.NEW)})))
+        self.refresh()
+        html = self.diff(2)
+        self.assertNotIn("It changes where", html)
+        status, body, _ = self.fetch("GET", f"/review/acme/app/2/content?{shown_query(html)}&path=shot.png&side=LEFT")
+        self.assertEqual(status, 502)
+        self.assertIn("only downloaded over HTTPS, not from ssh://git@example.com/lfs", body.decode())
 
 
 class SearchTests(ReviewCase):

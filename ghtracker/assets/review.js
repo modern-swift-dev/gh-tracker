@@ -355,8 +355,12 @@
     const place = target.matches(".images img") && comparison(target).querySelector(`.dimensions[data-side="${target.dataset.side}"]`);
     if (place) place.textContent = `${target.naturalWidth} × ${target.naturalHeight},`;
   }, true);
-  diff.addEventListener("error", ({ target }) => {
-    if (target.matches(".images img")) target.alt = `${target.alt}: this image can’t be shown`;
+  diff.addEventListener("error", async ({ target }) => {
+    if (!target.matches(".images img") || target.failed) return;
+    target.failed = true;
+    const response = await fetch(target.src).catch(() => null);
+    const reason = response && !response.ok ? `it is unavailable. ${await response.text()}` : "this image can’t be shown.";
+    target.replaceWith(Object.assign(document.createElement("p"), { className: "unavailable", textContent: `${target.alt}: ${reason}` }));
   }, true);
   const gallery = $("gallery");
   const showImages = () => {

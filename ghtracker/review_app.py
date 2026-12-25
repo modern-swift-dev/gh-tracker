@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, hunks, is_ancestor, merge_base, search, touched, writers
+from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, touched, writers
 from .github import DetailedPR, FetchError, Store
 from .model import PullRequestState, Review
 from .render import review_path
@@ -123,6 +123,8 @@ class Reviews:
                     strip, shown = _narrowed(clone, shown, strip.pick(*picked))
             except ReviewError as error:
                 notices.append(Notice("This is the whole diff.", str(error)))
+            if (address := lfs_address(clone, whole.new)) != (used := lfs_address(clone, whole.base)):
+                notices.append(Notice("It changes where Git LFS files come from.", f"{used or 'GitHub'} becomes {address or 'GitHub'}, which gh-tracker doesn’t use."))
             files = _files(clone, shown)
             layout = Layout.of(files)
             bodies = _bodies(key, clone, shown, [file.change for file in files if file.noise is None]) if layout is Layout.SINGLE else {}
@@ -162,7 +164,10 @@ class Reviews:
             if file is None or file.is_submodule:
                 return None
             name, oid = (file.old_path, file.old_oid) if side is Side.OLD else (file.path, file.new_oid)
-            return (name, blob(clone, oid)) if oid else None
+            if oid is None:
+                return None
+            pointer = lfs_pointers(clone, [oid]).get(oid)
+            return name, self._clones.lfs_content(clone, pointer, shown.base) if pointer else blob(clone, oid)
         except GitError as error:
             raise ReviewError(str(error)) from error
 
@@ -310,10 +315,11 @@ def _files(clone: Clone, shown: Shown) -> list[ReviewedFile]:
 def _bodies(key: PullKey, clone: Clone, shown: Shown, files: Sequence[FileChange]) -> dict[str, str]:
     """The diff of each file, as HTML, by path."""
     by_path = hunks(clone, shown.old, shown.new, [file for file in files if not file.is_binary and not file.is_submodule], shown.ignore_space)
-    contents = {oid for file in files if not file.is_submodule and (file.is_binary or is_image(file)) for oid in (file.old_oid, file.new_oid) if oid}
-    sizes = blob_sizes(clone, contents)
+    contents = {oid for file in files if not file.is_submodule for oid in (file.old_oid, file.new_oid) if oid}
+    pointers = lfs_pointers(clone, contents)
+    sizes = blob_sizes(clone, contents) | {oid: pointer.size for oid, pointer in pointers.items()}
     review = review_path(key.repo, key.number)
-    return {file.path: render_file(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file)), shown, review, sizes) for file in files}
+    return {file.path: render_file(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file)), shown, review, sizes, frozenset(pointers)) for file in files}
 
 
 def _line_count(clone: Clone, file: FileChange) -> int:

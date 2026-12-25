@@ -4,7 +4,7 @@ Everything in a pull request is untrusted: it is escaped, except the HTML GitHub
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from itertools import groupby, zip_longest
@@ -257,13 +257,15 @@ def _mode(file: FileChange) -> str:
     return f'<span class="kind">Mode {file.old_mode} → {file.new_mode}</span>'
 
 
-def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, review: str, sizes: Mapping[str, int]) -> str:
-    """One file's diff. `review` is the address of the review, and `sizes` those of binary files and images, by hash."""
+def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, review: str, sizes: Mapping[str, int], in_lfs: Collection[str]) -> str:
+    """One file's diff. `review` is the address of the review, and `sizes` those of its contents, by hash. `in_lfs` are
+    those kept in Git LFS."""
     if file.is_submodule:
         old, new = (f"<code>{oid[:12]}</code>" if oid else "none" for oid in (file.old_oid, file.new_oid))
         return f'<p class="note">Submodule: {old} → {new}</p>'
-    image = _versions(file, shown, review, sizes) if file.is_binary or is_image(file) else ""
-    if file.is_binary or (image and not parts):
+    is_lfs = file.old_oid in in_lfs or file.new_oid in in_lfs
+    image = _versions(file, shown, review, sizes, is_lfs) if file.is_binary or is_lfs or is_image(file) else ""
+    if file.is_binary or is_lfs or (image and not parts):
         return image
     if not parts:
         same = file.old_oid == file.new_oid
@@ -276,15 +278,15 @@ def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, rev
 _MODES = (("side", "Side by side"), ("swipe", "Swipe"), ("overlay", "Overlay"), ("changes", "Changed pixels"))
 
 
-def _versions(file: FileChange, shown: Shown, review: str, sizes: Mapping[str, int]) -> str:
+def _versions(file: FileChange, shown: Shown, review: str, sizes: Mapping[str, int], is_lfs: bool) -> str:
     """Both versions of an image, which review.js compares, or the facts about another binary file."""
     sides = [(side, name, oid) for side, name, oid in ((Side.OLD, "Before", file.old_oid), (Side.NEW, "After", file.new_oid)) if oid]
     address = {side: escape(f"{review}/content?{_query(shown)}&path={file_key(file.path)}&side={side.value}") for side, _, _ in sides}
     if not is_image(file):
         kind = guess_type(shown_path(file.path))[0] or "Unknown type"
         facts = " → ".join(f'{name}: {_size(sizes[oid])} (<a href="{address[side]}" download>download</a>)' for side, name, oid in sides)
-        return f'<p class="note versions">Binary file, {escape(kind)}. {facts}</p>'
-    facts = "".join(
+        return f'<p class="note versions">{"In Git LFS" if is_lfs else "Binary file"}, {escape(kind)}. {facts}</p>'
+    facts = ("<span>In Git LFS</span>" if is_lfs else "") + "".join(
         f'<span><a href="{address[side]}" target="_blank" title="Open it">{name}</a> <span class="dimensions" data-side="{side.value}"></span> {_size(sizes[oid])}</span>' for side, name, oid in sides
     )
     images = "".join(f'<img src="{address[side]}" data-side="{side.value}" alt="{name}" loading="lazy" decoding="async">' for side, name, _ in sides)

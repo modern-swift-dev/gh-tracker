@@ -131,6 +131,7 @@
 .stage img, .stage canvas, .gallery img { max-width: 100%; border: 1px solid var(--border); background: repeating-conic-gradient(rgb(128 128 128 / .18) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .images[data-mode="side"] img { flex: 0 1 auto; min-width: 0; max-width: calc(50% - 6px); }
 .images[data-mode="side"] img:only-child { max-width: 100%; }
+.unavailable { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; color: var(--muted); border: 1px dashed var(--border); border-radius: 8px; overflow-wrap: anywhere; }
 .images img[hidden] { display: none; }
 /* One on top of the other, at the same scale: review.js gives their widths. */
 .images:is([data-mode="swipe"], [data-mode="overlay"]) .stage { display: grid; justify-content: start; }

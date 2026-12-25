@@ -42,7 +42,7 @@ _SETTINGS = (
     "core.quotePath=false",
 )
 # Variables that would point git elsewhere than the clone it is given, or run a program.
-_DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_EXTERNAL_DIFF", "GIT_SSH", "GIT_SSH_COMMAND")
+_DROPPED = ("GIT_LFS_SKIP_SMUDGE", "GIT_LFS_SKIP_DOWNLOAD_ERRORS", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_EXTERNAL_DIFF", "GIT_SSH", "GIT_SSH_COMMAND")
 
 
 class GitError(Exception):
@@ -169,6 +169,7 @@ class Clones:
         self._state = build_dir / "fetched.json"  # The repositories pull requests were fetched for.
         self._own_dir = build_dir / "clones"
         self._own: dict[str, Clone] = {}
+        self._lfs = Clone("", build_dir / "lfs.git", is_own=True)  # Only for Git LFS's downloads: it writes to its repository's settings.
         self._lock = threading.Lock()  # Guards the locks.
         self._locks: dict[str, threading.Lock] = {}  # One fetch at a time per repository.
 
@@ -259,6 +260,9 @@ class Clones:
             elif now - head.stat().st_mtime > _OWN_KEPT_SECONDS:
                 with self._fetching(repo):
                     shutil.rmtree(head.parent, ignore_errors=True)
+        for file in self._lfs.path.glob("lfs/**/*"):
+            if file.is_file() and now - file.stat().st_mtime > _OWN_KEPT_SECONDS:
+                file.unlink(missing_ok=True)
         for repo in self._fetched_repos() - listed:
             try:
                 self.prefetch(repo, ())
@@ -266,6 +270,27 @@ class Clones:
                 pass  # The clone is gone, most likely.
             with self._lock:
                 self._write_state(self._read_state() - {repo})
+
+    def lfs_content(self, clone: Clone, pointer: LfsPointer, base: str) -> bytes:
+        """What a file kept in Git LFS holds, downloaded unless it is stored already. Its address is only ever the one in
+        `base`, a commit of the base branch. Raises GitError."""
+        common = Path(_git(clone, "rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip())
+        for stored in (common / pointer.stored_at, self._lfs.path / pointer.stored_at):
+            if stored.is_file():
+                return stored.read_bytes()
+        address = lfs_address(clone, base)
+        if address is not None and not address.startswith("https://"):
+            raise GitError(f"Git LFS files are only downloaded over HTTPS, not from {address}.")
+        with self._fetching(""):
+            if not self._lfs.path.is_dir():
+                self._lfs.path.mkdir(parents=True)
+                _git(self._lfs, "init", "--quiet", "--bare", "--template=")
+        settings = [*_address(clone)[1], f"remote.origin.url=https://github.com/{clone.repo}.git", *([f"lfs.url={address}"] if address else [])]
+        # Not `git lfs fetch`, which looks up every file of the repository.
+        result = _call(replace(self._lfs, settings=tuple(settings)), "lfs", "smudge", stdin=pointer.text, timeout=_FETCH_TIMEOUT)
+        if result.returncode != 0:
+            raise GitError(_lfs_problem(result.stderr.decode(errors="replace")))
+        return result.stdout
 
     def _fetched_repos(self) -> set[str]:
         with self._lock:
@@ -578,6 +603,54 @@ def search(clone: Clone, commit: str, paths: Sequence[str], text: str) -> list[M
     return matches
 
 
+@dataclass(frozen=True)
+class LfsPointer:
+    """What the repository has in place of a file kept in Git LFS."""
+
+    oid: str  # Not Git's: the SHA-256 of its contents.
+    size: int
+
+    @property
+    def text(self) -> bytes:
+        return f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.oid}\nsize {self.size}\n".encode()
+
+    @property
+    def stored_at(self) -> Path:
+        return Path("lfs", "objects", self.oid[:2], self.oid[2:4], self.oid)
+
+
+_POINTER = re.compile(rb"version https://git-lfs\.github\.com/spec/v1\n(?:ext-.*\n)*oid sha256:([0-9a-f]{64})\nsize (\d{1,18})\n?")
+_POINTER_SIZE = 1024  # At most, according to its specification.
+
+
+def lfs_pointers(clone: Clone, oids: Collection[str]) -> dict[str, LfsPointer]:
+    """Which of these contents are pointers to Git LFS."""
+    small = [oid for oid, size in blob_sizes(clone, oids).items() if size < _POINTER_SIZE]
+    output = _git(clone, "cat-file", "--batch", stdin="".join(f"{oid}\n" for oid in small).encode()) if small else b""
+    result = {}
+    position = 0
+    for oid in small:  # Each is a line that ends with its size, its contents, and a newline.
+        start = output.index(b"\n", position) + 1
+        position = start + int(output[position:start].split()[2]) + 1
+        if match := _POINTER.fullmatch(output, start, position - 1):
+            result[oid] = LfsPointer(match[1].decode(), int(match[2]))
+    return result
+
+
+def lfs_address(clone: Clone, commit: str) -> str | None:
+    """Where that commit says the repository's Git LFS files are, if not on GitHub."""
+    listed = _call(clone, "config", "--blob", f"{commit}:.lfsconfig", "--null", "--list").stdout.decode(errors="replace").split("\0")
+    settings = dict((name, value) for name, separator, value in (entry.partition("\n") for entry in listed) if separator)
+    return settings.get("lfs.url") or settings.get("remote.origin.lfsurl")
+
+
+def _lfs_problem(output: str) -> str:
+    if "'lfs' is not a git command" in output:
+        return "git-lfs isn't installed. Install it, for example with `brew install git-lfs`."
+    lines = [line for line in output.splitlines() if line.startswith("Error")] or output.strip().splitlines()[-1:]
+    return re.sub(r"^Error downloading object: .*?(batch re\w+|error \w+)", r"\1", lines[0]) if lines else "git-lfs failed without saying why."
+
+
 def blob(clone: Clone, oid: str) -> bytes:
     """A file's contents."""
     return _git(clone, "cat-file", "blob", oid)
@@ -657,7 +730,7 @@ def _fetch_contents(clone: Clone, pulls: Sequence[PullRef]) -> None:
 
 
 def _contents(clone: Clone, head: str, base: str) -> set[str]:
-    """Both versions of every file the pull request's commits change, and the .gitattributes files that apply."""
+    """Both versions of every file the pull request's commits change, and the .gitattributes and .lfsconfig files that apply."""
     start = merge_base(clone, head, base)
     options = ("diff-tree", "-r", "--raw", "--no-renames", "--no-abbrev", "-z")
     each = "".join(f"{commit.oid}\n" for commit in commits(clone, (start,), head)).encode()
@@ -669,7 +742,7 @@ def _contents(clone: Clone, head: str, base: str) -> set[str]:
         result |= {oid for mode, oid in zip(words[:versions], words[versions : 2 * versions], strict=True) if mode != _SUBMODULE and oid != _NO_OBJECT}
     for entry in _git(clone, "ls-tree", "-r", "-z", start).split(b"\0")[:-1]:
         about, path = entry.split(b"\t", 1)
-        if path.rpartition(b"/")[2] == b".gitattributes":
+        if path.rpartition(b"/")[2] == b".gitattributes" or path == b".lfsconfig":
             result.add(about.split()[2].decode())
     return result
 
