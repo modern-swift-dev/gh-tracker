@@ -177,6 +177,8 @@ The diff comes from Git on your Mac, not from GitHub. It runs from where the pul
 
 Changed images are never folded. `e` unfolds a file, or folds any other.
 
+**Changed words are highlighted** within a line. `s` switches between unified and side by side; this browser remembers it. The buttons in a row of left out lines show 20 more on either side, or all of them, up to the whole file; `m` shows more around the current change.
+
 `w` hides whitespace-only changes. That stays in the page's address, `?space=hide`.
 
 ### Keys
@@ -189,8 +191,10 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `n` / `p` | Next / previous change |
 | `↓` / `↑` | Move the current line, once `n` or `p` has set one; with `Shift`, select a range |
 | `l` | Switch between a single diff and one file at a time |
+| `s` | Switch between unified and side by side |
 | `w` | Hide or show whitespace-only changes |
 | `e` | Fold or unfold the file |
+| `m` | Show more lines around the change |
 | `f` | Filter the list of files |
 | `h` | Description |
 | `?` | List the keys |

@@ -6,13 +6,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from html import escape
+from itertools import groupby, zip_longest
 from urllib.parse import quote
 
 from .git import ChangeKind, FileChange, Hunk, Line, LineKind, shown_path
 from .github import DetailedPR
 from .model import CheckOutcome, PullRequestState
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
-from .review import Gap, Layout, ReviewedFile, Shown
+from .review import Gap, Layout, Ranges, ReviewedFile, Shown, changed_words
 from .triage import TriagedPR
 
 
@@ -118,7 +119,7 @@ def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bod
     if not files:
         return f'{warning}<p class="loading" data-new="{shown.new}">It changes no file.</p>'
     articles = "".join(_file(file, bodies.get(file.change.path)) for file in files)
-    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + ("&space=hide" if shown.ignore_space else "")
+    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + ("&space=hide" if shown.ignore_space else "") + ("&view=split" if shown.split else "")
     space = '<p class="space">Whitespace-only changes are hidden (<kbd>w</kbd>).</p>' if shown.ignore_space else ""
     return f"""{warning}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}</h2>
 <input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{space}{_file_list(files)}</nav>
@@ -185,7 +186,7 @@ def _mode(file: FileChange) -> str:
     return f'<span class="kind">Mode {file.old_mode} → {file.new_mode}</span>'
 
 
-def render_file(file: FileChange, parts: Sequence[Hunk | Gap], ignore_space: bool) -> str:
+def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown) -> str:
     """One file's diff."""
     if file.is_submodule:
         old, new = (f"<code>{oid[:12]}</code>" if oid else "none" for oid in (file.old_oid, file.new_oid))
@@ -194,9 +195,15 @@ def render_file(file: FileChange, parts: Sequence[Hunk | Gap], ignore_space: boo
         return '<p class="note">Binary file.</p>'
     if not parts:
         same = file.old_oid == file.new_oid
-        text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if ignore_space and not same else "No line changed."
+        text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if shown.ignore_space and not same else "No line changed."
         return f'<p class="note">{text}</p>'
-    return f'<div class="code">{_chunks([row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _lines(part.lines))])}</div>'
+    rows = [row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, shown.split))]
+    return f'<div class="code{" split" if shown.split else ""}">{_chunks(rows)}</div>'
+
+
+def render_unchanged(gap: Gap, lines: Sequence[str], split: bool) -> str:
+    """The lines a gap left out."""
+    return _chunks(_rows([Line(LineKind.CONTEXT, gap.old_start + index, gap.new_start + index, text) for index, text in enumerate(lines)], split))
 
 
 _CHUNK = 100
@@ -208,30 +215,71 @@ def _chunks(rows: Sequence[str]) -> str:
     return "".join(f'<div class="chunk" data-rows="{len(group)}">{"".join(group)}</div>' for group in groups)
 
 
+_STEP = 20  # Lines shown at a time around a change.
+
+
 def _gap(gap: Gap) -> str:
-    return f'<div class="gap" data-old="{gap.old_start}" data-new="{gap.new_start}" data-count="{gap.count}">⋯ {plural(gap.count, "unchanged line")}</div>'
+    """In place of unchanged lines, with buttons to show the first ones, all, or the last ones (see review.js)."""
+    whole = f'<button type="button" class="more" data-show="all" title="Show them all">⋯ {plural(gap.count, "unchanged line")}</button>'
+    if gap.count > _STEP:
+        after = f'<button type="button" class="more" data-show="first" title="Show {_STEP} more lines (m)">↓ {_STEP}</button>' if gap.new_start > 1 else ""
+        whole = f'{after}{whole}<button type="button" class="more" data-show="last" title="Show {_STEP} more lines (m)">↑ {_STEP}</button>'
+    return f'<div class="gap" data-new="{gap.new_start}" data-count="{gap.count}">{whole}</div>'
+
+
+def _rows(lines: Sequence[Line], split: bool) -> list[str]:
+    """Each line, or in two columns, each pair of lines. Removed lines are compared with the added ones that follow."""
+    rows: list[str] = []
+    for is_change, group in groupby(lines, key=lambda line: line.kind is not LineKind.CONTEXT):
+        block = list(group)
+        if not is_change:
+            rows += [_pair(line, line) if split else _line(line) for line in block]
+            continue
+        deleted = [line for line in block if line.kind is LineKind.DELETED]
+        added = [line for line in block if line.kind is LineKind.ADDED]
+        words = [changed_words(old.text, new.text) for old, new in zip(deleted, added, strict=False)]
+        old_words, new_words = [pair[0] for pair in words], [pair[1] for pair in words]
+        if split:
+            pairs = zip_longest(deleted, added, old_words, new_words)
+            rows += [_pair(old, new, in_old or (), in_new or (), starts_change=index == 0) for index, (old, new, in_old, in_new) in enumerate(pairs)]
+        else:
+            marked = [*zip_longest(deleted, old_words[: len(deleted)]), *zip_longest(added, new_words[: len(added)])]
+            rows += [_line(line, ranges or (), starts_change=index == 0) for index, (line, ranges) in enumerate(marked) if line]
+    return rows
 
 
 _LINE_CLASS: dict[LineKind, str] = {LineKind.CONTEXT: "line", LineKind.ADDED: "line added", LineKind.DELETED: "line deleted"}
 
 
-def _lines(lines: Sequence[Line]) -> list[str]:
-    before = LineKind.CONTEXT
-    rows = []
-    for line in lines:
-        rows.append(_line(line, starts_change=before is LineKind.CONTEXT and line.kind is not LineKind.CONTEXT))
-        before = line.kind
-    return rows
-
-
-def _line(line: Line, starts_change: bool = False) -> str:
+def _line(line: Line, words: Ranges = (), starts_change: bool = False) -> str:
     """The numbers are drawn by the stylesheet, so that copying code leaves them out."""
     numbers = f'<i data-n="{line.old or ""}"></i><i data-n="{line.new or ""}"></i>'
-    end = '<span class="no-newline" title="No newline at the end of the file">⦸</span>' if line.ends_file else ""
-    return f'<div class="{_LINE_CLASS[line.kind]}{" first" if starts_change else ""}">{numbers}<code>{_code(line.text)}{end}</code></div>'
+    return f'<div class="{_LINE_CLASS[line.kind]}{" first" if starts_change else ""}">{numbers}<code>{_code(line, words)}</code></div>'
 
 
-def _code(text: str) -> str:
-    # HTML reads a carriage return as a new line.
-    shown = escape(text.removesuffix("\r"), quote=False).replace("\r", "␍")
-    return shown + ('<span class="cr" title="Carriage return">␍</span>' if text.endswith("\r") else "")
+def _pair(old: Line | None, new: Line | None, old_words: Ranges = (), new_words: Ranges = (), starts_change: bool = False) -> str:
+    """The old version on the left and the new one on the right; either can be missing."""
+
+    def side(line: Line | None, number: int | None, words: Ranges) -> str:
+        if line is None:
+            return '<i data-n="" class="none"></i><code class="none"></code>'
+        kind = f' class="{line.kind.name.lower()}"' if line.kind is not LineKind.CONTEXT else ""
+        return f'<i data-n="{number}"{kind}></i><code{kind}>{_code(line, words)}</code>'
+
+    return f'<div class="line pair{" first" if starts_change else ""}">{side(old, old.old if old else None, old_words)}{side(new, new.new if new else None, new_words)}</div>'
+
+
+def _code(line: Line, words: Ranges) -> str:
+    text = line.text.removesuffix("\r")
+    parts, position = [], 0
+    for start, end in words:
+        parts.append(f"{_text(text[position:start])}<mark>{_text(text[start:end])}</mark>")
+        position = end
+    ending = '<span class="cr" title="Carriage return">␍</span>' if line.text.endswith("\r") else ""
+    if line.ends_file:
+        ending += '<span class="no-newline" title="No newline at the end of the file">⦸</span>'
+    return "".join(parts) + _text(text[position:]) + ending
+
+
+def _text(text: str) -> str:
+    return escape(text, quote=False).replace("\r", "␍")  # HTML reads a carriage return as a new line.

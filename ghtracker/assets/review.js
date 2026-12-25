@@ -192,6 +192,51 @@
   };
   diff.addEventListener("click", (event) => event.target.closest(".fold, .unfold") && toggleFold(event.target.closest(".file")));
 
+  // Unchanged lines left out: a button shows the first ones, the last ones, or all of them.
+  const STEP = 20;
+  const showMore = async (gap, which) => {
+    if (gap.loading) return;
+    const [start, count] = [Number(gap.dataset.new), Number(gap.dataset.count)];
+    const wanted = which === "all" ? count : Math.min(STEP, count);
+    const from = which === "last" ? start + count - wanted : start;
+    gap.loading = true;
+    try {
+      const file = gap.closest(".file").dataset.file;
+      const response = await fetch(`${review}/lines?${main().dataset.query}&path=${file}&from=${from}&count=${wanted}`);
+      if (!response.ok) return;
+      const rows = document.createElement("template");
+      rows.innerHTML = await response.text();
+      settle(rows.content);
+      which === "last" ? gap.after(rows.content) : gap.before(rows.content);
+      if (wanted === count) return gap.remove();
+      if (which !== "last") gap.dataset.new = start + wanted;
+      gap.dataset.count = count - wanted;
+      gap.querySelector('[data-show="all"]').textContent = `⋯ ${count - wanted} unchanged line${count - wanted === 1 ? "" : "s"}`;
+    } finally {
+      gap.loading = false;
+    }
+  };
+  diff.addEventListener("click", (event) => {
+    const button = event.target.closest(".more");
+    if (button) showMore(button.closest(".gap"), button.dataset.show);
+  });
+  // Around the current change, or without one, the first on screen.
+  const showAround = async () => {
+    const around = line ?? [...(currentFile()?.querySelectorAll(".line.first") ?? [])].find((row) => row.getBoundingClientRect().top > 0);
+    if (!around) return;
+    const gaps = [...around.closest(".file").querySelectorAll(".gap")];
+    const isBefore = (gap) => around.compareDocumentPosition(gap) & Node.DOCUMENT_POSITION_PRECEDING;
+    const [before, after] = [gaps.filter(isBefore).at(-1), gaps.find((gap) => !isBefore(gap))];
+    const top = around.getBoundingClientRect().top;
+    await Promise.all([before && showMore(before, "last"), after && showMore(after, "first")]);
+    scrollBy(0, around.getBoundingClientRect().top - top); // Its place on screen doesn't move.
+  };
+
+  const switchView = () => {
+    remember(localStorage, "ght-review-view", recall(localStorage, "ght-review-view") === "split" ? null : "split");
+    return loadDiff(diff.querySelector("[data-new]")?.dataset.new);
+  };
+
   // What the diff is narrowed to is in the page's address, and in every request for it.
   const query = () => new URLSearchParams(location.search);
   const narrow = (changes) => {
@@ -217,6 +262,7 @@
   const loadDiff = async (head) => {
     const wanted = query();
     if (head) wanted.set("head", head);
+    if (recall(localStorage, "ght-review-view") === "split") wanted.set("view", "split");
     const started = Date.now();
     const elapsed = setInterval(() => {
       if (Date.now() - started > 3000 && $("elapsed")) $("elapsed").textContent = ` ${Math.round((Date.now() - started) / 1000)} s`;
@@ -293,8 +339,10 @@
     { keys: ["n", "p"], text: "n / p", does: "Next / previous change", run: (key) => stepChange(key === "n" ? 1 : -1) },
     { keys: ["ArrowDown", "ArrowUp"], text: "↓ / ↑", does: "Move the current line, once n or p has set one; with Shift, select a range", run: (key, event) => stepLine(key === "ArrowDown" ? 1 : -1, event.shiftKey) },
     { keys: ["l"], text: "l", does: "Switch between a single diff and one file at a time", run: () => switchLayout() },
+    { keys: ["s"], text: "s", does: "Switch between unified and side by side", run: () => switchView() },
     { keys: ["w"], text: "w", does: "Hide or show whitespace-only changes", run: () => narrow({ space: query().has("space") ? null : "hide" }) },
     { keys: ["e"], text: "e", does: "Fold or unfold the file", run: () => toggleFold(currentFile()) },
+    { keys: ["m"], text: "m", does: "Show more lines around the change", run: () => showAround() },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },
     { keys: ["?"], text: "?", does: "List the keys", run: () => showKeys() },

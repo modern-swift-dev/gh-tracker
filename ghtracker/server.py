@@ -9,9 +9,10 @@ import secrets
 import socketserver
 import sys
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -119,11 +120,21 @@ def _commit(query: dict[str, list[str]], name: str) -> str | None:
 
 def _shown(query: dict[str, list[str]]) -> Shown | None:
     base, old, new = (_commit(query, name) for name in ("base", "old", "new"))
-    return Shown(base, old, new, _ignores_space(query)) if base and old and new else None
+    return Shown(base, old, new, _ignores_space(query), _is_split(query)) if base and old and new else None
 
 
 def _ignores_space(query: dict[str, list[str]]) -> bool:
     return query.get("space") == ["hide"]
+
+
+def _is_split(query: dict[str, list[str]]) -> bool:
+    return query.get("view") == ["split"]
+
+
+def _number(query: dict[str, list[str]], name: str) -> int:
+    """0 when it isn't one."""
+    value = query.get(name, [""])[0]
+    return int(value) if re.fullmatch(r"[0-9]{1,9}", value) else 0
 
 
 def _follow_window(days: str) -> FollowWindow:
@@ -259,20 +270,22 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
                 case "diff":
-                    try:
-                        status, html = HTTPStatus.OK, app.reviews.diff(key, _commit(query, "head"), _ignores_space(query))
-                    except ReviewError as error:
-                        status, html = HTTPStatus.BAD_GATEWAY, app.reviews.problem(key, error)
-                    self._html_part(status, html)
+                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _ignores_space(query), _is_split(query)))
                 case "file" if (shown := _shown(query)) and "path" in query:
-                    try:
-                        found = app.reviews.file(key, shown, query["path"][0])
-                        status, html = (HTTPStatus.OK, found) if found is not None else (HTTPStatus.NOT_FOUND, "Not in this diff")
-                    except ReviewError as error:
-                        status, html = HTTPStatus.BAD_GATEWAY, app.reviews.problem(key, error)
-                    self._html_part(status, html)
+                    self._found(key, partial(app.reviews.file, key, shown, query["path"][0]))
+                case "lines" if (shown := _shown(query)) and "path" in query:
+                    self._found(key, partial(app.reviews.lines, key, shown, query["path"][0], _number(query, "from"), _number(query, "count")))
                 case _:
                     self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
+
+        def _found(self, key: PullKey, read: Callable[[], str | None]) -> None:
+            """Answers with a part of the diff, which may not be there."""
+            try:
+                html = read()
+            except ReviewError as error:
+                self._html_part(HTTPStatus.BAD_GATEWAY, app.reviews.problem(key, error))
+            else:
+                self._html_part(HTTPStatus.NOT_FOUND if html is None else HTTPStatus.OK, html or "Not in this diff")
 
         def _html_part(self, status: HTTPStatus, html: str) -> None:
             """A part of the review page: opened by itself, it runs and loads nothing."""

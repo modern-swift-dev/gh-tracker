@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 from enum import Enum
+from itertools import accumulate
 
 from .git import ChangeKind, FileChange, Hunk
 from .triage import Size
@@ -13,12 +15,13 @@ from .triage import Size
 
 @dataclass(frozen=True)
 class Shown:
-    """The two commits a diff is between."""
+    """The two commits a diff is between, and how it is shown."""
 
     base: str  # Where the pull request starts from its base branch.
     old: str
     new: str
     ignore_space: bool = False
+    split: bool = False  # Old and new versions side by side.
 
 
 class Noise(Enum):
@@ -143,3 +146,47 @@ def with_gaps(hunks: Sequence[Hunk], line_count: int) -> list[Hunk | Gap]:
     if hunks and line_count >= new:
         result.append(Gap(old, new, line_count - new + 1))
     return result
+
+
+def within_gap(parts: Sequence[Hunk | Gap], start: int, count: int) -> Gap | None:
+    """The part of a gap from line `start` of the new version on, `count` lines at most. None outside of any gap."""
+    gap = next((part for part in parts if isinstance(part, Gap) and part.new_start <= start < part.new_start + part.count), None)
+    if gap is None:
+        return None
+    skipped = start - gap.new_start
+    return Gap(gap.old_start + skipped, start, min(count, gap.count - skipped))
+
+
+Ranges = tuple[tuple[int, int], ...]  # Of characters: from, up to but not including.
+_WORD = re.compile(r"\w+|\s+|[^\w\s]")
+_MOST_WORDS = 400  # Comparing longer lines takes too long, and tells little.
+
+
+def changed_words(old: str, new: str) -> tuple[Ranges, Ranges]:
+    """What differs between two versions of a line, in each. Nothing when they have too little in common to be two
+    versions of the same line."""
+    old_words, new_words = _WORD.findall(old), _WORD.findall(new)
+    if max(len(old_words), len(new_words)) > _MOST_WORDS:
+        return (), ()
+    matcher = SequenceMatcher(None, old_words, new_words, autojunk=False)
+    blocks = matcher.get_matching_blocks()
+    common = sum(len(word.strip()) for block in blocks for word in old_words[block.a : block.a + block.size])
+    if common * 3 < max(len(old.strip()), len(new.strip())):
+        return (), ()
+    changed = [code for code in matcher.get_opcodes() if code[0] != "equal"]
+    return _ranges(old_words, [(start, end) for _, start, end, _, _ in changed]), _ranges(new_words, [(start, end) for _, _, _, start, end in changed])
+
+
+def _ranges(words: Sequence[str], spans: Sequence[tuple[int, int]]) -> Ranges:
+    """Of words to ranges of characters. Ones only a space apart become one."""
+    offsets = [0, *accumulate(map(len, words))]
+    result: list[tuple[int, int]] = []
+    for first, last in spans:
+        start, end = offsets[first], offsets[last]
+        if start == end:
+            continue
+        if result and not "".join(words)[result[-1][1] : start].strip():
+            result[-1] = result[-1][0], end
+        else:
+            result.append((start, end))
+    return tuple(result)

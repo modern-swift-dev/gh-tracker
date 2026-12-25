@@ -65,8 +65,10 @@ class SingleDiffTests(ReviewCase):
         self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"long.txt": "".join(lines)})))
         self.refresh()
         diff = file_part(self.diff(1), "long.txt")
+        self.assertIn('data-new="1" data-count="46">', diff)
         self.assertIn("⋯ 46 unchanged lines", diff)  # Before.
-        self.assertIn('data-old="54" data-new="54" data-count="47">⋯ 47 unchanged lines', diff)  # After.
+        self.assertIn('data-new="54" data-count="47">', diff)
+        self.assertIn("⋯ 47 unchanged lines", diff)  # After.
         self.assertNotIn("<code>line 46</code>", diff)
         self.assertLess(diff.index("<code>line 50</code>"), diff.index("<code>changed</code>"))  # Removed lines come first.
         self.assertIn('<div class="line"><i data-n="47"></i><i data-n="47"></i><code>line 47</code></div>', diff)
@@ -99,7 +101,7 @@ class SingleDiffTests(ReviewCase):
         self.assertIn("<code>caf\xe9</code>", file_part(diff, "latin.txt"))
         self.assertIn("<code>th\xe9</code>", file_part(diff, "latin.txt"))
         self.assertIn("Mode 100644 → 100755", file_part(diff, "script.sh"))
-        self.assertIn("<code>accent é</code>", file_part(diff, "é à.txt"))
+        self.assertIn("<code>accent<mark> é</mark></code>", file_part(diff, "é à.txt"))
         self.assertIn("No newline at the end of the file", file_part(diff, "no-end.txt"))
         self.assertIn("w" * 100_000, file_part(diff, "wide.txt"))
         self.assertIn("No line changed.", file_part(diff, "empty.txt"))
@@ -342,6 +344,49 @@ class FoldingTests(ReviewCase):
         self.assertIn('<div class="line"><i data-n="1"></i><i data-n="1"></i><code>  a</code>', body)
         self.assertIn("<code>changed</code>", body)
         self.assertIn("Only whitespace changed.", self.file(1, hidden, "only.txt"))
+
+
+class ReadingTests(ReviewCase):
+    """What makes a diff easier to read."""
+
+    def test_changed_words_are_highlighted(self) -> None:
+        self.origin.commit({"a.py": "total = price * count  # <old>\nnothing alike\n"})
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"a.py": "total = price * quantity  # <new>\ncompletely different\n"})))
+        self.refresh()
+        diff = self.diff(1)
+        self.assertIn("<code>total = price * <mark>count</mark>  # &lt;<mark>old</mark>&gt;</code>", diff)
+        self.assertIn("<code>total = price * <mark>quantity</mark>  # &lt;<mark>new</mark>&gt;</code>", diff)
+        self.assertIn("<code>completely different</code>", diff)  # Marking all of it would say nothing.
+
+    def test_side_by_side(self) -> None:
+        self.origin.commit({"a.txt": "same\nold one\nold two\n"})
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"a.txt": "same\nnew one\n"})))
+        self.refresh()
+        diff = self.diff(1, "?view=split")
+        self.assertIn('<div class="line pair"><i data-n="1"></i><code>same</code><i data-n="1"></i><code>same</code></div>', diff)
+        self.assertIn('<div class="line pair first"><i data-n="2" class="deleted"></i><code class="deleted"><mark>old</mark> one</code>'
+                      '<i data-n="2" class="added"></i><code class="added"><mark>new</mark> one</code></div>', diff)
+        self.assertIn('<i data-n="3" class="deleted"></i><code class="deleted">old two</code><i data-n="" class="none"></i><code class="none"></code>', diff)
+        self.assertIn("line pair", self.file(1, diff, "a.txt"))  # A file asked for later is shown the same way.
+
+    def test_more_lines_can_be_shown_up_to_the_whole_file(self) -> None:
+        lines = [f"<i>{n}</i>\n" for n in range(1, 101)]
+        self.origin.commit({"a.txt": "".join(lines)})
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"a.txt": "".join(["added\n", *lines[:49], "changed\n", *lines[50:]])})))
+        self.refresh()
+        diff = self.diff(1)
+        ask = f"/review/acme/app/1/lines?{shown_query(diff)}&path=a.txt"
+
+        def shown(start: int, count: int) -> list[tuple[str, str, str]]:
+            status, body = self.get(f"{ask}&from={start}&count={count}")
+            self.assertEqual(status, 200)
+            return re.findall(r'<div class="line"><i data-n="(\d+)"></i><i data-n="(\d+)"></i><code>&lt;i&gt;(\d+)&lt;/i&gt;</code></div>', body)
+
+        self.assertEqual(shown(10, 2), [("9", "10", "9"), ("10", "11", "10")])  # Both versions' numbers, escaped like the rest.
+        self.assertEqual(shown(90, 1000)[-1], ("100", "101", "100"))  # No further than the file.
+        self.assertEqual(len(shown(5, 1000)), 43)  # Nor than the next change.
+        for start in ("51", "0", "102", "x"):
+            self.assertEqual(self.get(f"{ask}&from={start}&count=5")[0], 404, start)
 
 
 class PrefetchTests(ReviewCase):
