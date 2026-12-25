@@ -1,4 +1,4 @@
-"""Decides which lane each pull request belongs to, and which badges explain why."""
+"""Decides which lane each pull request belongs to, which badges explain why, and what can be merged or re-run."""
 
 from __future__ import annotations
 
@@ -761,7 +761,7 @@ class Merge:
         )
 
 
-def merges(items: Sequence[TriagedPR]) -> dict[str, Merge]:
+def merges_by_url(items: Sequence[TriagedPR]) -> dict[str, Merge]:
     """What merging each pull request takes along, ready or not, by its URL. `items` is the whole list."""
     by_url = {item.pr.url: item for item in items}
     on_top: dict[str, TriagedPR] = {}
@@ -796,11 +796,12 @@ def rerun_obstacle(runs: Sequence[WorkflowRun]) -> str | None:
 
 
 def _unique_by_name(checks: list[Check]) -> list[Check]:
-    """A re-run check can appear more than once; keep the first of each name."""
-    seen: set[str] = set()
+    """A re-run check can appear more than once; keep the first of each name, in each workflow."""
+    seen: set[tuple[str | None, str]] = set()
     unique: list[Check] = []
     for check in checks:
-        if check.name not in seen:
-            seen.add(check.name)
+        name = (check.job.run.workflow if check.job else None, check.name)
+        if name not in seen:
+            seen.add(name)
             unique.append(check)
     return unique

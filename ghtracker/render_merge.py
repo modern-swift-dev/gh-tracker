@@ -11,7 +11,7 @@ from .triage import Merge, TriagedPR
 
 
 @dataclass(frozen=True)
-class Step:
+class ToMerge:
     pull: TriagedPR
     branch: str | None  # That can be deleted once it is merged.
 
@@ -29,7 +29,7 @@ def merge_button(merge: Merge | None, style: str) -> str:
     return f'<button type="button" class="{style} merge-button" data-heads="{escape(heads)}" title="Merge {those} into {escape(bottom.base_ref)}, on GitHub">{text}</button>'
 
 
-def render_merge_form(steps: Sequence[Step], methods: Sequence[MergeMethod], preferred: MergeMethod, above: Sequence[tuple[int, str]], warnings: Sequence[str]) -> str:
+def render_merge_form(steps: Sequence[ToMerge], methods: Sequence[MergeMethod], preferred: MergeMethod, above: Sequence[tuple[int, str]], warnings: Sequence[str]) -> str:
     """What to confirm: `steps`, bottom first, are merged; `above`, by number and title, are left. merge.js shows and
     sends it."""
     bottom, count = steps[0].pull.pr, len(steps)
@@ -41,7 +41,7 @@ def render_merge_form(steps: Sequence[Step], methods: Sequence[MergeMethod], pre
     warned = f'<ul class="warnings">{"".join(f"<li>{warning}</li>" for warning in said)}</ul>' if said else ""
     branches = [f"<code>{escape(step.branch)}</code>" for step in steps if step.branch]
     delete = f'<p><label><input type="checkbox" name="deleteBranches" checked> Delete the branch{"es" if len(branches) > 1 else ""} {", ".join(branches)} on GitHub</label></p>' if branches else ""
-    return f"""<form data-heads="{escape(heads)}">
+    return f"""<form data-heads="{escape(heads)}" data-base="{escape(bottom.base_ref)}">
   <h2>Merge {what} into <code>{escape(bottom.base_ref)}</code></h2>
   {listed}{warned}
   <fieldset><legend>How to merge</legend>{"".join(_method(method, method is preferred) for method in methods)}</fieldset>{delete}

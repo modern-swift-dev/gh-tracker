@@ -203,6 +203,11 @@ class AuthoredLaneTests(unittest.TestCase):
         self.assertEqual([c.name for c in result.failed_checks], ["test"])
         self.assertIs(result.merge_status, MergeStatus.BLOCKED)
 
+    def test_failing_checks_of_two_workflows_can_have_the_same_name(self) -> None:
+        both = (actions_check("build", 7, workflow="CI", job=70), actions_check("build", 8, workflow="Style", job=80), actions_check("build", 9, workflow="CI", job=90))
+        result = triage(make_pr(commits=rollup("FAILURE", *both)), Role.AUTHOR, ME)
+        self.assertEqual([check.job.id for check in result.failed_checks if check.job], [70, 80])
+
     def test_failing_status_context_counts(self) -> None:
         status = {"__typename": "StatusContext", "context": "ci/jenkins", "state": "ERROR", "targetUrl": None}
         self.assertEqual(lane_of(make_pr(commits=rollup("ERROR", status))), Lane.CHECKS_FAILING)

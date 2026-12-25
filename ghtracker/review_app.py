@@ -22,7 +22,7 @@ from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, left_out, moved_line, noise_of, with_gaps
 from .runs import recent_runs, runs_on
-from .triage import Merge, Role, TriagedPR, merges, rerun_obstacle
+from .triage import Merge, Role, TriagedPR, merges_by_url, rerun_obstacle
 from .whitespace import WhitespaceView
 
 
@@ -115,7 +115,7 @@ class Reviews:
         return {"header": render_header(key.repo, key.number, detailed.item, detailed.details.state, self._merge(key)), "details": render_details(detailed)}
 
     def _merge(self, key: PullKey) -> Merge | None:
-        return merges(self._store.snapshot().items).get(key.url)
+        return merges_by_url(self._store.snapshot().items).get(key.url)
 
     def news(self, key: PullKey, shown: str) -> dict[str, str | int | None]:
         """Whether the pull request changed since `shown`, the commit the page shows: its latest commit, and how many
@@ -472,7 +472,7 @@ class Reviews:
                     self._reran.add((run.id, run.attempt))
                 except FetchError as error:
                     refusals[run] = str(error)
-        refused = " ".join(f"GitHub refused to re-run {run.workflow}: {_sentence(reason) if len(refusals) > 1 else reason}" for run, reason in refusals.items())
+        refused = " ".join(f"GitHub refused to re-run {run.workflow}: {sentence(reason) if len(refusals) > 1 else reason}" for run, reason in refusals.items())
         if len(refusals) == len(runs):
             raise NotSent(refused)
         self._store.reread_after_rerun(pr_id, [job for job in jobs if job.run in runs and job.run not in refusals])
@@ -574,7 +574,7 @@ class Reviews:
         return clone, item, tips, base
 
 
-def _sentence(text: str) -> str:
+def sentence(text: str) -> str:
     return text if text.endswith(".") else text + "."
 
 

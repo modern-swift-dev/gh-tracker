@@ -55,8 +55,8 @@ class MergeCase(ReviewCase):
         status, body = self.get(f"/review/acme/app/{number}/merge?heads={self.commits(*under, number)}")
         return status, json.loads(body)
 
-    def merge(self, number: int = 1, *under: int, method: str = "SQUASH", delete_branches: bool = True) -> tuple[int, dict[str, Any]]:
-        return self.post(f"/review/acme/app/{number}/merge", {"heads": self.commits(*under, number), "method": method, "deleteBranches": delete_branches})
+    def merge(self, number: int = 1, *under: int, method: str = "SQUASH", delete_branches: bool = True, base: str = "main") -> tuple[int, dict[str, Any]]:
+        return self.post(f"/review/acme/app/{number}/merge", {"heads": self.commits(*under, number), "base": base, "method": method, "deleteBranches": delete_branches})
 
     def commits(self, *numbers: int) -> str:
         return ",".join(self.heads[number] for number in numbers)
@@ -266,9 +266,43 @@ class MergeTests(MergeCase):
         self.github.reads_before_merged = 10**9
         status, answer = self.merge(2)
         self.assertEqual(status, 409)
-        self.assertIn("GitHub is still merging", answer["error"])
+        self.assertEqual(answer["error"], "GitHub didn’t say whether it merged it, and may still be merging. Look there before you try again.")
         self.assertTrue(self.on_the_list(2))
         self.assertEqual(self.deleted(), ["topic-1"])
+        self.github.reads_before_merged = 3
+        self.assertEqual(self.merge(2), (200, {"problem": None}))  # It waits for the same merge.
+        self.assertEqual([sent["number"] for sent in self.github.sent if sent["operation"] == "merge"], [1, 2])
+
+    def test_an_answer_that_is_lost_is_no_refusal(self) -> None:
+        for number, lost in enumerate(("Could not run gh: timed out after 120 seconds", "gh: Bad Gateway (HTTP 502)"), 1):
+            self.mine(number)
+            self.refresh()
+            self.github.lost_answer = lost
+            status, answer = self.merge(number)
+            self.assertEqual((status, answer["error"]), (409, "GitHub didn’t say whether it merged it, and may still be merging. Look there before you try again."))
+            self.assertEqual(self.deleted(), [])
+
+    def test_it_is_only_merged_into_the_branch_you_saw(self) -> None:
+        self.mine()
+        self.refresh()
+        self.assertIn('data-base="main"', self.form())
+        self.github.nodes[1]["baseRefName"] = "release"
+        status, answer = self.merge()
+        self.assertEqual((status, answer["error"]), (409, "It would now be merged into release, not main. Nothing was merged: reload the page."))
+        self.assertEqual(self.github.sent, [])
+
+    def test_one_that_cannot_be_read_again_is_not_merged(self) -> None:
+        self.mine()
+        self.refresh()
+        self.github.hidden = "Resource protected by organization SAML enforcement"
+        for status, answer in (self.asked(), self.merge()):
+            self.assertEqual((status, answer["error"]), (409, "GitHub can’t be reached: Resource protected by organization SAML enforcement"))
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_request_without_commits_is_malformed(self) -> None:
+        self.mine()
+        self.refresh()
+        self.assertEqual(self.post(MERGE, {"heads": "c9", "base": "main", "method": "SQUASH", "deleteBranches": True})[0], 400)
 
 
 class StackTests(MergeCase):
@@ -375,6 +409,23 @@ class StackTests(MergeCase):
         self.assertEqual((self.merged(), self.deleted()), ([1, 3], ["topic-3"]))
         self.assertTrue(self.on_the_list(2))
 
+    def test_one_that_stays_based_on_a_merged_branch_is_not_news(self) -> None:
+        self.mine(1)
+        self.mine(2, **based_on(1, "topic-1"))
+        self.mine(3, **based_on(1, "topic-1"))
+        self.refresh()
+        self.notified.clear()
+        self.merge(3, 1)
+        self.github.refresh()
+        self.assertEqual(self.notified, [])
+
+    def test_a_branch_that_github_deletes_is_not_said_to_be_kept(self) -> None:
+        self.mine()
+        self.add_pull(2, self.heads[1], None, **based_on(1, "topic-1"))
+        self.refresh()
+        self.github.settings["deleteBranchOnMerge"] = True
+        self.assertIn("#2 is not merged, and is based on topic-1, which GitHub deletes by itself after the merge.", self.form())
+
     def test_somebody_elses_on_top_is_left_alone(self) -> None:
         self.mine()
         self.add_pull(2, self.heads[1], None, **based_on(1, "topic-1"))
@@ -396,6 +447,13 @@ class StackTests(MergeCase):
         self.assertEqual(self.merge(3, 1, 2)[0], 200)
         self.assertEqual(self.github.sent[0], {"operation": "stacks/7/add", "pull_requests": [3]})
         self.assertEqual(self.merged(), [1, 2, 3])
+
+    def test_those_above_the_registered_stack_are_added_too(self) -> None:
+        self.stack()
+        self.github.stacks[7] = [1, 2]
+        self.assertIn("Left above: #2 Mine 2, #3 Mine 3. GitHub rebases them", self.form(1))
+        self.assertEqual(self.merge(1)[0], 200)
+        self.assertEqual(self.github.sent[0], {"operation": "stacks/7/add", "pull_requests": [3]})
 
     def test_a_registered_stack_with_others_is_not_merged(self) -> None:
         self.mine(1)
@@ -424,6 +482,12 @@ class StackTests(MergeCase):
         self.assertEqual((status, answer["error"]), (409, "GitHub refused to merge them: Pull request cannot be merged because it has a merge conflict."))
         self.assertEqual((self.operations(), self.github.stacks, self.merged()), (["stacks", "merge", "stacks/900/unstack"], {}, []))
         self.assertTrue(self.on_the_list(3))
+
+    def test_a_lost_answer_keeps_the_stack(self) -> None:
+        self.stack()
+        self.github.lost_answer = "Could not run gh: timed out after 120 seconds"
+        self.assertEqual(self.merge(3, 1, 2)[0], 409)
+        self.assertEqual(self.operations(), ["stacks", "merge"])
 
     def test_a_refusal_keeps_a_stack_that_was_there(self) -> None:
         self.stack()

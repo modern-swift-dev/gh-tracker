@@ -112,7 +112,7 @@ class ServerTests(unittest.TestCase):
         self.cache = cache
         self.port = _free_port()
         config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template="/nonexistent/{owner}/{name}", agents=(), default_agent="claude",
-                        daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset())
+                        daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset(), notifications=True)
         self.serve(Store(cache, Path("unused"), config.cache_ttl_seconds), config)
 
     def serve(self, store: Store, config: Config | None = None) -> None:

@@ -8,9 +8,9 @@ make                   # serve http://127.0.0.1:8765
 make open              # ...and open it in your browser
 ```
 
-Requires `gh` (logged in with `gh auth login`), Git 2.45+, macOS and Python 3.12+. [Notifications](#notifications) also need Apple's developer tools (`xcode-select --install`). There are no other dependencies.
+Requires `gh` (logged in with `gh auth login`; 2.97+ to read [why a check failed](#why-a-check-failed)), Git 2.45+, macOS and Python 3.12+. [Notifications](#notifications) also need Apple's developer tools (`xcode-select --install`). There are no other dependencies.
 
-The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. If you're filtering or have a menu open then, the button says **Show new data** instead. **Refresh** always fetches again.
+The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. If you're filtering or have a menu or a dialog open then, the button says **Show new data** instead. **Refresh** always fetches again.
 
 ### How fresh is it?
 
@@ -118,7 +118,7 @@ It reads the PR again on GitHub, then asks you to confirm:
 - **Delete the branch:** ticked. It isn't offered where GitHub deletes branches itself, when you can't delete it, for a long-lived branch (the repository's default one and those in `GHT_LONG_LIVED_BRANCHES`), or while an open PR is based on it. Your local branch isn't touched.
 - **Warnings,** which don't stop you: optional checks that fail, an agent still running on it, and comments you haven't sent, which are kept.
 
-Only the commit you saw is merged: with new commits, or when it isn't ready anymore, nothing is, and the page says why. GitHub takes a few seconds, and the page says it's merging until GitHub gives the result. Once merged, it leaves the list at once. Where the base branch has a merge queue, a link to GitHub replaces the button.
+Only the commit you saw is merged, into the branch you saw: with new commits, or when it isn't ready anymore, nothing is, and the page says why. GitHub takes a few seconds, and the page says it's merging until GitHub gives the result. Once merged, it leaves the list at once. Where the base branch has a merge queue, a link to GitHub replaces the button.
 
 #### Merge a stack
 
@@ -127,9 +127,9 @@ The button of a PR in a stack merges it and everything under it, in one operatio
 What to confirm also lists the PRs that will merge, bottom first, and:
 
 - **What is left above:** GitHub rebases your PRs that are stacked on the ones merged, whichever way you merge. That rewrites their branches there, so your local copies will be out of date, and starts their checks again.
-- **What stays as it is:** when several PRs are stacked on the same one, only one of them can be in GitHub's stack. The others, and those of other people, stay based on the merged branch. It isn't deleted, as GitHub would close them.
+- **What stays as it is:** when several PRs are stacked on the same one, only one of them can be in GitHub's stack. The others, and those of other people, stay based on the merged branch. It isn't deleted, as GitHub would close them. Where GitHub deletes merged branches itself, the page says so instead.
 
-It goes through GitHub's own [stacks](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests): gh-tracker registers yours when you merge, where others can see it, unless it is already. When GitHub refuses the merge, the page says why, and gh-tracker removes the stack it registered. A common reason is that a PR lacks commits pushed to the one under it since: rebase it first. After a merge, GitHub keeps what is left registered.
+It goes through GitHub's own [stacks](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests): gh-tracker registers yours when you merge, where others can see it, or adds what is missing from it. When GitHub refuses the merge, the page says why, and gh-tracker removes the stack it registered. A common reason is that a PR lacks commits pushed to the one under it since: rebase it first. After a merge, GitHub keeps what is left registered.
 
 ### My Reviews
 
@@ -156,7 +156,7 @@ While the server runs, macOS notifies you when a PR newly needs you, even with n
 
 - **One per fetch:** for one PR, it gives its title and the reason, and a click opens its review page. For several, it says how many need you and names them, and a click opens the list.
 - **The same PRs as the page,** with its default period and no filter. A snoozed PR is silent until it comes back by itself.
-- **What you do here is silent,** but what comes of it later isn't: checks that fail after your re-run do notify, as they do after your push.
+- **What you do here is silent,** but what others say meanwhile and what comes of it later aren't: checks that fail after your re-run do notify, as they do after your push.
 - **The first fetch after a start is silent:** it only shows where things stand.
 
 A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac when the server first starts, which takes Apple's developer tools, and again when it changes. macOS then asks once whether gh-tracker may send you notifications: closing that question counts as a no, which you can change in **System Settings > Notifications > gh-tracker**. It only ever opens pages of this server.
@@ -431,7 +431,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 | --- | --- |
 | `make test` | Unit tests (`unittest`) |
 | `make check` | `mypy --strict`, run through `uvx` |
-| `make clean` | Delete `build/`: the cache, gh-tracker's own clones, past runs and snoozes. Not `drafts/`, your unsent comments. Stops if agents have [folders](#repositories-you-havent-cloned) there |
+| `make clean` | Delete `build/`: the cache, gh-tracker's own clones, past runs, snoozes and the app that shows notifications. Not `drafts/`, your unsent comments. Stops if agents have [folders](#repositories-you-havent-cloned) there |
 
 ## Layout
 
@@ -443,7 +443,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/checks.graphql`: the query of every check of one pull request, to re-run those that failed
 - `queries/merge.graphql`: the query of how a pull request can be merged
 - `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed and deletes branches
-- `ghtracker/github.py`: runs the searches with `gh` and caches them
+- `ghtracker/github.py`: everything asked of GitHub with `gh`: runs the searches and caches them, and sends what you do
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal
@@ -459,7 +459,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/watch.py`: notices the PRs that newly need you after a fetch
 - `ghtracker/notifier.py` and `ghtracker/notifier/`: the app that shows notifications, and what compiles and starts it
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
-- `ghtracker/triage.py`: decides lanes and badges, and groups stacks
+- `ghtracker/triage.py`: decides lanes and badges, groups stacks, and says what can be merged or re-run
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at

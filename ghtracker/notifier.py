@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import threading
 from collections.abc import Callable
+from enum import StrEnum
 from pathlib import Path
 
 from .watch import Notification
@@ -20,6 +21,13 @@ _ANSWER_SECONDS = 6 * 60  # macOS asks for your permission the first time: the a
 
 _NOT_ALLOWED = "macOS doesn't allow them: turn them on in System Settings > Notifications > gh-tracker."
 _NO_TOOLS = "Apple's developer tools, which compile the app that shows them, are missing: run xcode-select --install in a terminal."
+
+
+class _Answer(StrEnum):
+    """The app's, when nothing went wrong. Anything else it says is why it failed."""
+
+    ALLOWED = "allowed"
+    DENIED = "denied"
 
 
 class NotifierError(Exception):
@@ -80,9 +88,9 @@ class Notifier:
                 # Without a shell: what comes from GitHub stays an argument.
                 self._run("open", "-n", "-g", "-W", "--stdout", str(self._answer_path), str(self._app), "--args", *arguments)
                 match self._answer_path.read_text(errors="replace").strip() if self._answer_path.exists() else "":
-                    case "allowed":
+                    case _Answer.ALLOWED:
                         self.problem = None
-                    case "denied":
+                    case _Answer.DENIED:
                         self.problem = _NOT_ALLOWED
                     case "":
                         self.problem = "The app that shows them stopped without an answer."

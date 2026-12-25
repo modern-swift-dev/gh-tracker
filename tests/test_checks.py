@@ -163,6 +163,7 @@ class LogTests(ReviewCase):
             ([passed], b"", "None of its steps failed, so no log says why it did."),
             ([], not_answered(404, "Not Found"), "None of its steps failed, so no log says why it did."),
             ([failed], not_answered(403, "Must have admin rights to Repository."), "GitHub doesn’t let you read this log: Must have admin rights to Repository."),
+            ([failed], FetchError("unknown flag: --allow-escape-sequences\n\nUsage:  gh api <endpoint> [flags]"), "Reading why a check failed takes gh 2.97 or later: update it, then try again."),
             ([failed], blocked, "The log couldn’t be downloaded from productionresultssa7.blob.core.windows.net: dial tcp 20.1.2.3:443: connect: connection refused. "
                                 "A firewall such as Little Snitch can block that address while the rest of GitHub works: allow *.blob.core.windows.net."),
         ):

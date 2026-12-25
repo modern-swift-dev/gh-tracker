@@ -92,6 +92,9 @@ class GitHub(Store):
         self.nodes: dict[int, dict[str, Any]] = {}  # As queries/pulls.graphql reads them.
         self.details: dict[int, dict[str, Any]] = {}  # As queries/review.graphql does.
         self.listed: dict[str, list[int]] = {"author:@me": [], "review-requested:@me": [], "involves:@me": []}
+        self.failing_search: str | None = None  # The one it refuses, among those of `listed`.
+        self.teams: list[str] | None = []  # Yours, in acme; None when it refuses to say.
+        self.hidden: str | None = None  # Why pull requests that are listed can't be read, if they can't.
         self.sent: list[dict[str, Any]] = []  # What was posted, in order.
         self.down: str | None = None  # Why GitHub can't be reached, if it can't.
         self.reads: list[int] = []  # Pull requests whose details were read.
@@ -103,7 +106,6 @@ class GitHub(Store):
         self.reads_before_rerun_shows = 0  # How many times a pull request's checks are read without those that were just re-run, as GitHub does.
         self.shows_old_failures = False  # Whether they are still there meanwhile.
         self.jobs: dict[int, dict[str, Any]] = {}  # GitHub Actions jobs, by id.
-        self.failing_search: str | None = None  # The one it refuses, among those of `listed`.
         self.logs: dict[int, bytes | FetchError] = {}  # Their logs, or why gh can't get them.
         self.downloaded: list[int] = []  # Jobs whose logs were asked for.
         self.settings: dict[str, Any] = {"mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True, "viewerDefaultMergeMethod": "SQUASH", "deleteBranchOnMerge": False}
@@ -112,6 +114,7 @@ class GitHub(Store):
         self.stacks: dict[int, list[int]] = {}  # Those it knows, bottom first.
         self.refused_stack: str | None = None  # Why it refuses to change them, if it does.
         self.failed_merge: str | None = None  # Why merging fails, once it was accepted.
+        self.lost_answer: str | None = None  # What gh says when it loses the answer to a merge that was accepted, if it does.
         self.reads_before_merged = 0  # How many times it says that a merge goes on.
         self.reads_before_rebased = 0  # How many times what is left of a stack is read as it was, after that.
         self.rebased: dict[int, dict[str, Any]] = {}
@@ -126,7 +129,9 @@ class GitHub(Store):
         if "--input" in command:
             return self._posted(command, json.loads(stdin or b""))
         if "user/teams" in command:
-            return b"[[]]"
+            if self.teams is None:
+                raise FetchError("gh: Bad Gateway (HTTP 502)")
+            return json.dumps([[{"slug": team, "organization": {"login": "acme"}} for team in self.teams]]).encode()
         if match := re.fullmatch(r"repos/acme/app/stacks\?pull_request=(\d+)", command[-1]):
             return self._stacks_with(int(match[1]))
         if command[-1].endswith("/merge-async/u-1"):
@@ -149,6 +154,8 @@ class GitHub(Store):
         if variables["query"].endswith("merge.graphql"):
             return self._merge_options(self.nodes[int(variables["id"].removeprefix("PR_"))], variables["branch"])
         ids = [part.removeprefix("ids[]=PR_") for part in command if part.startswith("ids[]=")]
+        if ids and self.hidden:
+            raise FetchError(self.hidden, json.dumps({"data": {"nodes": [None] * len(ids)}, "errors": [{"message": self.hidden}]}).encode())
         if ids:
             answer = _answer({"nodes": [_first_checks(self.nodes[int(number)], are_missing=bool(self._to_show) and not self.shows_old_failures) for number in ids]})
             for id in ids:
@@ -196,9 +203,14 @@ class GitHub(Store):
         node["headRefOid"] = self.pushed_last or node["headRefOid"]
         if body["sha"] != node["headRefOid"]:
             raise FetchError("gh: HTTP 400", json.dumps({"status": "failed", "details": {"message": "Pull request head branch was modified."}}).encode())
+        if self._merging == number and self.reads_before_merged > 0:
+            raise FetchError("gh: HTTP 409", self._merge_result())
         self.sent.append({"operation": "merge", "number": number} | body)
         self._merging = number
-        return self._merge_result()
+        answer = self._merge_result()
+        if self.lost_answer:
+            raise FetchError(self.lost_answer)
+        return answer
 
     def _merge_result(self) -> bytes:
         if self.reads_before_merged > 0:
@@ -212,6 +224,9 @@ class GitHub(Store):
         base = self.nodes[still_open[0]]["baseRefName"]
         for number in still_open[:at]:
             self.nodes[number]["state"] = self.details[number]["state"] = "MERGED"
+            for other in self.nodes.values():
+                if other["baseRefName"] == self.nodes[number]["headRefName"]:
+                    other["baseRef"] = {"associatedPullRequests": {"nodes": []}}  # It only gives those that are open.
         for number in still_open[at:]:
             self.rebased[number] = {"headRefOid": f"{number:040x}"} | ({"baseRefName": base, "baseRef": None} if number == still_open[at] else {})
         self._rebase()
@@ -448,7 +463,7 @@ class ReviewCase(unittest.TestCase):
         self.mac = Mac()
         self.port = _free_port()
         self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=f"{self.tmp}/work/{{owner}}/{{name}}", agents=(), default_agent="claude",
-                             daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset())
+                             daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset(), notifications=True)
         self.server: LocalServer | None = None
         self.serve()
         self.addCleanup(self.stop)

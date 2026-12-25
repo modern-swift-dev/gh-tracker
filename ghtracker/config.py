@@ -47,7 +47,7 @@ class Config:
     reviews_per_pr: int  # Reviews a pull request needs, to work out the goals.
     review_target_hours: int  # Working hours a review should wait at most.
     long_lived_branches: frozenset[str]  # Nothing is stacked on a pull request from one of them.
-    notifications: bool = True  # On your Mac, about pull requests that newly need you. The server then fetches with no page open.
+    notifications: bool  # On your Mac, about pull requests that newly need you. The server then fetches with no page open.
 
     def agent(self, name: str) -> Agent | None:
         return next((a for a in self.agents if a.name == name), None)

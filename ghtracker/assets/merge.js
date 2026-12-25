@@ -52,7 +52,7 @@
     if (isMerging) return;
     const form = event.target;
     const [submit, refusal] = [form.querySelector("[type=submit]"), form.querySelector(".refusal")];
-    const body = JSON.stringify({ heads: form.dataset.heads, method: form.elements.method.value, deleteBranches: form.elements.deleteBranches?.checked ?? false });
+    const body = JSON.stringify({ heads: form.dataset.heads, base: form.dataset.base, method: form.elements.method.value, deleteBranches: form.elements.deleteBranches?.checked ?? false });
     isMerging = submit.disabled = form.querySelector(".cancel").disabled = true;
     submit.textContent = "Merging…";
     refusal.hidden = true;
@@ -68,6 +68,7 @@
       submit.textContent = "Merge on GitHub";
     }
     isMerging = false;
+    if (!dialog.open) dialog.showModal(); // Chrome closes it on a second Escape, whatever the page wants.
   });
   dialog.addEventListener("cancel", (event) => isMerging && event.preventDefault()); // Escape doesn't stop a merge.
 })();

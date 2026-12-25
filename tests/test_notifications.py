@@ -112,6 +112,15 @@ class NotificationTests(ReviewCase):
         self.assertIn("lane-reply", self.get("/")[1])
         self.assertEqual(self.bodies(2), [])
 
+    def test_what_others_say_while_you_act_is_news(self) -> None:
+        self.mine(commits=red())
+        self.mine(2)
+        self.fetched()
+        self.github.nodes[1]["comments"] = {"nodes": [comment("alice")]}
+        self.assertEqual(self.post("/review/acme/app/1/rerun", {})[0], 200)  # It reads the pull request again.
+        self.assertEqual(self.bodies(), ["Comment by @alice\nacme/app#1"])
+        self.assertEqual(self.bodies(), [])
+
     def test_a_fetch_that_was_running_does_not_undo_what_you_did(self) -> None:
         """It read the pull request before."""
         self.mine(commits=red())
@@ -160,6 +169,13 @@ class NotificationTests(ReviewCase):
         self.assertEqual(self.bodies(), [])
         self.theirs(2)
         self.assertEqual(self.bodies(2), ["Review requested\nacme/app#2"])
+
+    def test_your_teams_coming_back_is_silent(self) -> None:
+        self.github.teams = None
+        self.theirs(reviewRequests=asking({"login": ME}, {"slug": "core", "organization": {"login": "acme"}}), timelineItems={"nodes": [requested("2026-12-20T10:00:00Z", team="acme/core")]})
+        self.fetched()
+        self.github.teams = ["core"]
+        self.assertEqual(self.bodies(), [])
 
     def test_several_are_in_one_notification(self) -> None:
         self.mine()

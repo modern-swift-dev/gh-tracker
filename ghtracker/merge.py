@@ -13,10 +13,10 @@ from pathlib import Path
 from .drafts import Drafts
 from .github import FetchError, Store
 from .model import MergeMethod, MergeOptions, RegisteredStack
-from .render_merge import Step, render_merge_form
-from .review_app import NotSent, PullKey
+from .render_merge import ToMerge, render_merge_form
+from .review_app import NotSent, PullKey, sentence
 from .runs import recent_runs
-from .triage import Merge, MergeStatus, TriagedPR, merges
+from .triage import Merge, MergeStatus, TriagedPR, merges_by_url
 
 _RETARGET_READS = 10  # How many times GitHub is asked whether it rebased what is left of a stack, at most.
 _STACK_CHANGED = "Its stack changed since this page was made. Nothing was merged: reload the page."
@@ -48,40 +48,48 @@ class Merges:
         self._runs_dir = runs_dir
 
     def touched(self, key: PullKey) -> set[str]:
-        """The URLs of the pull requests on your list that merging that one changes."""
-        merge = merges(self._store.snapshot().items).get(key.url)
-        return {key.url} | ({item.pr.url for item in (*merge.pulls, *merge.above)} if merge else set())
+        """The URLs of the pull requests on your list that merging that one changes: also those that stay based on a
+        merged branch."""
+        items = self._store.snapshot().items
+        merge = merges_by_url(items).get(key.url)
+        if merge is None:
+            return {key.url}
+        merged = {item.pr.url for item in merge.pulls}
+        return merged | {item.pr.url for item in merge.above} | {item.pr.url for item in items if item.pr.stacked_on and item.pr.stacked_on.url in merged}
 
     def form(self, key: PullKey, heads: Sequence[str]) -> str:
         """What to confirm, as HTML. `heads` is the latest commit of each pull request to merge, bottom first, as the page
         shows them. Raises NotSent when they can't be merged."""
         plan = self._read(key, heads)
-        steps = [Step(pull, options.deletable.name if options.deletable and not plan.stays_on(options) else None) for pull, options in zip(plan.pulls, plan.options)]
+        steps = [ToMerge(pull, options.deletable.name if options.deletable and not plan.stays_on(options) else None) for pull, options in zip(plan.pulls, plan.options, strict=True)]
         titles = {item.pr.number: item.pr.title for item in self._store.snapshot().items if item.pr.repo == key.repo}
         return render_merge_form(steps, plan.methods, plan.options[0].preferred, [(number, titles.get(number, "")) for number in plan.above], self._warnings(key, plan))
 
-    def merge(self, key: PullKey, heads: Sequence[str], method: MergeMethod, delete_branches: bool) -> str | None:
-        """Merges them in one operation, then deletes their branches if asked and it still makes sense. Returns what went
+    def merge(self, key: PullKey, heads: Sequence[str], base: str, method: MergeMethod, delete_branches: bool) -> str | None:
+        """Merges them into `base` in one operation, then deletes their branches if asked and it still makes sense. Returns what went
         wrong after the merge, if anything. Raises NotSent when nothing was merged, or GitHub didn't say in time."""
         plan = self._read(key, heads)
         if method not in plan.methods:
             raise NotSent(f"{key.repo} doesn’t allow “{method.title}” anymore. Nothing was merged.")
+        if (now := plan.pulls[0].pr.base_ref) != base:
+            raise NotSent(f"{'It' if len(plan.pulls) == 1 else 'They'} would now be merged into {now}, not {base}. Nothing was merged: reload the page.")
+        touched = self.touched(key)
         registered = self._register(key.repo, plan)
         try:
             is_merged = self._store.merge(key.repo, key.number, heads[-1], method)
         except FetchError as error:
-            raise NotSent(f"GitHub refused to merge {_those(plan)}: {_sentence(error)}{self._forget(key.repo, registered)}") from error
+            raise NotSent(f"GitHub refused to merge {_those(plan)}: {sentence(str(error))}{self._forget(key.repo, registered)}") from error
         if not is_merged:
-            raise NotSent("GitHub is still merging, and didn’t say yet whether it can. Look there before you try again.")
-        left = [item for item in self._store.snapshot().items if item.pr.repo == key.repo and item.pr.number in plan.above]
+            raise NotSent(f"GitHub didn’t say whether it merged {_those(plan)}, and may still be merging. Look there before you try again.")
         self._wait_for_rebase(plan)
         problems = self._delete_branches(plan) if delete_branches else []
-        self._store.show_merged([pull.pr for pull in plan.pulls], [item.pr for item in left])
+        merged = [pull.pr for pull in plan.pulls]
+        self._store.show_merged(merged, [item.pr for item in self._store.snapshot().items if item.pr.url in touched and item.pr not in merged])
         return f"{'It was' if len(plan.pulls) == 1 else 'They were'} merged, but {' '.join(problems)}" if problems else None
 
     def _read(self, key: PullKey, heads: Sequence[str]) -> _Plan:
         """What there is to merge now on GitHub. Raises NotSent when it isn't what you saw, or can't be merged."""
-        seen = merges(self._store.snapshot().items).get(key.url)
+        seen = merges_by_url(self._store.snapshot().items).get(key.url)
         if seen is None:
             raise NotSent("It was merged or closed since this page was made. Nothing was merged now: reload the page.")
         if len(seen.pulls) != len(heads):
@@ -107,7 +115,7 @@ class Merges:
                 raise NotSent(f"{name} has new commits since this page was made. Nothing was merged: reload the page to see them.")
             if item.merge_status is not MergeStatus.MERGEABLE:
                 raise NotSent(f"{name} isn’t ready to be merged anymore: {'; '.join(item.merge_reasons)}. Nothing was merged.")
-        merge = merges(items)[key.url]
+        merge = merges_by_url(items)[key.url]
         if not merge.is_ready or [pull.pr.url for pull in merge.pulls] != [pull.pr.url for pull in seen.pulls]:
             raise NotSent(_STACK_CHANGED)
         if (bottom := merge.pulls[0].pr).has_merge_queue:
@@ -122,10 +130,10 @@ class Merges:
         try:
             if known is None:
                 return self._store.register_stack(repo, numbers) if len(numbers) > 1 else None
-            if plan.pulls[-1].pr.number not in known.pulls:
-                self._store.add_to_stack(repo, known.number, [number for number in numbers if number not in known.pulls])
+            if missing := [number for number in numbers if number not in known.pulls]:
+                self._store.add_to_stack(repo, known.number, missing)
         except FetchError as error:
-            raise NotSent(f"GitHub refused to stack them: {_sentence(error)} Nothing was merged.") from error
+            raise NotSent(f"GitHub refused to stack them: {sentence(str(error))} Nothing was merged.") from error
         return None
 
     def _forget(self, repo: str, stack: int | None) -> str:
@@ -134,7 +142,7 @@ class Merges:
             if stack is not None:
                 self._store.unstack(repo, stack)
         except FetchError as error:
-            return f" The stack made for it on GitHub couldn’t be removed: {_sentence(error)}"
+            return f" The stack made for it on GitHub couldn’t be removed: {sentence(str(error))}"
         return ""
 
     def _wait_for_rebase(self, plan: _Plan) -> None:
@@ -162,7 +170,7 @@ class Merges:
                 else:
                     self._store.delete_branch(now.deletable, pull.pr.head_oid)
             except FetchError as error:
-                problems.append(f"the branch {pull.pr.head_ref} couldn’t be deleted: {_sentence(error)}")
+                problems.append(f"the branch {pull.pr.head_ref} couldn’t be deleted: {sentence(str(error))}")
         return problems
 
     def _warnings(self, key: PullKey, plan: _Plan) -> list[str]:
@@ -178,7 +186,8 @@ class Merges:
             if not self._drafts.of(key.repo, pr.number).is_empty:
                 warnings.append(f"You have unsent comments on {it}. They are kept.")
             if staying := plan.stays_on(options):
-                warnings.append(f"{_numbers(staying)} {_is(staying)} not merged, and will still be based on {pr.head_ref}, which is kept.")
+                after = f"{_is(staying)} based on {pr.head_ref}, which GitHub deletes by itself after the merge" if options.is_deleted_by_github else f"will still be based on {pr.head_ref}, which is kept"
+                warnings.append(f"{_numbers(staying)} {_is(staying)} not merged, and {after}.")
         return warnings
 
 
@@ -190,8 +199,9 @@ def _plan(merge: Merge, options: tuple[MergeOptions, ...], registered: Registere
         common = min(len(numbers), len(registered.pulls))
         if registered.pulls[:common] != numbers[:common]:
             raise NotSent(f"GitHub has another stack with them: {_numbers(registered.pulls)}. Merge it there.")
-        if len(registered.pulls) >= len(numbers):
-            above = registered.pulls[common:]
+        left = registered.pulls[common:]
+        if above[: len(left)] != left:
+            above = left
     return _Plan(merge.pulls, options, above, registered)
 
 
@@ -206,7 +216,3 @@ def _numbers(numbers: Sequence[int]) -> str:
 
 def _is(numbers: Sequence[int]) -> str:
     return "is" if len(numbers) == 1 else "are"
-
-
-def _sentence(error: FetchError) -> str:
-    return f"{str(error).rstrip('.')}."

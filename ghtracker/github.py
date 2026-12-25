@@ -1,4 +1,5 @@
-"""Fetches your pull requests with `gh`, caching the raw JSON in build/ to spare the GitHub API."""
+"""Everything asked of GitHub, with `gh`: your pull requests, whose raw JSON is cached in build/ to spare its API, and
+what you do to them there."""
 
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from .model import (
     Mergeable,
     MergeMethod,
     MergeOptions,
+    MergeProgress,
     PullRequest,
     PullRequestDetails,
     PullRequestHistory,
@@ -42,6 +44,7 @@ from .model import (
     parse_details,
     parse_history,
     parse_merge_options,
+    parse_merge_request,
     parse_pull_request,
     parse_registered_stacks,
     parse_search,
@@ -73,15 +76,11 @@ _DETAILS_KEPT_SECONDS = 14 * 24 * 60 * 60
 
 
 class FetchError(Exception):
-    def __init__(self, message: str, output: bytes = b"") -> None:
+    def __init__(self, message: str, output: bytes = b"", status: int | None = None) -> None:
+        """`status` is the HTTP status of GitHub's refusal, which gh's own messages give; None when it wasn't reached."""
         super().__init__(message)
         self.output = output  # What gh printed all the same: GitHub can answer in part.
-
-    @property
-    def status(self) -> int | None:
-        """The HTTP status of GitHub's refusal; None when it wasn't reached."""
-        match = re.search(r"\(HTTP (\d{3})\)", str(self))
-        return int(match[1]) if match else None
+        self.status = int(match[1]) if status is None and (match := re.search(r"\bHTTP (\d{3})\b", message)) else status
 
 
 # What reading an answer of another shape than expected raises, such as an error page instead of JSON.
@@ -194,11 +193,11 @@ class Store:
         self._long_lived_branches = long_lived_branches
         self._parse_search = partial(parse_search, long_lived_branches=long_lived_branches)
         self._files_lock = threading.Lock()  # Readers never see a half-written set of the page's or the statistics' files.
+        self._merged: set[str] = set()  # The ids of those merged here: a fetch that started before still finds them open.
         self._state_lock = threading.Lock()  # Guards the fields below.
         self._running: _Fetch | None = None  # One fetch at a time.
         self._failed_at = float("-inf")
         self._last_error: str | None = None
-        self._merged: set[str] = set()  # The ids of those merged here: a fetch that started before still finds them open.
         self.on_page_saved: Callable[[], None] = lambda: None  # Called in a fetch once the page's pull requests are saved.
         self.on_fetched: Callable[[], None] = lambda: None  # Called at the end of a fetch, whatever failed.
 
@@ -430,9 +429,9 @@ class Store:
 
     def reread(self, ids: Sequence[str]) -> None:
         """Reads those pull requests again and puts them in place of their cached copies. The cache's age stays that
-        of its last fetch. Raises FetchError."""
+        of its last fetch. Raises FetchError, also when only some could be read."""
         try:
-            nodes, _ = self._read(ids)
+            nodes, problems = self._read(ids)
             for node in nodes.values():
                 parse_pull_request(node)
         except _UNREADABLE as error:
@@ -445,6 +444,8 @@ class Store:
                 if any(node["id"] in nodes for node in data["pullRequests"]):
                     data["pullRequests"] = [nodes.get(node["id"], node) for node in data["pullRequests"]]
                     _write(path, json.dumps(data).encode(), modified_at=path.stat().st_mtime)
+        if not nodes.keys() >= set(ids):
+            raise FetchError(_joined(problems) or "it left some of them out")
 
     def read_details(self, repo: str, number: int) -> DetailedPR:
         """Reads one pull request for its review page, on the list or not, open or not. Raises FetchError."""
@@ -557,7 +558,7 @@ class Store:
         try:
             return self._download(("gh", "api", "--method", method, *address, "--input", "-"), json.dumps(body).encode())
         except FetchError as error:
-            raise FetchError(_refusal(error)) from error
+            raise FetchError(_refusal(error), error.output, error.status) from error
 
     def reply(self, repo: str, number: int, pr_id: str, comment: int, body: str) -> None:
         """Answers in the thread that comment started. Raises FetchError when GitHub refuses."""
@@ -677,7 +678,10 @@ class Store:
     def register_stack(self, repo: str, pulls: Sequence[int]) -> int:
         """Makes a stack of those pull requests, bottom first, which others see too. It takes two at least, and changes
         nothing else. Returns its number. Raises FetchError when GitHub refuses."""
-        return int(json.loads(self._post((f"repos/{repo}/stacks",), {"pull_requests": pulls}))["number"])
+        try:
+            return int(json.loads(self._post((f"repos/{repo}/stacks",), {"pull_requests": pulls}))["number"])
+        except _UNREADABLE as error:
+            raise _unreadable(error) from error
 
     def add_to_stack(self, repo: str, stack: int, pulls: Sequence[int]) -> None:
         """On top of it. Raises FetchError when GitHub refuses."""
@@ -689,29 +693,40 @@ class Store:
 
     def merge(self, repo: str, number: int, head: str, method: MergeMethod) -> bool:
         """Merges the pull request, with those under it in its registered stack, if `head` is still its latest commit.
-        Whether it is done: False when GitHub didn't say after a while. Raises FetchError when GitHub refuses: nothing is
-        merged then."""
+        Whether it is known to be done: False when GitHub didn't say after a while, or its answer was lost. Raises
+        FetchError when GitHub refuses: nothing is merged then."""
         address = f"repos/{repo}/pulls/{number}/merge-async"  # The usual way refuses those that are in a stack, even alone.
-        answer = json.loads(self._post((address,), {"sha": head, "merge_method": method.value.lower(), "merge_action": "direct_merge"}, "PUT"))
+        try:
+            answer = self._post((address,), {"sha": head, "merge_method": method.value.lower(), "merge_action": "direct_merge"}, "PUT")
+        except FetchError as error:
+            if error.status is None or error.status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+                return False
+            if error.status != HTTPStatus.CONFLICT:
+                raise
+            answer = error.output  # It is being merged already.
+        try:
+            request = parse_merge_request(answer)
+        except _UNREADABLE:
+            return False
+        id = request.id
         for _ in range(_MERGE_READS):
-            match answer["status"]:
-                case "merged":
-                    return True
-                case "failed":
-                    raise FetchError(answer["details"]["message"])
+            if request.progress is MergeProgress.MERGED:
+                return True
+            if request.progress is MergeProgress.FAILED or id is None:
+                raise FetchError(request.message)
             time.sleep(self.merge_wait_seconds)
             try:
-                answer = json.loads(self._download(("gh", "api", f"{address}/{answer['details']['uuid']}")))
-            except FetchError:
+                request = parse_merge_request(self._download(("gh", "api", f"{address}/{id}")))
+            except (FetchError, *_UNREADABLE):
                 pass  # It goes on all the same.
         return False
 
-    def show_merged(self, merged: Sequence[PullRequest], above: Sequence[PullRequest]) -> None:
+    def show_merged(self, merged: Sequence[PullRequest], left: Sequence[PullRequest]) -> None:
         """Takes the merged ones off the list, and reads again those that were stacked on them. When that fails, the next
         fetch does it."""
         self._merged |= {pr.id for pr in merged}
         try:
-            self.reread_settled([pr.id for pr in (*merged, *above)])
+            self.reread_settled([pr.id for pr in (*merged, *left)])
         except FetchError:
             pass
 
@@ -830,6 +845,8 @@ def _refusal(error: FetchError) -> str:
 
 def _not_downloaded(error: FetchError) -> FetchError:
     """GitHub sends logs from another address, which gh gives with a key to the log: only its host is shown."""
+    if "unknown flag" in str(error):
+        return FetchError("Reading why a check failed takes gh 2.97 or later: update it, then try again.")
     match = re.match(r'\w+ "https://([\w.-]+)[^"]*": (.*)', str(error), re.DOTALL)
     host, reason = (match[1], match[2]) if match else ("*.blob.core.windows.net", str(error))
     return FetchError(

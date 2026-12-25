@@ -213,6 +213,22 @@ class MergeMethod(Enum):
         return {MergeMethod.MERGE: "Create a merge commit", MergeMethod.SQUASH: "Squash and merge", MergeMethod.REBASE: "Rebase and merge"}[self]
 
 
+class MergeProgress(_GraphQLEnum):
+    PENDING = "pending"
+    MERGED = "merged"
+    FAILED = "failed"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
+@dataclass(frozen=True)
+class MergeRequest:
+    """A merge that GitHub was asked for."""
+
+    id: str | None  # What it goes on with; None when it is over at once.
+    progress: MergeProgress
+    message: str
+
+
 @dataclass(frozen=True)
 class Branch:
     repository_id: str  # GitHub's.
@@ -227,6 +243,7 @@ class MergeOptions:
     preferred: MergeMethod  # The one you last used there, if it's still allowed.
     deletable: Branch | None  # Its branch, when you can delete it, GitHub doesn't by itself, and it isn't a long-lived one.
     stacked_on_it: tuple[int, ...]  # Open pull requests, whoever opened them. Deleting its branch would close them.
+    is_deleted_by_github: bool  # Its branch, once it is merged.
 
 
 @dataclass(frozen=True)
@@ -480,20 +497,27 @@ def parse_merge_options(node: dict[str, Any], branch: str, long_lived_branches: 
     based_on_it = tuple(pull["number"] for pull in _nodes(head["pullRequests"])) if head else ()
     default_branch = head["defaultBranchRef"] if head else None
     is_long_lived = branch in long_lived_branches or (default_branch is not None and branch == default_branch["name"])
+    is_deleted_by_github = repository["deleteBranchOnMerge"] and not is_fork
     can_delete = (
         head is not None
         and node["headRef"] is not None
         and head["viewerPermission"] in ("ADMIN", "MAINTAIN", "WRITE")
         and (node["headRef"]["refUpdateRule"] or {"allowsDeletions": True})["allowsDeletions"]
         and not any(rule["type"] == "DELETION" for rule in _nodes(node["headRef"]["rules"]))
-        and (is_fork or not repository["deleteBranchOnMerge"])
+        and not is_deleted_by_github
     )
     return MergeOptions(
         methods=methods,
         preferred=last_used if last_used in methods else methods[0],
         deletable=Branch(head["id"], branch) if can_delete and not is_long_lived and not (is_fork and based_on_it) else None,
         stacked_on_it=() if is_fork or is_long_lived else based_on_it,
+        is_deleted_by_github=is_deleted_by_github,
     )
+
+
+def parse_merge_request(content: bytes) -> MergeRequest:
+    answer = json.loads(content)
+    return MergeRequest(answer["details"].get("uuid"), MergeProgress(answer["status"]), answer["details"]["message"])
 
 
 def parse_registered_stacks(content: bytes) -> RegisteredStack | None:
