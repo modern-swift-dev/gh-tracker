@@ -99,7 +99,7 @@ class Language(Enum):
     @property
     def hidden_by_default(self) -> Whitespace:
         """What can't change the meaning of code in it, as far as that can be told from a language."""
-        if self is Language.MARKDOWN:  # Two spaces end a line there, and a blank line a paragraph.
+        if self in (Language.MARKDOWN, Language.RESTRUCTURED_TEXT):  # A blank line ends a paragraph there, and spaces can have a meaning too.
             return Whitespace(0)
         return Whitespace.BLANK_LINES if self in _INDENTED else Whitespace.SPACING | Whitespace.BLANK_LINES
 

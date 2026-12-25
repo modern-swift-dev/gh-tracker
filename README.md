@@ -184,7 +184,7 @@ Changed images are never folded. `e` unfolds a file, or folds any other.
 | Language | Spacing and indentation | Blank lines |
 | --- | --- | --- |
 | Python, YAML, Makefile, Haskell, F#, Nim, Pug, Sass (`.sass`, not `.scss`), CoffeeScript, Elm, Starlark (Bazel) | Shown | Hidden |
-| Markdown | Shown | Shown |
+| Markdown, reStructuredText | Shown | Shown |
 | Everything else, unknown languages included | Hidden | Hidden |
 
 **Whitespace**, at the top of each file, changes both for that file's language, in every pull request; this browser remembers it. `w` shows every whitespace change in the pull request, whatever you chose, until you press it again, choose something in a menu or reload the page.

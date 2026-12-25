@@ -40,7 +40,7 @@ class DefaultTests(WhitespaceCase):
 
     def test_each_language_has_its_own(self) -> None:
         indented = ["a.py", "a.pyi", "a.yml", "a.YAML", "Makefile", "sub/GNUmakefile", "rules.mk", "a.hs", "a.fs", "a.fsx", "a.nim", "a.pug", "a.sass", "a.coffee", "a.elm", "BUILD.bazel", "rules.bzl", "sub/BUILD", "WORKSPACE"]
-        everything = ["README.md", "a.markdown"]
+        everything = ["README.md", "a.markdown", "index.rst"]
         nothing = ["a.swift", "a.scss", "a.ts", "a.json", "Dockerfile.dev", "a.unheard-of", "LICENSE", ".hidden", "script/build"]
         diff = self.in_files(*indented, *everything, *nothing)
         for path in indented:
