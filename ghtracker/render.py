@@ -44,6 +44,7 @@ class Controls:
     runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request, oldest first.
     drafts: Mapping[str, PullDrafts] = field(default_factory=dict)  # What you haven't sent yet, by the pull request's URL.
     left_with_drafts: tuple[PullDrafts, ...] = ()  # Those on pull requests that aren't on the page anymore.
+    notifications_problem: str = ""  # Why notifications can't be shown; empty when nothing is to be said.
 
 
 def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats | None) -> str:
@@ -68,6 +69,8 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         if controls.error
         else ""
     )
+    if controls.notifications_problem:
+        error += f'<p class="error" role="alert"><strong>Notifications can&#x27;t be shown.</strong> {escape(controls.notifications_problem)}</p>'
 
     return f"""<!doctype html>
 <html lang="en">
@@ -78,7 +81,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
 <title>PR tracker</title>
 <style>{(ASSETS / "style.css").read_text()}</style>
 </head>
-<body{" data-refreshing" if controls.refreshing else ""} data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}">
+<body{" data-refreshing" if controls.refreshing else ""} data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}" data-problem="{escape(controls.notifications_problem)}">
 <div class="wrap">
   <header class="top">
     <div>

@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from ghtracker.config import ROOT, Config
 from ghtracker.github import FetchError, Store
+from ghtracker.notifier import Notifier, NotifierError
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification
 
@@ -291,6 +292,31 @@ def _first_checks(node: dict[str, Any], are_missing: bool) -> dict[str, Any]:
     return node
 
 
+class Mac:
+    """The commands that compile and start the app that shows notifications, and what macOS says of them."""
+
+    def __init__(self) -> None:
+        self.has_tools = True
+        self.compiler_error = ""
+        self.answer = "allowed"  # What the app says once started.
+        self.compiled = 0
+        self.shown: list[Notification] = []
+
+    def __call__(self, *command: str) -> None:
+        match command[0]:
+            case "xcode-select" if not self.has_tools:
+                raise NotifierError("xcode-select: error: unable to get active developer directory")
+            case "swiftc" if self.compiler_error:
+                raise NotifierError(self.compiler_error)
+            case "swiftc":
+                self.compiled += 1
+            case "open":
+                Path(command[command.index("--stdout") + 1]).write_text(self.answer + "\n")
+                arguments = command[command.index("--args") + 1 :]
+                if self.answer == "allowed" and len(arguments) == 3:
+                    self.shown.append(Notification(*arguments))
+
+
 class ReviewCase(unittest.TestCase):
     """acme/app has a file on main, and is cloned where GHT_WORKDIR says. Tests add pull requests."""
 
@@ -317,7 +343,7 @@ class ReviewCase(unittest.TestCase):
         self.build = self.tmp / "build"
         self.build.mkdir()
         self.github = GitHub(self.build)
-        self.notified: list[Notification] = []  # In place of macOS.
+        self.mac = Mac()
         self.port = _free_port()
         self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=f"{self.tmp}/work/{{owner}}/{{name}}", agents=(), default_agent="claude",
                              daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset())
@@ -331,7 +357,7 @@ class ReviewCase(unittest.TestCase):
     def serve(self) -> None:
         """Starts the server, again if it was running: nothing is left but what it saved."""
         self.stop()
-        self.app: App = make_app(self.config, self.github, self.build, self.tmp / "drafts", token="secret", notify=self.notified.append)
+        self.app: App = make_app(self.config, self.github, self.build, self.tmp / "drafts", token="secret", notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -360,9 +386,12 @@ class ReviewCase(unittest.TestCase):
         """Fetches the list, then the code and descriptions of its pull requests."""
         self.github.refresh()
         self.assertIsNone(self.github.last_error)
-        for thread in threading.enumerate():
-            if thread.name == "prefetch":
-                thread.join(30)
+        _wait_for("prefetch")
+
+    @property
+    def notified(self) -> list[Notification]:
+        _wait_for("notifier")
+        return self.mac.shown
 
     def get(self, path: str, headers: dict[str, str] | None = None) -> tuple[int, str]:
         status, body, _ = self.fetch("GET", path, headers)
@@ -390,6 +419,13 @@ class ReviewCase(unittest.TestCase):
         status, body = self.get(f"/review/acme/app/{number}/file?{shown_query(diff)}&path={quote(path, safe='')}")
         self.assertEqual(status, 200, body)
         return body
+
+
+def _wait_for(name: str) -> None:
+    """What the threads of that name do in the background."""
+    for thread in threading.enumerate():
+        if thread.name == name:
+            thread.join(30)
 
 
 def git(path: Path, *arguments: str) -> str:

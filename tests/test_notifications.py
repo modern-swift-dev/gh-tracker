@@ -3,14 +3,19 @@ runs. How macOS shows them is checked by hand."""
 
 from __future__ import annotations
 
+import json
+import re
+import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 from ghtracker.config import load_config
-from ghtracker.server import keep_fetching
+from ghtracker.server import LocalServer, _handler, keep_fetching
 from ghtracker.watch import Notification
 
 from .review_case import ME, ReviewCase, user
@@ -193,3 +198,70 @@ class NotificationTests(ReviewCase):
         env.write_text("GHT_NOTIFICATIONS=maybe\n")
         with self.assertRaises(ValueError):
             load_config(env)
+
+
+class ProblemTests(ReviewCase):
+    """Why notifications can't be shown, in the page."""
+
+    def problem(self) -> str:
+        """What the page says once the notifier is done, as the status it asks for does."""
+        _ = self.notified
+        _, page = self.get("/")
+        found = re.search(r'<p class="error" role="alert"><strong>Notifications can&#x27;t be shown.</strong> (.*?)</p>', page, re.DOTALL)
+        said = unescape(found[1]) if found else ""
+        self.assertEqual(json.loads(self.get("/status")[1])["problem"], said)
+        return said
+
+    def start(self) -> None:
+        self.serve()
+        assert self.app.notifier is not None
+        self.app.notifier.check()
+        self.github.refresh()
+
+    def test_nothing_is_said_when_they_can_be(self) -> None:
+        self.start()
+        self.assertEqual(self.problem(), "")
+        self.assertEqual((self.mac.compiled, self.notified), (1, []))
+
+    def test_when_macos_does_not_allow_them(self) -> None:
+        self.mac.answer = "denied"
+        self.start()
+        self.assertIn("System Settings > Notifications > gh-tracker", self.problem())
+        self.assertIn("GHT_NOTIFICATIONS=off", self.problem())
+
+    def test_when_the_developer_tools_are_missing(self) -> None:
+        self.mac.has_tools = False
+        self.start()
+        self.assertIn("xcode-select --install", self.problem())
+
+    def test_when_the_app_cannot_be_compiled_or_started(self) -> None:
+        self.mac.compiler_error = "main.swift:4:1: error: no such module <'UserNotifications'>"
+        self.start()
+        self.assertIn(self.mac.compiler_error, self.problem())
+        self.mac.compiler_error, self.mac.answer = "", ""
+        self.get("/status")
+        self.assertIn("stopped without an answer", self.problem())
+
+    def test_one_that_was_refused_is_said_too(self) -> None:
+        self.start()
+        self.assertEqual(self.problem(), "")
+        self.mac.answer = "denied"
+        self.add_pull(1, self.origin.commit_aside({"a.txt": "a\n"}), reviewRequests=asking({"login": ME}))
+        self.github.refresh()
+        self.assertIn("System Settings", self.problem())
+
+    def test_it_goes_away_once_they_can_be_shown_again(self) -> None:
+        self.mac.answer = "denied"
+        self.start()
+        self.assertNotEqual(self.problem(), "")
+        self.mac.answer = "allowed"
+        self.assertEqual(json.loads(self.get("/status")[1])["problem"], "")
+        self.assertEqual(self.problem(), "")
+
+    def test_nothing_is_said_when_they_are_off(self) -> None:
+        self.app = replace(self.app, notifier=None)
+        self.stop()
+        self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.github.refresh()
+        self.assertEqual(self.problem(), "")

@@ -1,5 +1,6 @@
-// Shows a notification: notifier.py starts it with a title, a text, and the page to open. A click on the notification
-// starts it again, without them, and hands it that page.
+// Shows a notification: notifier.py starts it with a title, a text, and the page to open, or with "check" to only find
+// out whether macOS allows it. It prints "allowed", "denied" or what went wrong. A click on the notification starts it
+// again, with nothing, and hands it that page.
 import AppKit
 import UserNotifications
 
@@ -13,18 +14,25 @@ final class Notifier: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
 
     func applicationDidFinishLaunching(_: Notification) {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        guard arguments.count == 3 else {
+        guard !arguments.isEmpty else {
             // Started by a click, which quits once it opened its page. Or by hand: there is nothing to do.
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { NSApp.terminate(nil) }
             return
         }
-        let content = UNMutableNotificationContent()
-        content.title = arguments[0]
-        content.body = arguments[1]
-        content.userInfo = [Self.page: arguments[2]]
-        center.requestAuthorization(options: [.alert]) { [center] isAllowed, _ in
-            guard isAllowed else { return Self.quit() }
-            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { _ in Self.quit() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5 * 60) { Self.quit(saying: "denied") }  // You didn't answer.
+        center.requestAuthorization(options: [.alert]) { [center] isAllowed, error in
+            guard isAllowed else {
+                let isRefusal = error == nil || (error as? UNError)?.code == .notificationsNotAllowed
+                return Self.quit(saying: isRefusal ? "denied" : error!.localizedDescription)
+            }
+            guard arguments.count == 3 else { return Self.quit(saying: "allowed") }
+            let content = UNMutableNotificationContent()
+            content.title = arguments[0]
+            content.body = arguments[1]
+            content.userInfo = [Self.page: arguments[2]]
+            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
+                Self.quit(saying: error?.localizedDescription ?? "allowed")
+            }
         }
     }
 
@@ -37,7 +45,7 @@ final class Notifier: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             NSWorkspace.shared.open(url)
         }
         done()
-        Self.quit()
+        DispatchQueue.main.async { NSApp.terminate(nil) }
     }
 
     /// A page of gh-tracker's; nil for any other address.
@@ -50,8 +58,11 @@ final class Notifier: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         return url
     }
 
-    private static func quit() {
-        DispatchQueue.main.async { NSApp.terminate(nil) }
+    private static func quit(saying answer: String) {
+        DispatchQueue.main.async {
+            print(answer)
+            NSApp.terminate(nil)  // Which writes what is printed.
+        }
     }
 }
 

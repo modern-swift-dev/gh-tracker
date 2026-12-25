@@ -273,8 +273,9 @@
       for (;;) {
         const status = await (await fetch("/status")).json();
         if (!status.refreshing) {
-          // Newer data, or an agent that started or ended since the page was made.
-          if (waiting || status.fetched_at !== generated.dateTime || status.running !== document.body.dataset.running) showNewData();
+          // Newer data, an agent that started or ended since the page was made, or notifications that work again or stopped to.
+          const { running, problem } = document.body.dataset;
+          if (waiting || status.fetched_at !== generated.dateTime || status.running !== running || status.problem !== problem) showNewData();
           return;
         }
         waiting = true;
@@ -287,10 +288,8 @@
       checking = false;
     }
   };
-  if (waiting) {
-    busy(true);
-    check();
-  }
+  if (waiting) busy(true);
+  if (waiting || document.body.dataset.problem) check(); // You may have solved the problem since the server met it.
   setInterval(() => document.visibilityState === "visible" && check(), 60 * 1000);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && check());
 

@@ -35,7 +35,7 @@ from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, within_window, without_failing_checks
-from .watch import Notification, Watch
+from .watch import Watch
 from .whitespace import WhitespaceView
 
 BUILD_DIR = ROOT / "build"
@@ -64,21 +64,18 @@ class App:
     drafts: Drafts
     runs_dir: Path
     watch: Watch
+    notifier: Notifier | None  # None when notifications are off.
     # Sent with every POST. Other web pages cannot read it or set the header, so they
     # cannot make this server refresh or launch agents on your behalf.
     token: str
 
 
-def _ignore(notification: Notification) -> None:
-    pass
-
-
-def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, token: str, notify: Callable[[Notification], None]) -> App:
+def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, token: str, notifier: Notifier | None) -> App:
     clones = Clones(config.workdir_template, build_dir)
     drafts = Drafts(drafts_dir)
     reviews = Reviews(store, clones, drafts, build_dir / "runs")
     snoozes = Snoozes(build_dir / "snoozed.json")
-    watch = Watch(store, snoozes, notify)
+    watch = Watch(store, snoozes, notifier.notify if notifier else lambda notification: None)
     store.on_page_saved = reviews.prefetch_in_background
     store.on_fetched = watch.fetched
     return App(
@@ -89,6 +86,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, to
         drafts=drafts,
         runs_dir=build_dir / "runs",
         watch=watch,
+        notifier=notifier,
         token=token,
     )
 
@@ -117,10 +115,11 @@ class LocalServer(ThreadingHTTPServer):
 def serve(config: Config) -> None:
     store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds, config.long_lived_branches)
     address = f"http://127.0.0.1:{config.port}"
-    notify = Notifier(BUILD_DIR, address).notify if config.notifications else _ignore
-    app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, token=secrets.token_urlsafe(24), notify=notify)
+    notifier = Notifier(BUILD_DIR, address) if config.notifications else None
+    app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
-    if config.notifications:
+    if notifier:
+        notifier.check()
         keep_fetching(store, _FRESHNESS_CHECK_SECONDS)
     print(f"Serving on {address} (Ctrl-C to stop)", file=sys.stderr)
     try:
@@ -264,6 +263,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         agents=tuple(a.name for a in app.config.agents),
         default_agent=app.config.default_agent,
         error=app.store.last_error,
+        notifications_problem=_notifications_problem(app),
         refreshing=refreshing,
         cache_ttl_seconds=app.config.cache_ttl_seconds,
         follow_window=query.window,
@@ -282,6 +282,13 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     )
     items = [item for item in picked if item.lane.view is query.view]
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
+
+
+def _notifications_problem(app: App) -> str:
+    """Why notifications can't be shown and what to do about it; empty when they can, or are off."""
+    if app.notifier is None or app.notifier.problem is None:
+        return ""
+    return f"{app.notifier.problem}\nGHT_NOTIFICATIONS=off in .env turns them off."
 
 
 def _waiting_for_review(app: App) -> list[TriagedPR]:
@@ -334,10 +341,12 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             # Open pages ask every minute: this is also what keeps a page left open up to date.
             refreshing = app.store.refresh_in_background_if_stale()
             fetched_at = app.store.fetched_at()
+            if app.notifier and app.notifier.problem:
+                app.notifier.check(wait_seconds=2)  # You may have solved it since.
             running = [run.id for run in recent_runs(app.runs_dir, datetime.now(UTC)) if run.is_running]
             self._json(
                 HTTPStatus.OK,
-                {"refreshing": refreshing, "fetched_at": fetched_at.isoformat() if fetched_at else None, "running": " ".join(running)},
+                {"refreshing": refreshing, "fetched_at": fetched_at.isoformat() if fetched_at else None, "running": " ".join(running), "problem": _notifications_problem(app)},
             )
 
         def _cache_ready(self) -> bool:

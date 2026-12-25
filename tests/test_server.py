@@ -121,7 +121,7 @@ class ServerTests(unittest.TestCase):
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
-        self.app = make_app(config, store, self.cache, self.cache / "drafts", token="secret", notify=lambda notification: None)
+        self.app = make_app(config, store, self.cache, self.cache / "drafts", token="secret", notifier=None)
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -254,7 +254,7 @@ class ServerTests(unittest.TestCase):
         for path in self.cache.iterdir():
             os.utime(path, (0, 0))  # The page stayed open: its data got older than the TTL.
         status = json.loads(self.request("GET", "/status", host)[1])
-        self.assertEqual(status, {"refreshing": True, "fetched_at": "1970-01-01T00:00:00+00:00", "running": ""})
+        self.assertEqual(status, {"refreshing": True, "fetched_at": "1970-01-01T00:00:00+00:00", "running": "", "problem": ""})
         store.done.wait(5)
         self.assertEqual(store.fetches, 1)
 

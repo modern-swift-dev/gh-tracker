@@ -136,9 +136,9 @@ While the server runs, macOS notifies you when a PR newly needs you, even with n
 - **What you do here is silent,** but what comes of it later isn't: checks that fail after your re-run do notify, as they do after your push.
 - **The first fetch after a start is silent:** it only shows where things stand.
 
-A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac the first time, which takes Apple's developer tools, and again when it changes. macOS then asks whether gh-tracker may send you notifications. It only ever opens pages of this server.
+A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac when the server first starts, which takes Apple's developer tools, and again when it changes. macOS then asks once whether gh-tracker may send you notifications: closing that question counts as a no, which you can change in **System Settings > Notifications > gh-tracker**. It only ever opens pages of this server.
 
-Without the tools or your permission, everything else works. `GHT_NOTIFICATIONS=off` in `.env` turns notifications off, and the server then only fetches when a page asks. For quiet hours, use a macOS Focus.
+Without the tools or your permission, everything else works, and the page says why notifications can't be shown and what to do. That goes away once they can be, without a restart: the page checks every minute, and when you reload it. `GHT_NOTIFICATIONS=off` in `.env` turns notifications off, and the server then only fetches when a page asks. For quiet hours, use a macOS Focus.
 
 ### Filters and rows
 
