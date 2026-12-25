@@ -24,11 +24,12 @@ class Shown:
     ignore_space: bool = False
     split: bool = False  # Old and new versions side by side.
     tree: bool = False  # Files in a tree of folders, not in a list.
+    old_base: str | None = None  # Where the pull request started when it was at `old`, to show what it changed since.
 
     @property
     def is_whole(self) -> bool:
         """Whether it starts where the pull request does."""
-        return self.old == self.base
+        return self.old == self.base and self.old_base is None
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,8 @@ class CommitStrip:
     listed: tuple[Commit, ...]
     hidden: int  # Merges of the base branch.
     picked: tuple[Commit, ...] = ()  # In a row; none for the whole diff.
+    is_reviewed: bool = False  # Whether you did once.
+    is_since_review: bool = False  # Whether the diff is what changed since.
 
     @classmethod
     def of(cls, commits: Sequence[Commit]) -> CommitStrip:
@@ -49,6 +52,20 @@ class CommitStrip:
         """Narrowed to the commits between two of them, in either order; to none when it lacks one."""
         places = sorted(index for index, commit in enumerate(self.listed) if commit.oid in (first, last))
         return replace(self, picked=self.listed[places[0] : places[-1] + 1] if len(places) == len({first, last}) else ())
+
+
+def changes_differ(then: FileChange | None, now: FileChange | None, hunks_then: Sequence[Hunk], hunks_now: Sequence[Hunk]) -> bool:
+    """Whether what a pull request does to a file isn't what it once did, wherever in the file that is: its base branch
+    can have changed the rest."""
+    if then is None or now is None:
+        return then is not now
+    if then.is_binary or now.is_binary or then.is_submodule or now.is_submodule:
+        return then.new_oid != now.new_oid
+    return (then.kind, then.new_mode, _changed_lines(hunks_then)) != (now.kind, now.new_mode, _changed_lines(hunks_now))
+
+
+def _changed_lines(hunks: Sequence[Hunk]) -> list[tuple[LineKind, str, bool]]:
+    return [(line.kind, line.text, line.ends_file) for hunk in hunks for line in hunk.lines if line.kind is not LineKind.CONTEXT]
 
 
 class Noise(Enum):

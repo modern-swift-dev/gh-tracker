@@ -8,12 +8,13 @@ from collections import defaultdict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
-from .git import Clone, Clones, FileChange, GitError, PullRef, changes, commits, count_commits, file_lines, generated, hunks, is_ancestor, merge_base, search, touched, writers
+from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, changes, commits, count_commits, file_lines, generated, hunks, is_ancestor, merge_base, search, touched, writers
 from .github import DetailedPR, FetchError, Store
-from .model import PullRequestState
+from .model import PullRequestState, Review
 from .render_review import Notice, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_unchanged
-from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, Side, found_lines, in_reading_order, noise_of, with_gaps, within_gap
+from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, Side, changes_differ, found_lines, in_reading_order, noise_of, with_gaps, within_gap
 from .triage import TriagedPR
 
 
@@ -101,20 +102,26 @@ class Reviews:
         except GitError:
             return {"head": head, "count": None}
 
-    def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, ignore_space: bool = False, split: bool = False, tree: bool = False) -> str:
+    def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, since_review: bool = False, ignore_space: bool = False, split: bool = False, tree: bool = False) -> str:
         """The files, as HTML, and their diffs unless there is too much to read on one page: the page then asks for
         them one at a time. `wanted` is a commit it must at least have, when GitHub gave a later one than the list, and
-        `picked` the first and last commits to narrow it to. Raises ReviewError."""
+        `picked` the first and last commits to narrow it to; `since_review`, to what changed since you last reviewed it.
+        Raises ReviewError."""
         try:
-            clone, whole, problem = self._shown(key, wanted)
+            clone, item, tips, base = self._opened(key, wanted)
+            whole, problem = Shown(base=base, old=base, new=tips.head), tips.problem
+            review = item.unseen_commits.last_review if item.unseen_commits else None
             notices = [Notice("Its latest commits could not be fetched: this is as last fetched.", problem)] if problem else []
-            strip = CommitStrip.of(commits(clone, (whole.base,), whole.new))
+            strip = replace(CommitStrip.of(commits(clone, (whole.base,), whole.new)), is_reviewed=review is not None)
             shown = replace(whole, ignore_space=ignore_space, split=split, tree=tree)
-            if picked:
-                try:
+            try:
+                if since_review:
+                    shown = self._since(clone, key.number, review, tips, shown)
+                    strip = replace(strip, is_since_review=True)
+                elif picked:
                     strip, shown = _narrowed(clone, shown, strip.pick(*picked))
-                except ReviewError as error:
-                    notices.append(Notice("This is the whole diff.", str(error)))
+            except ReviewError as error:
+                notices.append(Notice("This is the whole diff.", str(error)))
             files = _files(clone, shown)
             layout = Layout.of(files)
             bodies = _bodies(clone, shown, [file.change for file in files if file.noise is None]) if layout is Layout.SINGLE else {}
@@ -174,8 +181,9 @@ class Reviews:
             clone = self._clones.find(key.repo)
             file = next((file for file in _changes(clone, shown) if file.path == path), None)
             commit, name = (shown.new, path) if side is Side.NEW else (shown.old, file.old_path if file else path)
-            own = {commit.oid: commit for commit in commits(clone, (shown.base,), commit)}
-            by_line = writers(clone, shown.base, commit, name) if own else ()
+            base = shown.old_base if side is Side.OLD and shown.old_base else shown.base
+            own = {commit.oid: commit for commit in commits(clone, (base,), commit)}
+            by_line = writers(clone, base, commit, name) if own else ()
             if not 1 <= line <= len(by_line) or (found := own.get(by_line[line - 1])) is None:
                 return {}
             return {"commit": found.oid, "title": found.title, "author": found.author, "date": found.authored_at.isoformat()}
@@ -197,11 +205,28 @@ class Reviews:
         cached = self._store.cached_details(key.repo, key.number)
         return cached if cached and cached.details.state is PullRequestState.MERGED else self._read(key)
 
-    def _shown(self, key: PullKey, wanted: str | None) -> tuple[Clone, Shown, str | None]:
-        """What to show, where it is, and why it may not be the latest."""
+    def _since(self, clone: Clone, number: int, review: Review | None, tips: Tips, shown: Shown) -> Shown:
+        """What the pull request changed since that review. Raises ReviewError when that can't be told."""
+        if review is None:
+            raise ReviewError("You haven’t reviewed this pull request.")
+        gone = "GitHub no longer has the commit you last reviewed."
+        if review.commit_oid is None:
+            raise ReviewError(gone)
+        try:
+            self._clones.fetch_commit(clone, number, review.commit_oid)
+        except GitError as error:
+            raise ReviewError(gone if "not our ref" in str(error) else f"The commit you last reviewed could not be fetched: {error}") from error
+        return replace(shown, old=review.commit_oid, old_base=merge_base(clone, review.commit_oid, tips.base))
+
+    def _opened(self, key: PullKey, wanted: str | None) -> tuple[Clone, TriagedPR, Tips, str]:
+        """The clone it is in, its commits, and where it starts from its base branch."""
         clone = self._clones.find(key.repo)
         item = self._store.snapshot().find(key.url)
-        pull = _pull_ref(item) if item else _detailed_ref(self._unlisted(key))
+        if item:
+            pull = _pull_ref(item)
+        else:
+            unlisted = self._unlisted(key)
+            item, pull = unlisted.item, _detailed_ref(unlisted)
         tips = self._clones.pull(clone, replace(pull, head_oid=wanted) if wanted else pull)
         base = merge_base(clone, tips.head, tips.base)
         if base == tips.head and pull.base_oid is None:
@@ -213,7 +238,7 @@ class Reviews:
             if detailed is not None and detailed.details.state is not PullRequestState.OPEN:
                 tips = self._clones.pull(clone, _detailed_ref(detailed))
                 base = merge_base(clone, tips.head, tips.base)
-        return clone, Shown(base=base, old=base, new=tips.head), tips.problem
+        return clone, item, tips, base
 
 
 def _pull_ref(item: TriagedPR) -> PullRef:
@@ -241,9 +266,25 @@ def _changes(clone: Clone, shown: Shown) -> tuple[FileChange, ...]:
     files = changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space)
     if shown.is_whole:
         return files
+    if shown.old_base:
+        return _changed_since(clone, shown, shown.old_base)
     by_commit = touched(clone, tuple(commit.oid for commit in commits(clone, (shown.old, shown.base), shown.new)))
     names = frozenset[str]().union(*by_commit.values())
     return tuple(file for file in files if file.path in names or file.old_path in names)
+
+
+@lru_cache(maxsize=16)
+def _changed_since(clone: Clone, shown: Shown, old_base: str) -> tuple[FileChange, ...]:
+    """The files that differ because the pull request changes them otherwise than it did, not because its base branch did."""
+    then, now = (changes(clone, base, commit, attributes=shown.base) for base, commit in ((old_base, shown.old), (shown.base, shown.new)))
+    by_path_then, by_path_now = ({file.path: file for file in files} for files in (then, now))
+    differing = changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space)
+    hunks_then = hunks(clone, old_base, shown.old, [by_path_then[file.old_path] for file in differing if file.old_path in by_path_then])
+    hunks_now = hunks(clone, shown.base, shown.new, [by_path_now[file.path] for file in differing if file.path in by_path_now])
+    return tuple(
+        file for file in differing
+        if changes_differ(by_path_then.get(file.old_path), by_path_now.get(file.path), hunks_then.get(file.old_path, ()), hunks_now.get(file.path, ()))
+    )
 
 
 def _files(clone: Clone, shown: Shown) -> list[ReviewedFile]:

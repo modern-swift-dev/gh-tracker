@@ -128,7 +128,7 @@ Two badges in **Review requested** say when your review unblocks more than itsel
 
 Click a comment count to read them; click a comment to open it on GitHub. Click the failing-checks count to list every failing check, each linking to that check's page.
 
-**Unseen commits** are the commits pushed since your last review. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count links to the changes in just those commits. If the branch was force-pushed since the review, every commit counts as unseen and the link goes to the commit list.
+**Unseen commits** are the commits pushed since your last review. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
 
 The icon in front of each pull request is its merge status. Hover it to see why.
 
@@ -193,6 +193,12 @@ The whole diff is what opens. A line above it says how many commits there are, a
 - **Commits,** next to a file's name, lists only the commits that touched it.
 - **The commit that wrote the current line** is at the bottom of the page, for lines the pull request wrote. A line is current after `n` or `p`, or a click on its number.
 
+### Since your last review
+
+`u` shows only what the pull request changed since you last reviewed it, from the commit you reviewed to its latest; `u` again goes back to the whole diff. The **unseen commits** on the list open it too, and its address ends with `?since=review`.
+
+It shows the files that the pull request doesn't change the way it did then. Those that only its base branch changed since, by a merge or a rebase, are left out. After a force-push, the commit you reviewed is fetched by its hash. When GitHub no longer has it, the page says so and shows the whole diff.
+
 ### Keys
 
 They do nothing while you type in a field, and none sends anything to GitHub by itself.
@@ -209,6 +215,7 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `e` | Fold or unfold the file |
 | `m` | Show more lines around the change |
 | `o` | Open or close the list of commits |
+| `u` | Switch between what's new since your last review and the whole diff |
 | `t` | Switch the files between list and tree |
 | `f` | Filter the list of files |
 | `/` | Search the whole pull request |

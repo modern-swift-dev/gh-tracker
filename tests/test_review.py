@@ -9,7 +9,8 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import quote, unquote
 
-from .review_case import Files, ReviewCase, file_part, git, repository, shown_query
+from .review_case import ME, Files, ReviewCase, file_part, git, repository, shown_query
+from .test_triage import review
 
 
 class SingleDiffTests(ReviewCase):
@@ -615,6 +616,72 @@ class CommitTests(ReviewCase):
         narrowed = self.diff(1, f"?commits={self.second}")
         self.assertEqual(self.writer(narrowed, "one.txt", "LEFT", 1), self.first)
         self.assertIsNone(self.writer(self.diff(1, f"?commits={self.first}"), "shared.txt", "LEFT", 1))
+
+
+class SinceReviewTests(ReviewCase):
+    """You reviewed the pull request at `reviewed`. main changed since."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.shared = "".join(f"{n}\n" for n in range(1, 21))
+        self.origin.commit({"shared.txt": self.shared, "base.txt": "a\n"})
+        self.origin.git("switch", "-qc", "feature")
+        self.reviewed = self.origin.commit({"one.txt": "1\n", "kept.txt": "same\n", "shared.txt": self.shared + "feature\n", "dropped.txt": "x\n"}, "First")
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"base.txt": "b\n", "shared.txt": "main\n" + self.shared}, "On main")
+        self.origin.git("switch", "-q", "feature")
+
+    def review(self, head: str, reviewer: str = ME, commit: str | None = None) -> None:
+        self.add_pull(1, self.origin.open_pull(1, head), reviews={"nodes": [review(reviewer, "COMMENTED", on=commit or self.reviewed)]})
+        self.refresh()
+
+    def files(self, html: str) -> list[str]:
+        return sorted(re.findall(r'<article [^>]*data-file="([^"]+)"', html))
+
+    def test_only_what_changed_since(self) -> None:
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.review(self.origin.commit({"one.txt": "1\n2\n", "dropped.txt": None}, "Second"))
+        self.assertIn('id="since-review"', self.diff(1))
+        html = self.diff(1, "?since=review")
+        self.assertEqual(self.files(html), ["dropped.txt", "one.txt"])
+        self.assertNotIn('data-n="1"></i><i data-n=""></i><code>1<', html)
+        self.assertIn("Changes since your last review", html)
+        self.assertIn('id="whole-diff"', html)
+        self.assertIn(">2<", self.file(1, html, "one.txt"))
+        self.assertEqual(self.get(f"/review/acme/app/1/file?{shown_query(html)}&path=shared.txt")[0], 404)
+        self.assertIn('href="/review/acme/app/1?since=review"', self.get("/?view=reviews")[1])
+
+    def test_after_a_force_push_the_reviewed_commit_is_fetched(self) -> None:
+        self.origin.git("reset", "-q", "--hard", "main")
+        rebased = self.origin.commit({"one.txt": "new\n", "kept.txt": "same\n", "shared.txt": "main\n" + self.shared + "feature\n", "dropped.txt": "x\n"}, "Rebased")
+        self.review(rebased)
+        self.assertNotIn(self.reviewed, git(self.clone, "rev-list", "--all"))
+        self.assertEqual(self.files(self.diff(1, "?since=review")), ["one.txt"])
+
+    def test_github_no_longer_has_the_reviewed_commit(self) -> None:
+        self.review(self.origin.commit({"one.txt": "2\n"}), commit="1" * 40)
+        html = self.diff(1, "?since=review")
+        self.assertIn("GitHub no longer has the commit you last reviewed.", html)
+        self.assertEqual(self.files(html), ["dropped.txt", "kept.txt", "one.txt", "shared.txt"])
+
+    def test_nothing_changed(self) -> None:
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.review(self.origin.head)
+        html = self.diff(1, "?since=review")
+        self.assertIn("Nothing changed since your last review.", html)
+        self.assertIn('id="whole-diff"', html)
+
+    def test_not_offered_before_you_review_it(self) -> None:
+        self.review(self.origin.commit({"one.txt": "2\n"}), reviewer="alice")
+        self.assertNotIn('id="since-review"', self.diff(1))
+        self.assertIn("You haven’t reviewed this pull request.", self.diff(1, "?since=review"))
+
+    def test_the_layout_follows_what_is_shown(self) -> None:
+        self.origin.commit({"big.txt": "x\n" * 2000})
+        self.reviewed = self.origin.head
+        self.review(self.origin.commit({"one.txt": "2\n"}))
+        self.assertIn('data-layout="files"', self.diff(1))
+        self.assertIn('data-layout="single"', self.diff(1, "?since=review"))
 
 
 class PrefetchTests(ReviewCase):

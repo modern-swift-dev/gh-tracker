@@ -677,8 +677,9 @@ def _commits_stat(item: TriagedPR) -> str:
     text = f"{unseen.count}+ unseen commits" if unseen.at_least else plural(unseen.count, "unseen commit")
     if not unseen.count:
         return f'<span class="stat zero" title="{escape(unseen.hint)}">{_ICON_COMMIT}{text}</span>'
+    url = review_path(item.pr.repo, item.pr.number) + ("?since=review" if unseen.last_review else "")
     return (
-        f'<a class="stat unseen" href="{escape(unseen.url)}" target="_blank" rel="noopener" title="{escape(unseen.hint)}">'
+        f'<a class="stat unseen" href="{escape(url)}" title="{escape(unseen.hint)}">'
         f"{_ICON_COMMIT}{text}</a>"
     )
 

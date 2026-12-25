@@ -132,9 +132,10 @@ def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bod
     warnings = "".join(f'<p class="problem reason" role="alert"><strong>{escape(notice.what)}</strong> {escape(notice.reason)}</p>' for notice in notices)
     above = f'<div class="above" data-base="{shown.base}" data-head="{head}">{warnings}{_commit_strip(strip)}</div>'
     if not files:
-        return f'{above}<p class="loading">{"They change" if len(strip.picked) > 1 else "It changes"} no file.</p>'
+        none = "Nothing changed since your last review." if strip.is_since_review else "They change no file." if len(strip.picked) > 1 else "It changes no file."
+        return f'{above}<p class="loading">{none}</p>'
     articles = "".join(_file(file, bodies.get(file.change.path)) for file in files)
-    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + ("&space=hide" if shown.ignore_space else "") + ("&view=split" if shown.split else "") + ("&files=tree" if shown.tree else "")
+    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + (f"&was={shown.old_base}" if shown.old_base else "") + ("&space=hide" if shown.ignore_space else "") + ("&view=split" if shown.split else "") + ("&files=tree" if shown.tree else "")
     space = '<p class="space">Whitespace-only changes are hidden (<kbd>w</kbd>).</p>' if shown.ignore_space else ""
     return f"""{above}<nav class="files" aria-label="Files"><h2>{plural(len(files), "file")}<button type="button" class="link" id="switch-files" title="Switch between list and tree (t)">{"List" if shown.tree else "Tree"}</button></h2>
 <input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{space}{_file_tree(Folder.tree(files)) if shown.tree else _file_list(files)}</nav>
@@ -156,8 +157,13 @@ def _commit_strip(strip: CommitStrip) -> str:
         first, last = (strip.listed.index(commit) + 1 for commit in (picked[0], picked[-1]))
         which = f"<strong>{f'Commit {first}' if first == last else f'Commits {first} to {last}'} of {len(strip.listed)}</strong>"
         which += f"<span>{escape(picked[0].title)}</span>" if first == last else ""
-        which += '<button type="button" class="link" id="whole-diff">Show the whole diff</button>'
         message = f'<p class="message">{escape(picked[0].body)}</p>' if first == last and picked[0].body else ""
+    if strip.is_since_review:
+        which = "<strong>Changes since your last review</strong>"
+    elif strip.is_reviewed:
+        which += '<button type="button" class="link" id="since-review" title="Show only what changed since (u)">Since your last review</button>'
+    if picked or strip.is_since_review:
+        which += '<button type="button" class="link" id="whole-diff">Show the whole diff</button>'
     hidden = f'<p class="none">{plural(strip.hidden, "merge")} of the base branch {"isn’t" if strip.hidden == 1 else "aren’t"} listed.</p>' if strip.hidden else ""
     return f"""<section class="commits" aria-label="Commits"><p class="summary"><button type="button" class="link" id="show-commits" aria-expanded="false" title="List the commits (o)">{plural(len(strip.listed), "commit")}</button>{which}</p>{message}
 <div id="commit-list" hidden><p class="none">Click one to see only its changes, then Shift-click another for all those between them.</p>

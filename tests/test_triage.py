@@ -290,16 +290,16 @@ class MergeStatusTests(unittest.TestCase):
 
 
 class UnseenCommitsTests(unittest.TestCase):
-    URL = "https://github.com/acme/app/pull/1"
-
     def test_reviewer_counts_commits_since_their_last_review(self) -> None:
         pr = make_pr(reviews={"nodes": [review(ME, "COMMENTED", on="c1"), review("alice", "APPROVED", on="c3")]})
         unseen = unseen_of(pr, Role.REVIEWER)
-        self.assertEqual((unseen.count, unseen.url), (2, f"{self.URL}/files/c1..c3"))
+        self.assertEqual(unseen.count, 2)
+        assert unseen.last_review is not None
+        self.assertEqual(unseen.last_review.commit_oid, "c1")
 
     def test_reviewer_who_never_reviewed_has_not_seen_any(self) -> None:
         unseen = unseen_of(make_pr(), Role.REVIEWER)
-        self.assertEqual((unseen.count, unseen.url), (3, f"{self.URL}/commits"))
+        self.assertEqual((unseen.count, unseen.last_review), (3, None))
 
     def test_not_counted_on_your_own(self) -> None:
         pr = make_pr(reviews={"nodes": [review("bob", "APPROVED", on="c2")]})
@@ -312,7 +312,7 @@ class UnseenCommitsTests(unittest.TestCase):
     def test_force_push_makes_every_commit_unseen(self) -> None:
         pr = make_pr(reviews={"nodes": [review(ME, "APPROVED", on="gone")]})
         unseen = unseen_of(pr, Role.REVIEWER)
-        self.assertEqual((unseen.count, unseen.url), (3, f"{self.URL}/commits"))
+        self.assertEqual(unseen.count, 3)
 
 
 class ReviewerCommentsTests(unittest.TestCase):

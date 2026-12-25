@@ -199,7 +199,7 @@ class UnseenCommits:
     """Commits pushed since your last review of someone else's pull request."""
 
     count: int
-    url: str  # The changes in just those commits when GitHub can show them, otherwise the commit list.
+    last_review: Review | None  # Yours; None when you never reviewed it.
     hint: str  # What the count is measured from, for a tooltip.
     at_least: bool = False  # Only the last 100 commits are read: there are `count` or more.
 
@@ -512,20 +512,18 @@ def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits |
     """Since your last review of someone else's pull request. Not counted on one you only commented on or were
     mentioned in, until you review it."""
     since = "your last review"
-    commits_url = f"{pr.url}/commits"
     latest = next((r for r in pr.latest_reviews if r.author == viewer), None)
     if latest is None:
-        return None if role is Role.PARTICIPANT else UnseenCommits(pr.commit_count, commits_url, "You haven't reviewed it yet")
+        return None if role is Role.PARTICIPANT else UnseenCommits(pr.commit_count, None, "You haven't reviewed it yet")
     if latest.commit_oid not in pr.commit_oids:
         if pr.commit_count > len(pr.commit_oids):
             # The reviewed commit may simply be older than the commits read.
             hint = f"More than {len(pr.commit_oids)} commits since {since}, or the branch was rewritten"
-            return UnseenCommits(len(pr.commit_oids), commits_url, hint, at_least=True)
+            return UnseenCommits(len(pr.commit_oids), latest, hint, at_least=True)
         # Force-pushed since: the reviewed commit is gone from the branch, so all of it is new.
-        return UnseenCommits(pr.commit_count, commits_url, f"The branch was rewritten since {since}")
+        return UnseenCommits(pr.commit_count, latest, f"The branch was rewritten since {since}")
     count = len(pr.commit_oids) - pr.commit_oids.index(latest.commit_oid) - 1
-    url = f"{pr.url}/files/{latest.commit_oid}..{pr.head_oid}" if count else commits_url
-    return UnseenCommits(count, url, f"Commits pushed since {since}")
+    return UnseenCommits(count, latest, f"Commits pushed since {since}")
 
 
 def _wait(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str]) -> Wait | None:

@@ -145,7 +145,7 @@
       if (commit) {
         const by = Object.assign(document.createElement("span"), { className: "by", textContent: `${author}, ${relative(new Date(date))}` });
         const pick = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: commit.slice(0, 7), title: "Show only this commit" });
-        pick.addEventListener("click", () => narrow({ commits: commit }));
+        pick.addEventListener("click", () => narrow({ commits: commit, since: null }));
         bar.replaceChildren("Written by ", pick, Object.assign(document.createElement("span"), { textContent: title }), by);
       } else {
         bar.textContent = "This line is older than the pull request.";
@@ -399,16 +399,19 @@
     const items = [...diff.querySelectorAll("#commit-list li:not([hidden])")];
     const picked = items.map((item, index) => (item.classList.contains("picked") ? index : -1)).filter((index) => index >= 0);
     const next = items[picked.length ? (by > 0 ? picked.at(-1) : picked[0]) + by : by > 0 ? 0 : items.length - 1];
-    if (next) narrow({ commits: next.dataset.commit });
+    if (next) narrow({ commits: next.dataset.commit, since: null });
   };
   const pickCommit = (item, extend) => {
     const from = query().get("commits")?.split("..")[0];
-    narrow({ commits: extend && from ? `${from}..${item.dataset.commit}` : item.dataset.commit });
+    narrow({ commits: extend && from ? `${from}..${item.dataset.commit}` : item.dataset.commit, since: null });
   };
+  const showWhole = () => narrow({ commits: null, since: null });
+  const showSince = () => $("since-review") && narrow({ commits: null, since: "review" });
   diff.addEventListener("click", (event) => {
     const target = (selector) => event.target.closest(selector);
     if (target("#show-commits")) listCommits(!commitsOpen);
-    else if (target("#whole-diff")) narrow({ commits: null });
+    else if (target("#whole-diff")) showWhole();
+    else if (target("#since-review")) showSince();
     else if (target("#commit-list li")) pickCommit(target("#commit-list li"), event.shiftKey);
     else if (target(".touched-by")) listTouching(target(".file"));
     else if (target("#touching button")) {
@@ -521,6 +524,7 @@
     { keys: ["m"], text: "m", does: "Show more lines around the change", run: () => showAround() },
     { keys: ["o"], text: "o", does: "Open or close the list of commits", run: () => listCommits(!commitsOpen) },
     { keys: ["t"], text: "t", does: "Switch the files between list and tree", run: () => switchFiles() },
+    { keys: ["u"], text: "u", does: "Switch between what’s new since your last review and the whole diff", run: () => (query().has("since") ? showWhole() : showSince()) },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },
     { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },

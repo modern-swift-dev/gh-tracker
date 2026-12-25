@@ -194,6 +194,13 @@ class Clones:
             raise GitError(problem or f"GitHub did not send #{pull.number}.")
         return Tips(head, base, problem)
 
+    def fetch_commit(self, clone: Clone, number: int, oid: str) -> None:
+        """Makes sure the clone has a commit the pull request had once. Raises GitError."""
+        if _call(clone, "cat-file", "-e", f"{oid}^{{commit}}").returncode != 0:
+            with self._fetching(clone.repo):
+                self._remember(clone.repo)
+                _fetch(clone, [f"+{oid}:{_REFS}/{number}/reviewed/{oid}"])
+
     def prefetch(self, repo: str, pulls: Sequence[PullRef]) -> None:
         """Fetches, all at once, the pull requests whose head or base branch changed, and forgets every other one.
         Raises GitError; what was fetched before is kept then."""
