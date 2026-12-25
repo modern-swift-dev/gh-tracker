@@ -15,7 +15,7 @@ from typing import Any
 
 from .drafts import GENERAL_COMMENT, Draft, Drafts, place_json
 from .findings import Finding, FindingsError, mark_handled, read_findings, stamp
-from .git import Clone, Clones, FileChange, GitError, Hunk, PullRef, Tips, Whitespace, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, without_whitespace, writers
+from .git import ChangeKind, Clone, Clones, FileChange, GitError, Hunk, PullRef, Tips, Whitespace, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, without_whitespace, writers
 from .github import DetailedPR, FetchError, Store
 from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState
 from .render import review_path
@@ -209,7 +209,7 @@ class Reviews:
         try:
             clone = self._clones.find(key.repo)
             file = next((file for file in _changes(clone, shown) if file.path == path), None)
-            if file is None or file.is_binary or file.is_submodule or file.old_oid is None or file.new_oid is None:
+            if file is None or not file.has_lines or file.old_oid is None or file.new_oid is None:
                 return None
             old_lines, new_lines = file_lines(clone, file.old_oid), file_lines(clone, file.new_oid)
             lines = left_out(with_gaps(_shown_hunks(clone, shown, [file])[path], len(new_lines)), old_lines, new_lines, start, count)
@@ -587,17 +587,19 @@ def _changed_since(clone: Clone, shown: Shown, old_base: str) -> tuple[FileChang
 
 
 def _by_whitespace(shown: Shown, files: Sequence[FileChange]) -> dict[Whitespace, tuple[FileChange, ...]]:
-    """Those with lines to show, by what is hidden in them: Git takes one choice at a time."""
+    """Those with lines to show, by what is hidden in them: Git takes one choice at a time. One that became another kind
+    of file shows everything: all of it was removed, then added."""
     result: defaultdict[Whitespace, list[FileChange]] = defaultdict(list)
     for file in files:
-        if not file.is_binary and not file.is_submodule:
-            result[shown.whitespace.hidden_in(file.path)].append(file)
+        if file.has_lines:
+            result[Whitespace(0) if file.kind is ChangeKind.TYPE_CHANGED else shown.whitespace.hidden_in(file.path)].append(file)
     return {hidden: tuple(its_files) for hidden, its_files in result.items()}
 
 
 def _counted(clone: Clone, shown: Shown, files: Sequence[FileChange]) -> list[FileChange]:
     """The same files, with the lines that are shown counted, and no others."""
-    counted = {file.path: file for hidden, its_files in _by_whitespace(shown, files).items() if hidden for file in without_whitespace(clone, shown.old, shown.new, its_files, hidden)}
+    hidden_in = tuple((hidden, its_files) for hidden, its_files in _by_whitespace(shown, files).items() if hidden)
+    counted = without_whitespace(clone, shown.old, shown.new, hidden_in) if hidden_in else {}
     return [counted.get(file.path, file) for file in files]
 
 

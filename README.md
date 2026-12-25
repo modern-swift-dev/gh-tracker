@@ -187,9 +187,9 @@ Changed images are never folded. `e` unfolds a file, or folds any other.
 | Markdown | Shown | Shown |
 | Everything else, unknown languages included | Hidden | Hidden |
 
-**Whitespace**, at the top of each file, changes both for that file's language, in every pull request; this browser remembers it. `w` shows every whitespace change in the pull request, whatever you chose, until you press it again or reload the page.
+**Whitespace**, at the top of each file, changes both for that file's language, in every pull request; this browser remembers it. `w` shows every whitespace change in the pull request, whatever you chose, until you press it again, choose something in a menu or reload the page.
 
-A file says when it hides whitespace changes, and the lines counted are those shown. Two things to know: spaces changed inside a string are hidden too where spacing is, and a blank line within three lines of another change still shows.
+A file says when it hides whitespace changes, and the lines counted are those shown. Two things to know: spaces changed inside a string are hidden too where spacing is, and a blank line within three lines of another change still shows. GitHub's own diff hides nothing, so it can refuse a comment on a line shown as changed, when the same code is there twice: `w` shows the lines it has.
 
 **Code is coloured by its syntax** a moment after the diff shows, by [highlight.js](https://highlightjs.org) in a background thread, which reads both versions of each file whole. It works from patterns, so complex code is sometimes coloured wrongly. These stay plain: folded files until you unfold them, files over 10,000 lines or 2 MB, lines over 1,000 characters, submodules' code, and other languages than Bash, C, C++, C#, CSS, Go, GraphQL, INI and TOML, Java, JavaScript, JSON, Kotlin, Less, Lua, Makefile, Markdown, Objective-C, Perl, PHP, Python, R, Ruby, Rust, SCSS, SQL, Swift, TypeScript, VB.NET, WebAssembly, XML and HTML, and YAML. The language comes from the file's name.
 
@@ -393,6 +393,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/snooze.py`: the PRs you snoozed
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, and groups stacks
+- `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
 - `ghtracker/render.py`, `ghtracker/render_review.py` and `ghtracker/assets/`: the HTML of the list and of a review. `highlight.min.js` is highlight.js 11.11.1 as published, with its licence in `highlight.LICENSE`

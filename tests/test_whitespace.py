@@ -74,6 +74,31 @@ class DefaultTests(WhitespaceCase):
         self.assertIn("No line changed.", file_part(diff, "new.swift"))
         self.assertNotIn("space", diff[: diff.index("<main")])  # Nothing above the list of files.
 
+    def test_it_says_so_when_as_many_lines_show(self) -> None:
+        # The first copy is another one's, only indented: without spacing, the second is the one added.
+        block = "".join(f"step({n})\n" for n in range(12))
+        indented = "".join(f"  {line}\n" for line in block.splitlines())
+        diff = self.changes({"a.swift": f"start\n{block}end\n", "b.swift": BEFORE, "c.swift": "x\n"}, {"a.swift": f"start\n{indented}{block}end\n", "b.swift": BEFORE.replace("old", "new"), "c.swift": " x\n"})
+        self.assertEqual(changed(diff, "a.swift"), [f"+{line}" for line in block.splitlines()])
+        self.assertIn(">Whitespace changes hidden</button>", file_part(diff, "a.swift"))
+        self.assertIn(">Whitespace</button>", file_part(diff, "b.swift"))
+
+    def test_a_link_that_becomes_a_file_hides_nothing(self) -> None:
+        (self.origin.path / "a.swift").symlink_to("b.swift")
+        self.origin.commit({"b.swift": "x\n"})
+        self.origin.git("switch", "-qc", "feature")
+        (self.origin.path / "a.swift").unlink()
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit({"a.swift": " b.swift\n"})))
+        self.refresh()
+        diff = self.diff(1)
+        self.assertEqual(changed(diff, "a.swift"), ["-b.swift⦸", "+ b.swift"])
+        self.assertIn(">Whitespace</button>", file_part(diff, "a.swift"))
+
+    def test_an_image_made_of_text_says_that_only_whitespace_changed(self) -> None:
+        body = file_part(self.changes({"logo.svg": "<svg>\n<g/>\n</svg>\n"}, {"logo.svg": "<svg>\n  <g/>\n</svg>\n"}), "logo.svg")
+        self.assertEqual(body.count("<img "), 2)
+        self.assertIn('<p class="note">Only whitespace changed.</p>', body)
+
     def test_the_layout_follows_the_lines_shown(self) -> None:
         lines = "".join(f"line {n}\n" for n in range(600))
         diff = self.changes({"a.swift": lines}, {"a.swift": lines.replace("line", "  line")})

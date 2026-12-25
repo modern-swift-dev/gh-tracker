@@ -17,7 +17,7 @@ from .model import Actor, CheckOutcome, PullRequestDetails, PullRequestState, Re
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
 from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
 from .triage import Role, TriagedPR
-from .whitespace import Language, WhitespaceView, whitespace_key
+from .whitespace import Language, WhitespaceView
 
 
 def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: DetailedPR | None, token: str, is_cloning: bool) -> str:
@@ -49,8 +49,8 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
 <p id="said" class="bar said" role="status" hidden></p>
 <div id="whitespace-menu" class="menu" popover aria-labelledby="whitespace-files">
   <p class="menu-pr">Hide whitespace changes in <span id="whitespace-files"></span></p>
-  <label class="pick-option"><input type="checkbox" value="{whitespace_key(Whitespace.SPACING)}"> Spacing and indentation</label>
-  <label class="pick-option"><input type="checkbox" value="{whitespace_key(Whitespace.BLANK_LINES)}"> Blank lines</label>
+  <label class="pick-option"><input type="checkbox" value="{Whitespace.SPACING.key}"> Spacing and indentation</label>
+  <label class="pick-option"><input type="checkbox" value="{Whitespace.BLANK_LINES.key}"> Blank lines</label>
 </div>
 <dialog id="search" class="search-box" aria-label="Search the pull request">
   <input id="search-text" type="search" placeholder="Search every file it changes" aria-label="Text to search for" autocomplete="off">
@@ -350,10 +350,10 @@ def _file(reviewed: ReviewedFile, body: str | None, whitespace: WhitespaceView) 
 
 def _whitespace(file: FileChange, whitespace: WhitespaceView) -> str:
     """Opens the menu with what is hidden in the file's language, and says when it hides something here."""
-    if file.is_binary or file.is_submodule:
+    if not file.has_lines:
         return ""
     language = Language.of(file.path)
-    hidden = " ".join(map(whitespace_key, whitespace.preferred(language)))
+    hidden = " ".join(kind.key for kind in whitespace.preferred(language))
     its_files = "files of other languages" if language is Language.OTHER else f"{language.title} files"
     return (f'<button type="button" class="link whitespace{" hides" if file.hides_whitespace else ""}" popovertarget="whitespace-menu" data-language="{language.key}" data-files="{escape(its_files)}" data-hidden="{hidden}"'
             f' title="Choose which whitespace changes to hide">{"Whitespace changes hidden" if file.hides_whitespace else "Whitespace"}</button>')
@@ -381,12 +381,12 @@ def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, rev
     those kept in Git LFS."""
     is_lfs = file.old_oid in in_lfs or file.new_oid in in_lfs
     image = _versions(file, shown, review, sizes, is_lfs) if file.is_binary or is_lfs or is_image(file) else ""
-    if file.is_binary or is_lfs or (image and not parts):
+    if file.is_binary or is_lfs or (image and not parts and not file.hides_whitespace):
         return image
     if not parts:
         same = file.old_oid == file.new_oid
         text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if file.hides_whitespace else "No line changed."
-        return f'<p class="note">{text}</p>'
+        return f'{image}<p class="note">{text}</p>'
     rows = [row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, shown.split))]
     return f'{image}<div class="code{" split" if shown.split else ""}">{_chunks(rows)}</div>'
 

@@ -103,11 +103,6 @@ class Language(Enum):
         return Whitespace.BLANK_LINES if self in _INDENTED else Whitespace.SPACING | Whitespace.BLANK_LINES
 
 
-def whitespace_key(kind: Whitespace) -> str:
-    """Likewise."""
-    return (kind.name or "").lower()
-
-
 _BY_KEY = {language.key: language for language in Language}
 _BY_FILE = {file: language for language in Language for file in language.files.split()}
 # Where indentation is part of the code.
@@ -127,13 +122,13 @@ class WhitespaceView:
         chosen = []
         for language, *kinds in (choice.split(".") for choice in choices.split(",")):
             if language in _BY_KEY:
-                hidden = [kind for kind in Whitespace if whitespace_key(kind) in kinds]
+                hidden = [kind for kind in Whitespace if kind.key in kinds]
                 chosen.append((_BY_KEY[language], reduce(or_, hidden, Whitespace(0))))
         return cls(tuple(chosen), is_all_shown)
 
     @property
     def choices(self) -> str:
-        return ",".join(".".join((language.key, *map(whitespace_key, hidden))) for language, hidden in self.chosen)
+        return ",".join(".".join((language.key, *(kind.key for kind in hidden))) for language, hidden in self.chosen)
 
     def preferred(self, language: Language) -> Whitespace:
         return dict(self.chosen).get(language, language.hidden_by_default)

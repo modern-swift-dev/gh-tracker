@@ -142,7 +142,10 @@
         if (row.closest(".chunk") !== target) continue; // In lines shown later, which have their own.
         const [before, after] = [...row.querySelectorAll(":scope > i")].map((el) => Number(el.dataset.n));
         // An unchanged line is the new version's, in both columns: hidden whitespace can differ in the old one.
-        for (const code of row.querySelectorAll(":scope > code:not(.none)")) row.matches(".deleted") || code.matches(".deleted") ? colourLine(code, LEFT, before) : colourLine(code, RIGHT, after);
+        for (const code of row.querySelectorAll(":scope > code:not(.none)")) {
+          const isOld = row.matches(".deleted") || code.matches(".deleted");
+          colourLine(code, isOld ? LEFT : RIGHT, isOld ? before : after);
+        }
       }
     }
   }, { rootMargin: "600px" });
@@ -379,8 +382,8 @@
       const gaps = [...file.querySelectorAll(".body > .code .gap")];
       if (side === "LEFT") { // Gaps have the new version's numbers: it is in the one before the next line shown.
         const next = rowsOf(file).find((row) => Number(row.firstElementChild.dataset.n) > number);
-        const gap = gaps.filter((el) => !next || el.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
-        if (gap) await showMore(gap, "all");
+        const before = gaps.filter((el) => !next || el.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
+        if (before) await showMore(before, "all");
       }
       const gap = side === "RIGHT" && gaps.find((el) => Number(el.dataset.new) <= number && number < Number(el.dataset.new) + Number(el.dataset.count));
       if (gap) {
@@ -573,8 +576,10 @@
   const switchWhitespace = async () => {
     showsAllWhitespace = !showsAllWhitespace;
     await loadDiff(headShown());
-    say(showsAllWhitespace ? "Showing every whitespace change. Press w again to hide those you chose to." : "Hiding the whitespace changes you chose to.");
+    if (main()) say(showsAllWhitespace ? "Showing every whitespace change. Press w again to hide those you chose to." : HIDING); // Else the page says why not.
   };
+  const HIDING = "Hiding the whitespace changes you chose to.";
+  const whitespaceChoices = () => new Map((recall(localStorage, HIDDEN) ?? "").split(",").filter(Boolean).map((choice) => [choice.split(".")[0], choice.split(".").slice(1)]));
   const placeWhitespaceMenu = () => {
     const button = fileNamed(whitespaceMenu.dataset.file)?.querySelector(".whitespace");
     if (!button || !whitespaceMenu.matches(":popover-open")) return;
@@ -589,18 +594,19 @@
     if (file !== current) setCurrent(file);
     Object.assign(whitespaceMenu.dataset, { file: file.dataset.file, language: button.dataset.language });
     $("whitespace-files").textContent = button.dataset.files;
-    for (const input of whitespaceMenu.querySelectorAll("input")) input.checked = button.dataset.hidden.split(" ").includes(input.value);
+    const hidden = whitespaceChoices().get(button.dataset.language) ?? button.dataset.hidden.split(" "); // Another tab can have changed it.
+    for (const input of whitespaceMenu.querySelectorAll("input")) input.checked = hidden.includes(input.value);
   });
   whitespaceMenu.addEventListener("toggle", placeWhitespaceMenu);
   addEventListener("scroll", placeWhitespaceMenu, { passive: true });
   addEventListener("resize", placeWhitespaceMenu);
   whitespaceMenu.addEventListener("change", async () => {
-    const { language } = whitespaceMenu.dataset;
-    const others = (recall(localStorage, HIDDEN) ?? "").split(",").filter((choice) => choice && choice.split(".")[0] !== language);
-    const hidden = [...whitespaceMenu.querySelectorAll("input:checked")].map((input) => input.value);
-    remember(localStorage, HIDDEN, [...others, [language, ...hidden].join(".")].join(","));
-    showsAllWhitespace = false;
+    const choices = whitespaceChoices().set(whitespaceMenu.dataset.language, [...whitespaceMenu.querySelectorAll("input:checked")].map((input) => input.value));
+    remember(localStorage, HIDDEN, [...choices].map((choice) => choice.flat().join(".")).join(","));
+    const wereAllShown = showsAllWhitespace;
+    showsAllWhitespace = false; // To see what the choice does.
     await loadDiff(headShown());
+    if (wereAllShown && main()) say(HIDING);
     placeWhitespaceMenu();
   });
 
@@ -855,7 +861,7 @@
       try {
         const { id, file, start, end, base, commit } = draft;
         const { ok, error, ...place } = await post("draft", { id, file, lines: end && { start, end }, body, base, commit }, isLeaving);
-        if (!ok) return { problem: error };
+        if (!ok) return { problem: fileNamed(file)?.querySelector(".hides") ? `${error} Whitespace changes are hidden here: press w to see the lines as GitHub has them.` : error };
         Object.assign(draft, place);
         draft.describe();
         return {};
