@@ -84,7 +84,7 @@
         body.style.minHeight = "";
         settle(body);
         updateTimes();
-        placeDrafts(file);
+        placeBoxes(file);
       } catch {
         body.loading = null; // Showing it again tries again.
       }
@@ -282,7 +282,9 @@
       const parts = [rows.content];
       if (from > start) parts.unshift(resizeGap(gap.cloneNode(true), start, from - start));
       if (from + wanted < end) parts.push(resizeGap(gap.cloneNode(true), from + wanted, end - from - wanted));
+      const its = gap.closest(".file");
       gap.replaceWith(...parts);
+      placeBoxes(its); // One can be on a line that wasn't there.
     } finally {
       gap.loading = false;
     }
@@ -580,7 +582,7 @@
     listCommits(commitsOpen);
     if (!main()) return;
     settle(diff);
-    placeDrafts();
+    placeBoxes();
     // The file in the address, or the first one.
     current = fileNamed(location.hash.slice(1)) ?? null;
     const isFirst = !current;
@@ -595,6 +597,7 @@
     } else {
       setLayout(layout);
     }
+    if (threadWanted) goToThread(threadWanted);
   };
 
   const loadDetails = async () => {
@@ -604,6 +607,7 @@
       if (!response.ok) throw new Error(parts.error);
       $("header").innerHTML = parts.header;
       $("details").innerHTML = parts.details;
+      takeThreads();
       countDrafts();
     } catch (error) {
       const reason = document.createElement("p");
@@ -754,23 +758,26 @@
     const shown = new URLSearchParams(main()?.dataset.query);
     return !!end && shown.get("new") === commit && (end.side === "RIGHT" || shown.get("old") === shown.get("base"));
   };
-  const placeDrafts = (only) => {
-    if ($("drafts").open) return; // It has them, until it closes.
-    for (const draft of drafts.values()) {
-      const file = fileNamed(draft.file);
-      if (only && file !== only) continue;
-      draft.box.remove();
+  // Your comments and the threads go on their lines, in one file or in all of them.
+  const placeBoxes = (only) => {
+    const boxes = [...threads.values()];
+    if (!$("drafts").open) boxes.push(...drafts.values()); // It has them, until it closes.
+    for (const { file: name, end, commit, box } of boxes) {
+      const file = fileNamed(name);
+      if ((only && file !== only) || box.contains(document.activeElement)) continue;
+      box.remove();
       if (!file || "waiting" in bodyOf(file).dataset) continue;
-      const row = isPlaced(draft) && rowAt(file, draft.end.side, draft.end.line);
+      const row = isPlaced({ end, commit }) && rowAt(file, end.side, end.line);
       if (row) {
         let last = row;
-        while (last.nextElementSibling?.matches(".draft")) last = last.nextElementSibling;
-        last.after(draft.box);
+        while (last.nextElementSibling?.matches(".draft, .thread")) last = last.nextElementSibling;
+        last.after(box);
       } else {
-        const others = [...bodyOf(file).children].filter((child) => child.matches(".draft"));
-        others.length ? others.at(-1).after(draft.box) : bodyOf(file).prepend(draft.box);
+        const others = [...bodyOf(file).children].filter((child) => child.matches(".draft, .thread"));
+        others.length ? others.at(-1).after(box) : bodyOf(file).prepend(box);
       }
     }
+    listLeftThreads();
   };
   const countDrafts = () => {
     const count = written().length;
@@ -792,13 +799,15 @@
     await Promise.all([...unsaved].map((saving) => saving.now()));
     const { base, head } = diff.querySelector(".above")?.dataset ?? {};
     draftsAt = head && `${base} ${head}`;
-    const { summary, comments } = await (await fetch(`${review}/drafts${head ? `?base=${base}&old=${base}&new=${head}` : ""}`)).json();
+    const { texts, comments } = await (await fetch(`${review}/drafts${head ? `?base=${base}&old=${base}&new=${head}` : ""}`)).json();
     for (const draft of drafts.values()) draft.box.remove();
     drafts.clear();
     for (const comment of comments) addDraft(comment);
-    finishForm.elements.summary.value = summary;
+    finishForm.elements.summary.value = texts.summary ?? "";
+    replies = texts;
+    for (const thread of threads.values()) resumeReply(thread);
     place(null);
-    placeDrafts();
+    placeBoxes();
     countDrafts();
     const lost = comments.filter((comment) => comment.isLost).length;
     if (lost) say(`${plural(lost, "unsent comment")} on code that changed since.`, button("See them", listDrafts));
@@ -823,7 +832,7 @@
     const area = addDraft(draft);
     draft.saving.change(draft.body); // Says whether GitHub takes a comment there, and gives the code to suggest.
     const saved = draft.saving.now();
-    placeDrafts(file);
+    placeBoxes(file);
     area.focus({ preventScroll: true });
     draft.box.scrollIntoView({ block: "nearest" });
     if (!placing) return;
@@ -868,7 +877,7 @@
     dialog.showModal();
   };
   $("drafts").addEventListener("close", () => {
-    placeDrafts();
+    placeBoxes();
     $("drafts").replaceChildren();
   });
   $("drafts").addEventListener("click", (event) => event.target === $("drafts") && $("drafts").close());
@@ -876,6 +885,177 @@
   diff.addEventListener("click", (event) => {
     const asked = event.target.closest(".comment-on");
     if (asked) comment(asked.closest(".file"));
+  });
+
+  // Threads: what others said. They come with the description, and go on their lines, or at the top of their file.
+  const threads = new Map(); // By id.
+  let replies = {}; // What you started writing, by thread.
+  let threadWanted = /^#discussion_r\d+$/.test(location.hash) ? location.hash.slice(1) : null; // From the list.
+  const isResolved = (box) => box.querySelector(".resolve")?.dataset.resolved === "false";
+  const takeThreads = () => {
+    const came = $("threads");
+    const before = new Map(threads);
+    threads.clear();
+    for (const box of [...(came?.children ?? [])]) {
+      const { thread: id, file, side, line: number } = box.dataset;
+      const html = box.outerHTML;
+      const known = before.get(id);
+      before.delete(id);
+      const thread = known?.html === html ? known : { id, file, end: side ? { side, line: Number(number) } : null, box, html };
+      if (known && known !== thread) known.box.remove();
+      thread.commit = came.dataset.head;
+      threads.set(id, thread);
+      if (thread !== known) {
+        const oldForm = known?.box.querySelector("form");
+        if (known && isResolved(known.box) === isResolved(box)) box.open = known.box.open;
+        if (oldForm) { // You may be typing in it.
+          const area = document.activeElement?.closest("form") === oldForm && document.activeElement;
+          const [from, to] = [area?.selectionStart, area?.selectionEnd];
+          thread.saving = known.saving;
+          box.querySelector("form").replaceWith(oldForm);
+          if (area) requestAnimationFrame(() => (area.focus(), area.setSelectionRange?.(from, to)));
+        }
+        resumeReply(thread);
+      }
+    }
+    for (const { box } of before.values()) box.remove();
+    came?.replaceChildren();
+    placeBoxes();
+    if (threadWanted) goToThread(threadWanted);
+  };
+  // Those on files that the whole diff doesn't have anymore are listed above it.
+  const listLeftThreads = () => {
+    diff.querySelector(".left-threads")?.remove();
+    const shown = new URLSearchParams(main()?.dataset.query);
+    if (!main() || shown.get("new") !== headShown() || shown.get("old") !== shown.get("base")) return;
+    const left = [...threads.values()].filter((thread) => !fileNamed(thread.file));
+    if (!left.length) return;
+    const title = make("summary", { textContent: `${plural(left.length, "thread")} on files it doesn’t change anymore` });
+    const items = left.flatMap((thread) => [make("p", { className: "name", textContent: decodeURIComponent(thread.file) }), thread.box]);
+    diff.querySelector(".above").append(make("details", { className: "left-threads" }, title, ...items));
+  };
+  let threadSeen = null; // The last one gone to.
+  const goToThread = async (id) => {
+    const thread = [...threads.values()].find(({ box }) => box.querySelector(`#${CSS.escape(id)}`));
+    if (!thread || !main()) return;
+    threadWanted = null;
+    threadSeen = thread.id;
+    const file = fileNamed(thread.file);
+    if (file) {
+      if (isFolded(file)) toggleFold(file);
+      await show(file, false);
+      if (isPlaced(thread) && !rowAt(file, thread.end.side, thread.end.line)) await reveal(file, thread.end.side, thread.end.line);
+    } else if (thread.box.closest(".left-threads")) thread.box.closest(".left-threads").open = true;
+    thread.box.open = true;
+    const comment = thread.box.querySelector(`#${CSS.escape(id)}`);
+    comment.scrollIntoView({ block: "center" });
+    thread.box.classList.add("found");
+    setTimeout(() => thread.box.classList.remove("found"), 2000);
+  };
+  // The next unresolved one, after the last gone to.
+  const nextThread = () => {
+    const order = files().map((file) => file.dataset.file);
+    const open = [...threads.values()].filter(({ box }) => !isResolved(box));
+    open.sort((a, b) => order.indexOf(a.file) - order.indexOf(b.file) || (a.end?.line ?? 0) - (b.end?.line ?? 0));
+    const next = open[(open.findIndex(({ id }) => id === threadSeen) + 1) % open.length];
+    if (next) goToThread(next.box.querySelector("li").id);
+  };
+  const threadOf = (el) => threads.get(el.closest(".thread").dataset.thread);
+  const openReply = (thread) => {
+    const form = thread.box.querySelector("form");
+    if (!form) return;
+    const area = form.querySelector("textarea");
+    thread.saving ??= saver(async (body, isLeaving) => {
+      try {
+        const answer = await post("text", { about: thread.id, body }, isLeaving);
+        return answer.ok ? {} : { problem: answer.error };
+      } catch {
+        return { problem: SILENT, again: true };
+      }
+    }, form.querySelector(".saved"));
+    thread.box.open = true;
+    form.hidden = false;
+    return area;
+  };
+  const resumeReply = (thread) => {
+    const text = replies[thread.id];
+    const area = text && thread.box.querySelector("form")?.hidden && openReply(thread);
+    if (area) area.value = text;
+  };
+  // To the thread on the current line, or else on screen: the one last gone to, or the first.
+  const replyHere = () => {
+    const isOnScreen = ({ box }) => box.isConnected && box.getBoundingClientRect().bottom > 60 && box.getBoundingClientRect().top < innerHeight;
+    const byPlace = [...threads.values()].filter((thread) => isOnScreen(thread) && thread.box.querySelector("form")).sort((a, b) => a.box.getBoundingClientRect().top - b.box.getBoundingClientRect().top);
+    const isAfterLine = ({ box }) => {
+      let row = box.previousElementSibling;
+      while (row?.matches(".draft, .thread")) row = row.previousElementSibling;
+      return row && row === line;
+    };
+    const thread = byPlace.find(isAfterLine) ?? byPlace.find(({ id }) => id === threadSeen) ?? byPlace[0];
+    if (!thread) return say("No thread on screen to reply to.");
+    openReply(thread).focus();
+  };
+  // Changes one on GitHub, which then says how it is.
+  const change = async (thread, button, part, body) => {
+    const refusal = thread.box.querySelector(".refusal");
+    button.disabled = true;
+    refusal.hidden = true;
+    let problem = null;
+    try {
+      const answer = await post(part, { thread: thread.id, ...body });
+      if (!answer.ok) problem = answer.error;
+    } catch {
+      problem = SILENT;
+    }
+    button.disabled = false;
+    refusal.textContent = problem ?? "";
+    refusal.hidden = !problem;
+    if (!problem) await loadDetails();
+    return !problem;
+  };
+  const sendReply = async (thread) => {
+    const form = thread.box.querySelector("form");
+    const [area, submit] = [form.querySelector("textarea"), form.querySelector("[type=submit]")];
+    if (submit.disabled) return;
+    await thread.saving.now();
+    if (thread.saving.problem) return;
+    const body = area.value;
+    area.readOnly = true;
+    submit.disabled = true;
+    const isSent = await change(thread, submit, "reply", { comment: Number(thread.box.dataset.first), body });
+    area.readOnly = false;
+    if (!isSent) return;
+    area.value = "";
+    form.hidden = true;
+    delete replies[thread.id];
+  };
+  document.addEventListener("click", (event) => {
+    const at = event.target.closest(".thread button, #next-thread");
+    if (!at) return;
+    if (at.id === "next-thread") return nextThread();
+    const thread = threadOf(at);
+    if (at.matches(".reply")) openReply(thread).focus();
+    else if (at.matches(".resolve")) change(thread, at, "resolve", { resolved: at.dataset.resolved === "true" });
+    else if (at.matches(".cancel")) {
+      const area = thread.box.querySelector("textarea");
+      if (area.value.trim() && !confirm("Delete this reply?")) return;
+      area.value = "";
+      thread.saving.change("");
+      thread.saving.now();
+      thread.box.querySelector("form").hidden = true;
+      delete replies[thread.id];
+    }
+  });
+  document.addEventListener("input", (event) => event.target.matches(".thread textarea") && threadOf(event.target).saving.change(event.target.value));
+  document.addEventListener("submit", (event) => {
+    if (!event.target.matches(".thread form")) return;
+    event.preventDefault();
+    sendReply(threadOf(event.target));
+  });
+  document.addEventListener("keydown", (event) => {
+    if (!event.target.matches(".thread textarea") || !sendingKey(event)) return;
+    event.preventDefault();
+    sendReply(threadOf(event.target));
   });
 
   // Sending to GitHub: only ever from a button, or ⌘Enter in its form.
@@ -941,7 +1121,7 @@
   };
   const summarySaving = saver(async (body, isLeaving) => {
     try {
-      const answer = await post("summary", { body }, isLeaving);
+      const answer = await post("text", { about: "summary", body }, isLeaving);
       return answer.ok ? {} : { problem: answer.error };
     } catch {
       return { problem: SILENT, again: true };
@@ -998,6 +1178,7 @@
     { keys: ["t"], text: "t", does: "Switch the files between list and tree", run: () => switchFiles() },
     { keys: ["u"], text: "u", does: "Switch between what’s new since your last review and the whole diff", run: () => (query().has("since") ? showWhole() : showSince()) },
     { keys: ["c", "C"], text: "c / C", does: "Comment on the current line or range / on the file", run: (key) => comment(key === "C" ? currentFile() : undefined) },
+    { keys: ["r"], text: "r", does: "Reply to the current thread: on the current line, or on screen", run: () => replyHere() },
     { keys: ["d"], text: "d", does: "List your drafts", run: () => listDrafts() },
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },
@@ -1052,6 +1233,7 @@
     if (entry && entry.run(event.key, event) !== false) event.preventDefault();
   });
 
+  takeThreads(); // As last read.
   updateTimes();
   Promise.all([loadDiff(), loadDetails()]).then(checkNews);
 })();

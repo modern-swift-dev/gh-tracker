@@ -691,7 +691,7 @@ def _commits_stat(item: TriagedPR) -> str:
 
 
 def _unsent_link(drafts: PullDrafts) -> str:
-    text = plural(len(drafts.comments), "unsent comment") if drafts.comments else "Unsent summary"
+    text = plural(drafts.unsent_comments, "unsent comment") if drafts.unsent_comments else "Unsent summary"
     return f'<a class="stat unseen" href="{escape(review_path(drafts.repo, drafts.number))}" title="Only you see what you wrote until you send your review">{_ICON_COMMENT}{text}</a>'
 
 
@@ -771,7 +771,7 @@ def _panels(item: TriagedPR, panel_id: str) -> str:
             f'<ul class="checks">{links}</ul>{_unlisted_checks_note(item)}</div>'
         )
     if item.pending_comments:
-        comments = "".join(_comment(c) for c in item.pending_comments)
+        comments = "".join(_comment(c, review_path(item.pr.repo, item.pr.number)) for c in item.pending_comments)
         heading = "Unanswered comments" if item.role is Role.AUTHOR else "Replies to you"
         panels.append(
             f'<div class="panel" id="{panel_id}-comments" hidden><h3>{heading}</h3>'
@@ -790,17 +790,21 @@ def _unlisted_checks_note(item: TriagedPR) -> str:
     )
 
 
-def _comment(comment: PendingComment) -> str:
+def _comment(comment: PendingComment, review: str) -> str:
+    """`review` is the address of its pull request's review."""
     body = comment.body.strip() or "(no text)"
     if len(body) > _MAX_COMMENT_CHARS:
         body = body[:_MAX_COMMENT_CHARS].rstrip() + "…"
     where = (
         f' on <code>{escape(comment.location)}</code>' if comment.location else " in the conversation"
     )
+    link = f'href="{escape(comment.url)}" target="_blank" rel="noopener" title="Open this comment on GitHub"'
+    if comment.location:  # The review page has it, on its line, and a link to GitHub.
+        link = f'href="{escape(review)}#{escape(comment.url.partition("#")[2])}" title="Open this thread in its review"'
     return (
-        f'<li><a class="comment" href="{escape(comment.url)}" target="_blank" rel="noopener" title="Open this comment on GitHub">'
+        f'<li><a class="comment" {link}>'
         f'<span class="comment-head"><strong>@{escape(comment.author)}</strong>{where}'
-        f'<span class="sep">·</span>{time_tag(comment.created_at)}<span class="go">↗</span></span>'
+        f'<span class="sep">·</span>{time_tag(comment.created_at)}{"" if comment.location else '<span class="go">↗</span>'}</span>'
         f'<span class="comment-body">{escape(body)}</span></a></li>'
     )
 

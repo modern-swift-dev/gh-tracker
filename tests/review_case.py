@@ -112,9 +112,12 @@ class GitHub(Store):
         path = command[command.index("--input") - 1]
         if path == "graphql":
             return self._mutated(body["operationName"], body["variables"])
-        if self.refusal:
+        if self.refusal and self.refused is None:
             raise FetchError("gh: Unprocessable Entity (HTTP 422)", json.dumps({"message": "Unprocessable Entity", "errors": [self.refusal]}).encode())
         self.sent.append({"path": path} | body)
+        if path.endswith("/replies"):
+            self.discuss(int(path.split("/")[4]), int(path.split("/")[-2]), ME, body["body"])
+            return b"{}"
         self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"])
         return b"{}"
 
@@ -122,6 +125,13 @@ class GitHub(Store):
         """As GitHub's GraphQL API does the steps of a pending review."""
         if self.refusal and self.refused in (None, operation):
             raise FetchError("gh: " + self.refusal, json.dumps({"data": None, "errors": [{"message": self.refusal}]}).encode())
+        if operation in ("Resolve", "Unresolve"):
+            self.sent.append({"operation": operation} | variables)
+            for number, details in self.details.items():
+                for index, thread in enumerate(details["reviewThreads"]["nodes"]):
+                    if thread["id"] == variables["thread"]:
+                        thread["isResolved"] = self.nodes[number]["reviewThreads"]["nodes"][index]["isResolved"] = operation == "Resolve"
+            return _answer({})
         done = {"pullRequestReview": {"id": "PRR_1"}}
         if operation == "Start":
             self.pending = {"pull": variables["pull"], "commit": variables["commit"], "threads": variables["threads"], "files": []}
@@ -141,6 +151,29 @@ class GitHub(Store):
                 self.pending = None
                 return _answer({"deletePullRequestReview": done})
         raise AssertionError(operation)
+
+    def discuss(self, number: int, thread: int, author: str, body: str, **more: Any) -> None:
+        """Adds a comment to the thread whose first comment has that id, or starts it on line 11 of app.py. `more` is
+        what GitHub says of the thread."""
+        details, node = self.details[number]["reviewThreads"], self.nodes[number]["reviewThreads"]
+        index = next((index for index, known in enumerate(details["nodes"]) if known["id"] == f"PRRT_{thread}"), None)
+        if index is None:
+            index = len(details["nodes"])
+            details["nodes"].append({
+                "id": f"PRRT_{thread}", "path": "app.py", "line": 11, "startLine": None, "diffSide": "RIGHT", "startDiffSide": None, "originalLine": 11, "isResolved": False, "isOutdated": False,
+                "viewerCanReply": True, "viewerCanResolve": True, "viewerCanUnresolve": True, "first": {"nodes": [{"diffHunk": "@@ -8,3 +8,5 @@\n line 8\n line 9\n line 10\n-line 11\n+new"}]},
+                "comments": {"totalCount": 0, "nodes": []},
+            })
+            node["nodes"].append({"isResolved": False, "path": "app.py", "line": 11, "comments": {"nodes": []}, "starter": author})
+            details["totalCount"] = node["totalCount"] = index + 1
+        its, on_list = details["nodes"][index], node["nodes"][index]
+        its |= more
+        on_list |= {name: more[name] for name in ("isResolved", "path", "line") if name in more}
+        id = thread + its["comments"]["totalCount"]
+        url = f"https://github.com/acme/app/pull/{number}#discussion_r{id}"
+        its["comments"]["nodes"].append({"fullDatabaseId": str(id), "author": user(author), "bodyHTML": f"<p>{body}</p>", "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "state": "SUBMITTED"})
+        its["comments"]["totalCount"] += 1
+        on_list["comments"]["nodes"] = [{"author": user(author), "bodyText": body, "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "replyTo": {"author": {"login": on_list["starter"]}}}]
 
     def _reviewed(self, number: int, event: str, commit: str) -> None:
         """As GitHub does: a review answers the request for it."""
@@ -204,10 +237,11 @@ class ReviewCase(unittest.TestCase):
         self.github.nodes[number] = _pr_node() | {
             "id": f"PR_{number}", "number": number, "url": f"https://github.com/acme/app/pull/{number}", "author": user("bob"),
             "headRefOid": head, "baseRefName": base, "allCommits": {"totalCount": 1, "nodes": [{"commit": {"oid": head}}]},
+            "reviewThreads": {"totalCount": 0, "nodes": []},
         } | node
         self.github.details[number] = {
             "id": f"PR_{number}", "state": "OPEN", "updatedAt": self.github.nodes[number]["updatedAt"], "bodyHTML": "<p>What it does</p>", "headRefOid": head, "baseRefName": base,
-            "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None, "pendingReviews": {"nodes": []},
+            "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None, "pendingReviews": {"nodes": []}, "reviewThreads": {"totalCount": 0, "nodes": []},
         } | (details or {})
         if search:
             self.github.listed[search].append(number)

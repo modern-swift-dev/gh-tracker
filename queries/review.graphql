@@ -13,6 +13,29 @@ query($owner: String!, $name: String!, $number: Int!) {
       baseRefOid
       # Yours, if you started one on GitHub: only its author sees it.
       pendingReviews: reviews(states: PENDING, first: 1) { nodes { url } }
+      reviewThreads(first: 100) {
+        totalCount
+        nodes {
+          id
+          path
+          # Null when the line is gone, or for a whole file.
+          line
+          startLine
+          diffSide
+          startDiffSide
+          originalLine
+          isResolved
+          isOutdated
+          viewerCanReply
+          viewerCanResolve
+          viewerCanUnresolve
+          first: comments(first: 1) { nodes { diffHunk } }
+          comments(first: 100) {
+            totalCount
+            nodes { fullDatabaseId author { __typename login } bodyHTML createdAt url state }
+          }
+        }
+      }
       mergeCommit { oid parents(first: 1) { nodes { oid } } }
     }
   }

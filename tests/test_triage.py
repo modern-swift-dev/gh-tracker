@@ -833,7 +833,7 @@ class RenderTests(unittest.TestCase):
         page = render_page(triage_all([(Role.AUTHOR, [pr])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn('href="https://ci/build"', page)
         self.assertIn('href="https://ci/lint"', page)
-        self.assertIn('href="https://example.com/alice"', page)
+        self.assertIn('href="/review/acme/app/1#', page)  # Its thread.
         self.assertIn("&lt;img src=x&gt;", page)
         self.assertIn("2 failing checks", page)
         self.assertIn("1 unanswered comment<", page)

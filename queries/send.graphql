@@ -1,4 +1,6 @@
-# Sends a review with comments on whole files, which GitHub only takes one by one, through a pending review.
+# What the review page changes on GitHub, but for what its REST API does in one request. Each is run by its name.
+
+# The first four send a review with comments on whole files, which GitHub only takes one by one, through a pending review.
 
 mutation Start($pull: ID!, $commit: GitObjectID!, $threads: [DraftPullRequestReviewThread!]) {
   addPullRequestReview(input: { pullRequestId: $pull, commitOID: $commit, threads: $threads }) { pullRequestReview { id } }
@@ -14,4 +16,12 @@ mutation Submit($review: ID!, $event: PullRequestReviewEvent!, $body: String!) {
 
 mutation Discard($review: ID!) {
   deletePullRequestReview(input: { pullRequestReviewId: $review }) { pullRequestReview { id } }
+}
+
+mutation Resolve($thread: ID!) {
+  resolveReviewThread(input: { threadId: $thread }) { thread { id } }
+}
+
+mutation Unresolve($thread: ID!) {
+  unresolveReviewThread(input: { threadId: $thread }) { thread { id } }
 }

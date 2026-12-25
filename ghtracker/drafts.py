@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .review import Place, Side, Span
+from .model import Place, Side, Span
+
+
+SUMMARY = "summary"  # Of the review.
 
 
 @dataclass(frozen=True)
@@ -30,12 +33,16 @@ class PullDrafts:
     repo: str
     number: int
     title: str = ""  # To name it once it left the page.
-    summary: str = ""
     comments: tuple[Draft, ...] = ()
+    texts: Mapping[str, str] = field(default_factory=dict)  # The rest, by what it is for: SUMMARY, or the id of a thread you reply to.
+
+    @property
+    def unsent_comments(self) -> int:
+        return len(self.comments) + len(self.texts.keys() - {SUMMARY})
 
     @property
     def is_empty(self) -> bool:
-        return not self.comments and not self.summary.strip()
+        return not self.comments and not self.texts
 
 
 class Drafts:
@@ -60,10 +67,12 @@ class Drafts:
             comments = drafts.comments if any(kept.id == draft.id for kept in drafts.comments) else (*drafts.comments, draft)
             self._write(replace(drafts, title=title or drafts.title, comments=tuple(draft if kept.id == draft.id else kept for kept in comments)))
 
-    def save_summary(self, repo: str, number: int, title: str, summary: str) -> None:
+    def save_text(self, repo: str, number: int, title: str, about: str, text: str) -> None:
+        """An empty one is deleted."""
         with self._lock:
             drafts = self._read(repo, number)
-            self._write(replace(drafts, title=title or drafts.title, summary=summary))
+            texts = {kept: other for kept, other in drafts.texts.items() if kept != about} | ({about: text} if text.strip() else {})
+            self._write(replace(drafts, title=title or drafts.title, texts=texts))
 
     def delete(self, repo: str, number: int, id: str) -> None:
         with self._lock:
@@ -74,7 +83,7 @@ class Drafts:
         """Deletes those comments and the summary. One you changed while it was sent is kept."""
         with self._lock:
             drafts = self._read(repo, number)
-            self._write(replace(drafts, summary="", comments=tuple(kept for kept in drafts.comments if kept not in sent)))
+            self._write(replace(drafts, texts={about: text for about, text in drafts.texts.items() if about != SUMMARY}, comments=tuple(kept for kept in drafts.comments if kept not in sent)))
 
     def _path(self, repo: str, number: int) -> Path:
         return self._folder / repo / f"{number}.json"
@@ -84,7 +93,7 @@ class Drafts:
             content = json.loads(self._path(repo, number).read_text())
         except FileNotFoundError:
             return PullDrafts(repo, number)
-        return PullDrafts(repo, number, content["title"], content["summary"], tuple(_draft(comment) for comment in content["comments"]))
+        return PullDrafts(repo, number, content["title"], tuple(_draft(comment) for comment in content["comments"]), content["texts"])
 
     def _write(self, drafts: PullDrafts) -> None:
         path = self._path(drafts.repo, drafts.number)
@@ -93,7 +102,7 @@ class Drafts:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"title": drafts.title, "summary": drafts.summary, "comments": [_json(draft) for draft in drafts.comments]}, indent=1))
+        tmp.write_text(json.dumps({"title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments]}, indent=1))
         tmp.replace(path)
 
 

@@ -96,9 +96,9 @@ class WriteTests(DraftCase):
 
     def test_they_survive_a_restart(self) -> None:
         self.write("é ✓ \"quoted\"\n```suggestion\nnew\n```")
-        self.post("/review/acme/app/7/summary", {"body": "So far so good"})
+        self.post("/review/acme/app/7/text", {"about": "summary", "body": "So far so good"})
         self.serve()
-        self.assertEqual((self.bodies(), self.drafts()["summary"]), (["é ✓ \"quoted\"\n```suggestion\nnew\n```"], "So far so good"))
+        self.assertEqual((self.bodies(), self.drafts()["texts"]), (["é ✓ \"quoted\"\n```suggestion\nnew\n```"], {"summary": "So far so good"}))
 
     def test_a_name_that_is_not_text(self) -> None:
         name = b"caf\xe9.txt".decode("utf-8", "surrogateescape")
@@ -125,13 +125,13 @@ class SendTests(DraftCase):
     def test_comments_on_lines_go_in_one_request(self) -> None:
         self.write("Why?")
         self.write("Both", ("LEFT", 11), ("RIGHT", 12), id=2)
-        self.post("/review/acme/app/7/summary", {"body": "Two things"})
+        self.post("/review/acme/app/7/text", {"about": "summary", "body": "Two things"})
         self.assertEqual(self.send("REQUEST_CHANGES", "Two things")[0], 200)
         self.assertEqual(self.github.sent, [{"path": "repos/acme/app/pulls/7/reviews", "commit_id": self.head, "event": "REQUEST_CHANGES", "body": "Two things", "comments": [
             {"path": "app.py", "body": "Why?", "side": "RIGHT", "line": 11},
             {"path": "app.py", "body": "Both", "side": "RIGHT", "line": 12, "start_side": "LEFT", "start_line": 11},
         ]}])
-        self.assertEqual(self.drafts(), {"summary": "", "comments": []})
+        self.assertEqual(self.drafts(), {"texts": {}, "comments": []})
 
     def test_comments_on_files_go_through_a_pending_review(self) -> None:
         self.write("Too dark", None, path="logo.png")
@@ -150,11 +150,11 @@ class SendTests(DraftCase):
 
     def test_they_are_kept_when_it_fails(self) -> None:
         self.write("Why?")
-        self.post("/review/acme/app/7/summary", {"body": "Hm"})
+        self.post("/review/acme/app/7/text", {"about": "summary", "body": "Hm"})
         self.github.refusal = "Pull request review thread line must be part of the diff"
         status, answer = self.send(summary="Hm")
         self.assertEqual((status, answer["error"]), (409, "GitHub refused it: Pull request review thread line must be part of the diff"))
-        self.assertEqual((self.bodies(), self.drafts()["summary"]), (["Why?"], "Hm"))
+        self.assertEqual((self.bodies(), self.drafts()["texts"]), (["Why?"], {"summary": "Hm"}))
 
     def test_a_step_that_fails_leaves_no_pending_review(self) -> None:
         self.write("Too dark", None, path="logo.png")
@@ -259,7 +259,7 @@ class ListTests(DraftCase):
         self.assertNotIn("left this page", self.get("/?view=reviews&repo=acme/other")[1])  # Only filtered out.
 
     def test_a_summary_alone(self) -> None:
-        self.post("/review/acme/app/7/summary", {"body": "Hm"})
+        self.post("/review/acme/app/7/text", {"about": "summary", "body": "Hm"})
         self.assertIn("Unsent summary</a>", self.get("/?view=reviews")[1])
 
     def test_those_on_pull_requests_that_left_are_listed_until_deleted(self) -> None:

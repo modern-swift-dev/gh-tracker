@@ -25,9 +25,9 @@ from .drafts import Drafts, span_from
 from .github import FetchError, Snapshot, Store
 from .git import Clones, GitError, resolve_workdir, shown_path
 from .launch import LaunchError, launch
-from .model import Verdict
+from .model import Side, Span, Verdict
 from .render import ASSETS, Controls, render_page, review_path
-from .review import Shown, Side, Span, image_type
+from .review import Shown, image_type
 from .review_app import NotSent, PullKey, ReviewError, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
@@ -127,6 +127,13 @@ def _commit(query: dict[str, list[str]], name: str) -> str | None:
 def _hex(value: str, length: int) -> str:
     """Raises ValueError when it isn't that many hexadecimal digits."""
     if not re.fullmatch(f"[0-9a-f]{{{length}}}", value):
+        raise ValueError(value)
+    return value
+
+
+def _id(value: str) -> str:
+    """One of GitHub's, or a word. Raises ValueError for anything else."""
+    if not re.fullmatch(r"[\w=-]{1,200}", value):
         raise ValueError(value)
     return value
 
@@ -418,8 +425,12 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "draft":
                     path = unquote(request["file"], errors="surrogateescape")
                     return partial(self._save_draft, key, _hex(request["id"], 32), _whole(request), path, span_from(request["lines"]), str(request["body"]))
-                case "summary":
-                    return partial(self._save_summary, key, str(request["body"]))
+                case "text":
+                    return partial(self._save_text, key, _id(request["about"]), str(request["body"]))
+                case "reply":
+                    return partial(self._change, partial(app.reviews.reply, key, _id(request["thread"]), int(request["comment"]), str(request["body"])))
+                case "resolve":
+                    return partial(self._change, partial(app.reviews.resolve, key, _id(request["thread"]), request["resolved"] is True))
                 case "send":
                     return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _whole(request), request.get("despiteNewCommits") is True)
                 case _:
@@ -431,9 +442,18 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except ReviewError as error:
                 self._json(HTTPStatus.CONFLICT, {"error": str(error)})
 
-        def _save_summary(self, key: PullKey, summary: str) -> None:
-            app.reviews.save_summary(key, summary)
+        def _save_text(self, key: PullKey, about: str, text: str) -> None:
+            app.reviews.save_text(key, about, text)
             self._json(HTTPStatus.OK, {})
+
+        def _change(self, change: Callable[[], None]) -> None:
+            """Changes something on GitHub."""
+            try:
+                change()
+            except NotSent as error:
+                self._json(HTTPStatus.CONFLICT, {"error": error.reason})
+            else:
+                self._json(HTTPStatus.OK, {})
 
         def _send_review(self, key: PullKey, verdict: Verdict, summary: str, shown: Shown, despite_new_commits: bool) -> None:
             """Sends a review to GitHub, and answers with the next pull request that waits for yours."""

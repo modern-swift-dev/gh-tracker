@@ -6,7 +6,7 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Any, Self
 
 
@@ -237,6 +237,57 @@ class PullRequestDetails:
     base_ref: str
     base_oid: str | None  # Once merged or closed, its base branch's commit from before.
     pending_review_url: str | None  # The review you started on GitHub and haven't sent.
+    threads: tuple[Thread, ...]  # The first 100.
+    thread_count: int
+
+
+class Side(Enum):
+    """The version of a file a line belongs to, as GitHub calls them."""
+
+    OLD = "LEFT"
+    NEW = "RIGHT"
+
+
+@dataclass(frozen=True)
+class Place:
+    """A line of either version of a file."""
+
+    side: Side
+    line: int
+
+
+@dataclass(frozen=True)
+class Span:
+    """The lines a comment is on, from one to another or a single one."""
+
+    start: Place
+    end: Place
+
+
+@dataclass(frozen=True)
+class ThreadComment:
+    id: int  # What GitHub's REST API calls it, to reply to it.
+    author: Actor | None
+    body_html: str  # Made safe by GitHub.
+    created_at: datetime
+    url: str
+
+
+@dataclass(frozen=True)
+class Thread:
+    """Comments on a line or a file, for the review page: ReviewThread is what the list needs of them."""
+
+    id: str
+    path: str
+    span: Span | None  # On the latest commit. None on a whole file, or when its lines are gone.
+    first_line: int | None  # When it was written. None on a whole file.
+    is_resolved: bool
+    is_outdated: bool  # The code it is on changed since.
+    can_reply: bool
+    can_resolve: bool  # Or unresolve.
+    code: str  # The part of the diff it was written on, up to its line.
+    comments: tuple[ThreadComment, ...]  # The first 100.
+    comment_count: int
 
 
 @dataclass(frozen=True)
@@ -416,6 +467,27 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
     return PullRequestDetails(
         id=node["id"], state=state, updated_at=_date(node["updatedAt"]), body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid,
         pending_review_url=next((review["url"] for review in _nodes(node["pendingReviews"])), None),
+        threads=tuple(thread for n in _nodes(node["reviewThreads"]) if (thread := _thread(n)).comments), thread_count=node["reviewThreads"]["totalCount"],
+    )
+
+
+def _thread(node: dict[str, Any]) -> Thread:
+    span = None
+    if node["line"] is not None:
+        side = Side(node["diffSide"])
+        end = Place(side, node["line"])
+        span = Span(Place(Side(node["startDiffSide"] or side), node["startLine"]) if node["startLine"] is not None else end, end)
+    comments = _nodes(node["comments"])
+    return Thread(
+        id=node["id"], path=node["path"], span=span, first_line=node["originalLine"], is_resolved=node["isResolved"], is_outdated=node["isOutdated"],
+        can_reply=node["viewerCanReply"], can_resolve=node["viewerCanUnresolve" if node["isResolved"] else "viewerCanResolve"],
+        code=next((comment["diffHunk"] for comment in _nodes(node["first"])), ""),
+        # Those of a review you haven't sent are on GitHub, where you wrote them.
+        comments=tuple(
+            ThreadComment(int(comment["fullDatabaseId"]), _actor(comment["author"]), comment["bodyHTML"], _date(comment["createdAt"]), comment["url"])
+            for comment in comments if comment["state"] != "PENDING"
+        ),
+        comment_count=node["comments"]["totalCount"],
     )
 
 

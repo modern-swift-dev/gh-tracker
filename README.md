@@ -126,7 +126,7 @@ Two badges in **Review requested** say when your review unblocks more than itsel
 - **Your approval unblocks it**: others approved and nobody requested changes, checks are green, there are no conflicts, and GitHub still blocks it for want of a review. It's a guess: GitHub doesn't tell how many approvals a branch needs without admin access.
 - **Unblocks N stacked**: N of the open PRs found by the page's searches (yours, review requests, and ones you're involved in) are [stacked](#stacks) on it, directly or not, so they can only merge after it. Others' PRs you're not involved in aren't known.
 
-Click a comment count to read them; click a comment to open it on GitHub. Click the failing-checks count to list every failing check, each linking to that check's page.
+Click a comment count to read them; click one on code to open its [thread](#threads) in the review, or one of the conversation to open it on GitHub. Click the failing-checks count to list every failing check, each linking to that check's page.
 
 **Unseen commits** are the commits pushed since your last review. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
 
@@ -234,6 +234,7 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `u` | Switch between what's new since your last review and the whole diff |
 | `t` | Switch the files between list and tree |
 | `c` / `C` | Comment on the current line or range / on the file |
+| `r` | Reply to the current thread: on the current line, or on screen |
 | `d` | List your drafts |
 | `f` | Filter the list of files |
 | `/` | Search the whole pull request |
@@ -259,6 +260,14 @@ GitHub only takes comments on the lines its own diff shows: the changed ones and
 
 **New commits never lose a comment.** Yours stay as they are until you choose to show the new commits. Then each one goes where its lines are now, after a force-push or a rename too. When its lines changed, or are no longer part of the diff, the comment is listed with the code it was about, for you to place again, move to the summary or delete. No review is sent while some are left; the top of the page says how many.
 
+### Threads
+
+What others said is on the lines it is about, with every comment as GitHub rendered it. A resolved thread is folded; click it to read it. An **outdated** one, whose code changed since, is marked and shows the code it was written on. When its line is gone, it is at the top of its file, and when its file is, above the files.
+
+`r` replies to the current thread: the one on the current line, or else on screen, the last you went to or the first. A reply is saved as you type, like your comments. **Reply on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review; **Resolve** and **Unresolve** do too. When GitHub refuses, the thread says why and your reply stays.
+
+The number of threads and of unresolved ones is on the right, and clicking it goes to the next one. The first 100 threads are read, and the first 100 comments of each: when there are more, the page says so and links to GitHub. On the list, a comment on code opens the review at its thread.
+
 ### Sending your review
 
 `a`, or **Review…** at the top, opens a form to approve, request changes or only comment, with a summary in Markdown. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen, with all your comments: the author gets one notification. An approval can go without a summary, and so can the others when you wrote comments. On your own pull requests, you can only comment.
@@ -274,11 +283,12 @@ Once sent, the pull request is read again, so it moves to its new section on the
 Only what you ask for, with a button that says so or `⌘Enter` in a form:
 
 - your review and its comments, when you send it
+- your replies to threads, and marking them as resolved or not
 - a request for another review, from the button on [your pull requests](#my-prs)
 
 ### Fetched ahead
 
-After each refresh, the code of every open pull request on the page is fetched in the background, one fetch per repository and only for those that changed, along with their descriptions. Opening one then doesn't wait for the network; one still being fetched says so, and shows its diff once it's there. A repository that fails doesn't stop the others, and keeps what it had: its reviews say why, and show the commits last fetched.
+After each refresh, the code of every open pull request on the page is fetched in the background, one fetch per repository and only for those that changed, along with their descriptions and threads. Opening one then doesn't wait for the network; one still being fetched says so, and shows its diff once it's there. A repository that fails doesn't stop the others, and keeps what it had: its reviews say why, and show the commits last fetched.
 
 A refresh never reloads an open review. When new commits arrive, a line at the top says so, and shows them when you ask. The description is read again each time a review is opened, as the addresses of images in private repositories expire.
 
@@ -292,7 +302,7 @@ The code is read from your clone of the repository, found through `GHT_WORKDIR` 
 
 ### Safety
 
-What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description, shown as GitHub rendered it: GitHub leaves scripts out, and the page's content security policy only runs gh-tracker's own scripts and only loads images from GitHub's servers. A file is only sent as one of a fixed list of image types, which run nothing even when opened on their own, or as a download.
+What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description and the comments, shown as GitHub rendered them: GitHub leaves scripts out, and the page's content security policy only runs gh-tracker's own scripts and only loads images from GitHub's servers. A file is only sent as one of a fixed list of image types, which run nothing even when opened on their own, or as a download.
 
 ## Actions
 

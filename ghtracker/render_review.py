@@ -13,9 +13,9 @@ from urllib.parse import quote
 
 from .git import ChangeKind, FileChange, Hunk, Line, LineKind, shown_path
 from .github import DetailedPR
-from .model import CheckOutcome, PullRequestState
+from .model import CheckOutcome, PullRequestDetails, PullRequestState, Side, Span, Thread, ThreadComment
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
-from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, SubmoduleUpdate, changed_words, is_image
+from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
 from .triage import Role, TriagedPR
 
 
@@ -102,8 +102,60 @@ def render_details(detailed: DetailedPR) -> str:
     item, state = detailed.item, detailed.details.state
     merge = f'<p class="merge">{status_icon(item)}<span>{escape(status_text(item))}</span></p>' if state is PullRequestState.OPEN else ""
     body = _github_html(detailed.details.body_html) if detailed.details.body_html.strip() else '<p class="none">No description.</p>'
-    return f"""{merge}{_checks(item)}
+    return f"""{merge}{_checks(item)}{_threads(detailed.details, item.pr.url)}
 <section><h2>Description</h2>{body}</section>"""
+
+
+def _threads(details: PullRequestDetails, url: str) -> str:
+    """The threads, which review.js puts on their lines, and how many there are."""
+    if not details.thread_count:
+        return ""
+    unresolved = sum(not thread.is_resolved for thread in details.threads)
+    unread = details.thread_count - len(details.threads)
+    note = f' Only the first {len(details.threads)} were read: <a href="{escape(url)}/files" target="_blank" rel="noopener">the others are on GitHub ↗</a>' if unread > 0 else ""
+    count = f'{plural(details.thread_count, "thread")}, ' + (f'<button type="button" class="link" id="next-thread" title="Go to the next one">{unresolved} unresolved</button>' if unresolved else "all resolved")
+    return f"""
+<section><h2>Threads</h2><p>{count}.{note}</p><div id="threads" data-head="{details.head_oid}" hidden>{"".join(_thread(thread) for thread in details.threads)}</div></section>"""
+
+
+_HUNK_LINES = 4  # Shown above an outdated thread, up to the line it was on.
+
+
+def _thread(thread: Thread) -> str:
+    """Folded when resolved. An outdated one shows the code it was about."""
+    first, last = thread.comments[0], thread.comments[-1]
+    end = thread.span.end if thread.span else None
+    place = f' data-side="{end.side.value}" data-line="{end.line}"' if end else ""
+    was = f"Was on line {thread.first_line}" if thread.first_line is not None and end is None else _where(thread.span)
+    tags = "".join(f'<span class="tag">{tag}</span>' for tag, is_so in (("Resolved", thread.is_resolved), ("Outdated", thread.is_outdated)) if is_so)
+    code = "\n".join(thread.code.splitlines()[1:][-_HUNK_LINES:]) if thread.is_outdated else ""
+    unread = thread.comment_count - len(thread.comments)
+    more = f'<p class="none">{plural(unread, "more comment")} on GitHub.</p>' if unread > 0 else ""
+    reply = '<button type="button" class="link reply" title="Reply to this thread (r)">Reply</button>' if thread.can_reply else ""
+    resolve = f'<button type="button" class="link resolve" data-resolved="{str(not thread.is_resolved).lower()}">{"Unresolve" if thread.is_resolved else "Resolve"} on GitHub</button>' if thread.can_resolve else ""
+    form = (
+        f"""<form hidden><textarea rows="3" placeholder="Reply, in Markdown" aria-label="Reply to @{escape(_login(first))}"></textarea><p class="saved" role="status"></p><p class="buttons">"""
+        '<button type="button" class="button cancel">Cancel</button><button type="submit" class="button primary">Reply on GitHub</button></p></form>'
+    )
+    return f"""<details class="thread" data-thread="{escape(thread.id)}" data-first="{first.id}" data-file="{file_key(thread.path)}"{place}{"" if thread.is_resolved else " open"}>
+<summary><strong>@{escape(_login(first))}</strong><span>{was}</span>{tags}<span class="by">{plural(thread.comment_count, "comment")}, last {time_tag(last.created_at)}</span></summary>
+{f"<pre>{escape(code)}</pre>" if code else ""}<ol>{"".join(_thread_comment(comment) for comment in thread.comments)}</ol>{more}
+<p class="actions">{reply}{resolve}<a href="{escape(first.url)}" target="_blank" rel="noopener">On GitHub ↗</a></p><div class="refusal" role="alert" hidden></div>{form if thread.can_reply else ""}</details>"""
+
+
+def _where(span: Span | None) -> str:
+    if span is None:
+        return "On the whole file"
+    lines = f"lines {span.start.line} to {span.end.line}" if span.start != span.end else f"line {span.end.line}"
+    return f"On {lines}{' of the old version' if span.end.side is Side.OLD else ''}"
+
+
+def _login(comment: ThreadComment) -> str:
+    return comment.author.login if comment.author else "ghost"  # As GitHub calls deleted accounts.
+
+
+def _thread_comment(comment: ThreadComment) -> str:
+    return f"""<li id="discussion_r{comment.id}"><p class="by"><strong>@{escape(_login(comment))}</strong> {time_tag(comment.created_at)}</p>{_github_html(comment.body_html)}</li>"""
 
 
 def _github_html(html: str) -> str:

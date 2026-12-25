@@ -11,6 +11,7 @@ from itertools import accumulate
 from posixpath import commonpath
 
 from .git import ChangeKind, Commit, FileChange, Hunk, Line, LineKind, Match
+from .model import Place, Side, Span
 from .triage import Size
 
 
@@ -290,29 +291,6 @@ def _ranges(words: Sequence[str], spans: Sequence[tuple[int, int]]) -> Ranges:
         else:
             result.append((start, end))
     return tuple(result)
-
-
-class Side(Enum):
-    """The version of a file a line belongs to, as GitHub calls them."""
-
-    OLD = "LEFT"
-    NEW = "RIGHT"
-
-
-@dataclass(frozen=True)
-class Place:
-    """A line of either version of a file."""
-
-    side: Side
-    line: int
-
-
-@dataclass(frozen=True)
-class Span:
-    """The lines a comment is on, from one to another or a single one."""
-
-    start: Place
-    end: Place
 
 
 def commented_lines(hunks: Sequence[Hunk], span: Span) -> tuple[Span, tuple[str, ...]] | None:

@@ -1,0 +1,150 @@
+"""Threads: what others said on the lines of a pull request, and your answers."""
+
+from __future__ import annotations
+
+import json
+import re
+from html import unescape
+from typing import Any
+
+from .review_case import ME
+from .test_drafts import NEW, DraftCase
+
+
+class ThreadCase(DraftCase):
+    def details(self, number: int = 7) -> str:
+        status, body = self.get(f"/review/acme/app/{number}/details")
+        self.assertEqual(status, 200, body)
+        return str(json.loads(body)["details"])
+
+    def thread(self, id: int = 100) -> str:
+        html = self.details()
+        start = html.index(f'data-thread="PRRT_{id}"')
+        return html[start : html.index("</details>", start)]
+
+    def text(self, id: int = 100) -> str:
+        return " ".join(unescape(re.sub(r"<[^>]+>", " ", self.thread(id).partition(">")[2])).split())
+
+
+class ShowTests(ThreadCase):
+    def test_every_comment_is_shown_with_its_line(self) -> None:
+        self.github.discuss(7, 100, "bob", "Why <em>new</em>?")
+        self.github.discuss(7, 100, "carol", "Same question")
+        self.github.discuss(7, 100, "bob", "Anyone?")
+        thread = self.thread()
+        self.assertIn('data-file="app.py" data-side="RIGHT" data-line="11" open', thread)
+        self.assertIn('<div class="markdown"><p>Why <em>new</em>?</p></div>', thread)
+        self.assertEqual(re.findall(r"@(\w+)</strong> <time", thread), ["bob", "carol", "bob"])
+        self.assertIn('href="https://github.com/acme/app/pull/7#discussion_r100"', thread)
+        self.assertIn("1 thread, ", self.details())
+
+    def test_a_range_a_file_and_the_old_version(self) -> None:
+        self.github.discuss(7, 100, "bob", "x", startLine=10, startDiffSide="RIGHT")
+        self.github.discuss(7, 200, "bob", "x", line=None, originalLine=None)
+        self.github.discuss(7, 300, "bob", "x", line=30, diffSide="LEFT")
+        self.assertIn("On lines 10 to 11", self.text(100))
+        self.assertIn("On the whole file", self.text(200))
+        self.assertIn("On line 30 of the old version", self.text(300))
+        self.assertIn('data-side="LEFT" data-line="30"', self.thread(300))
+
+    def test_a_resolved_one_is_folded(self) -> None:
+        self.github.discuss(7, 100, "bob", "x", isResolved=True)
+        self.assertNotIn(" open>", self.thread())
+        self.assertIn("Resolved", self.text())
+        self.assertIn("Unresolve on GitHub", self.text())
+        self.assertIn("1 thread, all resolved", self.details())
+
+    def test_an_outdated_one_shows_the_code_it_was_on(self) -> None:
+        self.github.discuss(7, 100, "bob", "x", line=None, isOutdated=True)
+        self.assertIn("Was on line 11 Outdated", self.text())
+        self.assertIn("<pre> line 9\n line 10\n-line 11\n+new</pre>", self.thread())
+        self.assertNotIn("data-line", self.thread())
+
+    def test_what_was_not_read_is_said(self) -> None:
+        self.github.discuss(7, 100, "bob", "x")
+        self.github.details[7]["reviewThreads"]["totalCount"] = 140
+        self.github.details[7]["reviewThreads"]["nodes"][0]["comments"]["totalCount"] = 103
+        self.assertIn("Only the first 1 were read", self.details())
+        self.assertIn("102 more comments on GitHub", self.text())
+
+    def test_they_are_there_at_once_when_fetched_ahead(self) -> None:
+        self.github.discuss(7, 100, "bob", "Ahead of time")
+        self.github.nodes[7]["updatedAt"] = self.github.details[7]["updatedAt"] = "2026-12-24T10:00:00Z"
+        self.refresh()
+        self.github.down = "offline"
+        self.assertIn("Ahead of time", self.get("/review/acme/app/7")[1])
+
+    def test_yours_that_wait_on_github_are_left_out(self) -> None:
+        self.github.discuss(7, 100, ME, "Not sent")
+        self.github.details[7]["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["state"] = "PENDING"
+        self.assertNotIn("Not sent", self.details())
+
+    def test_a_deleted_account_and_a_name_with_html(self) -> None:
+        self.github.discuss(7, 100, "bob", "x", path='<img src="x">.py')
+        self.github.details[7]["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["author"] = None
+        self.assertIn("@ghost", self.text())
+        self.assertNotIn("<img", self.thread())
+
+
+class AnswerTests(ThreadCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.discuss(7, 100, ME, "Why?")
+        self.github.discuss(7, 100, "bob", "Because")
+        self.refresh()
+
+    def reply(self, body: str = "I see", **more: Any) -> tuple[int, dict[str, Any]]:
+        return self.post("/review/acme/app/7/reply", {"thread": "PRRT_100", "comment": 100, "body": body} | more)
+
+    def resolve(self, resolved: bool = True) -> tuple[int, dict[str, Any]]:
+        return self.post("/review/acme/app/7/resolve", {"thread": "PRRT_100", "resolved": resolved})
+
+    def test_a_reply_is_sent_and_the_row_follows(self) -> None:
+        self.assertIn("1 reply to you", self.get("/?view=reviews")[1])
+        self.assertEqual(self.reply(), (200, {}))
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/pulls/7/comments/100/replies", "body": "I see"}])
+        self.assertIn("I see", self.text())
+        self.assertIn("0 replies to you", self.get("/?view=reviews")[1])
+
+    def test_it_is_resolved_and_unresolved(self) -> None:
+        self.assertEqual(self.resolve(), (200, {}))
+        self.assertIn("Resolved", self.text())
+        self.assertIn("0 replies to you", self.get("/?view=reviews")[1])
+        self.assertEqual(self.resolve(False), (200, {}))
+        self.assertNotIn("Resolved", self.text())
+        self.assertEqual([sent["operation"] for sent in self.github.sent], ["Resolve", "Unresolve"])
+
+    def test_a_reply_is_kept_until_it_is_sent(self) -> None:
+        self.post("/review/acme/app/7/text", {"about": "PRRT_100", "body": "I se"})
+        self.serve()
+        self.assertEqual(self.drafts()["texts"], {"PRRT_100": "I se"})
+        self.assertIn("1 unsent comment<", self.get("/?view=reviews")[1])
+        self.github.refusal = "Thread is locked"
+        self.assertEqual(self.reply(), (409, {"error": "GitHub refused it: Thread is locked"}))
+        self.assertEqual(self.drafts()["texts"], {"PRRT_100": "I see"})
+        self.github.refusal = None
+        self.reply()
+        self.assertEqual(self.drafts()["texts"], {})
+
+    def test_resolving_that_fails(self) -> None:
+        self.github.refusal = "Resource not accessible"
+        self.assertEqual(self.resolve(), (409, {"error": "GitHub refused it: Resource not accessible"}))
+
+    def test_sending_a_review_keeps_replies(self) -> None:
+        self.post("/review/acme/app/7/text", {"about": "PRRT_100", "body": "Later"})
+        self.assertEqual(self.send(summary="x")[0], 200)
+        self.assertEqual(self.drafts()["texts"], {"PRRT_100": "Later"})
+
+    def test_nothing_is_sent_without_a_text_or_the_token(self) -> None:
+        self.assertEqual(self.reply(" ")[0], 409)
+        self.assertEqual(self.reply(comment="../x")[0], 400)
+        self.assertEqual(self.fetch("POST", "/review/acme/app/7/reply", None, {})[0], 403)
+        self.assertEqual(self.github.sent, [])
+
+    def test_the_list_opens_the_review_at_the_thread(self) -> None:
+        self.assertIn('href="/review/acme/app/7#discussion_r101"', self.get("/?view=reviews")[1])
+        self.assertIn('id="discussion_r101"', self.thread())
+
+    def test_the_code_is_still_shown_without_them(self) -> None:
+        self.github.down = "offline"
+        self.assertIn(NEW.splitlines()[10], self.diff(7))

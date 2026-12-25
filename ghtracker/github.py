@@ -25,6 +25,7 @@ from .model import (
     PullRequestDetails,
     PullRequestHistory,
     PullRequestState,
+    Span,
     Verdict,
     parse_details,
     parse_history,
@@ -32,7 +33,6 @@ from .model import (
     parse_search,
     parse_teams,
 )
-from .review import Span
 from .stats import GOAL_WEEKS
 from .triage import FollowWindow, Role, TriagedPR, triage, triage_all
 
@@ -524,6 +524,23 @@ class Store:
             return self._download(("gh", "api", "--method", "POST", *address, "--input", "-"), json.dumps(body).encode())
         except FetchError as error:
             raise FetchError(_refusal(error)) from error
+
+    def reply(self, repo: str, number: int, pr_id: str, comment: int, body: str) -> None:
+        """Answers in the thread that comment started. Raises FetchError when GitHub refuses."""
+        self._post((f"repos/{repo}/pulls/{number}/comments/{comment}/replies",), {"body": body})
+        self._reread_after_change(pr_id)
+
+    def resolve(self, pr_id: str, thread: str, is_resolved: bool) -> None:
+        """Marks a thread as resolved or not. Raises FetchError when GitHub refuses."""
+        self._mutate("Resolve" if is_resolved else "Unresolve", thread=thread)
+        self._reread_after_change(pr_id)
+
+    def _reread_after_change(self, pr_id: str) -> None:
+        """For its row on the list. When that fails, the next fetch does it."""
+        try:
+            self.reread([pr_id])
+        except FetchError:
+            pass
 
     def _took_part(self, pr_id: str) -> None:
         """Reads a pull request you just reviewed again, and moves it from those that ask for your review to those you

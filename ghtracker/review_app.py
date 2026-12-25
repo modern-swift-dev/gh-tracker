@@ -15,10 +15,10 @@ from typing import Any
 from .drafts import Draft, Drafts, place_json
 from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, writers
 from .github import DetailedPR, FetchError, Store
-from .model import PullRequestState, Review, Verdict
+from .model import Place, PullRequestState, Review, Side, Span, Verdict
 from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
-from .review import CommitStrip, Folder, Layout, Place, ReviewedFile, Shown, Side, Span, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, is_image, moved_line, noise_of, with_gaps, within_gap
+from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, is_image, moved_line, noise_of, with_gaps, within_gap
 from .triage import Role, TriagedPR
 
 
@@ -263,7 +263,7 @@ class Reviews:
             carried = self._carried(key, draft, shown) if shown else draft
             at = carried or draft
             comments.append({"id": at.id, "file": file_key(at.path), "name": shown_path(at.path), "body": at.body, "commit": at.commit, "isLost": carried is None} | _lines_json(at.span, at.code))
-        return {"summary": drafts.summary, "comments": comments}
+        return {"texts": dict(drafts.texts), "comments": comments}
 
     def _carried(self, key: PullKey, draft: Draft, shown: Shown) -> Draft | None:
         """The comment on another version of the pull request, whose whole diff is `shown`. None when the lines it is on
@@ -330,8 +330,27 @@ class Reviews:
             raise ReviewError("GitHub only takes comments on the changed lines and the 3 around them, and not across lines left out.")
         return Draft(id, path, found[0], body, shown.base, shown.new, found[1])
 
-    def save_summary(self, key: PullKey, summary: str) -> None:
-        self._drafts.save_summary(key.repo, key.number, self._title(key), summary)
+    def save_text(self, key: PullKey, about: str, text: str) -> None:
+        """Keeps the summary of your review, or a reply."""
+        self._drafts.save_text(key.repo, key.number, self._title(key), about, text)
+
+    def reply(self, key: PullKey, thread: str, comment: int, body: str) -> None:
+        """Sends a reply to the thread that comment started. Raises NotSent, and keeps it."""
+        if not body.strip():
+            raise NotSent("Write something first.")
+        self.save_text(key, thread, body)
+        try:
+            self._store.reply(key.repo, key.number, self._id(key), comment, body)
+        except FetchError as error:
+            raise NotSent(f"GitHub refused it: {error}") from error
+        self.save_text(key, thread, "")
+
+    def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
+        """Raises NotSent."""
+        try:
+            self._store.resolve(self._id(key), thread, is_resolved)
+        except FetchError as error:
+            raise NotSent(f"GitHub refused it: {error}") from error
 
     def send(self, key: PullKey, verdict: Verdict, summary: str, shown: Shown, despite_new_commits: bool) -> None:
         """Sends your review to GitHub, with the comments you wrote, on the commit that `shown`, the whole diff, ends at.
@@ -367,6 +386,13 @@ class Reviews:
         """What was already read of it, from its own page or the list."""
         cached = self._store.cached_details(key.repo, key.number)
         return cached.item if cached else self._store.snapshot().find(key.url), cached
+
+    def _id(self, key: PullKey) -> str:
+        """Raises NotSent."""
+        item, _ = self._known(key)
+        if item is None:
+            raise NotSent("Its description couldn’t be read. Reload the page.")
+        return item.pr.id
 
     def _title(self, key: PullKey) -> str:
         item, _ = self._known(key)
