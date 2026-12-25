@@ -42,7 +42,7 @@ _REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the review page loads: what it runs is only ever one of these.
-_ASSET_TYPES = {"style.css": "text/css", "review.css": "text/css", "review.js": "text/javascript"}
+_ASSET_TYPES = {"style.css": "text/css", "review.css": "text/css", "review.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript"}
 
 
 @dataclass(frozen=True)

@@ -74,7 +74,7 @@
   const load = async (file) => { // Not a folded one: most stay so.
     const body = bodyOf(file);
     if (isFolded(file)) return;
-    if (!("waiting" in body.dataset)) return;
+    if (!("waiting" in body.dataset)) return void colour(file); // Without waiting for it.
     body.loading ??= (async () => {
       try {
         // Its name is already percent-encoded: it can be bytes that aren't text.
@@ -85,6 +85,7 @@
         settle(body);
         updateTimes();
         placeBoxes(file);
+        colour(file);
       } catch {
         body.loading = null; // Showing it again tries again.
       }
@@ -94,6 +95,78 @@
   const nearby = new IntersectionObserver((entries) => {
     for (const { isIntersecting, target } of entries) if (isIntersecting) load(target.parentElement);
   }, { rootMargin: "1500px" });
+
+  // Colours come after the diff, from another thread: it reads each version of a file whole, and says what to colour on
+  // which line. Without it, or for a file it leaves, the code stays plain.
+  const COLOURS = ["comment", "keyword", "string", "number", "type"]; // As in highlight-worker.js.
+  const LONGEST = 1000; // Characters. A longer line stays plain: they are rarely read, and slow to draw.
+  const colouring = { worker: null, waiting: [], asked: null };
+  const askNext = () => {
+    if (colouring.asked) return;
+    const waiting = (colouring.waiting = colouring.waiting.filter(({ file }) => file.isConnected)); // Not of a diff that is gone.
+    if (!waiting.length) return;
+    const first = waiting.findIndex(({ file }) => file === current); // The one on screen, before any other.
+    [colouring.asked] = waiting.splice(Math.max(first, 0), 1);
+    if (!colouring.worker) {
+      colouring.worker = new Worker("/assets/highlight-worker.js");
+      const answer = (colours) => {
+        colouring.asked?.done(colours);
+        colouring.asked = null;
+        askNext();
+      };
+      colouring.worker.onmessage = ({ data }) => answer(data);
+      colouring.worker.onerror = () => answer(null);
+    }
+    const { file, side } = colouring.asked;
+    const name = file.querySelector("h3 .name").textContent.split("/").at(-1);
+    colouring.worker.postMessage({ name, address: `${review}/content?${main().dataset.query}&path=${file.dataset.file}&side=${side}` });
+  };
+  const askColours = (file, side) => new Promise((done) => {
+    colouring.waiting.push({ file, side, done });
+    askNext();
+  });
+  const colour = async (file) => {
+    const code = file.querySelector(".body > .code");
+    if (!code) return;
+    file.colours ??= Promise.all(["LEFT", "RIGHT"].map((side) => code.querySelector(side === "LEFT" ? ".deleted, .pair" : ".line:not(.deleted)") && askColours(file, side)));
+    const [LEFT, RIGHT] = await file.colours;
+    if (LEFT || RIGHT) for (const chunk of code.querySelectorAll(".chunk:not(.coloured)")) nearScreen.observe(chunk);
+  };
+  const nearScreen = new IntersectionObserver(async (entries) => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting) continue;
+      nearScreen.unobserve(target);
+      target.classList.add("coloured");
+      const [LEFT, RIGHT] = await target.closest(".file").colours;
+      for (const row of target.querySelectorAll(".line")) {
+        if (row.closest(".chunk") !== target) continue; // In lines shown later, which have their own.
+        const [before, after] = [...row.querySelectorAll(":scope > i")].map((el) => Number(el.dataset.n));
+        const codes = row.querySelectorAll(":scope > code");
+        if (codes.length === 2) colourLine(codes[0], LEFT, before);
+        colourLine([...codes].at(-1), after ? RIGHT : LEFT, after || (codes.length === 2 ? 0 : before));
+      }
+    }
+  }, { rootMargin: "600px" });
+  const colourLine = (code, colours, number) => {
+    if (!colours || !number || code.textContent.length > LONGEST) return;
+    const its = colours.tokens.subarray(colours.starts[number - 1], colours.starts[number]);
+    if (!its.length) return;
+    let start = 0; // Of each part of the line: changed words are apart from the others.
+    const texts = [...code.childNodes].map((node) => (node.nodeName === "MARK" ? node.firstChild : node)).filter((node) => node?.nodeType === Node.TEXT_NODE);
+    for (const node of texts) {
+      const text = node.data;
+      const parts = [];
+      let done = 0;
+      for (let at = 0; at < its.length; at += 3) {
+        const [from, to] = [Math.max(its[at] - start, done), Math.min(its[at + 1] - start, text.length)];
+        if (from >= to) continue;
+        parts.push(text.slice(done, from), make("span", { className: `hl-${COLOURS[its[at + 2]]}`, textContent: text.slice(from, to) }));
+        done = to;
+      }
+      if (parts.length) node.replaceWith(...parts, text.slice(done));
+      start += text.length;
+    }
+  };
 
   let current = null; // The file shown, or the one last gone to.
   const setCurrent = (file) => {
@@ -285,6 +358,7 @@
       const its = gap.closest(".file");
       gap.replaceWith(...parts);
       placeBoxes(its); // One can be on a line that wasn't there.
+      colour(its);
     } finally {
       gap.loading = false;
     }

@@ -181,6 +181,8 @@ Changed images are never folded. `e` unfolds a file, or folds any other.
 
 `w` hides whitespace-only changes. That stays in the page's address, `?space=hide`.
 
+**Code is coloured by its syntax** a moment after the diff shows, by [highlight.js](https://highlightjs.org) in a background thread, which reads both versions of each file whole. It works from patterns, so complex code is sometimes coloured wrongly. These stay plain: folded files until you unfold them, files over 10,000 lines or 2 MB, lines over 1,000 characters, submodules' code, and other languages than Bash, C, C++, C#, CSS, Go, GraphQL, INI and TOML, Java, JavaScript, JSON, Kotlin, Less, Lua, Makefile, Markdown, Objective-C, Perl, PHP, Python, R, Ruby, Rust, SCSS, SQL, Swift, TypeScript, VB.NET, WebAssembly, XML and HTML, and YAML. The language comes from the file's name.
+
 **`/` searches the whole pull request:** every line of every file it changes, on screen or not, not only the changed ones, which are marked. The text is taken as it is, and capitals only matter when it has some. Arrows pick a result and `Enter` goes to it.
 
 ### Images and other binary files
@@ -371,6 +373,6 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/triage.py`: decides lanes and badges, and groups stacks
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render.py`, `ghtracker/render_review.py` and `ghtracker/assets/`: the HTML of the list and of a review
+- `ghtracker/render.py`, `ghtracker/render_review.py` and `ghtracker/assets/`: the HTML of the list and of a review. `highlight.min.js` is highlight.js 11.11.1 as published, with its licence in `highlight.LICENSE`
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/recorded/`: GitHub's real answers about public PRs, with people's names replaced. `python3 -m tests.record <name> <PR URL>` adds one; record them again when `queries/pulls.graphql` reads more fields

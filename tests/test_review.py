@@ -1075,6 +1075,29 @@ class SendReviewTests(ReviewCase):
         self.assertEqual(self.github.sent, [])
 
 
+class ColourTests(ReviewCase):
+    def test_everything_it_takes_comes_from_the_server(self) -> None:
+        self.assertIn("Highlight.js v11.11.1", self.get("/assets/highlight.min.js")[1])
+        status, body, headers = self.fetch("GET", "/assets/highlight-worker.js")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/javascript; charset=utf-8"))
+        self.assertIn(b'importScripts("highlight.min.js")', body)
+        self.assertEqual(self.get("/assets/highlight.LICENSE")[0], 404)
+
+    def test_each_version_of_a_file_is_read_whole(self) -> None:
+        old = "# <script>\n" + "x = 1\r\n" * 50
+        self.origin.commit({"a b.py": old})
+        self.origin.git("switch", "-qc", "feature")
+        self.origin.git("mv", "a b.py", "c.py")
+        new = old + "caf\u00e9 = 2"
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit({"c.py": new})))
+        self.refresh()
+        query = shown_query(self.diff(1))
+        for side, text in (("LEFT", old), ("RIGHT", new)):
+            status, body, headers = self.fetch("GET", f"/review/acme/app/1/content?{query}&path=c.py&side={side}")
+            self.assertEqual((status, body.decode()), (200, text))
+            self.assertEqual(headers["Content-Type"], "application/octet-stream")  # Never a page.
+
+
 class ViewedTests(ReviewCase):
     def setUp(self) -> None:
         super().setUp()
