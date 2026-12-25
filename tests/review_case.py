@@ -22,7 +22,7 @@ from ghtracker.github import FetchError, Store
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 
 from .test_server import _answer, _free_port, _pr_node, _search_data
-from .test_triage import ME, repository, user
+from .test_triage import ME, repository, review, user
 
 Files = dict[str, str | bytes | None]
 
@@ -83,10 +83,13 @@ class GitHub(Store):
         self.sent: list[dict[str, Any]] = []  # What was posted, in order.
         self.down: str | None = None  # Why GitHub can't be reached, if it can't.
         self.reads: list[int] = []  # Pull requests whose details were read.
+        self.refusal: str | None = None  # Why it refuses what is posted, if it does.
 
-    def _download(self, command: tuple[str, ...]) -> bytes:  # type: ignore[override]
+    def _download(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:  # type: ignore[override]
         if self.down:
             raise FetchError(self.down)
+        if "--input" in command:
+            return self._posted(command, json.loads(stdin or b""))
         if "user/teams" in command:
             return b"[[]]"
         variables = dict(part.split("=", 1) for part in command if "=" in part)
@@ -102,6 +105,19 @@ class GitHub(Store):
         search = variables["q"]
         found = next((numbers for who, numbers in self.listed.items() if f" {who}" in search), []) if "is:open" in search else []
         return _answer(_search_data([{"id": f"PR_{number}"} for number in found]))
+
+
+    def _posted(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
+        if self.refusal:
+            raise FetchError("gh: Unprocessable Entity (HTTP 422)", json.dumps({"message": "Unprocessable Entity", "errors": [self.refusal]}).encode())
+        path = command[command.index("--input") - 1]
+        self.sent.append({"path": path} | body)
+        node = self.nodes[int(path.split("/")[4])]
+        state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[body["event"]]
+        # As GitHub does: a review answers the request for it.
+        node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=body["commit_id"])]}
+        node["reviewRequests"] = {"nodes": [request for request in node["reviewRequests"]["nodes"] if request["requestedReviewer"].get("login") != ME]}
+        return b"{}"
 
 
 class ReviewCase(unittest.TestCase):
@@ -161,7 +177,7 @@ class ReviewCase(unittest.TestCase):
         } | node
         self.github.details[number] = {
             "id": f"PR_{number}", "state": "OPEN", "updatedAt": self.github.nodes[number]["updatedAt"], "bodyHTML": "<p>What it does</p>", "headRefOid": head, "baseRefName": base,
-            "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None,
+            "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None, "pendingReviews": {"nodes": []},
         } | (details or {})
         if search:
             self.github.listed[search].append(number)

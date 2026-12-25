@@ -13,11 +13,11 @@ from itertools import accumulate
 
 from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, submodule_addresses, touched, writers
 from .github import DetailedPR, FetchError, Store
-from .model import PullRequestState, Review
+from .model import PullRequestState, Review, Verdict
 from .render import review_path
 from .render_review import Notice, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, Side, SubmoduleUpdate, changes_differ, found_lines, in_reading_order, is_image, noise_of, with_gaps, within_gap
-from .triage import TriagedPR
+from .triage import Role, TriagedPR
 
 
 _MOST_SUBMODULE_LINES = 5000
@@ -36,6 +36,15 @@ class PullKey:
 
 class ReviewError(Exception):
     """Why a part of the page can't be shown."""
+
+
+@dataclass
+class NotSent(Exception):
+    """Why a review wasn't sent to GitHub."""
+
+    reason: str
+    pending_url: str | None = None  # The review you started there.
+    new_head: str | None = None  # The pull request's latest commit, when that is why.
 
 
 class Reviews:
@@ -241,6 +250,26 @@ class Reviews:
             return {"commit": found.oid, "title": found.title, "author": found.author, "date": found.authored_at.isoformat()}
         except GitError as error:
             raise ReviewError(str(error)) from error
+
+    def send(self, key: PullKey, verdict: Verdict, summary: str, commit: str, despite_new_commits: bool) -> None:
+        """Sends your review of that commit to GitHub. Raises NotSent."""
+        try:
+            detailed = self._store.read_details(key.repo, key.number)
+        except FetchError as error:
+            raise NotSent(f"GitHub can’t be reached: {error}") from error
+        details = detailed.details
+        if details.pending_review_url:
+            raise NotSent("You have a review that isn’t finished on GitHub, which only takes one at a time. Finish or discard it there first.", pending_url=details.pending_review_url)
+        if detailed.item.role is Role.AUTHOR and verdict is not Verdict.COMMENT:
+            raise NotSent("GitHub doesn’t let you approve your own pull request, or request changes on it.")
+        if not summary.strip() and verdict is not Verdict.APPROVE:
+            raise NotSent("Write a summary first: only an approval can go without.")
+        if details.head_oid != commit and not despite_new_commits:
+            raise NotSent("It got new commits since the ones you see.", new_head=details.head_oid)
+        try:
+            self._store.send_review(key.repo, key.number, details.id, verdict, summary, commit)
+        except FetchError as error:
+            raise NotSent(f"GitHub refused it: {error}") from error
 
     def problem(self, key: PullKey, error: ReviewError) -> str:
         """In place of the diff."""

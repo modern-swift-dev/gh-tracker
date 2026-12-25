@@ -11,11 +11,12 @@ import time
 import unittest
 from html import escape
 from pathlib import Path
+from typing import Any
 from unittest import mock
 from urllib.parse import quote, unquote
 
 from .review_case import ME, Files, ReviewCase, file_part, git, repository, shown_query
-from .test_triage import review
+from .test_triage import review, user
 
 
 class SingleDiffTests(ReviewCase):
@@ -1003,6 +1004,75 @@ class OwnCloneTests(ReviewCase):
         self.assertFalse(self.own.exists())
         self.assertEqual("\n".join(line for line in git(self.clone, "for-each-ref").splitlines() if "gh-tracker" not in line), before[0])
         self.assertEqual(git(self.clone, "config", "--list", "--local"), before[1])
+
+
+class SendReviewTests(ReviewCase):
+    def setUp(self) -> None:
+        super().setUp()
+        requests = {"nodes": [{"requestedReviewer": user(ME)}]}
+        self.heads = {number: self.origin.open_pull(number, self.origin.commit_aside({f"{number}.txt": "x\n"})) for number in (1, 2, 3)}
+        for number, head in self.heads.items():
+            self.add_pull(number, head, title=f"Pull {number}", createdAt=f"2026-12-0{number}T10:00:00Z", reviewRequests=requests)
+        self.refresh()
+
+    def send(self, number: int = 2, verdict: str = "APPROVE", summary: str = "", **more: Any) -> tuple[int, dict[str, Any]]:
+        return self.post(f"/review/acme/app/{number}/send", {"verdict": verdict, "summary": summary, "commit": self.heads[number]} | more)
+
+    def test_it_is_sent_with_the_commit_on_screen(self) -> None:
+        status, answer = self.send(summary="Fine & <b>good</b>")
+        self.assertEqual((status, answer), (200, {"next": {"title": "Pull 3", "address": "/review/acme/app/3"}}))
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/pulls/2/reviews", "commit_id": self.heads[2], "event": "APPROVE", "body": "Fine & <b>good</b>"}])
+
+    def test_it_moves_to_its_section_and_the_next_one_is_offered(self) -> None:
+        self.assertEqual(self.send(3, "REQUEST_CHANGES", "No")[1]["next"]["title"], "Pull 1")  # Nothing after it: from the top.
+        self.assertEqual(self.send(1)[1]["next"]["title"], "Pull 2")
+        self.assertEqual(self.send(2), (200, {"next": None}))
+        self.assertNotIn("review", {item.lane.value for item in self.github.snapshot().items})
+
+    def test_one_that_is_not_on_the_list(self) -> None:
+        self.heads[4] = self.origin.open_pull(4, self.origin.commit_aside({"4.txt": "x\n"}))
+        self.add_pull(4, self.heads[4], search=None)
+        self.assertEqual(self.send(4)[1]["next"]["title"], "Pull 1")
+
+    def test_new_commits_are_said_before_sending(self) -> None:
+        new = self.origin.open_pull(2, self.origin.commit_aside({"2.txt": "y\n"}))
+        self.github.details[2]["headRefOid"] = new
+        status, answer = self.send()
+        self.assertEqual((status, answer["head"], self.github.sent), (409, new, []))
+        self.assertIn("new commits", answer["error"])
+        self.assertEqual(self.send(despiteNewCommits=True)[0], 200)
+        self.assertEqual(self.github.sent[0]["commit_id"], self.heads[2])
+
+    def test_a_review_pending_on_github(self) -> None:
+        self.github.details[2]["pendingReviews"] = {"nodes": [{"url": "https://github.com/acme/app/pull/2#pullrequestreview-9"}]}
+        status, answer = self.send()
+        self.assertEqual((status, answer["pending"], self.github.sent), (409, "https://github.com/acme/app/pull/2#pullrequestreview-9", []))
+
+    def test_why_it_was_refused(self) -> None:
+        self.github.refusal = "Can not approve this"
+        status, answer = self.send()
+        self.assertEqual((status, answer["error"]), (409, "GitHub refused it: Can not approve this"))
+        self.github.down = "offline"
+        self.assertIn("offline", self.send()[1]["error"])
+
+    def test_your_own_can_only_be_commented_on(self) -> None:
+        self.heads[4] = self.origin.open_pull(4, self.origin.commit_aside({"4.txt": "x\n"}))
+        self.add_pull(4, self.heads[4], search="author:@me", author=user(ME))
+        self.refresh()
+        self.assertIn("data-own", self.get("/review/acme/app/4")[1])
+        self.assertNotIn("data-own", self.get("/review/acme/app/1")[1])
+        for verdict in ("APPROVE", "REQUEST_CHANGES"):
+            self.assertEqual(self.send(4, verdict, "x")[0], 409)
+        self.assertEqual(self.github.sent, [])
+        self.assertEqual(self.send(4, "COMMENT", "x")[0], 200)
+
+    def test_nothing_is_sent_without_the_token_or_a_summary(self) -> None:
+        body = {"verdict": "APPROVE", "summary": "", "commit": self.heads[1]}
+        self.assertEqual(self.fetch("POST", "/review/acme/app/1/send", None, body)[0], 403)
+        self.assertEqual(self.fetch("GET", "/review/acme/app/1/send")[0], 404)
+        self.assertEqual(self.send(verdict="COMMENT", summary=" ")[0], 409)
+        self.assertEqual(self.send(verdict="MERGE")[0], 400)
+        self.assertEqual(self.github.sent, [])
 
 
 class PrefetchTests(ReviewCase):

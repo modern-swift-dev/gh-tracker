@@ -581,6 +581,85 @@
     updateTimes();
   };
 
+  // Sending to GitHub: only ever from a button, or ⌘Enter in its form.
+  const post = async (part, body) => {
+    const token = document.querySelector('meta[name="ght-token"]').content;
+    const response = await fetch(`${review}/${part}`, { method: "POST", headers: { "X-GHT-Token": token }, body: JSON.stringify(body) });
+    return { ok: response.ok, ...(await response.json()) };
+  };
+  const link = (href, textContent) => Object.assign(document.createElement("a"), { href, textContent });
+  const sendingKey = (event) => event.key === "Enter" && (event.metaKey || event.ctrlKey);
+  const finishing = $("finishing");
+  const finishForm = finishing.querySelector("form");
+  const nameVerdict = () => { finishForm.querySelector("[type=submit]").textContent = `${finishForm.querySelector(":checked").dataset.send} on GitHub`; };
+  const refuse = (text, ...more) => {
+    const place = finishForm.querySelector(".refusal");
+    place.replaceChildren(text, ...more);
+    place.hidden = !text;
+  };
+  const openFinishing = () => {
+    if (!$("finish") || !headShown()) return;
+    for (const input of finishForm.elements.verdict) input.disabled = "own" in $("finish").dataset && input.value !== "COMMENT";
+    finishing.querySelector(".sent")?.remove();
+    finishForm.hidden = false;
+    nameVerdict();
+    finishing.showModal();
+    finishForm.elements.summary.focus();
+  };
+  const sendReview = async (despiteNewCommits = false) => {
+    const button = finishForm.querySelector("[type=submit]");
+    if (button.disabled) return;
+    button.disabled = true;
+    refuse("");
+    try {
+      const { verdict, summary } = finishForm.elements;
+      const answer = await post("send", { verdict: verdict.value, summary: summary.value, commit: headShown(), despiteNewCommits });
+      if (answer.ok) return showSent(answer.next);
+      const more = [];
+      if (answer.pending) more.push(" ", Object.assign(link(answer.pending, "Open it ↗"), { target: "_blank", rel: "noopener" }));
+      if (answer.head) {
+        const see = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: "Show them" });
+        const send = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: "Send anyway, for the commits you see" });
+        see.addEventListener("click", () => {
+          finishing.close();
+          refuse("");
+          loadDiff(answer.head);
+        });
+        send.addEventListener("click", () => sendReview(true));
+        more.push(see, send);
+      }
+      refuse(answer.error, ...more);
+    } catch {
+      refuse("gh-tracker doesn’t answer. Is it still running?");
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const showSent = (next) => {
+    finishForm.reset();
+    finishForm.hidden = true;
+    const sent = Object.assign(document.createElement("div"), { className: "sent" });
+    const [title, onward] = [document.createElement("h2"), document.createElement("p")];
+    title.textContent = "Your review was sent.";
+    onward.append(...(next ? ["Next: ", link(next.address, next.title)] : ["Nothing else waits for your review. ", link("/?view=reviews", "Back to the list")]));
+    sent.append(title, onward);
+    finishing.append(sent);
+    onward.querySelector("a").focus();
+    loadDetails();
+  };
+  finishForm.addEventListener("change", nameVerdict);
+  finishForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendReview();
+  });
+  finishForm.addEventListener("keydown", (event) => {
+    if (!sendingKey(event)) return;
+    event.preventDefault();
+    sendReview();
+  });
+  finishForm.querySelector(".cancel").addEventListener("click", () => finishing.close());
+  document.addEventListener("click", (event) => event.target.closest("#finish") && openFinishing());
+
   // New commits never replace the ones on screen by themselves: a line says they are there, and shows them when asked.
   const news = $("news");
   const checkNews = async () => {
@@ -621,6 +700,8 @@
     { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },
     { keys: ["i"], text: "i", does: "All images on one screen", run: () => showImages() },
     { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },
+    { keys: ["a"], text: "a", does: "Finish the review: pick a verdict and write the summary", run: () => openFinishing() },
+    { keys: [], text: "⌘Enter", does: "Send, from the form you are in" },
     { keys: ["?"], text: "?", does: "List the keys", run: () => showKeys() },
     { keys: ["Escape"], text: "Esc", does: "Close what is open", run: () => escape() },
   ];

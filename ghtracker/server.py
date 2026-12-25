@@ -9,7 +9,7 @@ import secrets
 import socketserver
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -24,13 +24,14 @@ from .config import ROOT, Config, load_actions
 from .github import FetchError, Snapshot, Store
 from .git import Clones, GitError, resolve_workdir, shown_path
 from .launch import LaunchError, launch
-from .render import ASSETS, Controls, render_page
+from .model import Verdict
+from .render import ASSETS, Controls, render_page, review_path
 from .review import Shown, Side, image_type
-from .review_app import PullKey, ReviewError, Reviews
+from .review_app import NotSent, PullKey, ReviewError, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
-from .triage import FollowWindow, TriagedPR, View, by_authors, in_repositories, within_window, without_failing_checks
+from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, within_window, without_failing_checks
 
 BUILD_DIR = ROOT / "build"
 TOKEN_HEADER = "X-GHT-Token"
@@ -208,6 +209,17 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
 
 
+def _waiting_for_review(app: App) -> list[TriagedPR]:
+    """In the page's order."""
+    return [item for item in app.snoozes.apply(app.store.snapshot().items) if item.lane is Lane.REVIEW_REQUESTED]
+
+
+def _following(items: Sequence[TriagedPR], url: str) -> list[TriagedPR]:
+    """Those after that one, then those before it."""
+    at = next((index for index, item in enumerate(items) if item.pr.url == url), -1)
+    return [*items[at + 1 :], *items[: max(at, 0)]]
+
+
 def _counts(names: Iterable[str], selected: frozenset[str]) -> tuple[tuple[str, int], ...]:
     """How many times each name comes up, sorted by name; the selected ones are listed even when they don't."""
     counts = Counter(names)
@@ -353,6 +365,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {})
                 return
             handle = {"/launch": self._launch, "/snooze": self._snooze, "/wake": self._wake, "/ask-again": self._ask_again}.get(self.path)
+            if handle is None and (match := _REVIEW_PATH.fullmatch(self.path)) and match["part"] == "send":
+                self._send_review(PullKey(match["repo"], int(match["number"])))
+                return
             if handle is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
@@ -367,6 +382,24 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown pull request: reload the page."})
                 return
             handle(item, request)
+
+        def _send_review(self, key: PullKey) -> None:
+            """Sends a review to GitHub, and answers with the next pull request that waits for yours."""
+            try:
+                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                verdict, summary, commit = Verdict(request["verdict"]), str(request["summary"]), str(request["commit"])
+                despite_new_commits = request.get("despiteNewCommits") is True
+            except (ValueError, KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            order = _waiting_for_review(app)  # Before this one leaves it.
+            try:
+                app.reviews.send(key, verdict, summary, commit, despite_new_commits)
+            except NotSent as error:
+                self._json(HTTPStatus.CONFLICT, {"error": error.reason, "pending": error.pending_url, "head": error.new_head})
+                return
+            following = next((item for item in _following(order, key.url) if item.pr.url in {left.pr.url for left in _waiting_for_review(app)}), None)
+            self._json(HTTPStatus.OK, {"next": {"title": following.pr.title, "address": review_path(following.pr.repo, following.pr.number)} if following else None})
 
         def _launch(self, item: TriagedPR, request: dict[str, Any]) -> None:
             action = next((a for a in load_actions() if a.id == request.get("action")), None)

@@ -60,6 +60,14 @@ class ReviewState(_GraphQLEnum):
     UNRECOGNIZED = "UNRECOGNIZED"
 
 
+class Verdict(StrEnum):
+    """What you say of a pull request when you review it, as GitHub calls it."""
+
+    APPROVE = "APPROVE"
+    REQUEST_CHANGES = "REQUEST_CHANGES"
+    COMMENT = "COMMENT"
+
+
 class RollupState(_GraphQLEnum):
     ERROR = "ERROR"
     EXPECTED = "EXPECTED"
@@ -228,6 +236,7 @@ class PullRequestDetails:
     head_oid: str
     base_ref: str
     base_oid: str | None  # Once merged or closed, its base branch's commit from before.
+    pending_review_url: str | None  # The review you started on GitHub and haven't sent.
 
 
 @dataclass(frozen=True)
@@ -405,7 +414,8 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
     else:
         base_oid = node["baseRefOid"]
     return PullRequestDetails(
-        id=node["id"], state=state, updated_at=_date(node["updatedAt"]), body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid
+        id=node["id"], state=state, updated_at=_date(node["updatedAt"]), body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid,
+        pending_review_url=next((review["url"] for review in _nodes(node["pendingReviews"])), None),
     )
 
 

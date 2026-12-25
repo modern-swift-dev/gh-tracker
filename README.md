@@ -84,7 +84,7 @@ The PRs you opened. Each goes into the first section that matches:
 
 Rows show the **unanswered comments** from others, **failing checks** and the merge status, and a badge when the PR is in a merge queue (with its position) or has auto-merge on.
 
-Once you push commits after a reviewer requested changes, the row offers to **Ask @reviewer to review again**. It asks you to confirm, then requests the review on GitHub: the only thing the page itself ever changes there. It first checks on GitHub that they weren't asked, and didn't review, in the meantime. Bots aren't asked.
+Once you push commits after a reviewer requested changes, the row offers to **Ask @reviewer to review again**. It asks you to confirm, then requests the review on GitHub. It first checks on GitHub that they weren't asked, and didn't review, in the meantime. Bots aren't asked.
 
 ### My Reviews
 
@@ -237,8 +237,27 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `/` | Search the whole pull request |
 | `i` | All images on one screen |
 | `h` | Description |
+| `a` | Finish the review: pick a verdict and write the summary |
+| `⌘Enter` | Send, from the form you are in |
 | `?` | List the keys |
 | `Esc` | Close what is open |
+
+### Sending your review
+
+`a`, or **Review…** at the top, opens a form to approve, request changes or only comment, with a summary in Markdown. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen. An approval can go without a summary. On your own pull requests, you can only comment.
+
+- **When the pull request got new commits** since the ones on screen, nothing is sent: the form says so, and offers to show them or to send your review anyway.
+- **When you have a review pending on GitHub,** it takes no other: the form says so and links to it.
+- **When GitHub refuses,** the form says why and keeps what you wrote.
+
+Once sent, the pull request is read again, so it moves to its new section on the list, and the form offers the next one in **Review requested**.
+
+### What it changes on GitHub
+
+Only what you ask for, with a button that says so or `⌘Enter` in a form:
+
+- your review, when you send it
+- a request for another review, from the button on [your pull requests](#my-prs)
 
 ### Fetched ahead
 

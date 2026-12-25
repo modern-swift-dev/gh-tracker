@@ -23,6 +23,7 @@ from .model import (
     PullRequestDetails,
     PullRequestHistory,
     PullRequestState,
+    Verdict,
     parse_details,
     parse_history,
     parse_pull_request,
@@ -467,6 +468,39 @@ class Store:
         except FetchError:
             pass  # They were asked all the same: the next fetch shows it.
 
+    def send_review(self, repo: str, number: int, pr_id: str, verdict: Verdict, summary: str, commit: str) -> None:
+        """Reviews that commit of the pull request, on GitHub. Raises FetchError."""
+        review = {"commit_id": commit, "event": verdict.value, "body": summary}
+        try:
+            self._download(("gh", "api", "--method", "POST", f"repos/{repo}/pulls/{number}/reviews", "--input", "-"), json.dumps(review).encode())
+        except FetchError as error:
+            raise FetchError(_refusal(error)) from error
+        try:
+            self._took_part(pr_id)
+            self.read_details(repo, number)
+        except FetchError:
+            pass  # It was sent all the same: the next fetch shows it.
+
+    def _took_part(self, pr_id: str) -> None:
+        """Reads a pull request you just reviewed again, and moves it from those that ask for your review to those you
+        take part in, as GitHub does. Raises FetchError."""
+        nodes, _ = self._read([pr_id])
+        with self._files_lock:
+            for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
+                if not self._usable(path):
+                    continue
+                data = json.loads(path.read_bytes())
+                found = {node["id"]: node for node in data["pullRequests"]}
+                if role is Role.AUTHOR and pr_id in found:
+                    found |= nodes
+                    nodes = {}  # Your own stays there.
+                elif role is Role.REVIEWER:
+                    found.pop(pr_id, None)
+                elif role is Role.PARTICIPANT:
+                    found |= nodes
+                data["pullRequests"] = list(found.values())
+                _write(path, json.dumps(data).encode(), modified_at=path.stat().st_mtime)
+
     def _reread_unknown_mergeability(self) -> None:
         """GitHub starts working out whether a pull request can be merged when asked, and answers UNKNOWN meanwhile."""
         nodes = [node for path in self._paths for node in self._cached_nodes(path).values()]
@@ -527,15 +561,25 @@ class Store:
         return data, []
 
     @staticmethod
-    def _download(command: tuple[str, ...]) -> bytes:
+    def _download(command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         try:
-            result = subprocess.run(command, capture_output=True, timeout=120)
+            result = subprocess.run(command, capture_output=True, input=stdin, timeout=120)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise FetchError(f"Could not run gh: {error}") from error
         if result.returncode != 0:
             message = result.stderr.decode(errors="replace").strip() or f"gh exited with {result.returncode}"
             raise FetchError(message, result.stdout)
         return result.stdout
+
+
+def _refusal(error: FetchError) -> str:
+    """Why GitHub refused what was sent, which gh only says in part."""
+    try:
+        answer = json.loads(error.output)
+        reasons = [reason if isinstance(reason, str) else str(reason["message"]) for reason in answer.get("errors", ())]
+        return ". ".join(reasons) or str(answer["message"])
+    except _UNREADABLE:
+        return str(error)
 
 
 def _unreadable(error: Exception) -> FetchError:

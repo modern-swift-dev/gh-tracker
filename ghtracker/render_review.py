@@ -16,7 +16,7 @@ from .github import DetailedPR
 from .model import CheckOutcome, PullRequestState
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
 from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, Side, SubmoduleUpdate, changed_words, is_image
-from .triage import TriagedPR
+from .triage import Role, TriagedPR
 
 
 def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: DetailedPR | None, token: str, is_cloning: bool) -> str:
@@ -48,6 +48,17 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
   <div id="search-results"></div>
 </dialog>
 <dialog id="gallery" class="gallery" aria-label="All images"></dialog>
+<dialog id="finishing" class="box finishing" aria-label="Finish the review"><form>
+  <h2>Finish your review</h2>
+  <fieldset><legend>Your verdict</legend>
+    <label><input type="radio" name="verdict" value="APPROVE" data-send="Approve"> Approve</label>
+    <label><input type="radio" name="verdict" value="REQUEST_CHANGES" data-send="Request changes"> Request changes</label>
+    <label><input type="radio" name="verdict" value="COMMENT" data-send="Send comment" checked> Only comment</label>
+  </fieldset>
+  <textarea name="summary" rows="6" placeholder="Summary, in Markdown" aria-label="Summary"></textarea>
+  <div class="refusal" role="alert" hidden></div>
+  <p class="buttons"><button type="button" class="button cancel">Not now</button><button type="submit" class="button primary"></button></p>
+</form></dialog>
 <dialog id="keys" class="keys" aria-label="Keyboard shortcuts"></dialog>
 <script src="/assets/review.js"></script>
 </body>
@@ -79,7 +90,7 @@ def render_header(repo: str, number: int, item: TriagedPR | None, state: PullReq
     <h1>{icon}<span>{escape(pr.title)}</span></h1>
     <p class="line2"><span class="state state-{state.value.lower()}">{escape(label)}</span><span class="ref">{escape(repo)}#{number}</span>{size_chip(item)}<span class="author">@{escape(pr.author_login)}</span><span><code>{escape(pr.head_ref)}</code> → <code>{escape(pr.base_ref)}</code></span><span>updated {time_tag(pr.updated_at)}</span></p>
   </div>
-  {github}<button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
+  {github}<button class="button" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
 
 
 def render_details(detailed: DetailedPR) -> str:

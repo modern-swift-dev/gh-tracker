@@ -11,6 +11,8 @@ query($owner: String!, $name: String!, $number: Int!) {
       baseRefName
       # Once it is closed, its base branch may be gone, or have moved on.
       baseRefOid
+      # Yours, if you started one on GitHub: only its author sees it.
+      pendingReviews: reviews(states: PENDING, first: 1) { nodes { url } }
       mergeCommit { oid parents(first: 1) { nodes { oid } } }
     }
   }
