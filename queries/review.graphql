@@ -36,6 +36,15 @@ query($owner: String!, $name: String!, $number: Int!) {
           }
         }
       }
+      # The conversation. Most reviews without a text only hold comments on lines.
+      comments(last: 100) {
+        totalCount
+        nodes { author { __typename login } bodyHTML createdAt url }
+      }
+      reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+        totalCount
+        nodes { author { __typename login } state bodyHTML submittedAt url }
+      }
       mergeCommit { oid parents(first: 1) { nodes { oid } } }
     }
   }

@@ -123,6 +123,9 @@ class GitHub(Store):
         if path.endswith("/replies"):
             self.discuss(int(path.split("/")[4]), int(path.split("/")[-2]), ME, body["body"])
             return b"{}"
+        if "/issues/" in path:
+            self.converse(int(path.split("/")[4]), ME, body["body"])
+            return b"{}"
         self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"])
         return b"{}"
 
@@ -183,6 +186,19 @@ class GitHub(Store):
         its["comments"]["nodes"].append({"fullDatabaseId": str(id), "author": user(author), "bodyHTML": f"<p>{body}</p>", "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "state": "SUBMITTED"})
         its["comments"]["totalCount"] += 1
         on_list["comments"]["nodes"] = [{"author": user(author), "bodyText": body, "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "replyTo": {"author": {"login": on_list["starter"]}}}]
+
+    def converse(self, number: int, author: str, body: str, verdict: str | None = None, is_bot: bool = False) -> str:
+        """Adds a general comment, or a review with that body. Returns where it is on GitHub's page."""
+        details = self.details[number]
+        kind = "comments" if verdict is None else "reviews"
+        id = 500 + len(details["comments"]["nodes"]) + len(details["reviews"]["nodes"])
+        anchor, at = f"{'issuecomment-' if verdict is None else 'pullrequestreview-'}{id}", f"2026-12-20T11:{id % 60:02}:00Z"
+        said = {"author": user(author) | ({"__typename": "Bot"} if is_bot else {}), "url": f"https://github.com/acme/app/pull/{number}#{anchor}"}
+        details[kind]["nodes"].append(said | {"bodyHTML": f"<p>{body}</p>" if body else ""} | ({"createdAt": at} if verdict is None else {"submittedAt": at, "state": verdict}))
+        details[kind]["totalCount"] += 1
+        if verdict is None:
+            self.nodes[number]["comments"]["nodes"].append(said | {"bodyText": body, "createdAt": at})
+        return anchor
 
     def _reviewed(self, number: int, event: str, commit: str) -> None:
         """As GitHub does: a review answers the request for it."""
@@ -251,6 +267,7 @@ class ReviewCase(unittest.TestCase):
         self.github.details[number] = {
             "id": f"PR_{number}", "state": "OPEN", "updatedAt": self.github.nodes[number]["updatedAt"], "bodyHTML": "<p>What it does</p>", "headRefOid": head, "baseRefName": base,
             "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None, "pendingReviews": {"nodes": []}, "reviewThreads": {"totalCount": 0, "nodes": []},
+            "comments": {"totalCount": 0, "nodes": []}, "reviews": {"totalCount": 0, "nodes": []},
         } | (details or {})
         if search:
             self.github.listed[search].append(number)

@@ -798,13 +798,11 @@ def _comment(comment: PendingComment, review: str) -> str:
     where = (
         f' on <code>{escape(comment.location)}</code>' if comment.location else " in the conversation"
     )
-    link = f'href="{escape(comment.url)}" target="_blank" rel="noopener" title="Open this comment on GitHub"'
-    if comment.location:  # The review page has it, on its line, and a link to GitHub.
-        link = f'href="{escape(review)}#{escape(comment.url.partition("#")[2])}" title="Open this thread in its review"'
+    # The review page has it, on its line or in the conversation, and a link to GitHub.
     return (
-        f'<li><a class="comment" {link}>'
+        f'<li><a class="comment" href="{escape(review)}#{escape(comment.url.partition("#")[2])}" title="Open it in its review">'
         f'<span class="comment-head"><strong>@{escape(comment.author)}</strong>{where}'
-        f'<span class="sep">·</span>{time_tag(comment.created_at)}{"" if comment.location else '<span class="go">↗</span>'}</span>'
+        f'<span class="sep">·</span>{time_tag(comment.created_at)}</span>'
         f'<span class="comment-body">{escape(body)}</span></a></li>'
     )
 

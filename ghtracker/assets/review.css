@@ -265,6 +265,17 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 .thread .actions { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 6px 0 8px; border-top: 1px solid var(--border); }
 .thread .actions a { margin-left: auto; color: var(--info); }
 .thread form { padding-bottom: 10px; }
+.conversation { margin: 0; padding: 0; list-style: none; }
+.conversation > li { padding: 8px 0 1px; border-top: 1px solid var(--border); }
+.conversation .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; color: var(--faint); font-size: 12px; }
+.conversation .by strong { color: var(--text); }
+.conversation .by a { margin-left: auto; padding: 0 4px; }
+.conversation .by-bot strong { color: var(--muted); }
+.conversation .found { outline: 2px solid var(--reply); outline-offset: -2px; border-radius: 6px; }
+.verdict { font-weight: 600; }
+.verdict-approved { color: var(--success); }
+.verdict-changes_requested { color: var(--danger); }
+.without-bots .by-bot, .without-bots .when-shown, body:not(.without-bots) .when-hidden { display: none; }
 .thread .refusal { margin: 0 0 10px; }
 .apart > summary { color: var(--info); font-weight: 600; cursor: pointer; }
 .apart .reason { margin: 8px 0 0; }

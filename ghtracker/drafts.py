@@ -12,6 +12,7 @@ from typing import Any
 from .model import Place, Side, Span
 
 
+GENERAL_COMMENT = "comment"
 SUMMARY = "summary"  # Of the review.
 
 
@@ -34,7 +35,7 @@ class PullDrafts:
     number: int
     title: str = ""  # To name it once it left the page.
     comments: tuple[Draft, ...] = ()
-    texts: Mapping[str, str] = field(default_factory=dict)  # The rest, by what it is for: SUMMARY, or the id of a thread you reply to.
+    texts: Mapping[str, str] = field(default_factory=dict)  # The rest, by what it is for: SUMMARY, GENERAL_COMMENT, or the id of a thread you reply to.
 
     @property
     def unsent_comments(self) -> int:

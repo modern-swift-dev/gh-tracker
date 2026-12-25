@@ -126,7 +126,7 @@ Two badges in **Review requested** say when your review unblocks more than itsel
 - **Your approval unblocks it**: others approved and nobody requested changes, checks are green, there are no conflicts, and GitHub still blocks it for want of a review. It's a guess: GitHub doesn't tell how many approvals a branch needs without admin access.
 - **Unblocks N stacked**: N of the open PRs found by the page's searches (yours, review requests, and ones you're involved in) are [stacked](#stacks) on it, directly or not, so they can only merge after it. Others' PRs you're not involved in aren't known.
 
-Click a comment count to read them; click one on code to open its [thread](#threads) in the review, or one of the conversation to open it on GitHub. Click the failing-checks count to list every failing check, each linking to that check's page.
+Click a comment count to read them; click one to open the review at its [thread](#threads), or in the [conversation](#conversation). Click the failing-checks count to list every failing check, each linking to that check's page.
 
 **Unseen commits** are the commits pushed since your last review. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
 
@@ -242,7 +242,7 @@ They do nothing while you type in a field, and none sends anything to GitHub by 
 | `f` | Filter the list of files |
 | `/` | Search the whole pull request |
 | `i` | All images on one screen |
-| `h` | Description |
+| `h` | Open or close the description and the conversation |
 | `a` | Finish the review: pick a verdict and write the summary |
 | `⌘Enter` | Send, from the form you are in |
 | `?` | List the keys |
@@ -275,6 +275,12 @@ What others said is on the lines it is about, with every comment as GitHub rende
 
 The number of threads and of unresolved ones is on the right, and clicking it goes to the next one. The first 100 threads are read, and the first 100 comments of each: when there are more, the page says so and links to GitHub. On the list, a comment on code opens the review at its thread.
 
+### Conversation
+
+Beside the diff, under the description, is what was said of the pull request as a whole: general comments, and the reviews with a text or a verdict, oldest first. `h` closes and opens it all, and the diff stays where it was. Bots' comments are marked, and the button at the top hides them, in every review; this browser remembers it. The last 100 comments and the last 100 reviews are read: when there are more, the page says so and links to GitHub. On the list, a general comment opens the review at it, with a link to GitHub next to it.
+
+The form at the end adds a general comment. It is saved as you type, like your other comments, and **Comment on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review. When GitHub refuses, the form says why and your comment stays.
+
 ### What agents find
 
 The [review action](#actions) asks its agent to write what it finds to a file, and the page shows it on the lines it is about once it is there: when you come back to the page, or within a minute. Each finding says which agent made it and how severe it is, and has a dashed border, unlike your own comments.
@@ -301,12 +307,13 @@ Only what you ask for, with a button that says so or `⌘Enter` in a form:
 
 - your review and its comments, when you send it
 - your replies to threads, and marking them as resolved or not
+- your general comments
 - marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
 
 ### Fetched ahead
 
-After each refresh, the code of every open pull request on the page is fetched in the background, one fetch per repository and only for those that changed, along with their descriptions and threads. Opening one then doesn't wait for the network; one still being fetched says so, and shows its diff once it's there. A repository that fails doesn't stop the others, and keeps what it had: its reviews say why, and show the commits last fetched.
+After each refresh, the code of every open pull request on the page is fetched in the background, one fetch per repository and only for those that changed, along with their descriptions, threads and conversations. Opening one then doesn't wait for the network; one still being fetched says so, and shows its diff once it's there. A repository that fails doesn't stop the others, and keeps what it had: its reviews say why, and show the commits last fetched.
 
 A refresh never reloads an open review. When new commits arrive, a line at the top says so, and shows them when you ask. The description is read again each time a review is opened, as the addresses of images in private repositories expire.
 

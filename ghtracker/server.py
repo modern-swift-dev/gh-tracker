@@ -439,6 +439,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._change, partial(app.reviews.handle_finding, key, _hex(request["handled"], 32)))
                 case "reply":
                     return partial(self._change, partial(app.reviews.reply, key, _id(request["thread"]), int(request["comment"]), str(request["body"])))
+                case "comment":
+                    return partial(self._change, partial(app.reviews.comment, key, str(request["body"])))
                 case "viewed":
                     return partial(self._change, partial(app.reviews.mark_viewed, key, _file(request), request["viewed"] is True))
                 case "resolve":

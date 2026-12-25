@@ -532,6 +532,11 @@ class Store:
         self._post((f"repos/{repo}/pulls/{number}/comments/{comment}/replies",), {"body": body})
         self._reread_after_change(pr_id)
 
+    def comment(self, repo: str, number: int, pr_id: str, body: str) -> None:
+        """Adds a general comment. Raises FetchError when GitHub refuses."""
+        self._post((f"repos/{repo}/issues/{number}/comments",), {"body": body})
+        self._reread_after_change(pr_id)
+
     def resolve(self, pr_id: str, thread: str, is_resolved: bool) -> None:
         """Marks a thread as resolved or not. Raises FetchError when GitHub refuses."""
         self._mutate("Resolve" if is_resolved else "Unresolve", thread=thread)

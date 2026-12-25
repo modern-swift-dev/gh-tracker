@@ -239,6 +239,8 @@ class PullRequestDetails:
     pending_review_url: str | None  # The review you started on GitHub and haven't sent.
     threads: tuple[Thread, ...]  # The first 100.
     thread_count: int
+    conversation: tuple[Remark, ...]  # Oldest first: the last 100 comments, and what the last 100 reviews say.
+    has_older_remarks: bool
 
 
 class Side(Enum):
@@ -297,6 +299,17 @@ class Thread:
     code: str  # The part of the diff it was written on, up to its line.
     comments: tuple[ThreadComment, ...]  # The first 100.
     comment_count: int
+
+
+@dataclass(frozen=True)
+class Remark:
+    """What someone said of a pull request as a whole: a general comment, or a review."""
+
+    author: Actor | None
+    verdict: ReviewState | None  # None for a comment.
+    body_html: str  # Made safe by GitHub. Empty for a verdict alone.
+    at: datetime
+    url: str
 
 
 @dataclass(frozen=True)
@@ -477,7 +490,16 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
         id=node["id"], state=state, updated_at=_date(node["updatedAt"]), body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid,
         pending_review_url=next((review["url"] for review in _nodes(node["pendingReviews"])), None),
         threads=tuple(thread for n in _nodes(node["reviewThreads"]) if (thread := _thread(n)).comments), thread_count=node["reviewThreads"]["totalCount"],
+        conversation=_conversation(node), has_older_remarks=any(node[kind]["totalCount"] > len(_nodes(node[kind])) for kind in ("comments", "reviews")),
     )
+
+
+def _conversation(node: dict[str, Any]) -> tuple[Remark, ...]:
+    comments = [Remark(_actor(n["author"]), None, n["bodyHTML"], _date(n["createdAt"]), n["url"]) for n in _nodes(node["comments"])]
+    reviews = [Remark(_actor(n["author"]), ReviewState(n["state"]), n["bodyHTML"], _date(n["submittedAt"]), n["url"]) for n in _nodes(node["reviews"])]
+    # A review without a text or a verdict only holds comments on lines, or a reply to one.
+    said = [remark for remark in (*comments, *reviews) if remark.body_html.strip() or remark.verdict in (ReviewState.APPROVED, ReviewState.CHANGES_REQUESTED)]
+    return tuple(sorted(said, key=lambda remark: remark.at))
 
 
 def _thread(node: dict[str, Any]) -> Thread:

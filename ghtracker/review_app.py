@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -14,7 +14,7 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
-from .drafts import Draft, Drafts, place_json
+from .drafts import GENERAL_COMMENT, Draft, Drafts, place_json
 from .findings import Finding, FindingsError, mark_handled, read_findings, stamp
 from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, writers
 from .github import DetailedPR, FetchError, Store
@@ -398,19 +398,27 @@ class Reviews:
         return Draft(id, path, found[0], body, shown.base, shown.new, found[1])
 
     def save_text(self, key: PullKey, about: str, text: str) -> None:
-        """Keeps the summary of your review, or a reply."""
+        """Keeps the summary of your review, a general comment, or a reply."""
         self._drafts.save_text(key.repo, key.number, self._title(key), about, text)
 
     def reply(self, key: PullKey, thread: str, comment: int, body: str) -> None:
         """Sends a reply to the thread that comment started. Raises NotSent, and keeps it."""
+        self._say(key, thread, body, partial(self._store.reply, key.repo, key.number, self._id(key), comment))
+
+    def comment(self, key: PullKey, body: str) -> None:
+        """Sends a general comment. Raises NotSent, and keeps it."""
+        self._say(key, GENERAL_COMMENT, body, partial(self._store.comment, key.repo, key.number, self._id(key)))
+
+    def _say(self, key: PullKey, about: str, body: str, send: Callable[[str], None]) -> None:
+        """Keeps it until it is sent."""
         if not body.strip():
             raise NotSent("Write something first.")
-        self.save_text(key, thread, body)
+        self.save_text(key, about, body)
         try:
-            self._store.reply(key.repo, key.number, self._id(key), comment, body)
+            send(body)
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
-        self.save_text(key, thread, "")
+        self.save_text(key, about, "")
 
     def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
         """Raises NotSent."""

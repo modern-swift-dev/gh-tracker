@@ -676,7 +676,7 @@
     } else {
       setLayout(layout);
     }
-    if (threadWanted) goToThread(threadWanted);
+    goToWanted();
   };
 
   const loadDetails = async () => {
@@ -749,6 +749,14 @@
     };
     return saving;
   };
+  const textSaver = (about, status) => saver(async (body, isLeaving) => {
+    try {
+      const answer = await post("text", { about, body }, isLeaving);
+      return answer.ok ? {} : { problem: answer.error };
+    } catch {
+      return { problem: SILENT, again: true };
+    }
+  }, status);
   addEventListener("pagehide", () => { for (const saving of unsaved) saving.leave(); });
   addEventListener("beforeunload", (event) => [...unsaved].some((saving) => saving.problem) && event.preventDefault());
 
@@ -889,6 +897,7 @@
     drafts.clear();
     for (const comment of comments) addDraft(comment);
     finishForm.elements.summary.value = texts.summary ?? "";
+    general.querySelector("textarea").value = texts.comment ?? "";
     replies = texts;
     for (const thread of threads.values()) resumeReply(thread);
     place(null);
@@ -986,7 +995,7 @@
   // Threads: what others said. They come with the description, and go on their lines, or at the top of their file.
   const threads = new Map(); // By id.
   let replies = {}; // What you started writing, by thread.
-  let threadWanted = /^#discussion_r\d+$/.test(location.hash) ? location.hash.slice(1) : null; // From the list.
+  let wanted = /^#(discussion_r|issuecomment-|pullrequestreview-)\d+$/.test(location.hash) ? location.hash.slice(1) : null; // The comment to open at, from the list.
   const isResolved = (box) => box.querySelector(".resolve")?.dataset.resolved === "false";
   const takeThreads = () => {
     const came = $("threads");
@@ -1017,7 +1026,7 @@
     for (const { box } of before.values()) box.remove();
     came?.replaceChildren();
     placeBoxes();
-    if (threadWanted) goToThread(threadWanted);
+    goToWanted();
   };
   // Those on files that the whole diff doesn't have anymore are listed above it.
   const listLeftThreads = () => {
@@ -1034,7 +1043,7 @@
   const goToThread = async (id) => {
     const thread = [...threads.values()].find(({ box }) => box.querySelector(`#${CSS.escape(id)}`));
     if (!thread || !main()) return;
-    threadWanted = null;
+    wanted = null;
     threadSeen = thread.id;
     const file = fileNamed(thread.file);
     if (file) {
@@ -1045,8 +1054,22 @@
     thread.box.open = true;
     const comment = thread.box.querySelector(`#${CSS.escape(id)}`);
     comment.scrollIntoView({ block: "center" });
-    thread.box.classList.add("found");
-    setTimeout(() => thread.box.classList.remove("found"), 2000);
+    pointOut(thread.box);
+  };
+  const pointOut = (box) => {
+    box.classList.add("found");
+    setTimeout(() => box.classList.remove("found"), 2000);
+  };
+  // Nothing happens before what it is in was read.
+  const goToWanted = () => {
+    if (!wanted) return;
+    if (wanted.startsWith("discussion")) return goToThread(wanted);
+    const remark = $("details").querySelector(`#${CSS.escape(wanted)}`);
+    if (!remark || !main()) return;
+    wanted = null;
+    document.body.classList.remove("without-details");
+    remark.scrollIntoView({ block: "nearest" });
+    pointOut(remark);
   };
   // The next unresolved one, after the last gone to.
   const nextThread = () => {
@@ -1061,14 +1084,7 @@
     const form = thread.box.querySelector("form");
     if (!form) return;
     const area = form.querySelector("textarea");
-    thread.saving ??= saver(async (body, isLeaving) => {
-      try {
-        const answer = await post("text", { about: thread.id, body }, isLeaving);
-        return answer.ok ? {} : { problem: answer.error };
-      } catch {
-        return { problem: SILENT, again: true };
-      }
-    }, form.querySelector(".saved"));
+    thread.saving ??= textSaver(thread.id, form.querySelector(".saved"));
     thread.box.open = true;
     form.hidden = false;
     return area;
@@ -1152,6 +1168,46 @@
     if (!event.target.matches(".thread textarea") || !sendingKey(event)) return;
     event.preventDefault();
     sendReply(threadOf(event.target));
+  });
+
+  // The conversation is beside the diff, with a form that stays when it is read again.
+  const general = $("general");
+  const generalSaving = textSaver("comment", general.querySelector(".saved"));
+  const sendGeneral = async () => {
+    const [area, submit, refusal] = [general.querySelector("textarea"), general.querySelector("[type=submit]"), general.querySelector(".refusal")];
+    if (submit.disabled) return;
+    submit.disabled = area.readOnly = true;
+    refusal.hidden = true;
+    await generalSaving.now();
+    let problem = generalSaving.problem;
+    if (!problem) {
+      try {
+        const answer = await post("comment", { body: area.value });
+        if (answer.ok) area.value = general.querySelector(".saved").textContent = "";
+        else problem = answer.error;
+      } catch {
+        problem = SILENT;
+      }
+    }
+    submit.disabled = area.readOnly = false;
+    refusal.textContent = problem ?? "";
+    refusal.hidden = !problem;
+    if (!problem) await loadDetails();
+  };
+  general.addEventListener("input", (event) => generalSaving.change(event.target.value));
+  general.addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendGeneral();
+  });
+  general.addEventListener("keydown", (event) => {
+    if (!sendingKey(event)) return;
+    event.preventDefault();
+    sendGeneral();
+  });
+  const hideBots = (hidden) => document.body.classList.toggle("without-bots", hidden);
+  hideBots(recall(localStorage, "ght-review-bots") === "hidden");
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("#toggle-bots")) remember(localStorage, "ght-review-bots", hideBots(!document.body.classList.contains("without-bots")) ? "hidden" : null);
   });
 
   // What agents found: only you see it, until you keep one, which makes it a comment of yours.
@@ -1326,14 +1382,7 @@
     loadDetails();
     loadDrafts();
   };
-  const summarySaving = saver(async (body, isLeaving) => {
-    try {
-      const answer = await post("text", { about: "summary", body }, isLeaving);
-      return answer.ok ? {} : { problem: answer.error };
-    } catch {
-      return { problem: SILENT, again: true };
-    }
-  }, finishForm.querySelector(".saved"));
+  const summarySaving = textSaver("summary", finishForm.querySelector(".saved"));
   finishForm.elements.summary.addEventListener("input", (event) => summarySaving.change(event.target.value));
   finishForm.addEventListener("change", nameVerdict);
   finishForm.addEventListener("submit", (event) => {
@@ -1392,14 +1441,19 @@
     { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
     { keys: ["/"], text: "/", does: "Search the whole pull request", run: () => openSearch() },
     { keys: ["i"], text: "i", does: "All images on one screen", run: () => showImages() },
-    { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },
+    { keys: ["h"], text: "h", does: "Open or close the description and the conversation", run: () => toggleDetails() },
     { keys: ["a"], text: "a", does: "Finish the review: pick a verdict and write the summary", run: () => openFinishing() },
     { keys: [], text: "⌘Enter", does: "Send, from the form you are in" },
     { keys: ["?"], text: "?", does: "List the keys", run: () => showKeys() },
     { keys: ["Escape"], text: "Esc", does: "Close what is open", run: () => escape() },
   ];
   const toggleDetails = () => {
+    // The diff gets wider or narrower, and its lines wrap elsewhere: the one in the middle of the screen stays there.
+    const { left = 0, width = 0 } = main()?.getBoundingClientRect() ?? {};
+    const row = document.elementFromPoint(left + width / 2, innerHeight / 2)?.closest(".line, .file");
+    const top = row?.getBoundingClientRect().top;
     const hidden = document.body.classList.toggle("without-details");
+    if (row) scrollBy(0, row.getBoundingClientRect().top - top);
     remember(localStorage, "ght-review-details", hidden ? "hidden" : null);
   };
   document.body.classList.toggle("without-details", recall(localStorage, "ght-review-details") === "hidden");
