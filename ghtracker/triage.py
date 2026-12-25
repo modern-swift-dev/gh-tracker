@@ -148,7 +148,10 @@ class Size(Enum):
 
     @classmethod
     def of(cls, pr: PullRequest) -> Size:
-        lines = pr.additions + pr.deletions
+        return cls.of_lines(pr.additions + pr.deletions)
+
+    @classmethod
+    def of_lines(cls, lines: int) -> Size:
         return next((size for size, most in _SIZE_LIMITS if lines <= most), cls.HUGE)
 
 

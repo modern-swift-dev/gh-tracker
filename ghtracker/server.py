@@ -24,6 +24,7 @@ from .github import FetchError, Snapshot, Store
 from .git import Clones, GitError, resolve_workdir
 from .launch import LaunchError, launch
 from .render import ASSETS, Controls, render_page
+from .review import Shown
 from .review_app import PullKey, ReviewError, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
@@ -116,6 +117,11 @@ def _commit(query: dict[str, list[str]], name: str) -> str | None:
     return value if re.fullmatch(r"[0-9a-f]{40}", value) else None
 
 
+def _shown(query: dict[str, list[str]]) -> Shown | None:
+    base, old, new = (_commit(query, name) for name in ("base", "old", "new"))
+    return Shown(base, old, new) if base and old and new else None
+
+
 def _follow_window(days: str) -> FollowWindow:
     """The window picked in the page's dropdown; the default for anything else."""
     try:
@@ -199,7 +205,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             elif (name := url.path.removeprefix("/assets/")) in _ASSET_TYPES:
                 self._send(HTTPStatus.OK, f"{_ASSET_TYPES[name]}; charset=utf-8", (ASSETS / name).read_bytes())
             elif match := _REVIEW_PATH.fullmatch(url.path):
-                self._review(PullKey(match["repo"], int(match["number"])), match["part"], parse_qs(url.query))
+                self._review(PullKey(match["repo"], int(match["number"])), match["part"], parse_qs(url.query, errors="surrogateescape"))
             else:
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 
@@ -245,17 +251,28 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                         self._json(HTTPStatus.OK, app.reviews.details(key))
                     except ReviewError as error:
                         self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
-                case "news" if shown := _commit(query, "shown"):
+                case "news" if commit := _commit(query, "shown"):
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
-                    self._json(HTTPStatus.OK, app.reviews.news(key, shown))
+                    self._json(HTTPStatus.OK, app.reviews.news(key, commit))
                 case "diff":
                     try:
                         status, html = HTTPStatus.OK, app.reviews.diff(key, _commit(query, "head"))
                     except ReviewError as error:
                         status, html = HTTPStatus.BAD_GATEWAY, app.reviews.problem(key, error)
-                    self._send(status, "text/html; charset=utf-8", html.encode(), {"Content-Security-Policy": "default-src 'none'; sandbox"})
+                    self._html_part(status, html)
+                case "file" if (shown := _shown(query)) and "path" in query:
+                    try:
+                        found = app.reviews.file(key, shown, query["path"][0])
+                        status, html = (HTTPStatus.OK, found) if found is not None else (HTTPStatus.NOT_FOUND, "Not in this diff")
+                    except ReviewError as error:
+                        status, html = HTTPStatus.BAD_GATEWAY, app.reviews.problem(key, error)
+                    self._html_part(status, html)
                 case _:
                     self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
+
+        def _html_part(self, status: HTTPStatus, html: str) -> None:
+            """A part of the review page: opened by itself, it runs and loads nothing."""
+            self._send(status, "text/html; charset=utf-8", html.encode(), {"Content-Security-Policy": "default-src 'none'; sandbox"})
 
         def _serve_page(self, query: PageQuery) -> None:
             """Requires _cache_ready()."""

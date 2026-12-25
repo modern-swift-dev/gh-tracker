@@ -5,14 +5,15 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 from .git import Clone, Clones, FileChange, GitError, PullRef, changes, count_commits, file_lines, hunks, is_ancestor, merge_base
 from .github import DetailedPR, FetchError, Store
 from .model import PullRequestState
-from .render_review import render_details, render_diff, render_header, render_problem, render_review_page
-from .review import Shown, with_gaps
+from .render_review import render_details, render_diff, render_file, render_header, render_problem, render_review_page
+from .review import Layout, Shown, with_gaps
 from .triage import TriagedPR
 
 
@@ -101,14 +102,24 @@ class Reviews:
             return {"head": head, "count": None}
 
     def diff(self, key: PullKey, wanted: str | None = None) -> str:
-        """The files and their diffs, as HTML. `wanted` is a commit it must at least have, when GitHub gave a later one
-        than the list. Raises ReviewError."""
+        """The files, as HTML, and their diffs unless there is too much to read on one page: the page then asks for
+        them one at a time. `wanted` is a commit it must at least have, when GitHub gave a later one than the list.
+        Raises ReviewError."""
         try:
             clone, shown, problem = self._shown(key, wanted)
             files = changes(clone, shown.old, shown.new, attributes=shown.base)
-            in_text = [file for file in files if not file.is_binary and not file.is_submodule]
-            by_path = hunks(clone, shown.old, shown.new, in_text)
-            return render_diff(shown, [(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file))) for file in files], problem)
+            layout = Layout.of(files)
+            bodies = _bodies(clone, shown, files) if layout is Layout.SINGLE else {}
+            return render_diff(shown, files, layout, bodies, problem)
+        except GitError as error:
+            raise ReviewError(str(error)) from error
+
+    def file(self, key: PullKey, shown: Shown, path: str) -> str | None:
+        """One file's diff, as HTML; None when it isn't one of those that differ. Raises ReviewError."""
+        try:
+            clone = self._clones.find(key.repo)
+            file = next((file for file in changes(clone, shown.old, shown.new, attributes=shown.base) if file.path == path), None)
+            return _bodies(clone, shown, [file])[path] if file else None
         except GitError as error:
             raise ReviewError(str(error)) from error
 
@@ -122,11 +133,16 @@ class Reviews:
         except FetchError as error:
             raise ReviewError(f"Could not read it from GitHub: {error}") from error
 
+    def _unlisted(self, key: PullKey) -> DetailedPR:
+        """What GitHub says of a pull request that isn't on the list. Once merged, its commits don't change."""
+        cached = self._store.cached_details(key.repo, key.number)
+        return cached if cached and cached.details.state is PullRequestState.MERGED else self._read(key)
+
     def _shown(self, key: PullKey, wanted: str | None) -> tuple[Clone, Shown, str | None]:
         """What to show, where it is, and why it may not be the latest."""
         clone = self._clones.find(key.repo)
         item = self._store.snapshot().find(key.url)
-        pull = _pull_ref(item) if item else _detailed_ref(self._read(key))
+        pull = _pull_ref(item) if item else _detailed_ref(self._unlisted(key))
         tips = self._clones.pull(clone, replace(pull, head_oid=wanted) if wanted else pull)
         base = merge_base(clone, tips.head, tips.base)
         if base == tips.head and pull.base_oid is None:
@@ -149,6 +165,12 @@ def _pull_ref(item: TriagedPR) -> PullRef:
 def _detailed_ref(detailed: DetailedPR) -> PullRef:
     details = detailed.details
     return PullRef(number=detailed.item.pr.number, head_oid=details.head_oid, base_branch=details.base_ref, base_oid=details.base_oid)
+
+
+def _bodies(clone: Clone, shown: Shown, files: Sequence[FileChange]) -> dict[str, str]:
+    """The diff of each file, as HTML, by path."""
+    by_path = hunks(clone, shown.old, shown.new, [file for file in files if not file.is_binary and not file.is_submodule])
+    return {file.path: render_file(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file))) for file in files}
 
 
 def _line_count(clone: Clone, file: FileChange) -> int:

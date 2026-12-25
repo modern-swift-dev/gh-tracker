@@ -13,6 +13,7 @@
 #header { display: flex; align-items: flex-start; gap: 16px; padding: 14px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
 #header .back, #header .on-github { flex: none; padding-top: 3px; color: var(--muted); font-weight: 600; white-space: nowrap; }
 #header .back:hover, #header .on-github:hover { color: var(--focus); }
+#header .button { padding: 2px 9px; }
 #header .heading { flex: 1; min-width: 0; }
 #header h1 { display: flex; gap: 8px; flex: 1; font-size: 18px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 #header .line2 { gap: 2px 12px; margin: 4px 0 0; align-items: baseline; }
@@ -38,10 +39,13 @@
 .reason { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .files h2, .details h2 { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
+.files input { width: 100%; margin: 0 0 8px; padding: 5px 8px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font: inherit; }
 .files ul { list-style: none; margin: 0; padding: 0; }
 .files li { display: flex; align-items: baseline; gap: 8px; }
 .files li a { flex: 1; min-width: 0; padding: 3px 0; overflow-wrap: anywhere; }
+.files li[hidden] { display: none; }
 .files li a:hover { color: var(--focus); }
+.files li:has([aria-current]) { margin: 0 -6px; padding: 0 6px; background: color-mix(in srgb, var(--focus) 16%, transparent); border-radius: 6px; }
 .folder, .old-name { color: var(--faint); font-weight: 400; }
 .counts { flex: none; font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); }
 .plus { color: var(--success); }
@@ -65,6 +69,7 @@
 .markdown svg { width: 16px; height: 16px; fill: currentColor; }
 
 .file { margin-bottom: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; scroll-margin-top: 8px; }
+.diffs[data-layout="files"] .file:not(.current) { display: none; }
 .file > header { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); border-radius: 10px 10px 0 0; }
 .file h3 { flex: 1; min-width: 0; margin: 0; font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .kind { flex: none; color: var(--muted); font-size: 11.5px; font-weight: 600; }
@@ -77,15 +82,27 @@
 .line i { padding-right: 1ch; color: var(--faint); font-style: normal; text-align: right; user-select: none; }
 .line i::before { content: attr(data-n); }
 .line code { min-height: 20px; padding: 0 12px; border-left: 1px solid var(--border); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.chunk { content-visibility: auto; } /* review.js says how high each one is. */
 .added { background: var(--added); }
 .deleted { background: var(--deleted); }
 .added i { background: var(--added-edge); color: var(--muted); }
 .deleted i { background: var(--deleted-edge); color: var(--muted); }
 .gap { padding: 2px 12px; color: var(--muted); background: var(--bg); text-align: center; }
+.line.selected { background: color-mix(in srgb, var(--focus) 22%, var(--surface)); }
+.line.at { outline: 2px solid var(--focus); outline-offset: -2px; }
 .cr, .no-newline { color: var(--faint); user-select: none; }
 
+.without-details .columns-3 { grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); }
+.without-details .details { display: none; }
+
+.keys { padding: 16px 20px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; }
+.keys::backdrop { background: rgb(0 0 0 / .35); }
+.keys dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
+.keys dt { white-space: nowrap; }
+.keys dd { margin: 0; }
+
 @media (max-width: 900px) {
-  .columns-3 { grid-template-columns: minmax(0, 1fr); }
+  .columns-3, .without-details .columns-3 { grid-template-columns: minmax(0, 1fr); }
   .diff > .loading, .diff > .problem, .details { grid-column: 1; grid-row: auto; }
   .files, .details { position: static; max-height: none; }
 }

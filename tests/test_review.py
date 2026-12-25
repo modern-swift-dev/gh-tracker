@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from unittest import mock
 
@@ -245,6 +246,46 @@ class SingleDiffTests(ReviewCase):
         self.assertEqual(self.get("/review/acme/app/1", {"Host": "evil.example"})[0], 421)
         self.assertEqual(self.get("/review/acme/app/1/diff", {"Sec-Fetch-Site": "cross-site"})[0], 403)
         self.assertEqual(self.get("/review/acme/app/1/diff", {"Sec-Fetch-Site": "same-origin"})[0], 200)
+
+
+class LayoutTests(ReviewCase):
+    """How much a diff changes decides whether it shows on one page or file by file."""
+
+    def test_the_lines_changed_pick_the_layout(self) -> None:
+        self.origin.commit({"a.txt": "old\n"})
+        for number, lines, layout in ((1, 999, "single"), (2, 1000, "files")):  # And the line deleted: 1,000 and 1,001.
+            with self.subTest(lines=lines):
+                self.add_pull(number, self.origin.open_pull(number, self.origin.commit_aside({"a.txt": "new\n" * lines})))
+                self.refresh()
+                self.assertIn(f'data-layout="{layout}"', self.diff(number))
+
+    def test_many_commits_with_few_changes_are_a_single_diff(self) -> None:
+        self.origin.git("switch", "-qc", "feature")
+        for n in range(30):
+            self.origin.commit({"a.txt": f"{n}\n" * 100})
+        self.add_pull(1, self.origin.open_pull(1), allCommits={"totalCount": 1200, "nodes": []})
+        self.refresh()
+        self.assertIn('data-layout="single"', self.diff(1))
+
+    def test_a_huge_one_lists_its_files_and_sends_one_at_a_time(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"big.txt": "x\n" * 1200, "sp ace é.txt": "<b>one</b>\n"})))
+        self.refresh()
+        diff = self.diff(1)
+        self.assertIn("2 files", diff)
+        self.assertIn('data-waiting="1200"', file_part(diff, "big.txt"))
+        self.assertNotIn("<code>", diff)
+        shown = "&".join(f"{name}={value}" for name, value in re.findall(r'data-(base|old|new)="([0-9a-f]{40})"', diff))
+        status, body = self.get(f"/review/acme/app/1/file?{shown}&path=sp%20ace%20%C3%A9.txt")
+        self.assertEqual(status, 200)
+        self.assertIn("<code>&lt;b&gt;one&lt;/b&gt;</code>", body)
+        self.assertNotIn("<code>x</code>", body)
+        big = self.get(f"/review/acme/app/1/file?{shown}&path=big.txt")[1]
+        self.assertEqual(big.count("<code>x</code>"), 1200)
+        self.assertEqual(big.count('class="chunk"'), 12)
+        self.assertEqual(self.get(f"/review/acme/app/1/file?{shown}&path=other.txt")[0], 404)
+        self.assertEqual(self.get("/review/acme/app/1/file?base=x&old=y&new=z&path=big.txt")[0], 404)
+        nowhere = "&".join(f"{name}={'e' * 40}" for name in ("base", "old", "new"))
+        self.assertEqual(self.get(f"/review/acme/app/1/file?{nowhere}&path=big.txt")[0], 502)
 
 
 class PrefetchTests(ReviewCase):

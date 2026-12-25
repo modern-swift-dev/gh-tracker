@@ -30,20 +30,203 @@
     if (url.protocol === "https:" || url.protocol === "http:") open(url, "_blank", "noopener");
   });
 
+  // Remembered by this browser, or by this tab only. Works without storage too.
+  const remember = (storage, key, value) => { try { value === null ? storage.removeItem(key) : storage.setItem(key, value); } catch {} };
+  const recall = (storage, key) => { try { return storage.getItem(key); } catch { return null; } };
+
+  // The diff: every file's place is in the page from the start, and its lines are asked for when it's about to show.
+  const diff = $("diff");
+  const main = () => diff.querySelector(".diffs");
+  const files = () => [...diff.querySelectorAll(".file")];
+  const shownFiles = () => files().filter((file) => !linkOf(file).parentElement.hidden);
+  const linkOf = (file) => diff.querySelector(`.files a[href="#${CSS.escape(file.dataset.file)}"]`);
+  const bodyOf = (file) => file.querySelector(".body");
+  const inFiles = () => main()?.dataset.layout === "files"; // One file at a time.
+  const ROW = 20; // Pixels, for what isn't drawn yet.
+
+  const settle = (body) => {
+    // The browser doesn't draw rows that are off screen: this is the room it leaves them until it does.
+    for (const chunk of body.querySelectorAll(".chunk")) chunk.style.containIntrinsicSize = `auto ${chunk.dataset.rows * ROW}px`;
+  };
+  const load = async (file) => {
+    const body = bodyOf(file);
+    if (!("waiting" in body.dataset)) return;
+    body.loading ??= (async () => {
+      const { base, old, new: head } = main().dataset;
+      try {
+        // Its name is already percent-encoded: it can be bytes that aren't text.
+        const response = await fetch(`${review}/file?base=${base}&old=${old}&new=${head}&path=${file.dataset.file}`);
+        body.innerHTML = await response.text();
+        delete body.dataset.waiting;
+        body.style.minHeight = "";
+        settle(body);
+      } catch {
+        body.loading = null; // Showing it again tries again.
+      }
+    })();
+    await body.loading;
+  };
+  const nearby = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) if (isIntersecting) load(target.parentElement);
+  }, { rootMargin: "1500px" });
+
+  let current = null; // The file shown, or the one last gone to.
+  const setCurrent = (file) => {
+    current?.classList.remove("current");
+    if (current) linkOf(current)?.removeAttribute("aria-current");
+    current = file;
+    file.classList.add("current");
+    const link = linkOf(file);
+    link.setAttribute("aria-current", "true");
+    link.scrollIntoView({ block: "nearest" });
+    history.replaceState(null, "", `#${file.dataset.file}`);
+  };
+  const show = async (file, scroll = true) => {
+    if (!file) return;
+    setCurrent(file);
+    clearLine();
+    if (scroll) inFiles() ? scrollTo(0, Math.min(scrollY, diff.querySelector(".diffs").offsetTop)) : file.scrollIntoView();
+    await load(file);
+    if (!inFiles()) return;
+    const around = shownFiles();
+    const next = around[around.indexOf(file) + 1];
+    if (next) load(next); // Ahead, so that going on is instant.
+  };
+  // With every file on one page, scrolling changes which one is current.
+  const currentFile = () => {
+    if (!inFiles()) {
+      const visible = files().find((file) => file.getBoundingClientRect().bottom > 60);
+      if (visible && visible !== current && !(current && current.getBoundingClientRect().top >= 0 && current.getBoundingClientRect().top < innerHeight)) setCurrent(visible);
+    }
+    return current;
+  };
+  const step = (by) => {
+    const list = shownFiles();
+    const at = list.indexOf(currentFile());
+    show(list[at < 0 ? 0 : at + by]);
+  };
+
+  // The current line: n and p go from change to change, the arrows from line to line.
+  let line = null;
+  let selected = []; // From the line the selection started on to the current one.
+  const clearLine = () => setLine(null);
+  const setLine = (row, from = row) => {
+    for (const el of selected) el.classList.remove("selected");
+    line?.classList.remove("at");
+    line = row;
+    selected = [];
+    if (!row) return;
+    const rows = rowsOf(row.closest(".file"));
+    const [first, last] = [rows.indexOf(from), rows.indexOf(row)].sort((a, b) => a - b);
+    selected = first < 0 || from === row ? [row] : rows.slice(first, last + 1);
+    selected.start = from;
+    row.classList.add("at");
+    if (selected.length > 1) for (const el of selected) el.classList.add("selected");
+  };
+  const rowsOf = (file) => [...file.querySelectorAll(".line")];
+  const stepChange = async (by) => {
+    let file = line?.closest(".file") ?? currentFile();
+    if (!file) return;
+    await load(file);
+    const starts = [...file.querySelectorAll(".line.first")];
+    // Without a current line, from the top of the file going forward, and from its end going back.
+    const isPast = (row) => !line || !!(line.compareDocumentPosition(row) & (by > 0 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING));
+    let target = by > 0 ? starts.find(isPast) : starts.filter(isPast).at(-1);
+    while (!target) {
+      const list = shownFiles().filter((other) => other === file || other.dataset.lines !== "0");
+      file = list[list.indexOf(file) + by];
+      if (!file) return;
+      await load(file);
+      const others = [...file.querySelectorAll(".line.first")];
+      target = by > 0 ? others[0] : others.at(-1);
+    }
+    if (file !== current) await show(file, false);
+    setLine(target);
+    target.scrollIntoView({ block: "center" });
+  };
+  const stepLine = (by, extend) => {
+    if (!line) return false;
+    const rows = rowsOf(line.closest(".file"));
+    const next = rows[rows.indexOf(line) + by];
+    if (next) {
+      setLine(next, extend ? selected.start : next);
+      next.scrollIntoView({ block: "nearest" });
+    }
+    return true;
+  };
+
+  // A small diff opens as a single page and a huge one file by file. The choice made here holds for this review, in
+  // this tab.
+  const setLayout = (layout) => {
+    main().dataset.layout = layout;
+    for (const file of files()) nearby.unobserve(bodyOf(file));
+    if (layout === "single") {
+      for (const file of files()) {
+        const body = bodyOf(file);
+        if ("waiting" in body.dataset) body.style.minHeight = `${Math.min(Number(body.dataset.waiting) + 2, 5000) * ROW}px`;
+        nearby.observe(body);
+      }
+    }
+    if (current) show(current);
+  };
+  const switchLayout = () => {
+    if (!main()) return;
+    const layout = inFiles() ? "single" : "files";
+    currentFile();
+    remember(sessionStorage, `ght-layout ${review}`, layout);
+    setLayout(layout);
+  };
+
+  const filterFiles = () => {
+    const term = $("file-filter").value.trim().toLowerCase();
+    for (const link of diff.querySelectorAll(".files a")) link.parentElement.hidden = !link.title.toLowerCase().includes(term);
+  };
+
+  diff.addEventListener("input", (event) => event.target.id === "file-filter" && filterFiles());
+  diff.addEventListener("keydown", (event) => {
+    if (event.target.id !== "file-filter" || event.key !== "Enter") return;
+    event.target.blur();
+    show(shownFiles()[0]);
+  });
+  diff.addEventListener("click", (event) => {
+    const link = event.target.closest(".files a");
+    if (!link || event.metaKey || event.ctrlKey) return;
+    event.preventDefault();
+    show(files().find((file) => linkOf(file) === link));
+  });
+
   const loadDiff = async (head) => {
     const started = Date.now();
     const elapsed = setInterval(() => {
       if (Date.now() - started > 3000 && $("elapsed")) $("elapsed").textContent = ` ${Math.round((Date.now() - started) / 1000)} s`;
     }, 1000);
     try {
-      $("diff").innerHTML = await (await fetch(`${review}/diff${head ? `?head=${head}` : ""}`)).text(); // A problem comes as HTML too.
+      diff.innerHTML = await (await fetch(`${review}/diff${head ? `?head=${head}` : ""}`)).text(); // A problem comes as HTML too.
     } catch {
-      $("diff").innerHTML = '<p class="loading">gh-tracker doesn’t answer. Is it still running?</p>';
+      diff.innerHTML = '<p class="loading">gh-tracker doesn’t answer. Is it still running?</p>';
       return;
     } finally {
       clearInterval(elapsed);
     }
-    if (location.hash) $(location.hash.slice(1))?.scrollIntoView();
+    if (!main()) return;
+    settle(diff);
+    current = line = null;
+    selected = [];
+    // The file in the address, or the first one.
+    const wanted = location.hash.slice(1);
+    current = files().find((file) => file.dataset.file === wanted) ?? null;
+    const isFirst = !current;
+    current ??= files()[0];
+    setCurrent(current);
+    const layout = recall(sessionStorage, `ght-layout ${review}`) ?? main().dataset.layout;
+    if (isFirst && layout === "single") {
+      const file = current;
+      current = null; // Stay at the top of the page.
+      setLayout(layout);
+      current = file;
+    } else {
+      setLayout(layout);
+    }
   };
 
   const loadDetails = async () => {
@@ -83,6 +266,58 @@
   });
   setInterval(() => document.visibilityState === "visible" && checkNews(), 60 * 1000);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && checkNews());
+
+  // Keys do nothing while you type, and none sends anything to GitHub. Escape closes what is open.
+  const KEYS = [
+    { keys: ["j", "k"], text: "j / k", does: "Next / previous file", run: (key) => step(key === "j" ? 1 : -1) },
+    { keys: ["n", "p"], text: "n / p", does: "Next / previous change", run: (key) => stepChange(key === "n" ? 1 : -1) },
+    { keys: ["ArrowDown", "ArrowUp"], text: "↓ / ↑", does: "Move the current line, once n or p has set one; with Shift, select a range", run: (key, event) => stepLine(key === "ArrowDown" ? 1 : -1, event.shiftKey) },
+    { keys: ["l"], text: "l", does: "Switch between a single diff and one file at a time", run: () => switchLayout() },
+    { keys: ["f"], text: "f", does: "Filter the list of files", run: () => $("file-filter")?.focus() },
+    { keys: ["h"], text: "h", does: "Description", run: () => toggleDetails() },
+    { keys: ["?"], text: "?", does: "List the keys", run: () => showKeys() },
+    { keys: ["Escape"], text: "Esc", does: "Close what is open", run: () => escape() },
+  ];
+  const toggleDetails = () => {
+    const hidden = document.body.classList.toggle("without-details");
+    remember(localStorage, "ght-review-details", hidden ? "hidden" : null);
+  };
+  document.body.classList.toggle("without-details", recall(localStorage, "ght-review-details") === "hidden");
+  const showKeys = () => {
+    const dialog = $("keys");
+    if (dialog.open) return dialog.close();
+    const list = document.createElement("dl");
+    for (const { text, does } of KEYS) {
+      const [term, description] = [document.createElement("dt"), document.createElement("dd")];
+      for (const part of text.split(" / ")) term.append(Object.assign(document.createElement("kbd"), { textContent: part }), " ");
+      description.textContent = does;
+      list.append(term, description);
+    }
+    dialog.replaceChildren(list);
+    dialog.showModal();
+  };
+  $("keys").addEventListener("click", (event) => event.target === $("keys") && $("keys").close());
+  document.addEventListener("click", (event) => event.target.closest("#show-keys") && showKeys());
+  const escape = () => {
+    const filter = $("file-filter");
+    if (filter?.value) {
+      filter.value = "";
+      filterFiles();
+    } else {
+      clearLine();
+    }
+  };
+  document.addEventListener("keydown", (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const typing = event.target.matches("input, textarea, select, [contenteditable]");
+    if (typing) {
+      if (event.key === "Escape") event.target.blur();
+      return;
+    }
+    if (document.querySelector("dialog:modal") && event.key !== "?") return; // It closes on Escape by itself.
+    const entry = KEYS.find(({ keys }) => keys.includes(event.key));
+    if (entry && entry.run(event.key, event) !== false) event.preventDefault();
+  });
 
   updateTimes();
   Promise.all([loadDiff(), loadDetails()]).then(checkNews);

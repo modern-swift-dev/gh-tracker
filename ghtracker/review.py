@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import Enum
 
-from .git import Hunk
+from .git import FileChange, Hunk
+from .triage import Size
 
 
 @dataclass(frozen=True)
@@ -15,6 +17,16 @@ class Shown:
     base: str  # Where the pull request starts from its base branch.
     old: str
     new: str
+
+
+class Layout(Enum):
+    SINGLE = "single"  # Every file's diff on one page.
+    FILES = "files"  # One file's diff at a time.
+
+    @classmethod
+    def of(cls, files: Sequence[FileChange]) -> Layout:
+        """By how many lines the diff changes, never by how many commits it has."""
+        return cls.FILES if Size.of_lines(sum(file.lines for file in files)) is Size.HUGE else cls.SINGLE
 
 
 @dataclass(frozen=True)

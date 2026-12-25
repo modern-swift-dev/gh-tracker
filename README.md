@@ -162,6 +162,23 @@ Click a pull request's title, on either view, to open its review: title, checks,
 
 The diff comes from Git on your Mac, not from GitHub. It runs from where the pull request left its base branch to its latest commit, so it leaves out what the base branch got since, and a [stacked](#stacks) pull request shows only its own changes. It shows the changed lines and 3 unchanged ones around them; a row in place of the others says how many are left out. Files that aren't UTF-8 are read as Latin-1.
 
+**How much a diff changes picks its layout,** never how many commits it has. Up to 1,000 lines, every file is on one page. Above, you see the list of files and one file at a time, with the next one loaded ahead. `l` switches, for that review in that tab.
+
+### Keys
+
+They do nothing while you type in a field, and none sends anything to GitHub by itself.
+
+| Key | Does |
+| --- | --- |
+| `j` / `k` | Next / previous file |
+| `n` / `p` | Next / previous change |
+| `↓` / `↑` | Move the current line, once `n` or `p` has set one; with `Shift`, select a range |
+| `l` | Switch between a single diff and one file at a time |
+| `f` | Filter the list of files |
+| `h` | Description |
+| `?` | List the keys |
+| `Esc` | Close what is open |
+
 ### Fetched ahead
 
 After each refresh, the code of every open pull request on the page is fetched in the background, one fetch per repository and only for those that changed, along with their descriptions. Opening one then doesn't wait for the network; one still being fetched says so, and shows its diff once it's there. A repository that fails doesn't stop the others, and keeps what it had: its reviews say why, and show the commits last fetched.
