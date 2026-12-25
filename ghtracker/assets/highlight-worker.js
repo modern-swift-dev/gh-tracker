@@ -20,7 +20,7 @@ const LANGUAGES = {
   bashrc: "bash", zshrc: "bash", profile: "bash", fish: "bash",
   cfg: "ini", conf: "ini", properties: "ini", editorconfig: "ini", gitconfig: "ini", xcconfig: "ini",
   ino: "cpp", ipp: "cpp", csx: "csharp", graphqls: "graphql", mdx: "markdown", mdown: "markdown", rmd: "r",
-  makefile: "makefile", gnumakefile: "makefile", dockerfile: "dockerfile", containerfile: "dockerfile",
+  makefile: "makefile", gnumakefile: "makefile",
 };
 // These only count as the whole name: meson.build isn't Bazel's.
 const WHOLE_NAMES = { build: "python", workspace: "python", "cmakelists.txt": "cmake" };
@@ -30,9 +30,10 @@ const languageOf = (name) => {
   const word = words.at(-1);
   const language = WHOLE_NAMES[whole] ?? LANGUAGES[word] ?? (words.length > 1 ? word : "");
   if (hljs.getLanguage(language)) return language;
-  return /^(docker|container)file$/.test(words[0]) ? "dockerfile" : null; // Like Dockerfile.dev.
+  return /^(docker|container)file$/.test(words[0]) ? "dockerfile" : null; // Dockerfile.dev too.
 };
-// It tells many kinds of code apart. A few colours are enough, and the others stay plain.
+
+// highlight.js tells many kinds of code apart. A few colours are enough, and the others stay plain.
 const COLOURS = ["comment", "keyword", "string", "number", "type"];
 const KINDS = {
   comment: "comment", quote: "comment",

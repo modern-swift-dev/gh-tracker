@@ -15,12 +15,18 @@ hljs.registerLanguage("terraform", (hljs) => {
   const TEMPLATE = { scope: "subst", begin: /[$%]\{/, end: /\}/, keywords: KEYWORDS, contains: CODE };
   const BRACES = { begin: /\{/, end: /\}/, keywords: KEYWORDS, contains: CODE };
   const STRING = { scope: "string", begin: /"/, end: /"|$/, contains: [hljs.BACKSLASH_ESCAPE, ESCAPED, TEMPLATE] };
-  const HEREDOC = hljs.END_SAME_AS_BEGIN({
+  const markers = []; // Of the heredocs it is in: the code in one can hold another.
+  const HEREDOC = {
     scope: "string",
     begin: /<<-?[ \t]*([A-Za-z_][\w-]*)[ \t]*$/,
     end: /^[ \t]*([A-Za-z_][\w-]*)[ \t]*$/,
+    "on:begin": ([, marker]) => { markers.push(marker); },
+    "on:end": ([, marker], response) => {
+      if (marker === markers.at(-1)) markers.pop();
+      else response.ignoreMatch();
+    },
     contains: [ESCAPED, TEMPLATE],
-  });
+  };
   const NUMBER = { scope: "number", match: /\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/ };
   // Names that can be the same as a keyword or a type: of an attribute being set, and after a point.
   const PLAIN = { match: /(?<![\w-])[A-Za-z_][\w-]*(?=[ \t]*=(?![=>]))/ };
