@@ -112,6 +112,7 @@ class GitHub(Gh):
         self.refused_stack: str | None = None  # Why it refuses to change them, if it does.
         self.failed_merge: str | None = None  # Why merging fails, once it was accepted.
         self.lost_answer: str | None = None  # What gh says when it loses the answer to a merge that was accepted, if it does.
+        self.pushed_since: str | None = None  # The commit that merged branches are at, if not the one that was merged.
         self.reads_before_merged = 0  # How many times it says that a merge goes on.
         self.reads_before_rebased = 0  # How many times what is left of a stack is read as it was, after that.
         self.rebased: dict[int, dict[str, Any]] = {}
@@ -151,6 +152,8 @@ class GitHub(Gh):
         if variables["query"].endswith("merge.graphql"):
             return self._merge_options(self.nodes[int(variables["id"].removeprefix("PR_"))], variables["branch"])
         ids = [part.removeprefix("ids[]=PR_") for part in command if part.startswith("ids[]=")]
+        if variables["query"].endswith("merged-base.graphql"):
+            return _answer({"nodes": [self._merged_base(self.nodes[int(number)]) for number in ids]})
         if ids and self.hidden:
             raise FetchError(self.hidden, json.dumps({"data": {"nodes": [None] * len(ids)}, "errors": [{"message": self.hidden}]}).encode())
         if ids:
@@ -175,6 +178,8 @@ class GitHub(Gh):
             return self._merge_async(int(match[1]), body)
         if path.startswith("repos/acme/app/stacks"):
             return self._stacked(path, body)
+        if match := re.fullmatch(r"repos/acme/app/pulls/(\d+)", path):
+            return self._moved(int(match[1]), body["base"])
         if path == "graphql":
             return self._mutated(body["operationName"], body["variables"])
         if self.refusal and self.refused is None:
@@ -196,6 +201,19 @@ class GitHub(Gh):
             "isCrossRepository": node["isCrossRepository"], "repository": self.settings, "headRef": self.head_branch,
             "headRepository": self.head_repository | {"pullRequests": {"nodes": based_on_it}},
         }})
+
+    def _merged_base(self, node: dict[str, Any]) -> dict[str, Any]:
+        merged = [other for other in self.nodes.values() if other["state"] == "MERGED" and other["headRefName"] == node["baseRefName"]]
+        tip = self.pushed_since or (merged[-1]["headRefOid"] if merged else "0" * 40)
+        return {"id": node["id"], "baseRef": {"target": {"oid": tip}, "associatedPullRequests": {"nodes": [{name: other[name] for name in ("number", "url", "headRefOid", "baseRefName", "repository")} for other in merged]}}}
+
+    def _moved(self, number: int, base: str) -> bytes:
+        if self.refusal:
+            raise FetchError("gh: Validation Failed (HTTP 422)", json.dumps({"message": "Validation Failed", "errors": [{"message": self.refusal}]}).encode())
+        self.sent.append({"operation": "move", "number": number, "base": base})
+        under = next((other for other in self.nodes.values() if other["state"] == "MERGED" and other["headRefName"] == base), None)
+        self.nodes[number] |= {"baseRefName": base, "baseRef": {"associatedPullRequests": {"nodes": []}} if under else None}
+        return b"{}"
 
     def _merge_async(self, number: int, body: dict[str, Any]) -> bytes:
         """As GitHub does: with those under it when it is in a stack, and what is left above is then rebased."""

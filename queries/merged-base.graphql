@@ -1,0 +1,15 @@
+# Reads, by id, the merged pull requests whose head branch is these ones' base branch. Apart from pulls.graphql: for a
+# branch like main, GitHub takes seconds to look for them, so it is only asked where one can have been left behind.
+query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      id
+      baseRef {
+        target { oid }
+        associatedPullRequests(states: MERGED, last: 10) {
+          nodes { number url headRefOid baseRefName repository { nameWithOwner } }
+        }
+      }
+    }
+  }
+}

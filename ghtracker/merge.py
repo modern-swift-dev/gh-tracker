@@ -1,5 +1,5 @@
 """Merges your pull requests on GitHub, alone or with those under them in their stack: what to confirm first, then the
-merge itself."""
+merge itself. Also moves those left on a merged branch."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .model import MergeMethod, MergeOptions, RegisteredStack
 from .render_merge import ToMerge, render_merge_form
 from .review_app import NotSent, PullKey, sentence
 from .runs import recent_runs
-from .triage import Merge, MergeStatus, TriagedPR, merges_by_url
+from .triage import Merge, MergeStatus, Role, TriagedPR, merges_by_url
 
 _RETARGET_READS = 10  # How many times GitHub is asked whether it rebased what is left of a stack, at most.
 _STACK_CHANGED = "Its stack changed since this page was made. Nothing was merged: reload the page."
@@ -88,6 +88,26 @@ class Merges:
         merged = [pull.pr for pull in plan.pulls]
         self._store.show_merged(merged, [item.pr for item in self._store.snapshot().items if item.pr.url in touched and item.pr not in merged])
         return f"{'It was' if len(plan.pulls) == 1 else 'They were'} merged, but {' '.join(problems)}" if problems else None
+
+    def change_base(self, key: PullKey, old: str, new: str) -> None:
+        """Moves a pull request off the branch of a merged one, `old`, to the one that went into, `new`. Raises NotSent."""
+        item = self._store.snapshot().find(key.url)
+        try:
+            if item:
+                self._store.reread_settled([item.pr.id])
+                item = self._store.snapshot().find(key.url)
+            if item is None or item.role is not Role.AUTHOR or item.pr.left_on is None or (item.pr.base_ref, item.pr.left_on.into) != (old, new):
+                raise NotSent("Its base branch changed since this page was made. Nothing was done: reload the page.")
+        except FetchError as error:
+            raise NotSent(f"GitHub can’t be reached: {error}") from error
+        try:
+            self._merging.change_base(key.repo, key.number, new)
+        except FetchError as error:
+            raise NotSent(f"GitHub refused to change its base branch: {sentence(str(error))}") from error
+        try:
+            self._store.reread_settled([item.pr.id])
+        except FetchError:
+            pass  # The next fetch does it.
 
     def _read(self, key: PullKey, heads: Sequence[str]) -> _Plan:
         """What there is to merge now on GitHub. Raises NotSent when it isn't what you saw, or can't be merged."""
@@ -188,7 +208,7 @@ class Merges:
             if not self._drafts.of(key.repo, pr.number).is_empty:
                 warnings.append(f"You have unsent comments on {it}. They are kept.")
             if staying := plan.stays_on(options):
-                after = f"{_is(staying)} based on {pr.head_ref}, which GitHub deletes by itself after the merge" if options.is_deleted_by_github else f"will still be based on {pr.head_ref}, which is kept"
+                after = f"{_is(staying)} based on {pr.head_ref}, which GitHub deletes by itself after the merge. GitHub then moves {'it' if len(staying) == 1 else 'them'} to the branch merged into" if options.is_deleted_by_github else f"will still be based on {pr.head_ref}, which is kept"
                 warnings.append(f"{_numbers(staying)} {_is(staying)} not merged, and {after}.")
         return warnings
 

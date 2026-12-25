@@ -12,6 +12,7 @@ from .model import (
     Check,
     CheckOutcome,
     Comment,
+    LeftOn,
     Mergeable,
     MergeQueueState,
     MergeState,
@@ -122,7 +123,7 @@ _QUIET_LANES = frozenset(
 _LANE_TEXT: dict[Lane, tuple[str, str]] = {
     Lane.READY_TO_MERGE: ("Ready to merge", "Approved, green and conflict-free. Ship it."),
     Lane.CHANGES_REQUESTED: ("Changes requested", "Reviewers asked for changes on your pull request."),
-    Lane.NEEDS_REBASE: ("Needs rebase", "Conflicts with, or is behind, the base branch."),
+    Lane.NEEDS_REBASE: ("Needs rebase", "Conflicts with, or is behind, the base branch, or is still based on a merged pull request’s."),
     Lane.CHECKS_FAILING: ("Checks failing", "CI or other status checks are red."),
     Lane.AWAITING_REPLY: ("Awaiting your reply", "Unresolved review threads or new comments from others."),
     Lane.WAITING: ("Waiting on others", "Reviews or checks still in progress. Nothing to do yet."),
@@ -325,7 +326,7 @@ def _lane_of_mine(pr: PullRequest, found: _Findings) -> Lane:
         return Lane.WAITING
     if found.changes_requested_by:
         return Lane.CHANGES_REQUESTED
-    if found.conflicts or found.behind:
+    if found.conflicts or found.behind or pr.left_on:
         return Lane.NEEDS_REBASE
     if found.checks_failing and not found.checks_optional:
         return Lane.CHECKS_FAILING
@@ -370,6 +371,8 @@ def _badges(pr: PullRequest, role: Role, viewer: str, found: _Findings) -> tuple
         badges.append(Badge("Merge conflicts", Tone.WARNING, pr.url))
     elif found.behind:
         badges.append(Badge("Behind base", Tone.WARNING, pr.url))
+    if pr.left_on:
+        badges.append(Badge(f"Based on merged #{pr.left_on.number}", Tone.WARNING, pr.left_on.url, f"{_left_text(pr.left_on)}: merging it would go into {pr.base_ref}, not into {pr.left_on.into}"))
     if found.checks_failing and found.checks_optional:
         tip = "GitHub would merge it all the same: none of the failing checks is required"
         badges.append(Badge("Optional checks failing", Tone.WARNING, f"{pr.url}/checks", tip))
@@ -403,7 +406,15 @@ def _merge_status(pr: PullRequest, found: _Findings) -> tuple[MergeStatus, tuple
     if pr.stacked_on is not None:
         # GitHub's status is about merging into the base branch, which is that pull request's head branch.
         reasons.append(f"Stacked on #{pr.stacked_on.number}: merge it first")
+    if pr.left_on is not None:
+        if status is MergeStatus.MERGEABLE:
+            status, reasons = MergeStatus.PENDING, []
+        reasons.append(_left_text(pr.left_on))
     return status, tuple(reasons)
+
+
+def _left_text(left_on: LeftOn) -> str:
+    return f"Based on the branch of #{left_on.number}, which was merged"
 
 
 def _queue_text(position: int) -> str:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .config import Action
 from .drafts import PullDrafts
-from .render_merge import merge_button
+from .render_merge import merge_button, move_button
 from .runs import Run
 from .tips import Tip
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
@@ -595,7 +595,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             <div class="line2"><a class="ref" href="{escape(pr.url)}" target="_blank" rel="noopener" title="Open {escape(pr.repo)}#{pr.number} on GitHub">{escape(ref)}</a>{size_chip(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
-          <div class="actions">{merge_button(rows.merges.get(pr.url), "action")}{_snooze(item)}{run}</div>{_panels(item, panel_id)}
+          <div class="actions">{merge_button(rows.merges.get(pr.url), "action")}{move_button(item, "action")}{_snooze(item)}{run}</div>{_panels(item, panel_id)}
         </li>"""
 
 

@@ -16,7 +16,7 @@ from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace
 from .github.details import DetailedPR
 from .model import Actor, CheckOutcome, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
 from .render import failed_checks, plural, rerun_button, review_path, size_chip, status_icon, status_text, time_tag
-from .render_merge import merge_button
+from .render_merge import merge_button, move_button
 from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
 from .triage import Merge, Role, TriagedPR
 from .whitespace import Language, WhitespaceView
@@ -106,7 +106,7 @@ def render_header(repo: str, number: int, item: TriagedPR | None, state: PullReq
     <h1>{icon}<span>{escape(pr.title)}</span></h1>
     <p class="line2"><span class="state state-{state.value.lower()}">{escape(label)}</span><span class="ref">{escape(repo)}#{number}</span>{size_chip(item)}<span class="author">@{escape(pr.author_login)}</span><span><code>{escape(pr.head_ref)}</code> → <code>{escape(pr.base_ref)}</code></span><span>updated {time_tag(pr.updated_at)}</span></p>
   </div>
-  {github}{merge_button(merge, "button") if state is PullRequestState.OPEN else ""}<button class="button" type="button" id="show-drafts" title="Read over your unsent comments (d)" hidden></button><button class="button" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
+  {github}{merge_button(merge, "button") + move_button(item, "button") if state is PullRequestState.OPEN else ""}<button class="button" type="button" id="show-drafts" title="Read over your unsent comments (d)" hidden></button><button class="button" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
 
 
 def render_details(detailed: DetailedPR) -> str:

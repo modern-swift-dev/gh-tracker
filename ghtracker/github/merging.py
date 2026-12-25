@@ -83,6 +83,10 @@ class Merging:
                 pass  # It goes on all the same.
         return False
 
+    def change_base(self, repo: str, number: int, base: str) -> None:
+        """Raises FetchError when GitHub refuses."""
+        self._gh.post((f"repos/{repo}/pulls/{number}",), {"base": base}, "PATCH")
+
     def delete_branch(self, branch: Branch, head: str) -> None:
         """Only if `head` is still its latest commit. Raises FetchError when GitHub refuses."""
         self._gh.mutate("DeleteBranch", repository=branch.repository_id, branch=f"refs/heads/{branch.name}", head=head)

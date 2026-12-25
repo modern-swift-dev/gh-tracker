@@ -1,4 +1,5 @@
-"""Renders what merging pull requests takes: the button, and what to confirm."""
+"""Renders what merging pull requests takes: the button, and what to confirm. Also the one that moves a pull request off
+a merged branch."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from dataclasses import dataclass
 from html import escape
 
 from .model import MergeMethod
-from .triage import Merge, TriagedPR
+from .triage import Merge, Role, TriagedPR
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,15 @@ def merge_button(merge: Merge | None, style: str) -> str:
     those = f"#{pr.number} and everything under it" if count > 1 else f"#{pr.number}"
     heads = ",".join(pull.pr.head_oid for pull in merge.pulls)
     return f'<button type="button" class="{style} merge-button" data-heads="{escape(heads)}" title="Merge {those} into {escape(bottom.base_ref)}, on GitHub">{text}</button>'
+
+
+def move_button(item: TriagedPR, style: str) -> str:
+    """For one of yours left on the branch of a merged one."""
+    pr = item.pr
+    if item.role is not Role.AUTHOR or pr.left_on is None:
+        return ""
+    base, into = escape(pr.base_ref), escape(pr.left_on.into)
+    return f'<button type="button" class="{style} move-button" data-from="{base}" data-to="{into}" title="#{pr.left_on.number} was merged: changes the base branch of this one from {base} to {into}, on GitHub">Move to {into}…</button>'
 
 
 def render_merge_form(steps: Sequence[ToMerge], methods: Sequence[MergeMethod], preferred: MergeMethod, above: Sequence[tuple[int, str]], warnings: Sequence[str]) -> str:

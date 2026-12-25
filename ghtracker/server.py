@@ -53,7 +53,7 @@ TOKEN_HEADER = "X-GHT-Token"
 _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 # /review/<owner>/<name>/<number>, and the parts of that page.
 _REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})(?:/(?P<part>[a-z-]+))?")
-_CHANGING = {"reply", "comment", "resolve", "rerun", "send", "merge"}  # Those that can move a pull request to another section.
+_CHANGING = {"reply", "comment", "resolve", "rerun", "send", "merge", "base"}  # Those that can move a pull request to another section.
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the review page loads: what it runs is only ever one of these.
@@ -533,6 +533,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._outcome, "problem", partial(app.reviews.rerun, key))
                 case "merge":
                     return partial(self._outcome, "problem", partial(app.merges.merge, key, _heads(str(request["heads"])), str(request["base"]), MergeMethod(request["method"]), request["deleteBranches"] is True))
+                case "base":
+                    return partial(self._change, partial(app.merges.change_base, key, str(request["from"]), str(request["to"])))
                 case "send":
                     return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _texts(request["comments"]), _whole(request), request.get("despiteNewCommits") is True)
                 case _:

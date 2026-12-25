@@ -424,7 +424,7 @@ class StackTests(MergeCase):
         self.add_pull(2, self.heads[1], None, **based_on(1, "topic-1"))
         self.refresh()
         self.github.settings["deleteBranchOnMerge"] = True
-        self.assertIn("#2 is not merged, and is based on topic-1, which GitHub deletes by itself after the merge.", self.form())
+        self.assertIn("#2 is not merged, and is based on topic-1, which GitHub deletes by itself after the merge. GitHub then moves it to the branch merged into.", self.form())
 
     def test_somebody_elses_on_top_is_left_alone(self) -> None:
         self.mine()
@@ -517,3 +517,105 @@ class StackTests(MergeCase):
         self.store.refresh()
         self.assertEqual(self.notified, [])
         self.assertIn('id="lane-ready"', self.get("/")[1])
+
+
+class LeftBehindTests(MergeCase):
+    """One that is still based on the branch of a merged one."""
+
+    MOVE = "/review/acme/app/2/base"
+
+    def left(self, **node: Any) -> None:
+        """#2, on #1, which somebody merged on GitHub."""
+        self.mine(1)
+        self.mine(2, **based_on(1, "topic-1"), **node)
+        self.refresh()
+        self.notified.clear()
+        self.github.nodes[1]["state"] = "MERGED"
+        self.github.nodes[2]["baseRef"] = {"associatedPullRequests": {"nodes": []}}
+        self.refresh()
+
+    def move(self, old: str = "topic-1", new: str = "main") -> tuple[int, dict[str, Any]]:
+        return self.post(self.MOVE, {"from": old, "to": new})
+
+    def has_move_button(self) -> list[bool]:
+        """On the list, on its review page, and in what that page reads again."""
+        pages = (self.get("/")[1], self.get("/review/acme/app/2")[1], json.loads(self.get("/review/acme/app/2/details")[1])["header"])
+        return ['data-from="topic-1" data-to="main"' in page for page in pages]
+
+    def test_it_needs_you_and_cannot_be_merged(self) -> None:
+        self.left()
+        page = self.get("/")[1]
+        self.assertIn('id="lane-rebase"', page)
+        self.assertIn("Based on the branch of #1, which was merged", page)
+        self.assertFalse(has_button(page))
+        self.assertEqual(self.buttons(2), [False] * 3)
+        self.assertIn("Based on the branch of #1, which was merged", self.merge(2, base="topic-1")[1]["error"])
+        self.assertEqual([notification.body for notification in self.notified], ["Needs rebase\nacme/app#2"])
+
+    def test_it_is_moved_to_the_branch_the_other_went_into(self) -> None:
+        self.left()
+        self.assertEqual(self.has_move_button(), [True] * 3)
+        self.assertEqual(self.move(), (200, {}))
+        self.assertEqual(self.github.sent, [{"operation": "move", "number": 2, "base": "main"}])
+        self.assertEqual((self.has_move_button(), self.buttons(2)), ([False] * 3, [True] * 3))
+        self.notified.clear()
+        self.store.refresh()
+        self.assertEqual(self.notified, [])  # You did it.
+
+    def test_it_is_not_moved_when_it_changed_since(self) -> None:
+        self.left()
+        self.assertEqual(self.move(new="release")[0], 409)
+        self.github.nodes[2] |= {"baseRefName": "main", "baseRef": None}
+        status, answer = self.move()
+        self.assertEqual((status, answer["error"]), (409, "Its base branch changed since this page was made. Nothing was done: reload the page."))
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_refusal_gives_githubs_reason(self) -> None:
+        self.left()
+        self.github.refusal = "There are no new commits between base branch 'main' and head branch 'topic-2'"
+        status, answer = self.move()
+        self.assertEqual((status, answer["error"]), (409, f"GitHub refused to change its base branch: {self.github.refusal}."))
+
+    def test_it_can_be_moved_again_when_that_branch_was_merged_too(self) -> None:
+        self.mine(3, headRefName="topic-0")
+        self.mine(1, **based_on(3, "topic-0"))
+        self.mine(2, **based_on(1, "topic-1"))
+        for number in (1, 3):
+            self.github.nodes[number]["state"] = "MERGED"
+        self.github.nodes[2]["baseRef"] = {"associatedPullRequests": {"nodes": []}}
+        self.refresh()
+        self.assertEqual(self.move(new="topic-0")[0], 200)
+        self.assertIn('data-from="topic-0" data-to="main"', self.get("/")[1])
+        self.assertEqual(self.move("topic-0")[0], 200)
+        self.assertEqual(self.buttons(2), [True] * 3)
+
+    def test_a_branch_still_in_use_is_not_left_behind(self) -> None:
+        """A feature branch can be merged once, and go on."""
+        self.github.pushed_since = "f" * 40
+        self.left()
+        self.assertEqual((self.has_move_button(), self.buttons(2)), ([False] * 3, [True] * 3))
+
+    def test_a_long_lived_branch_is_not_left_behind(self) -> None:
+        self.mine(1, headRefName="develop")
+        self.mine(2, baseRefName="develop", baseRef={"associatedPullRequests": {"nodes": []}})
+        self.github.nodes[1]["state"] = "MERGED"
+        self.refresh()
+        self.assertEqual(self.buttons(2), [True] * 3)
+
+    def test_somebody_elses_has_no_button(self) -> None:
+        self.mine(1)
+        self.github.nodes[1]["state"] = "MERGED"
+        self.add_pull(2, self.heads[1], "review-requested:@me", baseRefName="topic-1", baseRef={"associatedPullRequests": {"nodes": []}}, reviewRequests=asking({"login": ME}))
+        self.refresh()
+        self.assertEqual(self.has_move_button(), [False] * 3)
+        self.assertEqual(self.move()[0], 409)
+
+    def test_one_you_left_behind_by_merging_is_silent(self) -> None:
+        self.mine(1)
+        self.mine(2, **based_on(1, "topic-1"))
+        self.mine(3, **based_on(1, "topic-1"))
+        self.refresh()
+        self.notified.clear()
+        self.assertEqual(self.merge(3, 1)[0], 200)
+        self.store.refresh()
+        self.assertEqual((self.has_move_button()[0], self.notified), (True, []))

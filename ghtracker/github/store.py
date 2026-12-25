@@ -16,7 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from ..model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, parse_history, parse_pull_request, parse_search, parse_teams
+from ..model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, may_be_left_behind, parse_history, parse_pull_request, parse_search, parse_teams
 from ..stats import GOAL_WEEKS
 from ..triage import FollowWindow, Role, TriagedPR, triage_all
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
@@ -124,6 +124,7 @@ class Store:
         self._opened_path = cache_dir / _OPENED
         self._teams_path = cache_dir / _TEAMS
         self._ttl = ttl_seconds
+        self._long_lived_branches = long_lived_branches
         self._parse_search = partial(parse_search, long_lived_branches=long_lived_branches)
         self._files_lock = threading.Lock()  # Readers never see a half-written set of the page's or the statistics' files.
         self._merged: set[str] = set()  # The ids of those merged here: a fetch that started before still finds them open.
@@ -441,6 +442,13 @@ class Store:
             batch = ids[start : start + _BATCH]
             data, batch_problems = self.gh.graphql("pulls.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")))
             nodes |= {pr_id: node for pr_id, node in zip(batch, data["nodes"], strict=True) if node}
+            problems += batch_problems
+        left = [pr_id for pr_id, node in nodes.items() if may_be_left_behind(node, self._long_lived_branches)]
+        for start in range(0, len(left), _BATCH):
+            batch = left[start : start + _BATCH]
+            data, batch_problems = self.gh.graphql("merged-base.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")))
+            for pr_id, node in zip(batch, data["nodes"], strict=True):
+                nodes[pr_id]["mergedBase"] = node and node["baseRef"]
             problems += batch_problems
         return nodes, problems
 

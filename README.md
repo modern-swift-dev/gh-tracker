@@ -75,7 +75,7 @@ The PRs you opened. Each goes into the first section that matches:
 | Section | When… |
 | --- | --- |
 | Changes requested | a reviewer requested changes and hasn't been asked to re-review |
-| Needs rebase | it has merge conflicts, or branch protection says it's behind its base branch |
+| Needs rebase | it has merge conflicts, branch protection says it's behind its base branch, or it's [still based on a merged PR's branch](#left-on-a-merged-branch) |
 | Checks failing | a CI check run or commit status failed, unless it's approved and GitHub would merge it all the same: then the failing checks are optional, and a badge says so. (Without an approval required, GitHub calls every check optional, so they count.) |
 | Awaiting your reply | someone else spoke last in an unresolved review thread, or the last comment by a person isn't yours and came after your last commit |
 | Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it (bots don't count), it isn't [stacked](#stacks) on another open PR, and auto-merge is off |
@@ -127,9 +127,15 @@ The button of a PR in a stack merges it and everything under it, in one operatio
 What to confirm also lists the PRs that will merge, bottom first, and:
 
 - **What is left above:** GitHub rebases your PRs that are stacked on the ones merged, whichever way you merge. That rewrites their branches there, so your local copies will be out of date, and starts their checks again.
-- **What stays as it is:** when several PRs are stacked on the same one, only one of them can be in GitHub's stack. The others, and those of other people, stay based on the merged branch. It isn't deleted, as GitHub would close them. Where GitHub deletes merged branches itself, the page says so instead.
+- **What stays as it is:** when several PRs are stacked on the same one, only one of them can be in GitHub's stack. The others, and those of other people, stay based on the merged branch. It isn't deleted, as GitHub would close them. Where GitHub deletes merged branches itself, it moves them to the branch merged into, and the page says so.
 
 It goes through GitHub's own [stacks](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests): gh-tracker registers yours when you merge, where others can see it, or adds what is missing from it. When GitHub refuses the merge, the page says why, and gh-tracker removes the stack it registered. A common reason is that a PR lacks commits pushed to the one under it since: rebase it first. After a merge, GitHub keeps what is left registered.
+
+#### Left on a merged branch
+
+A PR stays based on a merged PR's branch when that branch is kept: because several were stacked on it, or because someone merged it on GitHub without deleting it. Merging yours would then only go into that branch. So it's in **Needs rebase**, has no **Merge…** button, and offers **Move to main…** instead, or whichever branch the other went into. Once you confirm, that changes its base branch on GitHub, and nothing else: no rebase, no push.
+
+After a squash or a rebase, the commits that were already merged then show in your PR again, and can conflict: rebase it to drop them. A merged branch that got other commits since counts as still in use, and a long-lived one always does.
 
 ### My Reviews
 
@@ -381,6 +387,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
 - [re-running failed checks](#re-run-failed-checks)
+- [changing the base branch](#left-on-a-merged-branch) of a pull request left on a merged one's
 - [merging your pull requests](#merge), and deleting their branches. For a stack, registering it on GitHub first; GitHub then rebases what is left of it
 
 ### Fetched ahead
@@ -441,6 +448,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/review.graphql`: the query of what the review page needs besides code, for one pull request
 - `queries/viewed.graphql`: the query of the files you marked as viewed on GitHub
 - `queries/checks.graphql`: the query of every check of one pull request, to re-run those that failed
+- `queries/merged-base.graphql`: the query of the merged PRs that others are still based on, apart because it can be slow
 - `queries/merge.graphql`: the query of how a pull request can be merged
 - `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed and deletes branches
 - `ghtracker/github/`: everything asked of GitHub

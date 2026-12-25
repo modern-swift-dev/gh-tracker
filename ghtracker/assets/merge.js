@@ -1,5 +1,5 @@
 // Merging a pull request, with those under it in its stack, on the list and in a review: they are read again on GitHub,
-// which gives what to confirm.
+// which gives what to confirm. Also moving one off a merged branch.
 (() => {
   const SILENT = "gh-tracker doesn’t answer. Is it still running?";
   const dialog = document.createElement("dialog");
@@ -9,10 +9,10 @@
   let address; // Of the pull request to merge.
   let isMerging = false;
 
-  const ask = async (options, query = "") => {
+  const ask = async (part, options) => {
     let response;
     try {
-      response = await fetch(`${address}/merge${query}`, options);
+      response = await fetch(`${address}/${part}`, options);
     } catch {
       throw new Error(SILENT);
     }
@@ -20,6 +20,7 @@
     if (!response.ok) throw new Error(answer.error);
     return answer;
   };
+  const send = (part, body) => ask(part, { method: "POST", headers: { "X-GHT-Token": document.querySelector('meta[name="ght-token"]').content }, body: JSON.stringify(body) });
   const show = (text, isProblem) => {
     const said = Object.assign(document.createElement("p"), { textContent: text, className: isProblem ? "refusal" : "loading" });
     said.setAttribute("role", isProblem ? "alert" : "status");
@@ -38,7 +39,7 @@
     show("Reading it again on GitHub…");
     dialog.showModal();
     try {
-      const { form } = await ask({}, `?heads=${heads}`);
+      const { form } = await ask(`merge?heads=${heads}`);
       if (!dialog.open || address !== asked) return;
       dialog.innerHTML = form; // Written by render_merge.py.
       dialog.querySelector("[type=submit]").focus();
@@ -47,17 +48,34 @@
     }
   });
 
+  document.addEventListener("click", async (event) => {
+    const mover = event.target.closest(".move-button");
+    if (!mover) return;
+    address = mover.closest("[data-review]").dataset.review;
+    const { from, to } = mover.dataset;
+    if (!confirm(`Change the base branch of #${address.split("/").at(-1)} from ${from} to ${to}, on GitHub?\n\nCommits that were already merged may show in it again, and conflict, until you rebase it.`)) return;
+    mover.disabled = true;
+    try {
+      await send("base", { from, to });
+      location.reload();
+    } catch (error) {
+      mover.disabled = false;
+      show(error.message, true);
+      dialog.showModal();
+    }
+  });
+
   dialog.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (isMerging) return;
     const form = event.target;
     const [submit, refusal] = [form.querySelector("[type=submit]"), form.querySelector(".refusal")];
-    const body = JSON.stringify({ heads: form.dataset.heads, base: form.dataset.base, method: form.elements.method.value, deleteBranches: form.elements.deleteBranches?.checked ?? false });
+    const body = { heads: form.dataset.heads, base: form.dataset.base, method: form.elements.method.value, deleteBranches: form.elements.deleteBranches?.checked ?? false };
     isMerging = submit.disabled = form.querySelector(".cancel").disabled = true;
     submit.textContent = "Merging…";
     refusal.hidden = true;
     try {
-      const { problem } = await ask({ method: "POST", headers: { "X-GHT-Token": document.querySelector('meta[name="ght-token"]').content }, body });
+      const { problem } = await send("merge", body);
       if (!problem) return location.reload();
       show(problem, true);
       dialog.addEventListener("close", () => location.reload());

@@ -196,6 +196,15 @@ class StackedOn:
 
 
 @dataclass(frozen=True)
+class LeftOn:
+    """The merged pull request whose branch another is still based on: merging the other would only go into that branch."""
+
+    number: int
+    url: str
+    into: str  # The branch it was merged into.
+
+
+@dataclass(frozen=True)
 class MergeQueueEntry:
     position: int
     state: MergeQueueState
@@ -272,6 +281,7 @@ class PullRequest:
     is_from_fork: bool
     base_ref: str
     stacked_on: StackedOn | None  # None when its base branch is no open pull request's head branch, or is a long-lived one.
+    left_on: LeftOn | None
     mergeable: Mergeable
     merge_state: MergeState
     merge_queue: MergeQueueEntry | None  # None when it isn't queued.
@@ -527,14 +537,29 @@ def parse_registered_stacks(content: bytes) -> RegisteredStack | None:
     )
 
 
+def may_be_left_behind(node: dict[str, Any], long_lived_branches: frozenset[str]) -> bool:
+    """Whether its base branch is still there, isn't a long-lived one, and is no open pull request's: it can be a merged
+    one's then, which takes queries/merged-base.graphql to know."""
+    return (
+        node["state"] == PullRequestState.OPEN
+        and node["baseRef"] is not None
+        and node["baseRefName"] not in _long_lived(node, long_lived_branches)
+        and _stacked_on(node["baseRef"], node["repository"]["nameWithOwner"]) is None
+    )
+
+
+def _long_lived(node: dict[str, Any], branches: frozenset[str]) -> frozenset[str]:
+    default_branch = node["repository"]["defaultBranchRef"]  # Null in an empty repository.
+    return branches | ({default_branch["name"]} if default_branch else set())
+
+
 def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str] = frozenset()) -> PullRequest:
     """Nothing is stacked on a pull request from one of `long_lived_branches`, or from the repository's default branch."""
     head_commit = _nodes(node["commits"])[0]["commit"] if _nodes(node["commits"]) else None
     rollup = head_commit["statusCheckRollup"] if head_commit else None
     comments = [_comment(n) for n in _nodes(node["comments"])]
     reviews = [_review(n) for n in _nodes(node["reviews"]) if n["submittedAt"]]  # Not submitted yet: only you see it.
-    default_branch = node["repository"]["defaultBranchRef"]  # Null in an empty repository.
-    long_lived = long_lived_branches | ({default_branch["name"]} if default_branch else set())
+    long_lived = _long_lived(node, long_lived_branches)
     queue_entry = node["mergeQueueEntry"]
     return PullRequest(
         id=node["id"],
@@ -553,6 +578,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         is_from_fork=node["isCrossRepository"],
         base_ref=node["baseRefName"],
         stacked_on=None if node["baseRefName"] in long_lived else _stacked_on(node["baseRef"], node["repository"]["nameWithOwner"]),
+        left_on=_left_on(node.get("mergedBase"), node["repository"]["nameWithOwner"]),
         mergeable=Mergeable(node["mergeable"]),
         merge_state=MergeState(node["mergeStateStatus"]),
         merge_queue=MergeQueueEntry(queue_entry["position"], MergeQueueState(queue_entry["state"])) if queue_entry else None,
@@ -708,6 +734,15 @@ def _stacked_on(base_ref: dict[str, Any] | None, repo: str) -> StackedOn | None:
     candidates = _nodes(base_ref["associatedPullRequests"]) if base_ref else []
     parent = next((n for n in candidates if n["repository"]["nameWithOwner"] == repo), None)
     return StackedOn(number=parent["number"], title=parent["title"], url=parent["url"]) if parent else None
+
+
+def _left_on(base_ref: dict[str, Any] | None, repo: str) -> LeftOn | None:
+    """`base_ref` is what queries/merged-base.graphql answers, if it was asked. A branch with other commits since it was
+    merged is still in use."""
+    if base_ref is None:
+        return None
+    merged = (n for n in _nodes(base_ref["associatedPullRequests"]) if n["repository"]["nameWithOwner"] == repo and n["headRefOid"] == base_ref["target"]["oid"])
+    return next((LeftOn(number=n["number"], url=n["url"], into=n["baseRefName"]) for n in merged), None)
 
 
 def _review_request(reviewer: dict[str, Any] | None) -> ReviewRequest:
