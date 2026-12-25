@@ -11,12 +11,13 @@ from itertools import groupby, zip_longest
 from mimetypes import guess_type
 from urllib.parse import quote
 
-from .git import ChangeKind, FileChange, Hunk, Line, LineKind, shown_path
+from .git import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace, shown_path
 from .github import DetailedPR
 from .model import Actor, CheckOutcome, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
 from .render import plural, review_path, size_chip, status_icon, status_text, time_tag
 from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
 from .triage import Role, TriagedPR
+from .whitespace import Language, WhitespaceView, whitespace_key
 
 
 def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: DetailedPR | None, token: str, is_cloning: bool) -> str:
@@ -46,6 +47,11 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
 </div>
 <p id="writer" class="bar" role="status" hidden></p>
 <p id="said" class="bar said" role="status" hidden></p>
+<div id="whitespace-menu" class="menu" popover aria-labelledby="whitespace-files">
+  <p class="menu-pr">Hide whitespace changes in <span id="whitespace-files"></span></p>
+  <label class="pick-option"><input type="checkbox" value="{whitespace_key(Whitespace.SPACING)}"> Spacing and indentation</label>
+  <label class="pick-option"><input type="checkbox" value="{whitespace_key(Whitespace.BLANK_LINES)}"> Blank lines</label>
+</div>
 <dialog id="search" class="search-box" aria-label="Search the pull request">
   <input id="search-text" type="search" placeholder="Search every file it changes" aria-label="Text to search for" autocomplete="off">
   <div id="search-results"></div>
@@ -237,19 +243,19 @@ def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bod
     if not files:
         none = "Nothing changed since your last review." if strip.is_since_review else "They change no file." if len(strip.picked) > 1 else "It changes no file."
         return f'{above}<p class="loading">{none}</p>'
-    articles = "".join(_file(file, bodies.get(file.change.path)) for file in files)
+    articles = "".join(_file(file, bodies.get(file.change.path), shown.whitespace) for file in files)
     count = sum(is_image(file.change) for file in files)
     images = f'<button type="button" class="link" id="show-images" title="See them all on one screen (i)">{plural(count, "image")}</button>' if count else ""
-    space = '<p class="space">Whitespace-only changes are hidden (<kbd>w</kbd>).</p>' if shown.ignore_space else ""
     return f"""{above}<nav class="files" aria-label="Files"><h2><span>{plural(len(files), "file")}<span id="files-left"></span></span>{images}<button type="button" class="link" id="switch-files" title="Switch between list and tree (t)">{"List" if shown.tree else "Tree"}</button></h2>
-<input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{space}{_file_tree(Folder.tree(files)) if shown.tree else _file_list(files)}</nav>
+<input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{_file_tree(Folder.tree(files)) if shown.tree else _file_list(files)}</nav>
 <main class="diffs" data-layout="{layout.value}" data-query="{escape(_query(shown))}">{articles}</main>"""
 
 
 def _query(shown: Shown) -> str:
     """What asks for a part of that diff."""
     query = f"base={shown.base}&old={shown.old}&new={shown.new}" + (f"&was={shown.old_base}" if shown.old_base else "")
-    return query + ("&space=hide" if shown.ignore_space else "") + ("&view=split" if shown.split else "") + ("&files=tree" if shown.tree else "")
+    query += (f"&hide={shown.whitespace.choices}" if shown.whitespace.chosen else "") + ("&whitespace=all" if shown.whitespace.is_all_shown else "")
+    return query + ("&view=split" if shown.split else "") + ("&files=tree" if shown.tree else "")
 
 
 def _commit_strip(strip: CommitStrip) -> str:
@@ -329,7 +335,7 @@ _KIND_TEXT: dict[ChangeKind, str] = {
 }
 
 
-def _file(reviewed: ReviewedFile, body: str | None) -> str:
+def _file(reviewed: ReviewedFile, body: str | None, whitespace: WhitespaceView) -> str:
     file = reviewed.change
     kind = _KIND_TEXT[file.kind]
     tag = f'<span class="kind kind-{file.kind.name.lower()}">{kind}</span>' if kind else ""
@@ -337,9 +343,20 @@ def _file(reviewed: ReviewedFile, body: str | None) -> str:
     waiting = f' data-waiting="{file.lines}"' if body is None else ""
     noise = f"{reviewed.noise.value}: {_changed_lines(file)}" if reviewed.noise else _changed_lines(file).capitalize()
     return f"""<article class="file{" folded" if reviewed.noise else ""}" data-file="{file_key(file.path)}" data-lines="{file.lines}"{_image_sides(file)}>
-<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="link comment-on" title="Comment on the whole file (C)">Comment</button><label class="viewed" title="Mark it as viewed on GitHub, and fold it (v)"><input type="checkbox"> Viewed</label><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
+<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}{_whitespace(file, whitespace)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="link comment-on" title="Comment on the whole file (C)">Comment</button><label class="viewed" title="Mark it as viewed on GitHub, and fold it (v)"><input type="checkbox"> Viewed</label><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
 <p class="fold-note">{escape(noise)}. <button type="button" class="link unfold">Show it</button></p>
 <div class="body"{waiting}>{body or ""}</div></article>"""
+
+
+def _whitespace(file: FileChange, whitespace: WhitespaceView) -> str:
+    """Opens the menu with what is hidden in the file's language, and says when it hides something here."""
+    if file.is_binary or file.is_submodule:
+        return ""
+    language = Language.of(file.path)
+    hidden = " ".join(map(whitespace_key, whitespace.preferred(language)))
+    its_files = "files of other languages" if language is Language.OTHER else f"{language.title} files"
+    return (f'<button type="button" class="link whitespace{" hides" if file.hides_whitespace else ""}" popovertarget="whitespace-menu" data-language="{language.key}" data-files="{escape(its_files)}" data-hidden="{hidden}"'
+            f' title="Choose which whitespace changes to hide">{"Whitespace changes hidden" if file.hides_whitespace else "Whitespace"}</button>')
 
 
 def _image_sides(file: FileChange) -> str:
@@ -348,7 +365,9 @@ def _image_sides(file: FileChange) -> str:
 
 
 def _changed_lines(file: FileChange) -> str:
-    return "binary file" if file.is_binary else f"{plural(file.lines, 'line')} changed" if file.lines else "no line changed"
+    if file.is_binary:
+        return "binary file"
+    return f"{plural(file.lines, 'line')} changed" if file.lines else "only whitespace changed" if file.hides_whitespace else "no line changed"
 
 
 def _mode(file: FileChange) -> str:
@@ -366,7 +385,7 @@ def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, rev
         return image
     if not parts:
         same = file.old_oid == file.new_oid
-        text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if shown.ignore_space and not same else "No line changed."
+        text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if file.hides_whitespace else "No line changed."
         return f'<p class="note">{text}</p>'
     rows = [row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, shown.split))]
     return f'{image}<div class="code{" split" if shown.split else ""}">{_chunks(rows)}</div>'
@@ -429,9 +448,9 @@ def _size(size: int) -> str:
     return f"{size / 1e3:,.1f} KB" if size < 1e6 else f"{size / 1e6:,.1f} MB"
 
 
-def render_unchanged(gap: Gap, lines: Sequence[str], split: bool) -> str:
+def render_unchanged(lines: Sequence[Line], split: bool) -> str:
     """The lines a gap left out."""
-    return _chunks(_rows([Line(LineKind.CONTEXT, gap.old_start + index, gap.new_start + index, text) for index, text in enumerate(lines)], split))
+    return _chunks(_rows(lines, split))
 
 
 _CHUNK = 100
@@ -461,7 +480,7 @@ def _rows(lines: Sequence[Line], split: bool) -> list[str]:
     for is_change, group in groupby(lines, key=lambda line: line.kind is not LineKind.CONTEXT):
         block = list(group)
         if not is_change:
-            rows += [_pair(line, line) if split else _line(line) for line in block]
+            rows += [_pair(line if line.old else None, line) if split else _line(line) for line in block]
             continue
         deleted = [line for line in block if line.kind is LineKind.DELETED]
         added = [line for line in block if line.kind is LineKind.ADDED]

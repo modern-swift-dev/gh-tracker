@@ -128,7 +128,7 @@
   const colour = async (file) => {
     const code = file.querySelector(".body > .code");
     if (!code) return;
-    file.colours ??= Promise.all(["LEFT", "RIGHT"].map((side) => code.querySelector(side === "LEFT" ? ".deleted, .pair" : ".line:not(.deleted)") && askColours(file, side)));
+    file.colours ??= Promise.all(["LEFT", "RIGHT"].map((side) => code.querySelector(side === "LEFT" ? ".deleted" : ".line:not(.deleted)") && askColours(file, side)));
     const [LEFT, RIGHT] = await file.colours;
     if (LEFT || RIGHT) for (const chunk of code.querySelectorAll(".chunk:not(.coloured)")) nearScreen.observe(chunk);
   };
@@ -141,9 +141,8 @@
       for (const row of target.querySelectorAll(".line")) {
         if (row.closest(".chunk") !== target) continue; // In lines shown later, which have their own.
         const [before, after] = [...row.querySelectorAll(":scope > i")].map((el) => Number(el.dataset.n));
-        const codes = row.querySelectorAll(":scope > code");
-        if (codes.length === 2) colourLine(codes[0], LEFT, before);
-        colourLine([...codes].at(-1), after ? RIGHT : LEFT, after || (codes.length === 2 ? 0 : before));
+        // An unchanged line is the new version's, in both columns: hidden whitespace can differ in the old one.
+        for (const code of row.querySelectorAll(":scope > code:not(.none)")) row.matches(".deleted") || code.matches(".deleted") ? colourLine(code, LEFT, before) : colourLine(code, RIGHT, after);
       }
     }
   }, { rootMargin: "600px" });
@@ -376,8 +375,14 @@
   const reveal = async (file, side, number) => {
     if (isFolded(file)) toggleFold(file);
     await show(file, false);
-    if (!rowAt(file, side, number) && side === "RIGHT") {
-      const gap = [...file.querySelectorAll(".gap")].find((el) => Number(el.dataset.new) <= number && number < Number(el.dataset.new) + Number(el.dataset.count));
+    if (!rowAt(file, side, number)) {
+      const gaps = [...file.querySelectorAll(".body > .code .gap")];
+      if (side === "LEFT") { // Gaps have the new version's numbers: it is in the one before the next line shown.
+        const next = rowsOf(file).find((row) => Number(row.firstElementChild.dataset.n) > number);
+        const gap = gaps.filter((el) => !next || el.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
+        if (gap) await showMore(gap, "all");
+      }
+      const gap = side === "RIGHT" && gaps.find((el) => Number(el.dataset.new) <= number && number < Number(el.dataset.new) + Number(el.dataset.count));
       if (gap) {
         const [start, end] = [Number(gap.dataset.new), Number(gap.dataset.new) + Number(gap.dataset.count)];
         const from = Math.max(start, number - STEP / 2);
@@ -560,6 +565,45 @@
   const switchFiles = () => switchView("ght-review-files", "tree");
   diff.addEventListener("click", (event) => event.target.closest("#switch-files") && switchFiles());
 
+  // Whitespace changes: what to hide in each language, as in `python.blank_lines,swift`. gh-tracker knows what to hide in
+  // the others.
+  const HIDDEN = "ght-review-whitespace";
+  const whitespaceMenu = $("whitespace-menu");
+  let showsAllWhitespace = false; // Until the page closes: your choices stay.
+  const switchWhitespace = async () => {
+    showsAllWhitespace = !showsAllWhitespace;
+    await loadDiff(headShown());
+    say(showsAllWhitespace ? "Showing every whitespace change. Press w again to hide those you chose to." : "Hiding the whitespace changes you chose to.");
+  };
+  const placeWhitespaceMenu = () => {
+    const button = fileNamed(whitespaceMenu.dataset.file)?.querySelector(".whitespace");
+    if (!button || !whitespaceMenu.matches(":popover-open")) return;
+    const { bottom, right } = button.getBoundingClientRect();
+    whitespaceMenu.style.top = `${Math.max(8, Math.min(bottom + 6, innerHeight - whitespaceMenu.offsetHeight - 8))}px`;
+    whitespaceMenu.style.left = `${Math.max(8, right - whitespaceMenu.offsetWidth)}px`;
+  };
+  diff.addEventListener("click", (event) => { // Before the menu opens.
+    const button = event.target.closest(".whitespace");
+    if (!button) return;
+    const file = button.closest(".file");
+    if (file !== current) setCurrent(file);
+    Object.assign(whitespaceMenu.dataset, { file: file.dataset.file, language: button.dataset.language });
+    $("whitespace-files").textContent = button.dataset.files;
+    for (const input of whitespaceMenu.querySelectorAll("input")) input.checked = button.dataset.hidden.split(" ").includes(input.value);
+  });
+  whitespaceMenu.addEventListener("toggle", placeWhitespaceMenu);
+  addEventListener("scroll", placeWhitespaceMenu, { passive: true });
+  addEventListener("resize", placeWhitespaceMenu);
+  whitespaceMenu.addEventListener("change", async () => {
+    const { language } = whitespaceMenu.dataset;
+    const others = (recall(localStorage, HIDDEN) ?? "").split(",").filter((choice) => choice && choice.split(".")[0] !== language);
+    const hidden = [...whitespaceMenu.querySelectorAll("input:checked")].map((input) => input.value);
+    remember(localStorage, HIDDEN, [...others, [language, ...hidden].join(".")].join(","));
+    showsAllWhitespace = false;
+    await loadDiff(headShown());
+    placeWhitespaceMenu();
+  });
+
   // What the diff is narrowed to is in the page's address, and in every request for it.
   const query = () => new URLSearchParams(location.search);
   const narrow = (changes, head = headShown()) => {
@@ -638,6 +682,8 @@
     const wanted = query();
     if (head) wanted.set("head", head);
     for (const [key, name, value] of VIEWS) if (recall(localStorage, key) === value) wanted.set(name, value);
+    if (recall(localStorage, HIDDEN)) wanted.set("hide", recall(localStorage, HIDDEN));
+    if (showsAllWhitespace) wanted.set("whitespace", "all");
     const started = Date.now();
     const elapsed = setInterval(() => {
       if (Date.now() - started > 3000 && $("elapsed")) $("elapsed").textContent = ` ${Math.round((Date.now() - started) / 1000)} s`;
@@ -1484,7 +1530,7 @@
     { keys: ["J", "K"], text: "J / K", does: "Next / previous commit", run: (key) => stepCommit(key === "J" ? 1 : -1) },
     { keys: ["l"], text: "l", does: "Switch between a single diff and one file at a time", run: () => switchLayout() },
     { keys: ["s"], text: "s", does: "Switch between unified and side by side", run: () => switchView("ght-review-view", "split") },
-    { keys: ["w"], text: "w", does: "Hide or show whitespace-only changes", run: () => narrow({ space: query().has("space") ? null : "hide" }) },
+    { keys: ["w"], text: "w", does: "Show every whitespace change, or hide those you chose to", run: () => switchWhitespace() },
     { keys: ["e"], text: "e", does: "Fold or unfold the file", run: () => toggleFold(currentFile()) },
     { keys: ["m"], text: "m", does: "Show more lines around the change", run: () => showAround() },
     { keys: ["o"], text: "o", does: "Open or close the list of commits", run: () => listCommits(!commitsOpen) },
@@ -1542,6 +1588,7 @@
   };
   document.addEventListener("keydown", (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Escape" && whitespaceMenu.matches(":popover-open")) return; // It closes by itself.
     const typing = event.target.matches("input, textarea, select, [contenteditable]");
     if (typing) {
       if (event.key === "Escape") event.target.blur();

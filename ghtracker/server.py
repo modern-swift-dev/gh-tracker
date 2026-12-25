@@ -33,6 +33,7 @@ from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, within_window, without_failing_checks
+from .whitespace import WhitespaceView
 
 BUILD_DIR = ROOT / "build"
 DRAFTS_DIR = ROOT / "drafts"  # What you wrote: not in the build folder, which can be deleted.
@@ -156,7 +157,7 @@ def _whole(request: dict[str, Any]) -> Shown:
 
 def _shown(query: dict[str, list[str]]) -> Shown | None:
     base, old, new = (_commit(query, name) for name in ("base", "old", "new"))
-    return Shown(base, old, new, _ignores_space(query), _is_split(query), _is_tree(query), old_base=_commit(query, "was")) if base and old and new else None
+    return Shown(base, old, new, _whitespace(query), _is_split(query), _is_tree(query), old_base=_commit(query, "was")) if base and old and new else None
 
 
 def _picked(query: dict[str, list[str]]) -> tuple[str, str] | None:
@@ -174,8 +175,8 @@ def _side(query: dict[str, list[str]]) -> Side | None:
     return next((side for side in Side if side.value == value), None)
 
 
-def _ignores_space(query: dict[str, list[str]]) -> bool:
-    return query.get("space") == ["hide"]
+def _whitespace(query: dict[str, list[str]]) -> WhitespaceView:
+    return WhitespaceView.read(query.get("hide", [""])[0], is_all_shown=query.get("whitespace") == ["all"])
 
 
 def _is_split(query: dict[str, list[str]]) -> bool:
@@ -346,7 +347,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
                 case "diff":
-                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), since_review=query.get("since") == ["review"], ignore_space=_ignores_space(query), split=_is_split(query), tree=_is_tree(query)))
+                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), since_review=query.get("since") == ["review"], whitespace=_whitespace(query), split=_is_split(query), tree=_is_tree(query)))
                 case "file" if (shown := _shown(query)) and "path" in query:
                     self._found(key, partial(app.reviews.file, key, shown, _path(query)))
                 case "lines" if (shown := _shown(query)) and "path" in query:

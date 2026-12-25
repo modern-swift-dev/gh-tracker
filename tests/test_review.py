@@ -336,19 +336,6 @@ class FoldingTests(ReviewCase):
         self.assertEqual(re.findall(r"<h3>([^<]+)</h3><ul>", diff), ["Sources/App/", "Tests/AppTests/", "src/", "src/a/"])
         self.assertIn('<li class=beside><a href="#checks%2Ftest_util.py"', diff)
 
-    def test_whitespace_only_changes_can_be_hidden(self) -> None:
-        self.origin.commit({"indented.txt": "a\nb\n", "only.txt": "a\n"})
-        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"indented.txt": "  a\nchanged\n", "only.txt": "\ta\n", "big.txt": "x\n" * 1200})))
-        self.refresh()
-        diff = self.diff(1)
-        self.assertIn("+2</span>", file_part(diff, "indented.txt"))
-        hidden = self.diff(1, "?space=hide")
-        self.assertIn("+1</span>", file_part(hidden, "indented.txt"))
-        body = self.file(1, hidden, "indented.txt")
-        self.assertIn('<div class="line"><i data-n="1"></i><i data-n="1"></i><code>  a</code>', body)
-        self.assertIn("<code>changed</code>", body)
-        self.assertIn("Only whitespace changed.", self.file(1, hidden, "only.txt"))
-
 
 class ReadingTests(ReviewCase):
     """What makes a diff easier to read."""

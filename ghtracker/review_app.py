@@ -15,14 +15,15 @@ from typing import Any
 
 from .drafts import GENERAL_COMMENT, Draft, Drafts, place_json
 from .findings import Finding, FindingsError, mark_handled, read_findings, stamp
-from .git import Clone, Clones, FileChange, GitError, PullRef, Tips, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, writers
+from .git import Clone, Clones, FileChange, GitError, Hunk, PullRef, Tips, Whitespace, blob, blob_sizes, changes, commits, count_commits, file_lines, generated, github_repo, hunks, is_ancestor, lfs_address, lfs_pointers, merge_base, search, shown_path, submodule_addresses, touched, without_whitespace, writers
 from .github import DetailedPR, FetchError, Store
 from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState
 from .render import review_path
 from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
-from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, moved_line, noise_of, with_gaps, within_gap
+from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, left_out, moved_line, noise_of, with_gaps
 from .runs import recent_runs, runs_on
 from .triage import Role, TriagedPR
+from .whitespace import WhitespaceView
 
 
 _MOST_SUBMODULE_LINES = 5000
@@ -130,7 +131,7 @@ class Reviews:
         except GitError:
             return {"head": head, "count": None}
 
-    def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, *, since_review: bool = False, ignore_space: bool = False, split: bool = False, tree: bool = False) -> str:
+    def diff(self, key: PullKey, wanted: str | None = None, picked: tuple[str, str] | None = None, *, since_review: bool = False, whitespace: WhitespaceView = WhitespaceView(), split: bool = False, tree: bool = False) -> str:
         """The files, as HTML, and their diffs unless there is too much to read on one page: the page then asks for
         them one at a time, as for submodules, which may need fetching. `wanted` is the commit it ends at, the latest by
         default, and `picked` the first and last commits to narrow it to; `since_review`, to what changed since you last
@@ -141,7 +142,7 @@ class Reviews:
             review = item.unseen_commits.last_review if item.unseen_commits else None
             notices = [Notice("Its latest commits could not be fetched: this is as last fetched.", problem)] if problem else []
             strip = replace(CommitStrip.of(commits(clone, (whole.base,), whole.new)), is_reviewed=review is not None)
-            shown = replace(whole, ignore_space=ignore_space, split=split, tree=tree)
+            shown = replace(whole, whitespace=whitespace, split=split, tree=tree)
             try:
                 if since_review:
                     shown = self._since(clone, key.number, review, tips, shown)
@@ -175,7 +176,7 @@ class Reviews:
             file = next((file for file in _changes(clone, shown) if file.path == path), None)
             if file is None:
                 return None
-            return self._submodule(clone, shown, file) if file.is_submodule else _bodies(key, clone, shown, [file])[path]
+            return self._submodule(clone, shown, file) if file.is_submodule else _bodies(key, clone, shown, _counted(clone, shown, [file]))[path]
         except GitError as error:
             raise ReviewError(str(error)) from error
 
@@ -208,11 +209,11 @@ class Reviews:
         try:
             clone = self._clones.find(key.repo)
             file = next((file for file in _changes(clone, shown) if file.path == path), None)
-            if file is None or file.new_oid is None:
+            if file is None or file.is_binary or file.is_submodule or file.old_oid is None or file.new_oid is None:
                 return None
-            parts = with_gaps(hunks(clone, shown.old, shown.new, [file], shown.ignore_space)[path], _line_count(clone, file))
-            gap = within_gap(parts, start, count)
-            return render_unchanged(gap, file_lines(clone, file.new_oid)[start - 1 : start - 1 + gap.count], shown.split) if gap else None
+            old_lines, new_lines = file_lines(clone, file.old_oid), file_lines(clone, file.new_oid)
+            lines = left_out(with_gaps(_shown_hunks(clone, shown, [file])[path], len(new_lines)), old_lines, new_lines, start, count)
+            return None if lines is None else render_unchanged(lines, shown.split)
         except GitError as error:
             raise ReviewError(str(error)) from error
 
@@ -563,11 +564,11 @@ def _narrowed(clone: Clone, shown: Shown, strip: CommitStrip) -> tuple[CommitStr
 def _changes(clone: Clone, shown: Shown) -> tuple[FileChange, ...]:
     """The files that differ. Between two of its commits, those only changed by merging the base branch are left out."""
     if shown.is_whole:
-        return changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space)
+        return changes(clone, shown.old, shown.new, attributes=shown.base)
     if shown.old_base:
         return _changed_since(clone, shown, shown.old_base)
     by_commit = touched(clone, tuple(commit.oid for commit in commits(clone, (shown.old, shown.base), shown.new)))
-    return changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space, among=frozenset[str]().union(*by_commit.values()))
+    return changes(clone, shown.old, shown.new, attributes=shown.base, among=frozenset[str]().union(*by_commit.values()))
 
 
 @lru_cache(maxsize=16)
@@ -576,7 +577,7 @@ def _changed_since(clone: Clone, shown: Shown, old_base: str) -> tuple[FileChang
     then, now = (changes(clone, base, commit, attributes=shown.base) for base, commit in ((old_base, shown.old), (shown.base, shown.new)))
     by_path_then, by_path_now = ({file.path: file for file in files} for files in (then, now))
     names = frozenset(path for file in (*then, *now) for path in (file.path, file.old_path))
-    differing = changes(clone, shown.old, shown.new, attributes=shown.base, ignore_space=shown.ignore_space, among=names)
+    differing = changes(clone, shown.old, shown.new, attributes=shown.base, among=names)
     hunks_then = hunks(clone, old_base, shown.old, [by_path_then[file.old_path] for file in differing if file.old_path in by_path_then])
     hunks_now = hunks(clone, shown.base, shown.new, [by_path_now[file.path] for file in differing if file.path in by_path_now])
     return tuple(
@@ -585,8 +586,27 @@ def _changed_since(clone: Clone, shown: Shown, old_base: str) -> tuple[FileChang
     )
 
 
+def _by_whitespace(shown: Shown, files: Sequence[FileChange]) -> dict[Whitespace, tuple[FileChange, ...]]:
+    """Those with lines to show, by what is hidden in them: Git takes one choice at a time."""
+    result: defaultdict[Whitespace, list[FileChange]] = defaultdict(list)
+    for file in files:
+        if not file.is_binary and not file.is_submodule:
+            result[shown.whitespace.hidden_in(file.path)].append(file)
+    return {hidden: tuple(its_files) for hidden, its_files in result.items()}
+
+
+def _counted(clone: Clone, shown: Shown, files: Sequence[FileChange]) -> list[FileChange]:
+    """The same files, with the lines that are shown counted, and no others."""
+    counted = {file.path: file for hidden, its_files in _by_whitespace(shown, files).items() if hidden for file in without_whitespace(clone, shown.old, shown.new, its_files, hidden)}
+    return [counted.get(file.path, file) for file in files]
+
+
+def _shown_hunks(clone: Clone, shown: Shown, files: Sequence[FileChange]) -> dict[str, tuple[Hunk, ...]]:
+    return {path: its_hunks for hidden, its_files in _by_whitespace(shown, files).items() for path, its_hunks in hunks(clone, shown.old, shown.new, its_files, hidden).items()}
+
+
 def _files(clone: Clone, shown: Shown) -> list[ReviewedFile]:
-    files = _changes(clone, shown)
+    files = _counted(clone, shown, _changes(clone, shown))
     marked = generated(clone, tuple(file.path for file in files), attributes=shown.base)
     reviewed = [ReviewedFile(file, noise_of(file, marked.get(file.path))) for file in files]
     return Folder.tree(reviewed).in_order() if shown.tree else in_reading_order(reviewed)
@@ -594,7 +614,7 @@ def _files(clone: Clone, shown: Shown) -> list[ReviewedFile]:
 
 def _bodies(key: PullKey, clone: Clone, shown: Shown, files: Sequence[FileChange]) -> dict[str, str]:
     """The diff of each file, as HTML, by path."""
-    by_path = hunks(clone, shown.old, shown.new, [file for file in files if not file.is_binary and not file.is_submodule], shown.ignore_space)
+    by_path = _shown_hunks(clone, shown, files)
     contents = {oid for file in files if not file.is_submodule for oid in (file.old_oid, file.new_oid) if oid}
     pointers = lfs_pointers(clone, contents)
     sizes = blob_sizes(clone, contents) | {oid: pointer.size for oid, pointer in pointers.items()}

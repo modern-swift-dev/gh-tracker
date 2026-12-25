@@ -179,7 +179,17 @@ Changed images are never folded. `e` unfolds a file, or folds any other.
 
 **Changed words are highlighted** within a line. `s` switches between unified and side by side; this browser remembers it. The buttons in a row of left out lines show 20 more on either side, or all of them, up to the whole file; `m` shows more around the current change.
 
-`w` hides whitespace-only changes. That stays in the page's address, `?space=hide`.
+**Whitespace changes are hidden where that is safe,** which depends on the file's language:
+
+| Language | Spacing and indentation | Blank lines |
+| --- | --- | --- |
+| Python, YAML, Makefile, Haskell, F#, Nim, Pug, Sass (`.sass`, not `.scss`) | Shown | Hidden |
+| Markdown | Shown | Shown |
+| Everything else, unknown languages included | Hidden | Hidden |
+
+**Whitespace**, at the top of each file, changes both for that file's language, in every pull request; this browser remembers it. `w` shows every whitespace change in the pull request, whatever you chose, until you press it again or reload the page.
+
+A file says when it hides whitespace changes, and the lines counted are those shown. Two things to know: spaces changed inside a string are hidden too where spacing is, and a blank line within three lines of another change still shows.
 
 **Code is coloured by its syntax** a moment after the diff shows, by [highlight.js](https://highlightjs.org) in a background thread, which reads both versions of each file whole. It works from patterns, so complex code is sometimes coloured wrongly. These stay plain: folded files until you unfold them, files over 10,000 lines or 2 MB, lines over 1,000 characters, submodules' code, and other languages than Bash, C, C++, C#, CSS, Go, GraphQL, INI and TOML, Java, JavaScript, JSON, Kotlin, Less, Lua, Makefile, Markdown, Objective-C, Perl, PHP, Python, R, Ruby, Rust, SCSS, SQL, Swift, TypeScript, VB.NET, WebAssembly, XML and HTML, and YAML. The language comes from the file's name.
 
@@ -229,7 +239,7 @@ They do nothing while you type in a field, and only `v` sends anything to GitHub
 | `J` / `K` | Next / previous commit |
 | `l` | Switch between a single diff and one file at a time |
 | `s` | Switch between unified and side by side |
-| `w` | Hide or show whitespace-only changes |
+| `w` | Show every whitespace change, or hide those you chose to |
 | `e` | Fold or unfold the file |
 | `m` | Show more lines around the change |
 | `o` | Open or close the list of commits |

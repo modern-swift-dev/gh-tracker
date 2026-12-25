@@ -13,6 +13,7 @@ from posixpath import commonpath
 from .git import ChangeKind, Commit, FileChange, Hunk, Line, LineKind, Match
 from .model import Place, Side, Span
 from .triage import Size
+from .whitespace import WhitespaceView
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ class Shown:
     base: str  # Where the pull request starts from its base branch.
     old: str
     new: str
-    ignore_space: bool = False
+    whitespace: WhitespaceView = WhitespaceView()
     split: bool = False  # Old and new versions side by side.
     tree: bool = False  # Files in a tree of folders, not in a list.
     old_base: str | None = None  # Where the pull request started when it was at `old`, to show what it changed since.
@@ -228,11 +229,12 @@ class Layout(Enum):
 
 @dataclass(frozen=True)
 class Gap:
-    """Unchanged lines left out of a diff."""
+    """Unchanged lines left out of a diff, hidden whitespace changes included."""
 
     old_start: int
+    old_end: int | None  # Past its last line in the old version; None for the end of the file.
     new_start: int
-    count: int
+    count: int  # Of the new version's lines: the old one can have more or fewer blank ones.
 
 
 def with_gaps(hunks: Sequence[Hunk], line_count: int) -> list[Hunk | Gap]:
@@ -241,21 +243,37 @@ def with_gaps(hunks: Sequence[Hunk], line_count: int) -> list[Hunk | Gap]:
     old = new = 1  # The next line of each version.
     for hunk in hunks:
         if hunk.new_start > new:
-            result.append(Gap(old, new, hunk.new_start - new))
+            result.append(Gap(old, hunk.old_start, new, hunk.new_start - new))
         result.append(hunk)
         old, new = hunk.old_start + hunk.old_count, hunk.new_start + hunk.new_count
     if hunks and line_count >= new:
-        result.append(Gap(old, new, line_count - new + 1))
+        result.append(Gap(old, None, new, line_count - new + 1))
     return result
 
 
-def within_gap(parts: Sequence[Hunk | Gap], start: int, count: int) -> Gap | None:
-    """The part of a gap from line `start` of the new version on, `count` lines at most. None outside of any gap."""
+def left_out(parts: Sequence[Hunk | Gap], old_lines: Sequence[str], new_lines: Sequence[str], start: int, count: int) -> list[Line] | None:
+    """The lines of a gap from line `start` of the new version on, `count` at most. None outside of any gap. Only blank
+    ones can be in a single version: those added have no old number, and those removed aren't there."""
     gap = next((part for part in parts if isinstance(part, Gap) and part.new_start <= start < part.new_start + part.count), None)
     if gap is None:
         return None
-    skipped = start - gap.new_start
-    return Gap(gap.old_start + skipped, start, min(count, gap.count - skipped))
+    result = []
+    old, old_end = gap.old_start, gap.old_end or len(old_lines) + 1
+    for new in range(gap.new_start, min(start + count, gap.new_start + gap.count)):
+        text = new_lines[new - 1]
+        if not _is_blank(text):
+            while old < old_end and _is_blank(old_lines[old - 1]):
+                old += 1
+        elif old == old_end or not _is_blank(old_lines[old - 1]):
+            result.append(Line(LineKind.CONTEXT, None, new, text))
+            continue
+        result.append(Line(LineKind.CONTEXT, old, new, text))
+        old += 1
+    return result[start - gap.new_start :]
+
+
+def _is_blank(text: str) -> bool:
+    return not text.strip(" \t\n\v\f\r")  # As Git takes it: Python knows other spaces.
 
 
 Ranges = tuple[tuple[int, int], ...]  # Of characters: from, up to but not including.
