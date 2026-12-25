@@ -47,6 +47,7 @@ class Config:
     reviews_per_pr: int  # Reviews a pull request needs, to work out the goals.
     review_target_hours: int  # Working hours a review should wait at most.
     long_lived_branches: frozenset[str]  # Nothing is stacked on a pull request from one of them.
+    notifications: bool = True  # On your Mac, about pull requests that newly need you. The server then fetches with no page open.
 
     def agent(self, name: str) -> Agent | None:
         return next((a for a in self.agents if a.name == name), None)
@@ -79,6 +80,7 @@ def load_config(env_file: Path = ROOT / ".env") -> Config:
         long_lived_branches=frozenset(
             name for part in values.get("GHT_LONG_LIVED_BRANCHES", "main,master,develop").split(",") if (name := part.strip())
         ),
+        notifications=_is_on("GHT_NOTIFICATIONS", values.get("GHT_NOTIFICATIONS", "on")),
     )
 
 
@@ -89,6 +91,16 @@ def load_actions(prompts_dir: Path = PROMPTS_DIR) -> tuple[Action, ...]:
         heading = next((line[2:].strip() for line in path.read_text().splitlines() if line.startswith("# ")), "")
         actions.append(Action(id=path.stem, label=heading or path.stem, path=path))
     return tuple(actions)
+
+
+def _is_on(name: str, value: str) -> bool:
+    match value.lower():
+        case "on":
+            return True
+        case "off":
+            return False
+        case _:
+            raise ValueError(f"{name}={value}, instead of on or off")
 
 
 def _optional_int(value: str | None) -> int | None:

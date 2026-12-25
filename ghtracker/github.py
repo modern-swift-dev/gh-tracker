@@ -95,6 +95,8 @@ class Snapshot:
     items: tuple[TriagedPR, ...]
     history: History | None  # None until the statistics' downloads succeed with their current query.
     fetched_at: datetime
+    searched: frozenset[Role]  # Whose pull requests these are: those of a search that never succeeded are missing.
+    teams: frozenset[str]  # Yours, as `org/slug`. Empty until fetched.
 
     def find(self, url: str) -> TriagedPR | None:
         return next((item for item in self.items if item.pr.url == url), None)
@@ -187,6 +189,7 @@ class Store:
         self._failed_at = float("-inf")
         self._last_error: str | None = None
         self.on_page_saved: Callable[[], None] = lambda: None  # Called in a fetch once the page's pull requests are saved.
+        self.on_fetched: Callable[[], None] = lambda: None  # Called at the end of a fetch, whatever failed.
 
     @property
     def last_error(self) -> str | None:
@@ -237,6 +240,7 @@ class Store:
     def _run(self, fetch: _Fetch) -> None:
         try:
             self._last_error = self._fetch(fetch.page_saved)
+            self.on_fetched()
         except Exception as error:  # A bug, or a full disk: shown in the page rather than lost with this thread.
             traceback.print_exc()
             self._last_error = f"The fetch stopped unexpectedly ({type(error).__name__}: {error})."
@@ -268,7 +272,8 @@ class Store:
         assert fetched_at is not None, "snapshot() requires has_cache()"
         viewer = next(result.viewer for result in results if result is not None)
         searches = [(role, result.pull_requests if result else ()) for (_, _, role), result in zip(_SEARCHES, results, strict=True)]
-        return Snapshot(viewer=viewer, items=tuple(triage_all(searches, viewer, teams)), history=history, fetched_at=fetched_at)
+        searched = frozenset(role for (_, _, role), result in zip(_SEARCHES, results, strict=True) if result)
+        return Snapshot(viewer=viewer, items=tuple(triage_all(searches, viewer, teams)), history=history, fetched_at=fetched_at, searched=searched, teams=teams)
 
     def fetched_at(self) -> datetime | None:
         """When the oldest data shown was fetched, to the second; None before any fetch succeeded."""

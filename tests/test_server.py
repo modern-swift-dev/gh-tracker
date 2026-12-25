@@ -121,7 +121,7 @@ class ServerTests(unittest.TestCase):
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
-        self.app = make_app(config, store, self.cache, self.cache / "drafts", token="secret")
+        self.app = make_app(config, store, self.cache, self.cache / "drafts", token="secret", notify=lambda notification: None)
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

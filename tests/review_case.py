@@ -22,6 +22,7 @@ from urllib.parse import quote
 from ghtracker.config import ROOT, Config
 from ghtracker.github import FetchError, Store
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
+from ghtracker.watch import Notification
 
 from .test_server import _answer, _free_port, _pr_node, _search_data
 from .test_triage import ME, repository, review, user
@@ -99,6 +100,7 @@ class GitHub(Store):
         self.reads_before_rerun_shows = 0  # How many times a pull request's checks are read without those that were just re-run, as GitHub does.
         self.shows_old_failures = False  # Whether they are still there meanwhile.
         self.jobs: dict[int, dict[str, Any]] = {}  # GitHub Actions jobs, by id.
+        self.failing_search: str | None = None  # The one it refuses, among those of `listed`.
         self.logs: dict[int, bytes | FetchError] = {}  # Their logs, or why gh can't get them.
         self.downloaded: list[int] = []  # Jobs whose logs were asked for.
         self._to_show: list[int] = []  # Runs that are re-run, and don't show it yet.
@@ -129,6 +131,8 @@ class GitHub(Store):
         if ids:
             return _answer({"nodes": [_first_checks(self.nodes[int(number)], are_missing=bool(self._to_show) and not self.shows_old_failures) for number in ids]})
         search = variables["q"]
+        if self.failing_search and f" {self.failing_search}" in search:
+            raise FetchError("gh: Bad Gateway (HTTP 502)")
         found = next((numbers for who, numbers in self.listed.items() if f" {who}" in search), []) if "is:open" in search else []
         return _answer(_search_data([{"id": f"PR_{number}"} for number in found]))
 
@@ -313,6 +317,7 @@ class ReviewCase(unittest.TestCase):
         self.build = self.tmp / "build"
         self.build.mkdir()
         self.github = GitHub(self.build)
+        self.notified: list[Notification] = []  # In place of macOS.
         self.port = _free_port()
         self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=f"{self.tmp}/work/{{owner}}/{{name}}", agents=(), default_agent="claude",
                              daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset())
@@ -326,7 +331,7 @@ class ReviewCase(unittest.TestCase):
     def serve(self) -> None:
         """Starts the server, again if it was running: nothing is left but what it saved."""
         self.stop()
-        self.app: App = make_app(self.config, self.github, self.build, self.tmp / "drafts", token="secret")
+        self.app: App = make_app(self.config, self.github, self.build, self.tmp / "drafts", token="secret", notify=self.notified.append)
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

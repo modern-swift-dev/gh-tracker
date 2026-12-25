@@ -8,15 +8,16 @@ make                   # serve http://127.0.0.1:8765
 make open              # ...and open it in your browser
 ```
 
-Requires `gh` (logged in with `gh auth login`), Git 2.45+, macOS and Python 3.12+. There are no other dependencies.
+Requires `gh` (logged in with `gh auth login`), Git 2.45+, macOS and Python 3.12+. [Notifications](#notifications) also need Apple's developer tools (`xcode-select --install`). There are no other dependencies.
 
 The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. If you're filtering or have a menu open then, the button says **Show new data** instead. **Refresh** always fetches again.
 
 ### How fresh is it?
 
 - **Data from…** under the title is the age of the oldest data on the page, kept current every minute. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
-- **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't fetch.
-- **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. The page waits another `GHT_CACHE_TTL` before trying again on its own.
+- **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't.
+- **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well.
+- **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own.
 - **What could be read is kept:** when GitHub refuses only some PRs of a download, such as one organization's, the others are updated, and those are shown as last fetched. An answer that can't be read never replaces what's cached.
 - **Merge status is asked twice:** GitHub works out whether a PR can be merged only once asked. PRs it didn't know about yet are read again 3 seconds later, at the end of the fetch.
 - **Closed or merged PRs are left out:** GitHub's search can still find a PR for a while after it's closed or merged; each PR's own state is checked.
@@ -125,6 +126,19 @@ Rows show the **replies to you**, **unseen commits** and the merge status.
 ### Snooze
 
 **Snooze** sets a PR that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you: a push, a comment waiting for you, a review, a new review request, or a reason to be in another section. Bots' comments and labels don't bring it back. **Unsnooze** does it at once. Snoozes are kept in `build/snoozed.json`, so `make clean` forgets them.
+
+### Notifications
+
+While the server runs, macOS notifies you when a PR newly needs you, even with no page open: it entered a section that asks something of you, such as **Review requested** or **Checks failing**, or it was in one already and got a comment waiting for you, a review or a review request. More commits alone don't count.
+
+- **One per fetch:** for one PR, it gives its title and the reason, and a click opens its review page. For several, it says how many need you and names them, and a click opens the list.
+- **The same PRs as the page,** with its default period and no filter. A snoozed PR is silent until it comes back by itself.
+- **What you do here is silent,** but what comes of it later isn't: checks that fail after your re-run do notify, as they do after your push.
+- **The first fetch after a start is silent:** it only shows where things stand.
+
+A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac the first time, which takes Apple's developer tools, and again when it changes. macOS then asks whether gh-tracker may send you notifications. It only ever opens pages of this server.
+
+Without the tools or your permission, everything else works. `GHT_NOTIFICATIONS=off` in `.env` turns notifications off, and the server then only fetches when a page asks. For quiet hours, use a macOS Focus.
 
 ### Filters and rows
 
@@ -415,6 +429,8 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/findings.py`: reads what review agents found
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
 - `ghtracker/snooze.py`: the PRs you snoozed
+- `ghtracker/watch.py`: notices the PRs that newly need you after a fetch
+- `ghtracker/notifier.py` and `ghtracker/notifier/`: the app that shows notifications, and what compiles and starts it
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, and groups stacks
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language

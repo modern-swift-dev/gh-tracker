@@ -8,6 +8,7 @@ import re
 import secrets
 import socketserver
 import sys
+import threading
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from .github import FetchError, Snapshot, Store
 from .git import Clones, GitError, shown_path
 from .launch import LaunchError, launch
 from .model import Side, Span, Verdict
+from .notifier import Notifier
 from .render import ASSETS, Controls, render_page, review_path
 from .review import Shown, image_type
 from .review_app import NotSent, PullKey, ReviewError, Reviews
@@ -33,13 +35,16 @@ from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, within_window, without_failing_checks
+from .watch import Notification, Watch
 from .whitespace import WhitespaceView
 
 BUILD_DIR = ROOT / "build"
 DRAFTS_DIR = ROOT / "drafts"  # What you wrote: not in the build folder, which can be deleted.
 TOKEN_HEADER = "X-GHT-Token"
+_FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 # /review/<owner>/<name>/<number>, and the parts of that page.
 _REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})(?:/(?P<part>[a-z-]+))?")
+_CHANGING = {"reply", "comment", "resolve", "rerun", "send"}  # Those that can move a pull request to another section.
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the review page loads: what it runs is only ever one of these.
@@ -58,25 +63,48 @@ class App:
     reviews: Reviews
     drafts: Drafts
     runs_dir: Path
+    watch: Watch
     # Sent with every POST. Other web pages cannot read it or set the header, so they
     # cannot make this server refresh or launch agents on your behalf.
     token: str
 
 
-def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, token: str) -> App:
+def _ignore(notification: Notification) -> None:
+    pass
+
+
+def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, token: str, notify: Callable[[Notification], None]) -> App:
     clones = Clones(config.workdir_template, build_dir)
     drafts = Drafts(drafts_dir)
     reviews = Reviews(store, clones, drafts, build_dir / "runs")
+    snoozes = Snoozes(build_dir / "snoozed.json")
+    watch = Watch(store, snoozes, notify)
     store.on_page_saved = reviews.prefetch_in_background
+    store.on_fetched = watch.fetched
     return App(
         config=config,
         store=store,
-        snoozes=Snoozes(build_dir / "snoozed.json"),
+        snoozes=snoozes,
         reviews=reviews,
         drafts=drafts,
         runs_dir=build_dir / "runs",
+        watch=watch,
         token=token,
     )
+
+
+def keep_fetching(store: Store, every: float) -> threading.Event:
+    """Fetches in the background each time the data is older than its TTL, as a page left open does, until the event
+    returned is set."""
+    stop = threading.Event()
+
+    def run() -> None:
+        while not stop.is_set():
+            store.refresh_in_background_if_stale()
+            stop.wait(every)
+
+    threading.Thread(target=run, daemon=True).start()
+    return stop
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -88,9 +116,13 @@ class LocalServer(ThreadingHTTPServer):
 
 def serve(config: Config) -> None:
     store = Store(BUILD_DIR, ROOT / "queries", config.cache_ttl_seconds, config.long_lived_branches)
-    app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, token=secrets.token_urlsafe(24))
+    address = f"http://127.0.0.1:{config.port}"
+    notify = Notifier(BUILD_DIR, address).notify if config.notifications else _ignore
+    app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, token=secrets.token_urlsafe(24), notify=notify)
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
-    print(f"Serving on http://127.0.0.1:{config.port} (Ctrl-C to stop)", file=sys.stderr)
+    if config.notifications:
+        keep_fetching(store, _FRESHNESS_CHECK_SECONDS)
+    print(f"Serving on {address} (Ctrl-C to stop)", file=sys.stderr)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -422,7 +454,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 except (ValueError, KeyError, TypeError):
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 else:
-                    act()
+                    if match["part"] in _CHANGING:
+                        with app.watch.acting_on(PullKey(match["repo"], int(match["number"])).url):
+                            act()
+                    else:
+                        act()
                 return
             handle = {"/launch": self._launch, "/snooze": self._snooze, "/wake": self._wake, "/ask-again": self._ask_again}.get(self.path)
             if handle is None:
@@ -438,7 +474,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if item is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown pull request: reload the page."})
                 return
-            handle(item, request)
+            with app.watch.acting_on(url):
+                handle(item, request)
 
         def _review_action(self, key: PullKey, part: str | None, request: dict[str, Any]) -> Callable[[], None]:
             """What a review page asks to do. Raises ValueError, KeyError or TypeError when the request is malformed."""
