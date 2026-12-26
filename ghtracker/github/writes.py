@@ -12,7 +12,7 @@ from typing import Any
 from ..drafts import Draft
 from ..git.command import shown_path
 from ..model import (
-    Branch, Job, MergeMethod, MergeProgress, PullRequest, RegisteredStack, ReviewState, Said, Span, Verdict, WorkflowRun, parse_merge_request, parse_said, runs_of,
+    Branch, Job, MergeMethod, MergeProgress, PullRequest, RegisteredStack, ReviewState, Said, Span, Verdict, ViewedState, WorkflowRun, parse_merge_request, parse_said, runs_of,
 )
 from ..triage import merges_by_url
 from .command import UNREADABLE, FetchError, Gh, unreadable
@@ -45,6 +45,10 @@ class Refused(NotDone):
 
 class Unanswered(NotDone):
     """GitHub's answer was lost, and what was asked for can't be found there. It may be done all the same."""
+
+
+class Unread(Unanswered):
+    """And the pull request couldn't be read again since: the page doesn't show whether it was done."""
 
 
 class _Poster:
@@ -122,7 +126,15 @@ class Writes:
     def mark_viewed(self, pr: PullRequest, path: str, is_viewed: bool) -> None:
         """Only GitHub keeps it: nothing changes on the list. Raises NotDone."""
         with self._silently() as github:
-            github.mutate("MarkViewed" if is_viewed else "UnmarkViewed", pull=pr.id, path=path)
+            try:
+                github.mutate("MarkViewed" if is_viewed else "UnmarkViewed", pull=pr.id, path=path)
+            except Unanswered as lost:
+                try:
+                    state = self._details.viewed(pr.repo, pr.number).get(path)
+                except FetchError as error:
+                    raise Unread(str(error)) from lost
+                if state is None or (state is ViewedState.VIEWED) is not is_viewed:
+                    raise
 
     def ask_again(self, pr: PullRequest, logins: Sequence[str]) -> None:
         """Asks those reviewers for another review. Raises NotDone."""
@@ -368,19 +380,26 @@ class Writes:
 
     @contextmanager
     def _rereading(self, pr: PullRequest) -> Iterator[_Poster]:
-        """Like _silently, and reads it again whatever GitHub answers."""
+        """Like _silently, and reads it again whatever GitHub answers. Raises Unread when neither was answered."""
         with self._silently(pr) as github:
             try:
                 yield github
-            finally:
+            except Unanswered as error:
+                if self._reread(pr):
+                    raise
+                raise Unread(str(error)) from error
+            except BaseException:
                 self._reread(pr)
+                raise
+            self._reread(pr)
 
-    def _reread(self, pr: PullRequest) -> None:
-        """When that fails, the next fetch does it."""
+    def _reread(self, pr: PullRequest) -> bool:
+        """Returns whether it could: when that fails, the next fetch does it."""
         try:
             self._store.reread([pr.id])
         except FetchError:
-            pass
+            return False
+        return True
 
     def _reread_settled(self, *pulls: PullRequest) -> None:
         """Like _reread, for what can change whether they can be merged: GitHub gets time to work it out."""

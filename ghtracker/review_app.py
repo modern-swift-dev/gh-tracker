@@ -26,7 +26,7 @@ from .github.checks import Checks
 from .github.command import FetchError
 from .github.details import DetailedPR, Details
 from .github.store import Store
-from .github.writes import NotDone, Refused, Writes
+from .github.writes import NotDone, Refused, Unread, Writes
 from .model import PullRequest, PullRequestState, Side, Span, Thread, Verdict, ViewedState, failed_jobs, runs_of
 from .placing import Placing
 from .render import review_path
@@ -38,6 +38,7 @@ from .whitespace import WhitespaceView
 
 
 _UNANSWERED = "GitHub didn’t answer. What you see now is what it has: try again if that isn’t what you asked for."
+_UNREAD = "GitHub didn’t answer, and the pull request couldn’t be read again. Look there before you try again."
 _NOT_FOUND = "GitHub didn’t answer, and {} can’t be found there. It may still show: look there before you send it again."
 _AT_ONCE = 4  # Repositories and descriptions fetched ahead at the same time.
 
@@ -274,7 +275,7 @@ class Reviews:
         try:
             self._writes.mark_viewed(self._pull(key), path, is_viewed)
         except NotDone as error:
-            raise _not_sent(error, _UNANSWERED) from error
+            raise _not_done(error) from error
 
     def drafts(self, key: PullKey, shown: Shown | None) -> dict[str, Any]:
         """What you wrote and haven't sent: with the whole diff the page shows, on its lines, or lost when they changed."""
@@ -361,14 +362,14 @@ class Reviews:
         try:
             self._writes.resolve(self._pull(key), thread, is_resolved)
         except NotDone as error:
-            raise _not_sent(error, _UNANSWERED) from error
+            raise _not_done(error) from error
 
     def ask_again(self, item: TriagedPR, logins: Sequence[str]) -> None:
         """Asks those reviewers for another review. Raises NotSent."""
         try:
             self._writes.ask_again(item.pr, logins)
         except NotDone as error:
-            raise _not_sent(error, _UNANSWERED) from error
+            raise _not_done(error) from error
 
     def log(self, key: PullKey, job: int) -> dict[str, str]:
         """Why a GitHub Actions job of the pull request's repository failed. Raises ReviewError."""
@@ -499,6 +500,11 @@ def sentence(text: str) -> str:
 def _not_sent(error: NotDone, unanswered: str) -> NotSent:
     """What the page says: GitHub's reason when it refused, or `unanswered`."""
     return NotSent(f"GitHub refused it: {error}" if isinstance(error, Refused) else unanswered)
+
+
+def _not_done(error: NotDone) -> NotSent:
+    """The same, for what the page shows once the pull request was read again."""
+    return _not_sent(error, _UNREAD if isinstance(error, Unread) else _UNANSWERED)
 
 
 def _lines_json(span: Span | None, code: Sequence[str]) -> dict[str, Any]:

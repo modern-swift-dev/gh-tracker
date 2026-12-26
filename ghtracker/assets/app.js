@@ -280,14 +280,17 @@
   setInterval(() => document.visibilityState === "visible" && check(), 60 * 1000);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && check());
 
-  // Buttons that change a pull request's row, and reload the page to show it: also when it wasn't done, or GitHub's
-  // answer was lost, as the row was read again.
+  // Buttons that change a pull request's row, and reload the page to show it: also when GitHub refused or its answer was
+  // lost, as the row was read again.
   const showChange = (error, button) => {
     if (!(error instanceof server.NoAnswer)) return notifyAfterReload(error.message);
-    notify(error.message, true); // No answer: there is no page to reload.
+    sayNotDone(error, button); // There is no page to reload.
+  };
+  const sayNotDone = (error, button) => {
+    notify(error.message, true);
     button.disabled = false;
   };
-  const onRowButton = (selector, path, confirmation) => {
+  const onRowButton = (selector, path, whenNotDone, confirmation) => {
     for (const button of document.querySelectorAll(selector)) {
       button.addEventListener("click", async () => {
         const { url, ref } = button.closest(".pr").dataset;
@@ -297,14 +300,14 @@
           await server.change(path, { url });
           location.reload();
         } catch (error) {
-          showChange(error, button);
+          whenNotDone(error, button);
         }
       });
     }
   };
-  onRowButton(".snooze", "/snooze");
-  onRowButton(".wake", "/wake");
-  onRowButton(".ask-again", "/ask-again", (button, ref) => `Ask ${button.dataset.names} on GitHub to review ${ref} again?`);
+  onRowButton(".snooze", "/snooze", sayNotDone); // GitHub has no part in these two: nothing was read again.
+  onRowButton(".wake", "/wake", sayNotDone);
+  onRowButton(".ask-again", "/ask-again", showChange, (button, ref) => `Ask ${button.dataset.names} on GitHub to review ${ref} again?`);
 
   for (const button of document.querySelectorAll(".rerun")) {
     button.addEventListener("click", async () => {

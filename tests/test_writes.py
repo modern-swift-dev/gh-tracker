@@ -17,11 +17,12 @@ from .test_merge import READY, MergeCase, based_on
 from .test_triage import actions_check, asking, review, rollup
 
 UNANSWERED = "GitHub didn’t answer. What you see now is what it has: try again if that isn’t what you asked for."
+UNREAD = "GitHub didn’t answer, and the pull request couldn’t be read again. Look there before you try again."
 REVIEW = "/review/acme/app/7"
 
 
 class LostAnswerTests(DraftCase):
-    def test_resolving_and_viewing_say_that_github_did_not_answer(self) -> None:
+    def test_resolving_says_that_github_did_not_answer(self) -> None:
         self.github.discuss(7, 100, ME, "Why?")
         self.github.discuss(7, 100, "bob", "Because")
         self.refresh()
@@ -29,8 +30,6 @@ class LostAnswerTests(DraftCase):
         for write, on_the_list, part, body in (
             ("Resolve", "0 replies to you", "resolve", {"thread": "PRRT_100", "resolved": True}),
             ("Unresolve", "1 reply to you", "resolve", {"thread": "PRRT_100", "resolved": False}),
-            ("MarkViewed", "1 reply to you", "viewed", {"file": "app.py", "viewed": True}),
-            ("UnmarkViewed", "1 reply to you", "viewed", {"file": "app.py", "viewed": False}),
         ):
             with self.subTest(write):
                 self.lose(write)
@@ -39,6 +38,29 @@ class LostAnswerTests(DraftCase):
                 self.github.lost_answer, self.github.refusal = None, "Resource not accessible"
                 self.assertEqual(self.post(f"{REVIEW}/{part}", body), (409, {"error": "GitHub refused it: Resource not accessible"}))
                 self.github.refusal = None
+
+    def test_viewing_a_file_counts_when_github_has_it(self) -> None:
+        for write, before, is_viewed in (("MarkViewed", "UNVIEWED", True), ("UnmarkViewed", "VIEWED", False)):
+            with self.subTest(write):
+                body = {"file": "app.py", "viewed": is_viewed}
+                self.github.viewed_files = {"app.py": before}
+                self.lose(write, arrives=False)
+                self.assertEqual(self.post(f"{REVIEW}/viewed", body), (409, {"error": UNANSWERED}))
+                self.github.viewed_files = {}  # It isn't there anymore.
+                self.assertEqual(self.post(f"{REVIEW}/viewed", body), (409, {"error": UNANSWERED}))
+                self.github.viewed_files = {"app.py": before}
+                self.lose(write)
+                self.assertEqual(self.post(f"{REVIEW}/viewed", body), (200, {}))
+
+    def test_it_says_when_the_pull_request_could_not_be_read_again(self) -> None:
+        self.github.discuss(7, 100, ME, "Why?")
+        self.refresh()
+        self.lose("Resolve", "MarkViewed")
+        self.github.hidden, self.github.unreadable = "Something went wrong", "viewed.graphql"
+        for part, body in (("resolve", {"thread": "PRRT_100", "resolved": True}), ("viewed", {"file": "app.py", "viewed": True})):
+            self.assertEqual(self.post(f"{REVIEW}/{part}", body), (409, {"error": UNREAD}))
+        self.github.lost_answer, self.github.refusal = None, "Resource not accessible"
+        self.assertEqual(self.post(f"{REVIEW}/resolve", {"thread": "PRRT_100", "resolved": True}), (409, {"error": "GitHub refused it: Resource not accessible"}))
 
 
 class RerunTests(DraftCase):
@@ -84,6 +106,11 @@ class AskAgainTests(DraftCase):
         self.lose("requested_reviewers")
         self.assertEqual(self.ask(), (409, {"error": UNANSWERED}))
         self.assertNotIn("Ask @alice to review again", self.get("/")[1])
+
+    def test_it_says_when_it_could_not_be_read_again(self) -> None:
+        self.lose("requested_reviewers")
+        self.github.on_write = lambda: setattr(self.github, "hidden", "Something went wrong")
+        self.assertEqual(self.ask(), (409, {"error": UNREAD}))
 
     def test_a_refusal_gives_githubs_reason(self) -> None:
         self.github.refusal = "Reviews may only be requested from collaborators"
