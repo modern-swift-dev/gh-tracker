@@ -8,7 +8,7 @@ import os
 import threading
 import time
 import traceback
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -424,14 +424,9 @@ class Store:
                 data["pullRequests"] = list(found.values())
                 write(path, json.dumps(data).encode(), modified_at=path.stat().st_mtime)
 
-    def show_merged(self, merged: Sequence[PullRequest], left: Sequence[PullRequest]) -> None:
-        """Takes the merged ones off the list, and reads again those that were stacked on them. When that fails, the next
-        fetch does it."""
+    def forget(self, merged: Iterable[PullRequest]) -> None:
+        """Takes those that were merged off the list for good."""
         self._merged |= {pr.id for pr in merged}
-        try:
-            self.reread_settled([pr.id for pr in (*merged, *left)])
-        except FetchError:
-            pass
 
     def _cached_nodes(self, path: Path) -> dict[str, dict[str, Any]]:
         """A page's search's pull requests as last fetched, by id."""

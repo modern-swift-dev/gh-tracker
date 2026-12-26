@@ -3,19 +3,28 @@ is then read again."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Collection, Sequence
+from http import HTTPStatus
 from typing import Any
 
 from ..drafts import Draft
 from ..git.command import shown_path
-from ..model import Job, PullRequest, ReviewState, Said, Span, Verdict, WorkflowRun, parse_said, runs_of
+from ..model import (
+    Branch, Job, MergeMethod, MergeProgress, PullRequest, RegisteredStack, ReviewState, Said, Span, Verdict, WorkflowRun, parse_merge_request, parse_said, runs_of,
+)
+from ..triage import merges_by_url
 from .command import UNREADABLE, FetchError, Gh, unreadable
 from .checks import Checks
 from .details import Details
+from .merging import Merging
 from .store import Store
 
 _SENT_READS = 3  # How many times what was sent is looked for, at most.
 _SENT_WAIT_SECONDS = 1.0  # GitHub can take a moment to show it.
+_MERGE_READS = 180  # How many times the result of a merge is asked for, at most.
+_REBASE_READS = 10  # And whether what is left of a stack was rebased.
+_MERGE_WAIT_SECONDS = 1.0  # A merge takes a few seconds, and GitHub then takes another two to rebase what is left of a stack.
 _RERUN_READS = 6  # How many times checks that are re-run are read, at most, until they show it.
 _RERUN_WAIT_SECONDS = 1.0  # Checks can still show as failed for a moment after they are re-run.
 
@@ -27,17 +36,23 @@ class NotDone(Exception):
 class Refused(NotDone):
     """GitHub said no, for that reason: nothing was done."""
 
+    def __init__(self, reason: str, status: int | None = None, answer: bytes = b"") -> None:
+        super().__init__(reason)
+        self.status = status  # Of its HTTP answer.
+        self.answer = answer
+
 
 class Unanswered(NotDone):
     """GitHub's answer was lost, and what was asked for can't be found there. It may be done all the same."""
 
 
 class Writes:
-    def __init__(self, gh: Gh, store: Store, details: Details, checks: Checks) -> None:
+    def __init__(self, gh: Gh, store: Store, details: Details, checks: Checks, merging: Merging) -> None:
         self._gh = gh
         self._store = store
         self._details = details
         self._checks = checks
+        self._merging = merging
 
     def review(self, pr: PullRequest, verdict: Verdict, summary: str, commit: str, comments: Sequence[Draft]) -> None:
         """Reviews that commit of the pull request, with those comments. Raises NotDone."""
@@ -95,6 +110,116 @@ class Writes:
         self._wait_for_rerun(pr, [job for job in failed if not isinstance(problems.get(job.run), Refused)])
         self._reread(pr)
         return problems
+
+    def register_stack(self, repo: str, pulls: Sequence[int]) -> int:
+        """Makes a stack of those pull requests, bottom first, which others see too. It takes two at least, and changes
+        nothing else. Returns its number. Raises NotDone."""
+        try:
+            return int(json.loads(self._post(f"repos/{repo}/stacks", {"pull_requests": pulls}))["number"])
+        except (Unanswered, *UNREADABLE):
+            stack = self._stack_of(repo, pulls[0])
+            if stack is None or stack.pulls != tuple(pulls):
+                raise Unanswered("It can't be found there.") from None
+            return stack.number
+
+    def add_to_stack(self, repo: str, number: int, pulls: Sequence[int]) -> None:
+        """On top of it. Raises NotDone."""
+        try:
+            self._post(f"repos/{repo}/stacks/{number}/add", {"pull_requests": pulls})
+        except Unanswered:
+            stack = self._stack_of(repo, pulls[-1])
+            if stack is None or stack.number != number:
+                raise
+
+    def unstack(self, repo: str, number: int, pulls: Sequence[int]) -> None:
+        """Makes GitHub forget that stack, of those pull requests, which stay as they are. Raises NotDone."""
+        try:
+            self._post(f"repos/{repo}/stacks/{number}/unstack", {})
+        except Unanswered:
+            if self._stack_of(repo, pulls[0]) is not None:
+                raise
+
+    def _stack_of(self, repo: str, pull: int) -> RegisteredStack | None:
+        """Raises Unanswered."""
+        try:
+            return self._merging.registered_stack(repo, pull)
+        except FetchError as error:
+            raise Unanswered(str(error)) from error
+
+    def merge(self, pr: PullRequest, method: MergeMethod, above: Sequence[int]) -> None:
+        """Merges the pull request, with those under it in its registered stack, if its latest commit is still the same.
+        GitHub then rebases `above`, what is left of that stack. Raises NotDone, for example when GitHub doesn't say after
+        a while."""
+        items = self._store.snapshot().items
+        merge = merges_by_url(items).get(pr.url)
+        merged = {item.pr.url: item.pr for item in merge.pulls} if merge else {pr.url: pr}
+        left = [item.pr for item in items if item.pr.url not in merged and ((merge and item in merge.above) or (item.pr.stacked_on and item.pr.stacked_on.url in merged))]
+        try:
+            self._merge(pr, method)
+        except Unanswered:
+            self._reread_settled(*merged.values(), *left)
+            raise
+        self._wait_for_rebase(pr, above)
+        self._store.forget(merged.values())
+        self._reread_settled(*merged.values(), *left)
+
+    def _merge(self, pr: PullRequest, method: MergeMethod) -> None:
+        address = f"repos/{pr.repo}/pulls/{pr.number}/merge-async"  # The usual way refuses those that are in a stack, even alone.
+        try:
+            answer = self._post(address, {"sha": pr.head_oid, "merge_method": method.value.lower(), "merge_action": "direct_merge"}, "PUT")
+        except Refused as error:
+            if error.status != HTTPStatus.CONFLICT:
+                raise
+            answer = error.answer  # It is being merged already.
+        try:
+            request = parse_merge_request(answer)
+        except UNREADABLE as error:
+            raise Unanswered(str(unreadable(error))) from error
+        id = request.id
+        for _ in range(_MERGE_READS):
+            if request.progress is MergeProgress.MERGED:
+                return
+            if request.progress is MergeProgress.FAILED or id is None:
+                raise Refused(request.message)
+            self._gh.wait(_MERGE_WAIT_SECONDS)
+            try:
+                request = parse_merge_request(self._gh.run(("gh", "api", f"{address}/{id}")))
+            except (FetchError, *UNREADABLE):
+                pass  # It goes on all the same.
+        raise Unanswered("It still goes on.")
+
+    def _wait_for_rebase(self, merged: PullRequest, above: Sequence[int]) -> None:
+        """Until what is left above isn't based on a merged branch anymore, or for a few seconds."""
+        for _ in range(_REBASE_READS if above else 0):
+            try:
+                if above[0] not in self._merging.merge_options(merged).stacked_on_it:
+                    return
+            except FetchError:
+                pass
+            self._gh.wait(_MERGE_WAIT_SECONDS)
+
+    def delete_branch(self, pr: PullRequest, branch: Branch) -> None:
+        """The pull request's, if its latest commit is still the same. Raises NotDone."""
+        try:
+            self._mutate("DeleteBranch", repository=branch.repository_id, branch=f"refs/heads/{branch.name}", head=pr.head_oid)
+        except Unanswered as lost:
+            try:
+                if self._merging.merge_options(pr).deletable is not None:
+                    raise
+            except FetchError:
+                raise lost from None
+
+    def change_base(self, pr: PullRequest, base: str) -> None:
+        """Raises NotDone."""
+        try:
+            self._post(f"repos/{pr.repo}/pulls/{pr.number}", {"base": base}, "PATCH")
+        except Unanswered:
+            self._reread_settled(pr)
+            now = self._store.snapshot().find(pr.url)
+            if now is None or now.pr.base_ref != base:
+                raise
+        else:
+            self._reread_settled(pr)
 
     def _wait_for_rerun(self, pr: PullRequest, failed: Collection[Job]) -> None:
         """Until GitHub shows new jobs in place of those that failed, or for a few seconds: it shows none at first."""
@@ -211,10 +336,17 @@ class Writes:
         except FetchError:
             pass
 
-    def _post(self, address: str, body: dict[str, Any]) -> bytes:
+    def _reread_settled(self, *pulls: PullRequest) -> None:
+        """Like _reread, for what can change whether they can be merged: GitHub gets time to work it out."""
+        try:
+            self._store.reread_settled([pr.id for pr in pulls])
+        except FetchError:
+            pass
+
+    def _post(self, address: str, body: dict[str, Any], method: str = "POST") -> bytes:
         """Raises NotDone."""
         try:
-            return self._gh.post((address,), body)
+            return self._gh.post((address,), body, method)
         except FetchError as error:
             raise _not_done(error) from error
 
@@ -229,7 +361,7 @@ class Writes:
 
 
 def _not_done(error: FetchError) -> NotDone:
-    return (Refused if error.is_refusal else Unanswered)(str(error))
+    return Refused(str(error), error.status, error.output) if error.is_refusal else Unanswered(str(error))
 
 
 def _same_words(one: str, other: str) -> bool:

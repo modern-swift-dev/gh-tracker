@@ -234,6 +234,16 @@ class MergeTests(MergeCase):
         self.assertEqual((status, answer["problem"]), (200, "It was merged, but the branch topic-1 couldn’t be deleted: Cannot delete this branch."))
         self.assertFalse(self.on_the_list())
 
+    def test_a_branch_is_looked_for_when_the_answer_to_deleting_it_is_lost(self) -> None:
+        self.mine(1)
+        self.mine(2)
+        self.refresh()
+        self.github.lost, self.github.lost_answer = {"DeleteBranch"}, "Could not run gh: timed out after 120 seconds"
+        self.assertEqual(self.merge(), (200, {"problem": None}))
+        self.github.arrives = False
+        self.assertEqual(self.merge(2), (200, {"problem": "It was merged, but the branch topic-2 may still be there: GitHub didn’t answer when it was to be deleted."}))
+        self.assertEqual(self.deleted(), ["topic-1"])
+
     def test_a_method_that_is_not_allowed(self) -> None:
         self.mine()
         self.refresh()
@@ -490,6 +500,33 @@ class StackTests(MergeCase):
         self.github.lost_answer = "Could not run gh: timed out after 120 seconds"
         self.assertEqual(self.merge(3, 1, 2)[0], 409)
         self.assertEqual(self.operations(), ["stacks", "merge"])
+
+    def test_a_stack_is_looked_for_when_the_answer_to_registering_it_is_lost(self) -> None:
+        self.stack()
+        self.github.lost, self.github.lost_answer, self.github.arrives = {"stacks"}, "Could not run gh: timed out after 120 seconds", False
+        self.assertEqual(self.merge(3, 1, 2), (409, {"error": "GitHub didn’t say whether it stacked them. Nothing was merged: try again."}))
+        self.assertEqual(self.merged(), [])
+        self.github.arrives = True
+        self.github.failed_merge = "It has a merge conflict."
+        self.assertEqual(self.merge(3, 1, 2)[1]["error"], "GitHub refused to merge them: It has a merge conflict.")
+        self.assertEqual(self.github.stacks, {})
+        self.github.failed_merge = None
+        self.assertEqual(self.merge(3, 1, 2), (200, {"problem": None}))
+
+    def test_a_registered_stack_is_looked_at_when_the_answer_to_adding_to_it_is_lost(self) -> None:
+        self.stack()
+        self.github.stacks[7] = [1, 2]
+        self.github.lost, self.github.lost_answer = {"add"}, "gh: Bad Gateway (HTTP 502)"
+        self.assertEqual(self.merge(3, 1, 2), (200, {"problem": None}))
+        self.assertEqual(self.merged(), [1, 2, 3])
+
+    def test_a_stack_is_looked_for_when_the_answer_to_removing_it_is_lost(self) -> None:
+        self.stack()
+        self.github.lost, self.github.lost_answer = {"unstack"}, "gh: Bad Gateway (HTTP 502)"
+        self.github.failed_merge = "It has a merge conflict."
+        self.assertEqual(self.merge(3, 1, 2)[1]["error"], "GitHub refused to merge them: It has a merge conflict.")
+        self.github.arrives = False
+        self.assertEqual(self.merge(3, 1, 2)[1]["error"], "GitHub refused to merge them: It has a merge conflict. GitHub didn’t say whether it removed the stack made for it.")
 
     def test_a_refusal_keeps_a_stack_that_was_there(self) -> None:
         self.stack()

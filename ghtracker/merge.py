@@ -13,13 +13,13 @@ from .drafts import Drafts
 from .github.command import FetchError
 from .github.merging import Merging
 from .github.store import Store
+from .github.writes import Refused, Unanswered, Writes
 from .model import MergeMethod, MergeOptions, RegisteredStack
 from .render_merge import ToMerge, render_merge_form
 from .review_app import NotSent, PullKey, sentence
 from .runs import recent_runs
 from .triage import Merge, MergeStatus, Role, TriagedPR, merges_by_url
 
-_RETARGET_READS = 10  # How many times GitHub is asked whether it rebased what is left of a stack, at most.
 _STACK_CHANGED = "Its stack changed since this page was made. Nothing was merged: reload the page."
 
 
@@ -43,9 +43,10 @@ class _Plan:
 
 
 class Merges:
-    def __init__(self, store: Store, merging: Merging, drafts: Drafts, runs_dir: Path) -> None:
+    def __init__(self, store: Store, merging: Merging, writes: Writes, drafts: Drafts, runs_dir: Path) -> None:
         self._store = store
         self._merging = merging
+        self._writes = writes
         self._drafts = drafts
         self._runs_dir = runs_dir
 
@@ -75,18 +76,14 @@ class Merges:
             raise NotSent(f"{key.repo} doesn’t allow “{method.title}” anymore. Nothing was merged.")
         if (now := plan.pulls[0].pr.base_ref) != base:
             raise NotSent(f"{'It' if len(plan.pulls) == 1 else 'They'} would now be merged into {now}, not {base}. Nothing was merged: reload the page.")
-        touched = self.touched(key)
         registered = self._register(key.repo, plan)
         try:
-            is_merged = self._merging.merge(key.repo, key.number, heads[-1], method)
-        except FetchError as error:
-            raise NotSent(f"GitHub refused to merge {_those(plan)}: {sentence(str(error))}{self._forget(key.repo, registered)}") from error
-        if not is_merged:
-            raise NotSent(f"GitHub didn’t say whether it merged {_those(plan)}, and may still be merging. Look there before you try again.")
-        self._wait_for_rebase(plan)
+            self._writes.merge(plan.pulls[-1].pr, method, plan.above)
+        except Refused as error:
+            raise NotSent(f"GitHub refused to merge {_those(plan)}: {sentence(str(error))}{self._forget(key.repo, registered, plan)}") from error
+        except Unanswered as error:
+            raise NotSent(f"GitHub didn’t say whether it merged {_those(plan)}, and may still be merging. Look there before you try again.") from error
         problems = self._delete_branches(plan) if delete_branches else []
-        merged = [pull.pr for pull in plan.pulls]
-        self._store.show_merged(merged, [item.pr for item in self._store.snapshot().items if item.pr.url in touched and item.pr not in merged])
         return f"{'It was' if len(plan.pulls) == 1 else 'They were'} merged, but {' '.join(problems)}" if problems else None
 
     def change_base(self, key: PullKey, old: str, new: str) -> None:
@@ -104,16 +101,11 @@ class Merges:
         except FetchError as error:
             raise NotSent(f"GitHub can’t be reached: {error}") from error
         try:
-            is_moved = self._merging.change_base(key.repo, key.number, new)
-        except FetchError as error:
+            self._writes.change_base(item.pr, new)
+        except Refused as error:
             raise NotSent(f"GitHub refused to change its base branch: {sentence(str(error))}") from error
-        try:
-            self._store.reread_settled([item.pr.id])
-        except FetchError:
-            pass  # The next fetch does it.
-        now = self._store.snapshot().find(key.url)
-        if not is_moved and (now is None or now.pr.base_ref != new):
-            raise NotSent("GitHub didn’t say whether it changed its base branch. Look there before you try again.")
+        except Unanswered as error:
+            raise NotSent("GitHub didn’t say whether it changed its base branch. Look there before you try again.") from error
 
     def _read(self, key: PullKey, heads: Sequence[str]) -> _Plan:
         """What there is to merge now on GitHub. Raises NotSent when it isn't what you saw, or can't be merged."""
@@ -157,31 +149,25 @@ class Merges:
         known = plan.registered
         try:
             if known is None:
-                return self._merging.register_stack(repo, numbers) if len(numbers) > 1 else None
+                return self._writes.register_stack(repo, numbers) if len(numbers) > 1 else None
             if missing := [number for number in numbers if number not in known.pulls]:
-                self._merging.add_to_stack(repo, known.number, missing)
-        except FetchError as error:
+                self._writes.add_to_stack(repo, known.number, missing)
+        except Refused as error:
             raise NotSent(f"GitHub refused to stack them: {sentence(str(error))} Nothing was merged.") from error
+        except Unanswered as error:
+            raise NotSent("GitHub didn’t say whether it stacked them. Nothing was merged: try again.") from error
         return None
 
-    def _forget(self, repo: str, stack: int | None) -> str:
+    def _forget(self, repo: str, stack: int | None, plan: _Plan) -> str:
         """Removes the stack just made, if one was. Returns what to add when that fails."""
         try:
             if stack is not None:
-                self._merging.unstack(repo, stack)
-        except FetchError as error:
+                self._writes.unstack(repo, stack, [pull.pr.number for pull in plan.pulls])
+        except Refused as error:
             return f" The stack made for it on GitHub couldn’t be removed: {sentence(str(error))}"
+        except Unanswered:
+            return " GitHub didn’t say whether it removed the stack made for it."
         return ""
-
-    def _wait_for_rebase(self, plan: _Plan) -> None:
-        """Until what is left above isn't based on a merged branch anymore, or for a few seconds."""
-        for _ in range(_RETARGET_READS if plan.above else 0):
-            try:
-                if plan.above[0] not in self._merging.merge_options(plan.pulls[-1].pr).stacked_on_it:
-                    return
-            except FetchError:
-                pass
-            self._merging.wait()
 
     def _delete_branches(self, plan: _Plan) -> list[str]:
         """Returns why some couldn't be."""
@@ -196,8 +182,10 @@ class Merges:
                 if now.stacked_on_it:
                     problems.append(f"the branch {pull.pr.head_ref} was kept: {_numbers(now.stacked_on_it)} {_is(now.stacked_on_it)} based on it.")
                 else:
-                    self._merging.delete_branch(now.deletable, pull.pr.head_oid)
-            except FetchError as error:
+                    self._writes.delete_branch(pull.pr, now.deletable)
+            except Unanswered:
+                problems.append(f"the branch {pull.pr.head_ref} may still be there: GitHub didn’t answer when it was to be deleted.")
+            except (FetchError, Refused) as error:
                 problems.append(f"the branch {pull.pr.head_ref} couldn’t be deleted: {sentence(str(error))}")
         return problems
 

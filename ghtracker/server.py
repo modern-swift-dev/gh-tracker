@@ -89,7 +89,8 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
     drafts = Drafts(drafts_dir)
     details = Details(store.gh, store, build_dir, config.long_lived_branches)
     checks = Checks(store.gh)
-    writes = Writes(store.gh, store, details, checks)
+    merging = Merging(store.gh, config.long_lived_branches)
+    writes = Writes(store.gh, store, details, checks, merging)
     reviews = Reviews(store, details, writes, checks, clones, worktrees, lfs, drafts, build_dir / "runs")
     snoozes = Snoozes(build_dir / "snoozed.json")
     watch = Watch(store, snoozes, notifier.notify if notifier else lambda notification: None)
@@ -101,7 +102,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
         writes=writes,
         snoozes=snoozes,
         reviews=reviews,
-        merges=Merges(store, Merging(store.gh, config.long_lived_branches), drafts, build_dir / "runs"),
+        merges=Merges(store, merging, writes, drafts, build_dir / "runs"),
         drafts=drafts,
         prompts_dir=prompts_dir,
         runs_dir=build_dir / "runs",

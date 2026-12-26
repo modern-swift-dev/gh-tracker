@@ -129,7 +129,7 @@ It reads the PR again on GitHub, then asks you to confirm:
 - **Delete the branch:** ticked. It isn't offered where GitHub deletes branches itself, when you can't delete it, for a long-lived branch (the repository's default one and those in `GHT_LONG_LIVED_BRANCHES`), or while an open PR is based on it. Your local branch isn't touched.
 - **Warnings,** which don't stop you: optional checks that fail, an agent still running on it, and comments you haven't sent, which are kept.
 
-Only the commit you saw is merged, into the branch you saw: with new commits, or when it isn't ready anymore, nothing is, and the page says why. GitHub takes a few seconds, and the page says it's merging until GitHub gives the result. Once merged, it leaves the list at once. Where the base branch has a merge queue, a link to GitHub replaces the button.
+Only the commit you saw is merged, into the branch you saw: with new commits, or when it isn't ready anymore, nothing is, and the page says why. GitHub takes a few seconds, and the page says it's merging until GitHub gives the result. When GitHub's answer is lost, the page says so, for you to look there first. Once merged, it leaves the list at once. Where the base branch has a merge queue, a link to GitHub replaces the button.
 
 #### Merge a stack
 
@@ -500,9 +500,9 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `command.py`: runs `gh`
   - `store.py`: runs the searches, and caches your pull requests
   - `details.py`: what a review page needs of a pull request besides code, cached too
-  - `writes.py`: what you do there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review and re-runs checks. It tells GitHub's refusals from its lost answers
+  - `writes.py`: what you do there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches. It tells GitHub's refusals from its lost answers
   - `checks.py`: reads checks, and finds out why one failed
-  - `merging.py`: merges, through the stacks that GitHub knows
+  - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: reads your [configuration](#configuration): settings, agents and actions
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal

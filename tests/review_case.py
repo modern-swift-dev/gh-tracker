@@ -249,7 +249,8 @@ class GitHub(Gh):
         self._rebase()
         based_on_it = [{"number": other["number"]} for other in self.nodes.values() if other["baseRefName"] == branch and other["state"] == "OPEN"]
         return _answer({"node": {
-            "isCrossRepository": node["isCrossRepository"], "repository": self.settings, "headRef": self.head_branch,
+            "isCrossRepository": node["isCrossRepository"], "repository": self.settings,
+            "headRef": None if any(sent.get("operation") == "DeleteBranch" and sent["branch"] == f"refs/heads/{branch}" for sent in self.sent) else self.head_branch,
             "headRepository": self.head_repository | {"pullRequests": {"nodes": based_on_it}},
         }})
 
