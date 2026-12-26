@@ -1,0 +1,276 @@
+"""How the pages talk to gh-tracker, in a real browser: `make test-ui` runs these, and `make test` doesn't, as they need
+Playwright and its browser."""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
+
+from .review_case import ReviewCase
+from .test_conversation import UNANSWERED as NOT_FOUND
+from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
+from .test_drafts import DraftCase
+from .test_merge import MergeCase
+from .test_triage import asking, review
+from .test_writes import UNANSWERED, UNREAD
+
+SILENT = "gh-tracker doesn’t answer. Is it still running?"
+SAVED = "Saved, only you see it"
+
+expect.set_options(timeout=10_000)
+
+
+class UiCase(ReviewCase):
+    browser: Browser
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        playwright = sync_playwright().start()
+        cls.addClassCleanup(playwright.stop)
+        cls.browser = playwright.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+
+    def open(self, address: str) -> Page:
+        """In a browser that has never been there, and says yes to every question."""
+        context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}")
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(address)
+        return page
+
+    def restart(self) -> None:
+        """As when you start gh-tracker again: the pages that are open have the old token."""
+        self.token = uuid4().hex
+        self.serve()
+
+
+class ListTests(UiCase, MergeCase):
+    def test_merging_after_a_restart(self) -> None:
+        self.mine(1)
+        self.mine(2)
+        self.refresh()
+        pages = [self.open("/review/acme/app/1"), self.open("/")]
+        self.restart()
+        for number, page in enumerate(pages, 1):
+            button = page.locator(f'[data-review$="/{number}"] .merge-button')
+            button.click()
+            page.get_by_role("button", name="Merge on GitHub").click()
+            expect(button).to_have_count(0)
+        self.assertEqual([sent["number"] for sent in self.github.sent if sent["operation"] == "merge"], [1, 2])
+
+    def test_moving_after_a_restart(self) -> None:
+        for address in ("/", "/review/acme/app/2"):
+            with self.subTest(address):
+                self.github.sent.clear()
+                self.github.listed["author:@me"].clear()
+                self.left()
+                page = self.open(address)
+                self.restart()
+                page.locator(".move-button").click()
+                expect(page.locator(".move-button")).to_have_count(0)
+                self.assertEqual(self.github.sent, [{"operation": "move", "number": 2, "base": "main"}])
+
+    def to_ask_again(self) -> Page:
+        """The list, with one of yours whose reviewer can be asked again."""
+        self.mine(1, reviewDecision="CHANGES_REQUESTED", mergeStateStatus="BLOCKED", reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]}, reviewRequests=asking())
+        self.refresh()
+        return self.open("/")
+
+    def test_a_button_after_a_restart(self) -> None:
+        page = self.to_ask_again()
+        self.restart()
+        page.locator(".ask-again").click()
+        expect(page.locator(".ask-again")).to_have_count(0)
+        self.assertEqual([sent["reviewers"] for sent in self.github.sent], [["alice"]])
+
+    def test_without_gh_tracker_a_button_can_be_used_again(self) -> None:
+        self.mine()
+        self.refresh()
+        page = self.open("/")
+        self.stop()
+        page.locator(".snooze").click()
+        expect(page.locator("#toast")).to_have_text(SILENT)
+        page.locator(".merge-button").click()
+        expect(page.locator("dialog.merging [role=alert]")).to_have_text(SILENT)
+        page.get_by_role("button", name="Close").click()
+        self.restart()
+        page.locator(".snooze").click()
+        expect(page.locator(".wake")).to_have_count(1)
+
+    def test_without_gh_tracker_a_merge_can_be_tried_again(self) -> None:
+        self.mine()
+        self.refresh()
+        page = self.open("/")
+        page.locator(".merge-button").click()
+        submit = page.get_by_role("button", name="Merge on GitHub")
+        expect(submit).to_be_visible()
+        self.stop()
+        submit.click()
+        expect(page.locator("dialog.merging .refusal")).to_have_text(SILENT)
+        self.restart()
+        submit.click()
+        expect(page.locator(".merge-button")).to_have_count(0)
+        self.assertEqual([sent["number"] for sent in self.github.sent if sent["operation"] == "merge"], [1])
+
+    def test_a_refused_snooze_or_wake_leaves_the_list_as_it_is(self) -> None:
+        for button in (".snooze", ".wake"):
+            with self.subTest(button):
+                self.github.listed["author:@me"].clear()
+                self.mine()
+                self.refresh()
+                if button == ".wake":
+                    self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/1"})[0], 200)
+                page = self.open("/")
+                page.locator("#q").fill("Mine")
+                page.evaluate("document.body.dataset.isSame = ''")
+                self.github.listed["author:@me"].clear()  # It is closed meanwhile.
+                self.refresh()
+                page.locator(button).click()
+                expect(page.locator("#toast")).to_have_class("toast is-error")
+                expect(page.locator(button)).to_be_enabled()
+                expect(page.locator("body[data-is-same]")).to_have_count(1)
+                expect(page.locator("#q")).to_have_value("Mine")
+
+    def test_a_lost_answer_shows_the_list_as_it_is_now(self) -> None:
+        page = self.to_ask_again()
+        self.github.lost, self.github.lost_answer = {"requested_reviewers"}, "timed out"
+        page.locator(".ask-again").click()
+        expect(page.locator("#toast")).to_have_text(UNANSWERED)
+        expect(page.locator(".ask-again")).to_have_count(0)
+
+    def test_it_says_when_the_list_could_not_be_read_again(self) -> None:
+        page = self.to_ask_again()
+        self.github.lost, self.github.lost_answer = {"requested_reviewers"}, "timed out"
+        self.github.on_write = lambda: setattr(self.github, "hidden", "Something went wrong")
+        page.locator(".ask-again").click()
+        expect(page.locator("#toast")).to_have_text(UNREAD)
+
+
+class ReviewTests(UiCase, DraftCase):
+    """On #7, by bob, where bob asked something on a line."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.discuss(7, 100, "bob", "Why?")
+
+    def review(self) -> Page:
+        page = self.open("/review/acme/app/7")
+        expect(page.locator(".file .thread")).to_be_visible()  # Everything was read.
+        return page
+
+    def texts(self) -> dict[str, Any]:
+        return dict(self.drafts()["texts"])
+
+    def reply(self, page: Page, text: str) -> tuple[Locator, Locator]:
+        """Writes it in the thread. Returns the thread and where it was written."""
+        thread = page.locator(".thread")
+        thread.locator(".reply").click()
+        thread.locator("textarea").fill(text)
+        expect(thread.locator(".saved")).to_have_text(SAVED)
+        return thread, thread.locator("textarea")
+
+    def finish(self, page: Page, summary: str) -> Locator:
+        page.locator("#finish").click()
+        form = page.locator("#finishing form")
+        form.locator("[name=summary]").fill(summary)
+        form.locator("[name=verdict][value=COMMENT]").check()
+        return form
+
+    def test_what_you_type_is_saved_after_a_restart(self) -> None:
+        page = self.review()
+        self.restart()
+        page.locator("#general textarea").fill("Nice")
+        expect(page.locator("#general .saved")).to_have_text(SAVED)
+        self.reply(page, "Because")
+        self.assertEqual(self.texts(), {"comment": "Nice", "PRRT_100": "Because"})
+
+    def test_what_you_type_without_gh_tracker_is_saved_once_it_is_back(self) -> None:
+        page = self.review()
+        page.clock.install()
+        self.stop()
+        page.locator("#general textarea").fill("Nice")
+        page.clock.run_for(300)
+        expect(page.locator("#general .saved")).to_have_text(f"Not saved. {SILENT}")
+        self.restart()
+        page.clock.run_for(5000)
+        expect(page.locator("#general .saved")).to_have_text(SAVED)
+        self.assertEqual(self.texts(), {"comment": "Nice"})
+
+    def test_what_you_type_is_saved_when_you_leave_the_page(self) -> None:
+        page = self.review()
+        page.clock.install()
+        page.clock.pause_at(datetime.now() + timedelta(minutes=1))  # It isn't saved by itself.
+        page.locator("#general textarea").fill("Nice")
+        self.assertEqual(self.texts(), {})
+        page.goto("about:blank")
+        deadline = time.monotonic() + 10
+        while not self.texts() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.texts(), {"comment": "Nice"})
+
+    def test_without_gh_tracker_a_button_can_be_used_again(self) -> None:
+        page = self.review()
+        thread = page.locator(".thread")
+        self.stop()
+        thread.locator(".resolve").click()
+        expect(thread.locator(".refusal")).to_have_text(SILENT)
+        page.locator(".viewed input").first.click()
+        expect(page.locator("#said")).to_have_text(SILENT)
+        expect(page.locator(".viewed input").first).not_to_be_checked()
+        self.restart()
+        thread.locator(".resolve").click()
+        expect(thread.locator(".resolve")).to_have_text("Unresolve on GitHub")
+        self.assertEqual(self.github.sent, [{"operation": "Resolve", "thread": "PRRT_100"}])
+
+    def test_a_refusal_keeps_your_reply(self) -> None:
+        page = self.review()
+        thread, area = self.reply(page, "Because")
+        self.github.refusal = "Resource not accessible"
+        thread.locator("form [type=submit]").click()
+        expect(thread.locator(".refusal")).to_have_text("GitHub refused it: Resource not accessible")
+        expect(area).to_have_value("Because")
+        self.github.refusal = None
+        thread.locator("form [type=submit]").click()
+        expect(area).to_be_hidden()
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["Because"])
+
+    def test_a_lost_answer_keeps_what_you_wrote(self) -> None:
+        page = self.review()
+        self.lose("comments", "replies", "reviews", arrives=False)
+        thread, area = self.reply(page, "Because")
+        thread.locator("form [type=submit]").click()
+        expect(thread.locator(".refusal")).to_have_text(NOT_FOUND)
+        expect(area).to_have_value("Because")
+        general = page.locator("#general")
+        general.locator("textarea").fill("Nice")
+        general.locator("[type=submit]").click()
+        expect(general.locator(".refusal")).to_have_text(NOT_FOUND)
+        expect(general.locator("textarea")).to_have_value("Nice")
+        form = self.finish(page, "Good")
+        form.locator("[type=submit]").click()
+        expect(form.locator(".refusal")).to_have_text(REVIEW_NOT_FOUND)
+        expect(form.locator("[name=summary]")).to_have_value("Good")
+        self.assertEqual(self.texts(), {"PRRT_100": "Because", "comment": "Nice", "summary": "Good"})
+
+    def test_a_review_is_sent_once_after_a_restart(self) -> None:
+        page = self.review()
+        self.restart()
+        self.finish(page, "Good").locator("[type=submit]").click()
+        expect(page.locator("#finishing .sent")).to_contain_text("Your review was sent.")
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["Good"])
+
+    def test_it_says_when_the_pull_request_could_not_be_read_again(self) -> None:
+        page = self.review()
+        self.lose("Resolve", "MarkViewed", arrives=False)
+        self.github.hidden, self.github.unreadable = "Something went wrong", "viewed.graphql"
+        thread = page.locator(".thread")
+        thread.locator(".resolve").click()
+        expect(thread.locator(".refusal")).to_have_text(UNREAD)
+        page.locator(".viewed input").first.click()
+        expect(page.locator("#said")).to_have_text(UNREAD)

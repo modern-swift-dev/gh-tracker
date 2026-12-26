@@ -575,13 +575,14 @@ class ReviewCase(RepositoryCase):
                              daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset({"develop"}), notifications=True)
         self.store = Store(self.github, self.build, self.config.cache_ttl_seconds, self.config.long_lived_branches)
         self.server: LocalServer | None = None
+        self.token = "secret"
         self.serve()
         self.addCleanup(self.stop)
 
     def serve(self) -> None:
         """Starts the server, again if it was running: nothing is left but what it saved."""
         self.stop()
-        self.app: App = make_app(self.config, self.store, self.build, self.tmp / "drafts", self.tmp / "prompts", token="secret", notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
+        self.app: App = make_app(self.config, self.store, self.build, self.tmp / "drafts", self.tmp / "prompts", token=self.token, notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -630,7 +631,7 @@ class ReviewCase(RepositoryCase):
         return result
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        status, answer, _ = self.fetch("POST", path, {TOKEN_HEADER: "secret"}, body)
+        status, answer, _ = self.fetch("POST", path, {TOKEN_HEADER: self.token}, body)
         return status, json.loads(answer)
 
     def diff(self, number: int, query: str = "") -> str:

@@ -41,6 +41,16 @@ class MergeCase(ReviewCase):
         node = {"author": user(ME), "title": f"Mine {number}", "headRefName": f"topic-{number}"} | READY | node
         self.add_pull(number, self.heads[number], "author:@me", **node)
 
+    def left(self, **node: Any) -> None:
+        """#2, on #1, which somebody merged on GitHub."""
+        self.mine(1)
+        self.mine(2, **based_on(1, "topic-1"), **node)
+        self.refresh()
+        self.notified.clear()
+        self.github.nodes[1]["state"] = "MERGED"
+        self.github.nodes[2]["baseRef"] = {"associatedPullRequests": {"nodes": []}}
+        self.refresh()
+
     def buttons(self, number: int = 1) -> list[bool]:
         """Whether the list, its review page and what that page reads again have the button."""
         address = f"/review/acme/app/{number}"
@@ -562,16 +572,6 @@ class LeftBehindTests(MergeCase):
     """One that is still based on the branch of a merged one."""
 
     MOVE = "/review/acme/app/2/base"
-
-    def left(self, **node: Any) -> None:
-        """#2, on #1, which somebody merged on GitHub."""
-        self.mine(1)
-        self.mine(2, **based_on(1, "topic-1"), **node)
-        self.refresh()
-        self.notified.clear()
-        self.github.nodes[1]["state"] = "MERGED"
-        self.github.nodes[2]["baseRef"] = {"associatedPullRequests": {"nodes": []}}
-        self.refresh()
 
     def move(self, old: str = "topic-1", new: str = "main") -> tuple[int, dict[str, Any]]:
         return self.post(self.MOVE, {"from": old, "to": new})

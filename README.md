@@ -481,7 +481,8 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 | | |
 | --- | --- |
 | `make test` | Unit tests (`unittest`) |
-| `make check` | `mypy --strict`, run through `uvx` |
+| `make test-ui` | Tests of how the pages talk to gh-tracker, in a real browser (`tests/ui.py`), run through `uvx`. The first run downloads [Playwright](https://playwright.dev/python/) and its headless Chromium, about 210 MB, into `~/Library/Caches/ms-playwright`; `make clean` leaves it there |
+| `make check` | `mypy --strict`, run through `uvx`, which also downloads Playwright for its types, without the browser |
 | `make clean` | Delete `build/`: the cache, gh-tracker's own clones, past runs, snoozes and the app that shows notifications. Not `drafts/`, your unsent comments. Stops if agents have [folders](#repositories-you-havent-cloned) there |
 
 ## Layout
@@ -533,4 +534,5 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
 - `ghtracker/render.py`, `ghtracker/render_review.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list, of a review and of what to confirm before a merge. `requests.js` sends the requests of both pages. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
+- `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs only Python and Git
 - `tests/recorded/`: GitHub's real answers about public PRs, with people's names replaced. `python3 -m tests.record <name> <PR URL>` adds one; record them again when `queries/pulls.graphql` reads more fields

@@ -3,12 +3,15 @@
 #   make          Serve the page on http://127.0.0.1:8765 (port and more in ~/.config/ghtracker/config.env)
 #   make open     ...and open it in your browser
 #   make test     Run the unit tests
+#   make test-ui  Run the tests that open the pages in a browser (via uvx; downloads the browser once, about 210 MB)
 #   make check    Type-check with mypy (via uvx, nothing is installed in the project)
 #   make clean    Delete build/ (the GitHub cache, its own clones, the scripts of past runs, your snoozes and the notifications' app, not drafts/)
 
 PYTHON := python3
+# Fixed, as each version comes with its own browser to download.
+PLAYWRIGHT := playwright==1.66.1
 
-.PHONY: serve open test check clean
+.PHONY: serve open test test-ui check clean
 
 serve:
 	@$(PYTHON) -m ghtracker
@@ -19,8 +22,12 @@ open:
 test:
 	@$(PYTHON) -m unittest discover -s tests -t .
 
+test-ui:
+	@uvx --python "$$(command -v $(PYTHON))" --from $(PLAYWRIGHT) playwright install --only-shell chromium
+	@uvx --python "$$(command -v $(PYTHON))" --from $(PLAYWRIGHT) python -m unittest -b tests.ui
+
 check:
-	@uvx mypy --strict ghtracker tests
+	@uvx --with $(PLAYWRIGHT) mypy --strict ghtracker tests
 
 clean:
 	@if [ -n "$$(ls build/worktrees 2>/dev/null)" ]; then echo "Agents have worked in these folders. Delete them first if you need nothing in them:"; ls -d build/worktrees/*; exit 1; fi
