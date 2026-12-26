@@ -15,26 +15,33 @@ from .git.contents import Match
 from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind
 from .git.history import Commit
 from .model import Place, Side, Span
+from .moved import Moves
 from .triage import Size
 from .whitespace import WhitespaceView
 
 
 @dataclass(frozen=True)
 class Shown:
-    """The two commits a diff is between, and how it is shown."""
+    """Which diff it is: the two commits it is between, and the whitespace changes it hides."""
 
     base: str  # Where the pull request starts from its base branch.
     old: str
     new: str
     whitespace: WhitespaceView = WhitespaceView()
-    split: bool = False  # Old and new versions side by side.
-    tree: bool = False  # Files in a tree of folders, not in a list.
     old_base: str | None = None  # Where the pull request started when it was at `old`, to show what it changed since.
 
     @property
     def is_whole(self) -> bool:
         """Whether it starts where the pull request does."""
         return self.old == self.base and self.old_base is None
+
+
+@dataclass(frozen=True)
+class Arrangement:
+    """How a diff is laid out, whichever it is."""
+
+    split: bool = False  # Old and new versions side by side.
+    tree: bool = False  # Files in a tree of folders, not in a list.
 
 
 @dataclass(frozen=True)
@@ -252,6 +259,17 @@ def with_gaps(hunks: Sequence[Hunk], line_count: int) -> list[Hunk | Gap]:
     if hunks and line_count >= new:
         result.append(Gap(old, None, new, line_count - new + 1))
     return result
+
+
+@dataclass(frozen=True)
+class FileDiff:
+    """A file, and what is shown of its diff."""
+
+    change: FileChange
+    parts: Sequence[Hunk | Gap]
+    sizes: Mapping[str, int]  # Of its contents, by hash.
+    is_in_lfs: bool
+    moves: Moves  # Its lines that only moved.
 
 
 def left_out(parts: Sequence[Hunk | Gap], old_lines: Sequence[str], new_lines: Sequence[str], start: int, count: int) -> list[Line] | None:

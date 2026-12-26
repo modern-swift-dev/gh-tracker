@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .config import PROMPTS_DIR, ROOT, Config, NotCreated, create_action, load_actions
+from .diff import ReviewError
 from .drafts import Drafts, span_from
 from .github.checks import Checks
 from .github.command import FetchError, Gh
@@ -38,8 +39,8 @@ from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
 from .notifier import Notifier
 from .render import ASSETS, Controls, render_page, review_path
-from .review import Shown, image_type
-from .review_app import NotSent, PullKey, ReviewError, Reviews
+from .review import Arrangement, Shown, image_type
+from .review_app import NotSent, PullKey, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
@@ -215,7 +216,7 @@ def _whole(request: dict[str, Any]) -> Shown:
 
 def _shown(query: dict[str, list[str]]) -> Shown | None:
     base, old, new = (_commit(query, name) for name in ("base", "old", "new"))
-    return Shown(base, old, new, _whitespace(query), _is_split(query), _is_tree(query), old_base=_commit(query, "was")) if base and old and new else None
+    return Shown(base, old, new, _whitespace(query), old_base=_commit(query, "was")) if base and old and new else None
 
 
 def _picked(query: dict[str, list[str]]) -> tuple[str, str] | None:
@@ -237,12 +238,8 @@ def _whitespace(query: dict[str, list[str]]) -> WhitespaceView:
     return WhitespaceView.read(query.get("hide", [""])[0], is_all_shown=query.get("whitespace") == ["all"])
 
 
-def _is_split(query: dict[str, list[str]]) -> bool:
-    return query.get("view") == ["split"]
-
-
-def _is_tree(query: dict[str, list[str]]) -> bool:
-    return query.get("files") == ["tree"]
+def _arrangement(query: dict[str, list[str]]) -> Arrangement:
+    return Arrangement(split=query.get("view") == ["split"], tree=query.get("files") == ["tree"])
 
 
 def _number(query: dict[str, list[str]], name: str) -> int:
@@ -422,15 +419,15 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "merge" if re.fullmatch(r"[0-9a-f]{40}(,[0-9a-f]{40})*", heads := query.get("heads", [""])[0]):
                     self._outcome("form", partial(app.merges.form, key, _heads(heads)))
                 case "diff":
-                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), since_review=query.get("since") == ["review"], whitespace=_whitespace(query), split=_is_split(query), tree=_is_tree(query)))
+                    self._found(key, partial(app.reviews.diff, key, _commit(query, "head"), _picked(query), since_review=query.get("since") == ["review"], whitespace=_whitespace(query), arrangement=_arrangement(query)))
                 case "file" if (shown := _shown(query)) and "path" in query:
-                    self._found(key, partial(app.reviews.file, key, shown, _path(query)))
+                    self._found(key, partial(app.reviews.file, key, shown, _arrangement(query), _path(query)))
                 case "lines" if (shown := _shown(query)) and "path" in query:
-                    self._found(key, partial(app.reviews.lines, key, shown, _path(query), _number(query, "from"), _number(query, "count")))
+                    self._found(key, partial(app.reviews.lines, key, shown, _arrangement(query), _path(query), _number(query, "from"), _number(query, "count")))
                 case "content" if (shown := _shown(query)) and "path" in query and (side := _side(query)):
                     self._content(key, shown, _path(query), side)
                 case "search" if (shown := _shown(query)) and (text := query.get("q", [""])[0]) and not set(text) & set("\0\n"):
-                    self._found(key, partial(app.reviews.search, key, shown, text))
+                    self._found(key, partial(app.reviews.search, key, shown, _arrangement(query), text))
                 case _:
                     self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 

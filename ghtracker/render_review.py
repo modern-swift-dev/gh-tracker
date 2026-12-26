@@ -4,7 +4,7 @@ Everything in a pull request is untrusted: it is escaped, except the HTML GitHub
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from itertools import groupby, zip_longest
@@ -18,7 +18,7 @@ from .model import Actor, CheckOutcome, Place, PullRequestDetails, PullRequestSt
 from .moved import Move, Moves
 from .render import failed_checks, plural, rerun_button, review_path, size_chip, status_icon, status_text, time_tag
 from .render_merge import merge_button, move_button
-from .review import Became, CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
+from .review import Arrangement, Became, CommitStrip, FileDiff, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
 from .triage import Merge, Role, TriagedPR
 from .whitespace import Language, WhitespaceView
 
@@ -256,7 +256,7 @@ class Notice:
     reason: str
 
 
-def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bodies: Mapping[str, str], strip: CommitStrip, head: str, notices: Sequence[Notice]) -> str:
+def render_diff(shown: Shown, arrangement: Arrangement, files: Sequence[ReviewedFile], layout: Layout, bodies: Mapping[str, str], strip: CommitStrip, head: str, notices: Sequence[Notice]) -> str:
     """The commits, the list of files, then a place for each one's diff: review.js asks for those not in `bodies`.
     `head` is the pull request's latest commit, wherever the diff ends."""
     warnings = "".join(f'<p class="problem reason" role="alert"><strong>{escape(notice.what)}</strong> {escape(notice.reason)}</p>' for notice in notices)
@@ -267,16 +267,16 @@ def render_diff(shown: Shown, files: Sequence[ReviewedFile], layout: Layout, bod
     articles = "".join(_file(file, bodies.get(file.change.path), shown.whitespace) for file in files)
     count = sum(is_image(file.change) for file in files)
     images = f'<button type="button" class="link" id="show-images" title="See them all on one screen (i)">{plural(count, "image")}</button>' if count else ""
-    return f"""{above}<nav class="files" aria-label="Files"><h2><span>{plural(len(files), "file")}<span id="files-left"></span></span>{images}<button type="button" class="link" id="switch-files" title="Switch between list and tree (t)">{"List" if shown.tree else "Tree"}</button></h2>
-<input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{_file_tree(Folder.tree(files)) if shown.tree else _file_list(files)}</nav>
-<main class="diffs" data-layout="{layout.value}" data-query="{escape(_query(shown))}">{articles}</main>"""
+    return f"""{above}<nav class="files" aria-label="Files"><h2><span>{plural(len(files), "file")}<span id="files-left"></span></span>{images}<button type="button" class="link" id="switch-files" title="Switch between list and tree (t)">{"List" if arrangement.tree else "Tree"}</button></h2>
+<input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files by name" autocomplete="off">{_file_tree(Folder.tree(files)) if arrangement.tree else _file_list(files)}</nav>
+<main class="diffs" data-layout="{layout.value}" data-query="{escape(_query(shown, arrangement))}">{articles}</main>"""
 
 
-def _query(shown: Shown) -> str:
+def _query(shown: Shown, arrangement: Arrangement) -> str:
     """What asks for a part of that diff."""
     query = f"base={shown.base}&old={shown.old}&new={shown.new}" + (f"&was={shown.old_base}" if shown.old_base else "")
     query += (f"&hide={shown.whitespace.choices}" if shown.whitespace.chosen else "") + ("&whitespace=all" if shown.whitespace.is_all_shown else "")
-    return query + ("&view=split" if shown.split else "") + ("&files=tree" if shown.tree else "")
+    return query + ("&view=split" if arrangement.split else "") + ("&files=tree" if arrangement.tree else "")
 
 
 def _commit_strip(strip: CommitStrip) -> str:
@@ -397,19 +397,18 @@ def _mode(file: FileChange) -> str:
     return f'<span class="kind">Mode {file.old_mode} → {file.new_mode}</span>'
 
 
-def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, review: str, sizes: Mapping[str, int], in_lfs: Collection[str], moves: Moves) -> str:
-    """One file's diff. `review` is the address of the review, and `sizes` those of its contents, by hash. `in_lfs` are
-    those kept in Git LFS, and `moves` its lines that only moved."""
-    is_lfs = file.old_oid in in_lfs or file.new_oid in in_lfs
-    image = _versions(file, shown, review, sizes, is_lfs) if file.is_binary or is_lfs or is_image(file) else ""
-    if file.is_binary or is_lfs or (image and not parts and not file.hides_whitespace):
+def render_file(diff: FileDiff, shown: Shown, arrangement: Arrangement, review: str) -> str:
+    """One file's diff. `review` is the address of the review."""
+    file = diff.change
+    image = _versions(diff, shown, arrangement, review) if file.is_binary or diff.is_in_lfs or is_image(file) else ""
+    if file.is_binary or diff.is_in_lfs or (image and not diff.parts and not file.hides_whitespace):
         return image
-    if not parts:
+    if not diff.parts:
         same = file.old_oid == file.new_oid
         text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if file.hides_whitespace else "No line changed."
         return f'{image}<p class="note">{text}</p>'
-    rows = [row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, shown.split, moves))]
-    return f'{image}<div class="code{" split" if shown.split else ""}">{_chunks(rows)}</div>'
+    rows = [row for part in diff.parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, arrangement.split, diff.moves))]
+    return f'{image}<div class="code{" split" if arrangement.split else ""}">{_chunks(rows)}</div>'
 
 
 def _submodule_versions(file: FileChange) -> str:
@@ -417,11 +416,11 @@ def _submodule_versions(file: FileChange) -> str:
     return f"Submodule: {old} → {new}"
 
 
-def render_submodule(file: FileChange, update: SubmoduleUpdate | None, problem: str) -> str:
-    """A submodule's new version, and what it brings in unless there was a problem. Its own submodules only show their
+def render_submodule(file: FileChange, update: SubmoduleUpdate | str) -> str:
+    """A submodule's new version, and what it brings in, or why that isn't shown. Its own submodules only show their
     versions."""
-    if update is None:
-        return f'<p class="note">{_submodule_versions(file)}{f". {escape(problem)}" if problem else ""}</p>'
+    if isinstance(update, str):
+        return f'<p class="note">{_submodule_versions(file)}{f". {escape(update)}" if update else ""}</p>'
     link = escape(f"https://github.com/{update.repo}/compare/{file.old_oid}...{file.new_oid}")
     items = "".join(f'<li><code>{commit.oid[:7]}</code><span>{escape(commit.title)}</span><span class="by">{escape(commit.author)}, {time_tag(commit.authored_at)}</span></li>' for commit in update.commits)
     dropped = f' and drops {plural(update.dropped, "commit")} of the old version' if update.dropped else ""
@@ -446,15 +445,16 @@ def _submodule_file(file: FileChange, update: SubmoduleUpdate) -> str:
 _MODES = (("side", "Side by side"), ("swipe", "Swipe"), ("overlay", "Overlay"), ("changes", "Changed pixels"))
 
 
-def _versions(file: FileChange, shown: Shown, review: str, sizes: Mapping[str, int], is_lfs: bool) -> str:
+def _versions(diff: FileDiff, shown: Shown, arrangement: Arrangement, review: str) -> str:
     """Both versions of an image, which review.js compares, or the facts about another binary file."""
+    file, sizes = diff.change, diff.sizes
     sides = [(side, name, oid) for side, name, oid in ((Side.OLD, "Before", file.old_oid), (Side.NEW, "After", file.new_oid)) if oid]
-    address = {side: escape(f"{review}/content?{_query(shown)}&path={file_key(file.path)}&side={side.value}") for side, _, _ in sides}
+    address = {side: escape(f"{review}/content?{_query(shown, arrangement)}&path={file_key(file.path)}&side={side.value}") for side, _, _ in sides}
     if not is_image(file):
         kind = guess_type(shown_path(file.path))[0] or "Unknown type"
         facts = " → ".join(f'{name}: {_size(sizes[oid])} (<a href="{address[side]}" download>download</a>)' for side, name, oid in sides)
-        return f'<p class="note versions">{"In Git LFS" if is_lfs else "Binary file"}, {escape(kind)}. {facts}</p>'
-    facts = ("<span>In Git LFS</span>" if is_lfs else "") + "".join(
+        return f'<p class="note versions">{"In Git LFS" if diff.is_in_lfs else "Binary file"}, {escape(kind)}. {facts}</p>'
+    facts = ("<span>In Git LFS</span>" if diff.is_in_lfs else "") + "".join(
         f'<span><a href="{address[side]}" target="_blank" title="Open it">{name}</a> <span class="dimensions" data-side="{side.value}"></span> {_size(sizes[oid])}</span>' for side, name, oid in sides
     )
     images = "".join(f'<img src="{address[side]}" data-side="{side.value}" alt="{name}" loading="lazy" decoding="async">' for side, name, _ in sides)

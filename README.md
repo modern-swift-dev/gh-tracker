@@ -515,6 +515,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `submodules.py` and `lfs.py`: the submodules, and the files kept in Git LFS
   - `worktrees.py`: the folders that agents work in
 - `ghtracker/review.py`: decides what a review shows
+- `ghtracker/diff.py`: reads the diff on screen, its files and their lines, as shown or as GitHub has them
 - `ghtracker/moved.py`: finds the code that only moved
 - `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
 - `ghtracker/merge.py`: merges your pull requests, alone or with those under them in their stack
