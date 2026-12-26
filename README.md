@@ -345,11 +345,20 @@ GitHub only takes comments on the lines its own diff shows: the changed ones and
 
 ### Threads
 
-What others said is on the lines it is about, with every comment as GitHub rendered it. A resolved thread is folded; click it to read it. An **outdated** one, whose code changed since, is marked and shows the code it was written on. When its line is gone, it is at the top of its file, and when its file is, above the files.
+What others said is on the lines it is about, with every comment as GitHub rendered it. A resolved thread is folded; click it to read it. An **outdated** one, whose code changed since, is marked and shows [what its lines became](#what-its-lines-became). When its line is gone, it is at the top of its file, and when its file is, above the files.
 
 `r` replies to the current thread: the one on the current line, or else on screen, the last you went to or the first. A reply is saved as you type, like your comments. **Reply on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review; **Resolve** and **Unresolve** do too. When GitHub refuses, the thread says why and your reply stays.
 
 The number of threads and of unresolved ones is on the right, and clicking it goes to the next one. The first 100 threads are read, and the first 100 comments of each: when there are more, the page says so and links to GitHub. On the list, a comment on code opens the review at its thread.
+
+#### What its lines became
+
+An outdated thread shows what changed on its lines, and right beside them, from the commit it was started on to the latest one: what was removed, what is there instead, and from which line on. So you can tell whether a comment was addressed without looking for its code. It follows a file that was renamed, and says when it was deleted, or when the lines are still the same.
+
+- **It comes from Git, a moment after the diff:** until then, the thread shows the code it was written on. It stays when there is nothing else to show, for example because GitHub no longer has that commit after a force-push, and the thread says why.
+- **What the base branch changed there counts too,** once it was merged or the pull request was rebased.
+- **Long changes are cut** to 40 lines removed and 40 added, and it says how many more there are.
+- **Comments on the old version of a file, or on a whole file,** only show the code they were written on, if any.
 
 ### Conversation
 

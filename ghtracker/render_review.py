@@ -17,7 +17,7 @@ from .github.details import DetailedPR
 from .model import Actor, CheckOutcome, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
 from .render import failed_checks, plural, rerun_button, review_path, size_chip, status_icon, status_text, time_tag
 from .render_merge import merge_button, move_button
-from .review import CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
+from .review import Became, CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
 from .triage import Merge, Role, TriagedPR
 from .whitespace import Language, WhitespaceView
 
@@ -169,9 +169,9 @@ def _thread(thread: Thread) -> str:
     first, last = thread.comments[0], thread.comments[-1]
     end = thread.span.end if thread.span else None
     place = f' data-side="{end.side.value}" data-line="{end.line}"' if end else ""
-    was = f"Was on line {thread.first_line}" if thread.first_line is not None and end is None else _where(thread.span)
+    was = f"Was on line {thread.first_span.end.line}" if thread.first_span and end is None else _where(thread.span)
     tags = "".join(f'<span class="tag">{tag}</span>' for tag, is_so in (("Resolved", thread.is_resolved), ("Outdated", thread.is_outdated)) if is_so)
-    code = "\n".join(thread.code.splitlines()[1:][-_HUNK_LINES:]) if thread.is_outdated else ""
+    code = _old_code(thread) if thread.is_outdated else ""
     unread = thread.comment_count - len(thread.comments)
     more = f'<p class="none">{plural(unread, "more comment")} on GitHub.</p>' if unread > 0 else ""
     reply = '<button type="button" class="link reply" title="Reply to this thread (r)">Reply</button>' if thread.can_reply else ""
@@ -182,8 +182,27 @@ def _thread(thread: Thread) -> str:
     )
     return f"""<details class="thread" data-thread="{escape(thread.id)}" data-first="{first.id}" data-file="{file_key(thread.path)}"{place}{"" if thread.is_resolved else " open"}>
 <summary><strong>@{escape(_login(first.author))}</strong><span>{was}</span>{tags}<span class="by">{plural(thread.comment_count, "comment")}, last {time_tag(last.created_at)}</span></summary>
-{f"<pre>{escape(code)}</pre>" if code else ""}<ol>{"".join(_thread_comment(comment) for comment in thread.comments)}</ol>{more}
+{f'<div class="became">{code}</div>' if code else ""}<ol>{"".join(_thread_comment(comment) for comment in thread.comments)}</ol>{more}
 <p class="actions">{reply}{resolve}<a href="{escape(first.url)}" target="_blank" rel="noopener">On GitHub ↗</a></p><div class="refusal" role="alert" hidden></div>{form if thread.can_reply else ""}</details>"""
+
+
+def _old_code(thread: Thread) -> str:
+    code = "\n".join(thread.code.splitlines()[1:][-_HUNK_LINES:])
+    return f"<pre>{escape(code)}</pre>" if code else ""
+
+
+_TAG = {LineKind.ADDED: "ins", LineKind.DELETED: "del", LineKind.CONTEXT: "span"}
+
+
+def render_became(thread: Thread, became: Became | str) -> str:
+    """What the lines of an outdated thread became, in place of its old code. Or that code, and why there is nothing else.
+    Its lines aren't marked as the diff's are: review.js takes those for lines to go to."""
+    if isinstance(became, str) or not became.parts:
+        return f'{_old_code(thread)}<p class="none">{escape(became) if isinstance(became, str) else "These lines are still the same."}</p>'
+    now = next((line.new for part in became.parts for line in part if line.kind is LineKind.ADDED), None)
+    code = '<span>⋯</span>'.join("".join(f"<{_TAG[line.kind]}>{line.kind.value}{_text(line.text)}</{_TAG[line.kind]}>" for line in part) for part in became.parts)
+    cut = f'<p class="none">{plural(became.left_out, "more line")} changed there.</p>' if became.left_out else ""
+    return f'<p class="none">What changed there since{f", now from line {now}" if now else ""}:</p><pre>{code}</pre>{cut}'
 
 
 def _where(span: Span | None) -> str:

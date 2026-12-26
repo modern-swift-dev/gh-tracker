@@ -7,8 +7,8 @@ import re
 from html import unescape
 from typing import Any
 
-from .review_case import ME
-from .test_drafts import NEW, DraftCase
+from .review_case import ME, Files, shown_query
+from .test_drafts import NEW, OLD, DraftCase
 
 
 class ThreadCase(DraftCase):
@@ -84,6 +84,102 @@ class ShowTests(ThreadCase):
         self.github.details[7]["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["author"] = None
         self.assertIn("@ghost", self.text())
         self.assertNotIn("<img", self.thread())
+
+
+class BecameTests(ThreadCase):
+    def outdate(self, id: int = 100, **more: Any) -> None:
+        """A thread on line 11, "new", that GitHub says is outdated."""
+        self.github.discuss(7, id, "bob", "Why?", **{"line": None, "isOutdated": True} | more)
+
+    def push(self, files: Files, onto: str | None = None) -> None:
+        """Adds a commit to the pull request, or to `onto`."""
+        self.origin.git("switch", "-q", "--detach", onto or self.head)
+        self.head = self.origin.open_pull(7, self.origin.commit(files))
+        self.origin.git("switch", "-q", "main")
+        self.github.nodes[7]["headRefOid"] = self.github.details[7]["headRefOid"] = self.head
+        self.refresh()
+        self.base = shown_query(self.diff(7)).split("base=")[1][:40]
+
+    def became(self, id: int = 100) -> str | None:
+        self.details()  # The page reads them first.
+        status, body = self.get(f"/review/acme/app/7/became?base={self.base}&old={self.base}&new={self.head}")
+        self.assertEqual(status, 200, body)
+        html = json.loads(body).get(f"PRRT_{id}")
+        return html if html is None else unescape(re.sub(r"</(?:ins|del|span|p|pre)>", "\n", html).replace("<pre>", "").replace("<span>", "").replace('<p class="none">', ""))
+
+    def test_what_replaced_its_lines_is_shown(self) -> None:
+        self.outdate()
+        self.push({"app.py": "first\n" + NEW.replace("new\n", "newer <b>\nand more\n")})
+        self.assertEqual(self.became(), (
+            "What changed there since, now from line 12:\n line 8\n line 9\n line 10\n<del>-new\n<ins>+newer <b>\n<ins>+and more\n line 11b\n line 12\n line 13\n\n"
+        ))
+
+    def test_another_change_nearby_is_left_out(self) -> None:
+        self.outdate()
+        self.push({"app.py": NEW.replace("new\n", "").replace("line 13\n", "13\n")})
+        self.assertEqual(self.became(), "What changed there since:\n line 8\n line 9\n line 10\n<del>-new\n line 11b\n line 12\n\n")
+
+    def test_lines_added_right_beside_it_count(self) -> None:
+        self.outdate()
+        self.push({"app.py": NEW.replace("new\n", "check\nnew\n")})
+        self.assertIn("<ins>+check\n new\n", self.became() or "")
+
+    def test_a_range(self) -> None:
+        self.outdate(originalStartLine=11, originalLine=13)
+        self.push({"app.py": NEW.replace("line 11b\n", "").replace("line 12\n", "12\n")})
+        self.assertIn(" new\n<del>-line 11b\n<del>-line 12\n<ins>+12\n", self.became() or "")
+
+    def test_the_same_lines(self) -> None:
+        self.outdate()
+        self.push({"app.py": NEW.replace("line 40\n", "last\n")})
+        self.assertEqual(self.became(), " line 9\n line 10\n-line 11\n+new\nThese lines are still the same.\n")
+        self.push({"app.py": NEW, "other.py": "x\n"})
+        self.assertIn("still the same", self.became() or "")
+
+    def test_a_renamed_and_a_deleted_file(self) -> None:
+        self.outdate()
+        self.push({"app.py": None, "main.py": NEW.replace("new\n", "newer\n")})
+        self.assertIn("<del>-new\n<ins>+newer\n", self.became() or "")
+        self.push({"main.py": None})
+        self.assertIn("The file was deleted since.", self.became() or "")
+
+    def test_after_a_force_push(self) -> None:
+        self.outdate()
+        self.push({"app.py": NEW.replace("new\n", "newer\n")}, onto="main")
+        self.assertIn("<del>-new\n<ins>+newer\n", self.became() or "")
+
+    def test_a_commit_that_is_gone(self) -> None:
+        self.outdate()
+        self.github.details[7]["reviewThreads"]["nodes"][0]["first"]["nodes"][0]["originalCommit"] = {"oid": "a" * 40}
+        self.push({"app.py": OLD})
+        self.assertEqual(self.became(), " line 9\n line 10\n-line 11\n+new\nGitHub no longer has the commit it was written on.\n")
+        self.github.details[7]["reviewThreads"]["nodes"][0]["first"]["nodes"][0]["originalCommit"] = None
+        self.assertIn("no longer has the commit", self.became() or "")
+
+    def test_a_file_it_never_changed_is_left_alone(self) -> None:
+        self.outdate(path="base.py", originalLine=1)
+        self.origin.commit({"base.py": "one\n"})
+        self.push({"app.py": NEW}, onto="main")
+        self.assertIsNone(self.became())  # The pull request changes no such file, then or now.
+
+    def test_a_long_change_is_cut(self) -> None:
+        self.outdate()
+        self.push({"app.py": NEW.replace("new\n", "".join(f"new {number}\n" for number in range(50)))})
+        became = self.became() or ""
+        self.assertIn("+new 39\n", became)
+        self.assertNotIn("+new 40\n", became)
+        self.assertIn("10 more lines changed there.", became)
+        self.push({"app.py": "nothing\n"})
+        self.assertIn("line 13\n", became := self.became() or "")
+        self.assertNotIn("line 14\n", became)
+        self.assertIn("33 more lines changed there.", became)
+
+    def test_the_others_stay_as_they_are(self) -> None:
+        self.github.discuss(7, 100, "bob", "Not outdated")
+        self.outdate(200, diffSide="LEFT")
+        self.outdate(300, originalLine=None)
+        self.push({"app.py": OLD})
+        self.assertEqual([self.became(id) for id in (100, 200, 300)], [None, None, None])
 
 
 class AnswerTests(ThreadCase):

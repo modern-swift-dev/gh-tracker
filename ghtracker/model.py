@@ -377,7 +377,8 @@ class Thread:
     id: str
     path: str
     span: Span | None  # On the latest commit. None on a whole file, or when its lines are gone.
-    first_line: int | None  # When it was written. None on a whole file.
+    first_span: Span | None  # When it was started. None on a whole file.
+    first_commit: str | None  # The latest one then. None when GitHub doesn't say.
     is_resolved: bool
     is_outdated: bool  # The code it is on changed since.
     can_reply: bool
@@ -663,16 +664,12 @@ def _conversation(node: dict[str, Any]) -> tuple[Remark, ...]:
 
 
 def _thread(node: dict[str, Any]) -> Thread:
-    span = None
-    if node["line"] is not None:
-        side = Side(node["diffSide"])
-        end = Place(side, node["line"])
-        span = Span(Place(Side(node["startDiffSide"] or side), node["startLine"]) if node["startLine"] is not None else end, end)
-    comments = _nodes(node["comments"])
+    comments, first = _nodes(node["comments"]), next(iter(_nodes(node["first"])), None)
     return Thread(
-        id=node["id"], path=node["path"], span=span, first_line=node["originalLine"], is_resolved=node["isResolved"], is_outdated=node["isOutdated"],
+        id=node["id"], path=node["path"], span=_span(node, node["startLine"], node["line"]), first_span=_span(node, node["originalStartLine"], node["originalLine"]),
+        first_commit=first["originalCommit"]["oid"] if first and first["originalCommit"] else None, is_resolved=node["isResolved"], is_outdated=node["isOutdated"],
         can_reply=node["viewerCanReply"], can_resolve=node["viewerCanUnresolve" if node["isResolved"] else "viewerCanResolve"],
-        code=next((comment["diffHunk"] for comment in _nodes(node["first"])), ""),
+        code=first["diffHunk"] if first else "",
         # Those of a review you haven't sent are on GitHub, where you wrote them.
         comments=tuple(
             ThreadComment(int(comment["fullDatabaseId"]), _actor(comment["author"]), comment["bodyHTML"], _date(comment["createdAt"]), comment["url"])
@@ -680,6 +677,15 @@ def _thread(node: dict[str, Any]) -> Thread:
         ),
         comment_count=node["comments"]["totalCount"],
     )
+
+
+def _span(thread: dict[str, Any], start: int | None, end: int | None) -> Span | None:
+    """Those lines, on the thread's side of the diff."""
+    if end is None:
+        return None
+    side = Side(thread["diffSide"])
+    last = Place(side, end)
+    return Span(Place(Side(thread["startDiffSide"] or side), start) if start is not None else last, last)
 
 
 def _nodes(connection: dict[str, Any] | None) -> list[dict[str, Any]]:

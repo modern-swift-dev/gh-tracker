@@ -23,13 +23,15 @@ query($owner: String!, $name: String!, $number: Int!) {
           startLine
           diffSide
           startDiffSide
+          # As it was when the thread was started.
           originalLine
+          originalStartLine
           isResolved
           isOutdated
           viewerCanReply
           viewerCanResolve
           viewerCanUnresolve
-          first: comments(first: 1) { nodes { diffHunk } }
+          first: comments(first: 1) { nodes { diffHunk originalCommit { oid } } }
           comments(first: 100) {
             totalCount
             nodes { fullDatabaseId author { __typename login } bodyHTML createdAt url state }

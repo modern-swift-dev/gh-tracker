@@ -29,10 +29,10 @@ from .github.command import FetchError
 from .github.details import DetailedPR, Details
 from .github.reviewing import Reviewing
 from .github.store import Store
-from .model import Place, PullRequestState, Review, Side, Span, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
+from .model import Place, PullRequestState, Review, Side, Span, Thread, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
 from .render import review_path
-from .render_review import Notice, file_key, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
-from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, commented_lines, found_lines, in_reading_order, left_out, moved_line, noise_of, with_gaps
+from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
+from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, became, changes_differ, commented_lines, found_lines, in_reading_order, left_out, moved_line, noise_of, with_gaps
 from .runs import recent_runs, runs_on
 from .triage import Merge, Role, TriagedPR, merges_by_url, rerun_obstacle
 from .whitespace import WhitespaceView
@@ -293,6 +293,42 @@ class Reviews:
             return {"commit": found.oid, "title": found.title, "author": found.author, "date": found.authored_at.isoformat()}
         except GitError as error:
             raise ReviewError(str(error)) from error
+
+    def became(self, key: PullKey, shown: Shown) -> dict[str, str]:
+        """What the lines of each outdated thread became in `shown`, the whole diff the page shows, as HTML, by thread.
+        Those on the old version of a file, or on a whole file, aren't there. Raises ReviewError."""
+        threads = [thread for thread in (self._details.cached(key.repo, key.number) or self._read(key)).details.threads if thread.is_outdated]
+        with ThreadPoolExecutor(max_workers=_AT_ONCE) as pool:
+            answers = pool.map(partial(self._became, key, shown), threads)
+        return {thread.id: html for thread, html in zip(threads, answers) if html is not None}
+
+    def _became(self, key: PullKey, shown: Shown, thread: Thread) -> str | None:
+        span, commit = thread.first_span, thread.first_commit
+        if span is None or Side.OLD in (span.start.side, span.end.side):
+            return None
+        gone = "GitHub no longer has the commit it was written on."
+        if commit is None:
+            return render_became(thread, gone)
+        try:
+            clone = self._clones.find(key.repo)
+            self._clones.fetch_commit(clone, key.number, commit)
+        except GitError as error:
+            return render_became(thread, gone if "not our ref" in str(error) else f"The commit it was written on could not be fetched: {error}")
+        try:
+            base = merge_base(clone, commit, shown.base)
+            names = frozenset(name for whole in (Shown(base, base, commit), shown) for file in _changes(clone, whole) for name in (file.path, file.old_path))
+            # Only among the files it changes: its base branch can have changed many others.
+            since = changes(clone, commit, shown.new, attributes=shown.base, among=names)
+            file = next((file for file in since if file.old_path == thread.path), None) or next((file for file in since if file.path == thread.path), None)
+            if file is None:
+                return render_became(thread, "These lines are still the same.") if thread.path in names else None
+            if file.kind is ChangeKind.DELETED:
+                return render_became(thread, "The file was deleted since.")
+            if not file.has_lines:
+                return None
+            return render_became(thread, became(hunks(clone, commit, shown.new, [file])[file.path], span.start.line, span.end.line))
+        except GitError as error:
+            return render_became(thread, f"What became of it can’t be read: {error}")
 
     def viewed(self, key: PullKey) -> dict[str, Any]:
         """The files you marked as viewed on GitHub, and those that changed since you did. Raises ReviewError."""

@@ -388,8 +388,8 @@ class GitHub(Gh):
         if index is None:
             index = len(details["nodes"])
             details["nodes"].append({
-                "id": f"PRRT_{thread}", "path": "app.py", "line": 11, "startLine": None, "diffSide": "RIGHT", "startDiffSide": None, "originalLine": 11, "isResolved": False, "isOutdated": False,
-                "viewerCanReply": True, "viewerCanResolve": True, "viewerCanUnresolve": True, "first": {"nodes": [{"diffHunk": "@@ -8,3 +8,5 @@\n line 8\n line 9\n line 10\n-line 11\n+new"}]},
+                "id": f"PRRT_{thread}", "path": "app.py", "line": 11, "startLine": None, "diffSide": "RIGHT", "startDiffSide": None, "originalLine": 11, "originalStartLine": None, "isResolved": False, "isOutdated": False,
+                "viewerCanReply": True, "viewerCanResolve": True, "viewerCanUnresolve": True, "first": {"nodes": [{"diffHunk": "@@ -8,3 +8,5 @@\n line 8\n line 9\n line 10\n-line 11\n+new", "originalCommit": {"oid": self.details[number]["headRefOid"]}}]},
                 "comments": {"totalCount": 0, "nodes": []},
             })
             node["nodes"].append({"isResolved": False, "path": "app.py", "line": 11, "comments": {"nodes": []}, "starter": author})

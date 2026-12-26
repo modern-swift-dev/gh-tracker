@@ -407,6 +407,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._answer(partial(app.reviews.writer, key, shown, _path(query), side, _number(query, "line")))
                 case "findings" if shown := _shown(query):
                     self._json(HTTPStatus.OK, app.reviews.findings(key, shown, query.get("seen", [""])[0]))
+                case "became" if shown := _shown(query):
+                    self._answer(partial(app.reviews.became, key, shown))
                 case "viewed":
                     self._answer(partial(app.reviews.viewed, key))
                 case "drafts":

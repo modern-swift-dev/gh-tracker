@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from enum import Enum
-from itertools import accumulate
+from itertools import accumulate, groupby
 from posixpath import commonpath
 
 from .git.contents import Match
@@ -341,6 +342,47 @@ def moved_line(hunks: Sequence[Hunk], number: int) -> int | None:
             return next(line.new for line in hunk.lines if line.old == number)
         moved = number - (hunk.old_start + hunk.old_count) + hunk.new_start + hunk.new_count
     return moved
+
+
+@dataclass(frozen=True)
+class Became:
+    """What lines of a file became in a later version."""
+
+    parts: tuple[tuple[Line, ...], ...]  # What changed there, and a little code around. None when they are the same.
+    left_out: int  # Changed lines, when there are too many.
+
+
+_AROUND = 3  # Lines shown before and after, removed ones included.
+_MOST_BECAME = 40  # Lines removed, and as many added.
+
+
+def became(hunks: Sequence[Hunk], start: int, end: int) -> Became:
+    """What happened to lines `start` to `end` of the old version, or right beside them."""
+    parts, shown, left_out = [], Counter[LineKind](), 0
+    for hunk in hunks:
+        old = hunk.old_start - 1  # The last line of the old version so far.
+        near = []  # Whether each line is part of a change to those lines.
+        for is_context, group in groupby(hunk.lines, key=lambda line: line.kind is LineKind.CONTEXT):
+            block = list(group)
+            first, old = old + 1, old + sum(line.old is not None for line in block)
+            near += [not is_context and first <= end + 1 and old >= start - 1] * len(block)
+        if True not in near:
+            continue
+        kept = []
+        last = len(near) - 1 - near[::-1].index(True)
+        for index in range(max(near.index(True) - _AROUND, 0), min(last + _AROUND + 1, len(near))):
+            line = hunk.lines[index]
+            if line.kind is LineKind.CONTEXT:
+                kept.append(line)
+            elif not near[index]:
+                continue  # Another change.
+            elif shown[line.kind] == _MOST_BECAME or (line.old is not None and not start - _AROUND <= line.old <= end + _AROUND):
+                left_out += 1
+            else:
+                shown[line.kind] += 1
+                kept.append(line)
+        parts.append(tuple(kept))
+    return Became(tuple(parts), left_out)
 
 
 def _number(line: Line, side: Side) -> int | None:

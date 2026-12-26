@@ -712,6 +712,7 @@
       loadDrafts();
       loadViewed();
       loadFindings();
+      loadBecame();
     }
     updateTimes();
     filterCommits();
@@ -1125,6 +1126,22 @@
     came?.replaceChildren();
     placeBoxes();
     goToWanted();
+    loadBecame();
+  };
+  // What the lines of outdated ones became, up to the latest commit shown: read from the code, so it comes after both.
+  const loadBecame = async () => {
+    const { base, head } = diff.querySelector(".above")?.dataset ?? {};
+    const outdated = [...threads.values()].filter((thread) => thread.box.querySelector(".became") && thread.becameAt !== head);
+    if (!head || !outdated.length) return;
+    for (const thread of outdated) thread.becameAt = head;
+    try {
+      const response = await fetch(`${review}/became?base=${base}&old=${base}&new=${head}`);
+      if (!response.ok) throw new Error();
+      const answer = await response.json();
+      for (const thread of outdated) if (thread.becameAt === head && answer[thread.id]) thread.box.querySelector(".became").innerHTML = answer[thread.id];
+    } catch {
+      for (const thread of outdated) thread.becameAt = null; // The next time the diff or the threads are read. The old code stays.
+    }
   };
   // Those on files that the whole diff doesn't have anymore are listed above it.
   const listLeftThreads = () => {
