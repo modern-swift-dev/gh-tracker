@@ -3,10 +3,17 @@ review_case.py runs. Reviews, replies, comments and merges, which must not be do
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from copy import deepcopy
+from functools import partialmethod
 from typing import Any
+from unittest import mock
+
+from ghtracker.github.writes import Writes
 
 from .review_case import ME, user
 from .test_drafts import DraftCase
+from .test_merge import READY, MergeCase, based_on
 from .test_triage import actions_check, asking, review, rollup
 
 UNANSWERED = "GitHub didn’t answer. What you see now is what it has: try again if that isn’t what you asked for."
@@ -84,3 +91,83 @@ class AskAgainTests(DraftCase):
         self.github.refusal = None
         self.assertEqual(self.ask(), (200, {}))
         self.assertEqual(self.github.sent, [{"path": "repos/acme/app/pulls/1/requested_reviewers", "reviewers": ["alice"]}])
+
+
+FAILING: dict[str, Any] = {"commits": rollup("FAILURE", actions_check("test", 9, job=90)), "mergeStateStatus": "BLOCKED"}
+
+
+class SilentTests(MergeCase):
+    """Nothing you do notifies you, whatever comes of it at once, and even when a fetch ends meanwhile. No other test can
+    post anything that isn't silent either: review_case.py sees to it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.mine(1, mergeStateStatus="BLOCKED", reviewDecision="REVIEW_REQUIRED")
+        self.github.discuss(1, 100, "alice", "Why?", isResolved=True)
+        self.nodes = deepcopy(self.github.nodes)
+        self.tested: set[str] = set()  # The methods of Writes that were called.
+        for name, method in vars(Writes).items():
+            if not name.startswith("_"):
+                recording = mock.patch.object(Writes, name, partialmethod(self.record, name, method))
+                recording.start()
+                self.addCleanup(recording.stop)
+
+    def record(self, writes: Writes, name: str, method: Callable[..., Any], *arguments: Any) -> Any:
+        self.tested.add(name)
+        return method(writes, *arguments)
+
+    def write(self, part: str, body: dict[str, Any], news: str = "Checks failing", on: int = 1, status: int = 200, comes: dict[str, Any] = FAILING, **before: Any) -> None:
+        """Posts that about #1. A pull request becomes `comes` at once, and a fetch finds that before gh-tracker is done.
+        `before` is how #1 was, and `news` what is notified when the same comes later."""
+        self.github.nodes[1] = deepcopy(self.nodes[1]) | before
+        self.refresh()
+        self.notified.clear()
+
+        def change() -> None:
+            if on == 1 or self.github.nodes[1]["state"] == "MERGED":
+                self.github.nodes[on] |= deepcopy(comes)
+                self.store.refresh()
+
+        with self.subTest(part):
+            self.github.on_write = change
+            answer = self.post(part if part.startswith("/") else f"/review/acme/app/1/{part}", body)
+            self.github.on_write = lambda: None
+            self.assertEqual((answer[0], self.notified), (status, []), answer)
+            self.store.refresh()
+            self.assertEqual(self.notified, [])
+            self.github.nodes[on] = deepcopy(self.nodes[on]) | (before if on == 1 else {})
+            self.store.refresh()
+            self.notified.clear()
+            change()
+            self.assertEqual([notification.body for notification in self.notified], [f"{news}\nacme/app#{on}"])
+
+    def test_every_write(self) -> None:
+        shown = {"base": self.origin.head, "commit": self.heads[1]}
+        review_of_mine = shown | {"verdict": "COMMENT", "summary": "Hm", "comments": {}}
+        self.write("send", review_of_mine)
+        self.assertEqual(self.post("/review/acme/app/1/draft", shown | {"id": "1" * 32, "file": "1.txt", "lines": None, "body": "Why?"})[0], 200)
+        with mock.patch.multiple(self.github, refusal="No", refused="Submit"):
+            self.write("send", review_of_mine | {"comments": {"1" * 32: "Why?"}}, status=409)
+        self.write("send", review_of_mine | {"comments": {"1" * 32: "Why?"}})
+        self.write("comment", {"body": "Hello"})
+        self.write("reply", {"thread": "PRRT_100", "comment": 100, "body": "Because"})
+        self.write("resolve", {"thread": "PRRT_100", "resolved": False})
+        self.write("resolve", {"thread": "PRRT_100", "resolved": True})
+        self.write("viewed", {"file": "1.txt", "viewed": True})
+        self.write("viewed", {"file": "1.txt", "viewed": False})
+        passing = {"commits": rollup("SUCCESS", actions_check("test", 7, "SUCCESS"))} | READY
+        self.write("rerun", {}, "Ready to merge", comes=passing, commits=rollup("FAILURE", actions_check("test", 7)))
+        self.write("/ask-again", {"url": "https://github.com/acme/app/pull/1"}, comes=FAILING | {"reviews": {"nodes": []}}, reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]})
+
+        self.mine(5)
+        self.github.nodes[5]["state"] = "MERGED"
+        self.write("base", {"from": "topic-5", "to": "main"}, comes=FAILING | {"baseRefName": "main", "baseRef": None}, baseRefName="topic-5", baseRef={"associatedPullRequests": {"nodes": []}})
+
+        self.mine(2, **based_on(1, "topic-1") | {"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED"})
+        self.nodes[2] = deepcopy(self.github.nodes[2])
+        merge = {"heads": self.heads[1], "base": "main", "method": "SQUASH", "deleteBranches": True}
+        with mock.patch.object(self.github, "failed_merge", "It has a merge conflict."):
+            self.write("merge", merge, status=409, **READY)
+        self.github.stacks[7] = [1]
+        self.write("merge", merge, on=2, **READY)
+        self.assertEqual(self.tested, {name for name in vars(Writes) if not name.startswith("_")})

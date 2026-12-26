@@ -12,7 +12,9 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from html import unescape
 from http.client import HTTPConnection
@@ -26,7 +28,7 @@ from ghtracker.github.command import FetchError, Gh
 from ghtracker.github.store import Store
 from ghtracker.notifier import Notifier, NotifierError
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
-from ghtracker.watch import Notification
+from ghtracker.watch import Notification, Watch
 
 from .test_server import _answer, _free_port, _pr_node, _search_data
 from .test_triage import ME, repository, review, user
@@ -116,6 +118,8 @@ class GitHub(Gh):
         self.lost_answer: str | FetchError | None = None  # What gh says when it loses the answer to what was posted and accepted, if it does.
         self.lost = {"merge-async", "move"}  # What that is about: REST addresses or their ends, and operations of queries/send.graphql.
         self.arrives = True  # Whether GitHub did it. Otherwise it never got there.
+        self.silenced: Counter[str] = Counter()  # The pull requests that gh-tracker keeps out of notifications now, by URL.
+        self.on_write: Callable[[], object] = lambda: None  # What comes of what is posted, at once.
         self.meanwhile: Callable[[], object] = lambda: None  # What happens there then.
         self.unreadable: str | None = None  # The one of queries/ it doesn't answer.
         self.reads_before_sent_shows = 0  # How many times what you said is read as it was, after that.
@@ -134,7 +138,8 @@ class GitHub(Gh):
     def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         if self.down:
             raise FetchError(self.down)
-        if "--input" in command:
+        if "--method" in command:
+            assert self.silenced.total(), f"{command} would notify you of what you do"
             return self._post_or_lose(command, json.loads(stdin or b""))
         if "user/teams" in command:
             if self.teams is None:
@@ -192,6 +197,7 @@ class GitHub(Gh):
         name = body["operationName"] if path == "graphql" else "move" if command[command.index("--method") + 1] == "PATCH" else path.rpartition("/")[2]
         lost = self.lost_answer if {name, path} & self.lost else None
         answer = self._posted(command, body) if lost is None or self.arrives else b""
+        self.on_write()
         if lost is not None:
             self.meanwhile()
             raise lost if isinstance(lost, FetchError) else FetchError(lost)
@@ -541,6 +547,20 @@ class ReviewCase(unittest.TestCase):
         (self.tmp / "prompts" / "review-pr.md").write_text("# Review PR\n\nReview {{url}} in {{workdir}}. Write what you find to `{{findings}}`.\n")
         self.github = GitHub()
         self.mac = Mac()
+        acting_on = Watch.acting_on
+
+        @contextmanager
+        def recorded(watch: Watch, urls: Collection[str]) -> Iterator[None]:
+            with acting_on(watch, urls):
+                self.github.silenced.update(urls)
+                try:
+                    yield
+                finally:
+                    self.github.silenced.subtract(urls)
+
+        recording = mock.patch.object(Watch, "acting_on", recorded)
+        recording.start()
+        self.addCleanup(recording.stop)
         self.port = _free_port()
         self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=f"{self.tmp}/work/{{owner}}/{{name}}", agents=(), default_agent="claude",
                              daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset({"develop"}), notifications=True)

@@ -1,10 +1,11 @@
 """What you do on GitHub. Each write is done once it returns; otherwise it raises Refused or Unanswered. The pull request
-is then read again."""
+is then read again. None of it is news to you: nothing else posts to GitHub."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from http import HTTPStatus
 from typing import Any
 
@@ -46,31 +47,63 @@ class Unanswered(NotDone):
     """GitHub's answer was lost, and what was asked for can't be found there. It may be done all the same."""
 
 
+class _Poster:
+    """Posts to GitHub. Only Writes._silently makes one."""
+
+    def __init__(self, gh: Gh) -> None:
+        self._gh = gh
+
+    def post(self, address: str, body: dict[str, Any], method: str = "POST") -> bytes:
+        """Raises NotDone."""
+        try:
+            return self._gh.post((address,), body, method)
+        except FetchError as error:
+            raise _not_done(error) from error
+
+    def mutate(self, operation: str, **variables: Any) -> dict[str, Any]:
+        """Runs one of the operations of queries/send.graphql. Raises NotDone."""
+        try:
+            return self._gh.mutate(operation, **variables)
+        except FetchError as error:
+            raise _not_done(error) from error
+        except UNREADABLE as error:
+            raise Unanswered(str(unreadable(error))) from error
+
+
 class Writes:
-    def __init__(self, gh: Gh, store: Store, details: Details, checks: Checks, merging: Merging) -> None:
+    def __init__(self, gh: Gh, store: Store, details: Details, checks: Checks, merging: Merging, acting_on: Callable[[Collection[str]], AbstractContextManager[None]]) -> None:
+        """`acting_on` keeps the pull requests at those addresses out of notifications while it is open."""
         self._gh = gh
         self._store = store
         self._details = details
         self._checks = checks
         self._merging = merging
+        self._acting_on = acting_on
+
+    @contextmanager
+    def _silently(self, *pulls: PullRequest) -> Iterator[_Poster]:
+        """The way to post anything: `pulls` are all those it changes. They are to be read again before it ends."""
+        with self._acting_on([pr.url for pr in pulls]):
+            yield _Poster(self._gh)
 
     def review(self, pr: PullRequest, verdict: Verdict, summary: str, commit: str, comments: Sequence[Draft]) -> None:
         """Reviews that commit of the pull request, with those comments. Raises NotDone."""
         on_files = [draft for draft in comments if draft.span is None]
         on_lines = [(draft, draft.span) for draft in comments if draft.span]
-        try:
-            if on_files:
-                self._review_in_steps(pr, verdict, summary, commit, on_files, on_lines)
-            else:
-                self._review_at_once(pr, verdict, summary, commit, on_lines)
-        except Unanswered:
-            self._reread(pr)
-            raise
-        try:
-            self._store.took_part(pr.id)
-            self._details.read(pr.repo, pr.number)
-        except FetchError:
-            pass  # It was sent all the same: the next fetch shows it.
+        with self._silently(pr) as github:
+            try:
+                if on_files:
+                    self._review_in_steps(github, pr, verdict, summary, commit, on_files, on_lines)
+                else:
+                    self._review_at_once(github, pr, verdict, summary, commit, on_lines)
+            except Unanswered:
+                self._reread(pr)
+                raise
+            try:
+                self._store.took_part(pr.id)
+                self._details.read(pr.repo, pr.number)
+            except FetchError:
+                pass  # It was sent all the same: the next fetch shows it.
 
     def reply(self, pr: PullRequest, thread: str, comment: int, body: str) -> None:
         """Answers in that thread, which that comment started. Raises NotDone."""
@@ -82,62 +115,63 @@ class Writes:
 
     def resolve(self, pr: PullRequest, thread: str, is_resolved: bool) -> None:
         """Marks a thread as resolved or not. Raises NotDone."""
-        try:
-            self._mutate("Resolve" if is_resolved else "Unresolve", thread=thread)
-        finally:
-            self._reread(pr)
+        with self._rereading(pr) as github:
+            github.mutate("Resolve" if is_resolved else "Unresolve", thread=thread)
 
     def mark_viewed(self, pr: PullRequest, path: str, is_viewed: bool) -> None:
         """Nothing else is read again: only GitHub keeps it. Raises NotDone."""
-        self._mutate("MarkViewed" if is_viewed else "UnmarkViewed", pull=pr.id, path=path)
+        with self._silently(pr) as github:
+            github.mutate("MarkViewed" if is_viewed else "UnmarkViewed", pull=pr.id, path=path)
 
     def ask_again(self, pr: PullRequest, logins: Sequence[str]) -> None:
         """Asks those reviewers for another review. Raises NotDone."""
-        try:
-            self._post(f"repos/{pr.repo}/pulls/{pr.number}/requested_reviewers", {"reviewers": logins})
-        finally:
-            self._reread(pr)
+        with self._rereading(pr) as github:
+            github.post(f"repos/{pr.repo}/pulls/{pr.number}/requested_reviewers", {"reviewers": logins})
 
     def rerun(self, pr: PullRequest, failed: Collection[Job]) -> dict[WorkflowRun, NotDone]:
         """Re-runs the failed jobs of each workflow run that those are in. Returns the runs that weren't, or may not be,
         and why."""
         problems: dict[WorkflowRun, NotDone] = {}
-        for run in runs_of(failed):
-            try:
-                self._post(f"repos/{pr.repo}/actions/runs/{run.id}/rerun-failed-jobs", {})
-            except NotDone as error:
-                problems[run] = error
-        self._wait_for_rerun(pr, [job for job in failed if not isinstance(problems.get(job.run), Refused)])
-        self._reread(pr)
+        with self._rereading(pr) as github:
+            for run in runs_of(failed):
+                try:
+                    github.post(f"repos/{pr.repo}/actions/runs/{run.id}/rerun-failed-jobs", {})
+                except NotDone as error:
+                    problems[run] = error
+            self._wait_for_rerun(pr, [job for job in failed if not isinstance(problems.get(job.run), Refused)])
         return problems
 
-    def register_stack(self, repo: str, pulls: Sequence[int]) -> int:
-        """Makes a stack of those pull requests, bottom first, which others see too. It takes two at least, and changes
+    def register_stack(self, bottom: PullRequest, others: Sequence[int]) -> int:
+        """Makes a stack of that pull request and `others`, on top of it, lowest first. Others see it too, and it changes
         nothing else. Returns its number. Raises NotDone."""
-        try:
-            return int(json.loads(self._post(f"repos/{repo}/stacks", {"pull_requests": pulls}))["number"])
-        except (Unanswered, *UNREADABLE):
-            stack = self._stack_of(repo, pulls[0])
-            if stack is None or stack.pulls != tuple(pulls):
-                raise Unanswered("It can't be found there.") from None
-            return stack.number
+        pulls = (bottom.number, *others)
+        with self._silently(bottom) as github:
+            try:
+                return int(json.loads(github.post(f"repos/{bottom.repo}/stacks", {"pull_requests": pulls}))["number"])
+            except (Unanswered, *UNREADABLE):
+                stack = self._stack_of(bottom.repo, bottom.number)
+                if stack is None or stack.pulls != pulls:
+                    raise Unanswered("It can't be found there.") from None
+                return stack.number
 
-    def add_to_stack(self, repo: str, number: int, pulls: Sequence[int]) -> None:
-        """On top of it. Raises NotDone."""
-        try:
-            self._post(f"repos/{repo}/stacks/{number}/add", {"pull_requests": pulls})
-        except Unanswered:
-            stack = self._stack_of(repo, pulls[-1])
-            if stack is None or stack.number != number:
-                raise
+    def add_to_stack(self, bottom: PullRequest, stack: RegisteredStack, others: Sequence[int]) -> None:
+        """Puts `others` on top of that stack, whose lowest open pull request is `bottom`. Raises NotDone."""
+        with self._silently(bottom) as github:
+            try:
+                github.post(f"repos/{bottom.repo}/stacks/{stack.number}/add", {"pull_requests": others})
+            except Unanswered:
+                now = self._stack_of(bottom.repo, bottom.number)
+                if now is None or now.pulls != (*stack.pulls, *others):
+                    raise
 
-    def unstack(self, repo: str, number: int, pulls: Sequence[int]) -> None:
-        """Makes GitHub forget that stack, of those pull requests, which stay as they are. Raises NotDone."""
-        try:
-            self._post(f"repos/{repo}/stacks/{number}/unstack", {})
-        except Unanswered:
-            if self._stack_of(repo, pulls[0]) is not None:
-                raise
+    def unstack(self, bottom: PullRequest, number: int) -> None:
+        """Makes GitHub forget that stack, whose lowest open pull request is `bottom`. They stay as they are. Raises NotDone."""
+        with self._silently(bottom) as github:
+            try:
+                github.post(f"repos/{bottom.repo}/stacks/{number}/unstack", {})
+            except Unanswered:
+                if self._stack_of(bottom.repo, bottom.number) is not None:
+                    raise
 
     def _stack_of(self, repo: str, pull: int) -> RegisteredStack | None:
         """Raises Unanswered."""
@@ -154,19 +188,20 @@ class Writes:
         merge = merges_by_url(items).get(pr.url)
         merged = {item.pr.url: item.pr for item in merge.pulls} if merge else {pr.url: pr}
         left = [item.pr for item in items if item.pr.url not in merged and ((merge and item in merge.above) or (item.pr.stacked_on and item.pr.stacked_on.url in merged))]
-        try:
-            self._merge(pr, method)
-        except Unanswered:
+        with self._silently(*merged.values(), *left) as github:
+            try:
+                self._merge(github, pr, method)
+            except Unanswered:
+                self._reread_settled(*merged.values(), *left)
+                raise
+            self._wait_for_rebase(pr, above)
+            self._store.forget(merged.values())
             self._reread_settled(*merged.values(), *left)
-            raise
-        self._wait_for_rebase(pr, above)
-        self._store.forget(merged.values())
-        self._reread_settled(*merged.values(), *left)
 
-    def _merge(self, pr: PullRequest, method: MergeMethod) -> None:
+    def _merge(self, github: _Poster, pr: PullRequest, method: MergeMethod) -> None:
         address = f"repos/{pr.repo}/pulls/{pr.number}/merge-async"  # The usual way refuses those that are in a stack, even alone.
         try:
-            answer = self._post(address, {"sha": pr.head_oid, "merge_method": method.value.lower(), "merge_action": "direct_merge"}, "PUT")
+            answer = github.post(address, {"sha": pr.head_oid, "merge_method": method.value.lower(), "merge_action": "direct_merge"}, "PUT")
         except Refused as error:
             if error.status != HTTPStatus.CONFLICT:
                 raise
@@ -200,26 +235,28 @@ class Writes:
 
     def delete_branch(self, pr: PullRequest, branch: Branch) -> None:
         """The pull request's, if its latest commit is still the same. Raises NotDone."""
-        try:
-            self._mutate("DeleteBranch", repository=branch.repository_id, branch=f"refs/heads/{branch.name}", head=pr.head_oid)
-        except Unanswered as lost:
+        with self._silently(pr) as github:
             try:
-                if self._merging.merge_options(pr).deletable is not None:
-                    raise
-            except FetchError:
-                raise lost from None
+                github.mutate("DeleteBranch", repository=branch.repository_id, branch=f"refs/heads/{branch.name}", head=pr.head_oid)
+            except Unanswered as lost:
+                try:
+                    if self._merging.merge_options(pr).deletable is not None:
+                        raise
+                except FetchError:
+                    raise lost from None
 
     def change_base(self, pr: PullRequest, base: str) -> None:
         """Raises NotDone."""
-        try:
-            self._post(f"repos/{pr.repo}/pulls/{pr.number}", {"base": base}, "PATCH")
-        except Unanswered:
-            self._reread_settled(pr)
-            now = self._store.snapshot().find(pr.url)
-            if now is None or now.pr.base_ref != base:
-                raise
-        else:
-            self._reread_settled(pr)
+        with self._silently(pr) as github:
+            try:
+                github.post(f"repos/{pr.repo}/pulls/{pr.number}", {"base": base}, "PATCH")
+            except Unanswered:
+                self._reread_settled(pr)
+                now = self._store.snapshot().find(pr.url)
+                if now is None or now.pr.base_ref != base:
+                    raise
+            else:
+                self._reread_settled(pr)
 
     def _wait_for_rerun(self, pr: PullRequest, failed: Collection[Job]) -> None:
         """Until GitHub shows new jobs in place of those that failed, or for a few seconds: it shows none at first."""
@@ -235,14 +272,13 @@ class Writes:
     def _say(self, pr: PullRequest, where: str, address: str, body: str) -> None:
         """`where` is the pull request, or a thread."""
         is_new = self._newly_said(where)
-        try:
-            self._post(address, {"body": body})
-        except Unanswered:
-            self._find(where, lambda said: is_new(said) and said.state is None and _same_words(said.body, body))
-        finally:
-            self._reread(pr)
+        with self._rereading(pr) as github:
+            try:
+                github.post(address, {"body": body})
+            except Unanswered:
+                self._find(where, lambda said: is_new(said) and said.state is None and _same_words(said.body, body))
 
-    def _review_at_once(self, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_lines: Sequence[tuple[Draft, Span]]) -> None:
+    def _review_at_once(self, github: _Poster, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_lines: Sequence[tuple[Draft, Span]]) -> None:
         lines = [
             {"path": draft.path, "body": draft.body, "side": span.end.side.value, "line": span.end.line}
             | ({"start_side": span.start.side.value, "start_line": span.start.line} if span.start != span.end else {})
@@ -250,11 +286,11 @@ class Writes:
         ]
         is_new = self._newly_said(pr.id)
         try:
-            self._post(f"repos/{pr.repo}/pulls/{pr.number}/reviews", {"commit_id": commit, "event": verdict.value, "body": summary, "comments": lines})
+            github.post(f"repos/{pr.repo}/pulls/{pr.number}/reviews", {"commit_id": commit, "event": verdict.value, "body": summary, "comments": lines})
         except Unanswered:
             self._find(pr.id, lambda said: is_new(said) and said.state is verdict.state and _same_words(said.body, summary))
 
-    def _review_in_steps(self, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_files: Sequence[Draft], on_lines: Sequence[tuple[Draft, Span]]) -> None:
+    def _review_in_steps(self, github: _Poster, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_files: Sequence[Draft], on_lines: Sequence[tuple[Draft, Span]]) -> None:
         """Through a pending review, which only you see until it is submitted: GitHub takes comments on files no other
         way. It is deleted if a step fails."""
         threads = [
@@ -264,15 +300,15 @@ class Writes:
         ]
         is_new = self._newly_said(pr.id)
         try:
-            review = self._mutate("Start", pull=pr.id, commit=commit, threads=threads)["addPullRequestReview"]["pullRequestReview"]["id"]
+            review = github.mutate("Start", pull=pr.id, commit=commit, threads=threads)["addPullRequestReview"]["pullRequestReview"]["id"]
         except (Unanswered, *UNREADABLE):
             review = self._find(pr.id, lambda said: is_new(said) and said.state is ReviewState.PENDING).id
         try:
             for draft in on_files:
-                added = self._mutate("CommentOnFile", review=review, path=draft.path, body=draft.body)["addPullRequestReviewThread"]
+                added = github.mutate("CommentOnFile", review=review, path=draft.path, body=draft.body)["addPullRequestReviewThread"]
                 if added["thread"] is None:
                     raise Refused(f"It didn't take the comment on {shown_path(draft.path)}.")
-            self._mutate("Submit", review=review, event=verdict.value, body=summary)
+            github.mutate("Submit", review=review, event=verdict.value, body=summary)
         except NotDone as error:
             if isinstance(error, Unanswered):
                 if self._is_submitted(pr, review):
@@ -280,7 +316,7 @@ class Writes:
                 if not self._is_pending(pr, review):
                     raise  # Nobody knows: deleting it could delete what was sent.
             try:
-                self._mutate("Discard", review=review)
+                github.mutate("Discard", review=review)
             except NotDone as also:
                 if self._is_submitted(pr, review):
                     return  # It was about to be.
@@ -329,6 +365,15 @@ class Writes:
         except UNREADABLE as error:
             raise unreadable(error) from error
 
+    @contextmanager
+    def _rereading(self, pr: PullRequest) -> Iterator[_Poster]:
+        """Like _silently, and reads it again whatever GitHub answers."""
+        with self._silently(pr) as github:
+            try:
+                yield github
+            finally:
+                self._reread(pr)
+
     def _reread(self, pr: PullRequest) -> None:
         """When that fails, the next fetch does it."""
         try:
@@ -342,22 +387,6 @@ class Writes:
             self._store.reread_settled([pr.id for pr in pulls])
         except FetchError:
             pass
-
-    def _post(self, address: str, body: dict[str, Any], method: str = "POST") -> bytes:
-        """Raises NotDone."""
-        try:
-            return self._gh.post((address,), body, method)
-        except FetchError as error:
-            raise _not_done(error) from error
-
-    def _mutate(self, operation: str, **variables: Any) -> dict[str, Any]:
-        """Runs one of the operations of queries/send.graphql. Raises NotDone."""
-        try:
-            return self._gh.mutate(operation, **variables)
-        except FetchError as error:
-            raise _not_done(error) from error
-        except UNREADABLE as error:
-            raise Unanswered(str(unreadable(error))) from error
 
 
 def _not_done(error: FetchError) -> NotDone:

@@ -50,16 +50,6 @@ class Merges:
         self._drafts = drafts
         self._runs_dir = runs_dir
 
-    def touched(self, key: PullKey) -> set[str]:
-        """The URLs of the pull requests on your list that merging that one changes: also those that stay based on a
-        merged branch."""
-        items = self._store.snapshot().items
-        merge = merges_by_url(items).get(key.url)
-        if merge is None:
-            return {key.url}
-        merged = {item.pr.url for item in merge.pulls}
-        return merged | {item.pr.url for item in merge.above} | {item.pr.url for item in items if item.pr.stacked_on and item.pr.stacked_on.url in merged}
-
     def form(self, key: PullKey, heads: Sequence[str]) -> str:
         """What to confirm, as HTML. `heads` is the latest commit of each pull request to merge, bottom first, as the page
         shows them. Raises NotSent when they can't be merged."""
@@ -76,11 +66,11 @@ class Merges:
             raise NotSent(f"{key.repo} doesn’t allow “{method.title}” anymore. Nothing was merged.")
         if (now := plan.pulls[0].pr.base_ref) != base:
             raise NotSent(f"{'It' if len(plan.pulls) == 1 else 'They'} would now be merged into {now}, not {base}. Nothing was merged: reload the page.")
-        registered = self._register(key.repo, plan)
+        registered = self._register(plan)
         try:
             self._writes.merge(plan.pulls[-1].pr, method, plan.above)
         except Refused as error:
-            raise NotSent(f"GitHub refused to merge {_those(plan)}: {sentence(str(error))}{self._forget(key.repo, registered, plan)}") from error
+            raise NotSent(f"GitHub refused to merge {_those(plan)}: {sentence(str(error))}{self._forget(plan, registered)}") from error
         except Unanswered as error:
             raise NotSent(f"GitHub didn’t say whether it merged {_those(plan)}, and may still be merging. Look there before you try again.") from error
         problems = self._delete_branches(plan) if delete_branches else []
@@ -142,27 +132,27 @@ class Merges:
             raise NotSent(f"{bottom.base_ref} has a merge queue: merge it on GitHub.")
         return merge
 
-    def _register(self, repo: str, plan: _Plan) -> int | None:
+    def _register(self, plan: _Plan) -> int | None:
         """Has GitHub know them as a stack, if they are one and it doesn't yet. Returns the number of the stack it made,
         if any. Raises NotSent."""
-        numbers = [*(pull.pr.number for pull in plan.pulls), *plan.above]
-        known = plan.registered
+        bottom, known = plan.pulls[0].pr, plan.registered
+        others = [*(pull.pr.number for pull in plan.pulls[1:]), *plan.above]
         try:
             if known is None:
-                return self._writes.register_stack(repo, numbers) if len(numbers) > 1 else None
-            if missing := [number for number in numbers if number not in known.pulls]:
-                self._writes.add_to_stack(repo, known.number, missing)
+                return self._writes.register_stack(bottom, others) if others else None
+            if missing := [number for number in others if number not in known.pulls]:
+                self._writes.add_to_stack(bottom, known, missing)
         except Refused as error:
             raise NotSent(f"GitHub refused to stack them: {sentence(str(error))} Nothing was merged.") from error
         except Unanswered as error:
             raise NotSent("GitHub didn’t say whether it stacked them. Nothing was merged: try again.") from error
         return None
 
-    def _forget(self, repo: str, stack: int | None, plan: _Plan) -> str:
+    def _forget(self, plan: _Plan, stack: int | None) -> str:
         """Removes the stack just made, if one was. Returns what to add when that fails."""
         try:
             if stack is not None:
-                self._writes.unstack(repo, stack, [pull.pr.number for pull in plan.pulls])
+                self._writes.unstack(plan.pulls[0].pr, stack)
         except Refused as error:
             return f" The stack made for it on GitHub couldn’t be removed: {sentence(str(error))}"
         except Unanswered:

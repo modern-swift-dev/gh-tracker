@@ -53,7 +53,6 @@ TOKEN_HEADER = "X-GHT-Token"
 _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 # /review/<owner>/<name>/<number>, and the parts of that page.
 _REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})(?:/(?P<part>[a-z-]+))?")
-_CHANGING = {"reply", "comment", "resolve", "rerun", "send", "merge", "base"}  # Those that can move a pull request to another section.
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the review page loads: what it runs is only ever one of these.
@@ -68,7 +67,6 @@ _ASSET_TYPES = {
 class App:
     config: Config
     store: Store
-    writes: Writes
     snoozes: Snoozes
     reviews: Reviews
     merges: Merges
@@ -88,18 +86,17 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
     worktrees = Worktrees(config.workdir_template, build_dir, clones, lfs)
     drafts = Drafts(drafts_dir)
     details = Details(store.gh, store, build_dir, config.long_lived_branches)
-    checks = Checks(store.gh)
-    merging = Merging(store.gh, config.long_lived_branches)
-    writes = Writes(store.gh, store, details, checks, merging)
-    reviews = Reviews(store, details, writes, checks, clones, worktrees, lfs, drafts, build_dir / "runs")
     snoozes = Snoozes(build_dir / "snoozed.json")
     watch = Watch(store, snoozes, notifier.notify if notifier else lambda notification: None)
+    checks = Checks(store.gh)
+    merging = Merging(store.gh, config.long_lived_branches)
+    writes = Writes(store.gh, store, details, checks, merging, watch.acting_on)
+    reviews = Reviews(store, details, writes, checks, clones, worktrees, lfs, drafts, build_dir / "runs")
     store.on_page_saved = reviews.prefetch_in_background
     store.on_fetched = watch.fetched
     return App(
         config=config,
         store=store,
-        writes=writes,
         snoozes=snoozes,
         reviews=reviews,
         merges=Merges(store, merging, writes, drafts, build_dir / "runs"),
@@ -497,12 +494,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 except (ValueError, KeyError, TypeError):
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 else:
-                    if match["part"] in _CHANGING:
-                        key = PullKey(match["repo"], int(match["number"]))
-                        with app.watch.acting_on(app.merges.touched(key) if match["part"] == "merge" else [key.url]):
-                            act()
-                    else:
-                        act()
+                    act()
                 return
             handle = {"/launch": self._launch, "/snooze": self._snooze, "/wake": self._wake, "/ask-again": self._ask_again}.get(self.path)
             if handle is None:
@@ -518,8 +510,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if item is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown pull request: reload the page."})
                 return
-            with app.watch.acting_on([url]):
-                handle(item, request)
+            handle(item, request)
 
         def _review_action(self, key: PullKey, part: str | None, request: dict[str, Any]) -> Callable[[], None]:
             """What a review page asks to do. Raises ValueError, KeyError or TypeError when the request is malformed."""
@@ -624,11 +615,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._json(HTTPStatus.OK, {"message": message})
 
         def _snooze(self, item: TriagedPR, request: dict[str, Any]) -> None:
-            app.snoozes.snooze(item, app.store.snapshot().items)
+            with app.watch.acting_on([item.pr.url]):
+                app.snoozes.snooze(item, app.store.snapshot().items)
             self._json(HTTPStatus.OK, {})
 
         def _wake(self, item: TriagedPR, request: dict[str, Any]) -> None:
-            app.snoozes.wake(item.pr.url)
+            with app.watch.acting_on([item.pr.url]):
+                app.snoozes.wake(item.pr.url)
             self._json(HTTPStatus.OK, {})
 
         def _ask_again(self, item: TriagedPR, request: dict[str, Any]) -> None:
