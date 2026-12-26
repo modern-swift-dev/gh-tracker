@@ -30,7 +30,7 @@ from .github.details import DetailedPR, Details
 from .github.reviewing import Reviewing
 from .github.store import Store
 from .github.writes import NotDone, Refused, Writes
-from .model import Place, PullRequestState, Review, Side, Span, Thread, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
+from .model import Place, PullRequest, PullRequestState, Review, Side, Span, Thread, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
 from .moved import Move, moved_lines
 from .render import review_path
 from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
@@ -41,6 +41,7 @@ from .whitespace import WhitespaceView
 
 
 _MOST_SUBMODULE_LINES = 5000
+_NOT_FOUND = "GitHub didn’t answer, and {} can’t be found there. It may still show: look there before you send it again."
 _AT_ONCE = 4  # Repositories and descriptions fetched ahead at the same time.
 
 
@@ -344,7 +345,7 @@ class Reviews:
     def mark_viewed(self, key: PullKey, path: str, is_viewed: bool) -> None:
         """Raises NotSent."""
         try:
-            self._reviewing.mark_viewed(self._id(key), path, is_viewed)
+            self._reviewing.mark_viewed(self._pull(key).id, path, is_viewed)
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
 
@@ -475,11 +476,11 @@ class Reviews:
 
     def reply(self, key: PullKey, thread: str, comment: int, body: str) -> None:
         """Sends a reply to the thread that comment started. Raises NotSent, and keeps it."""
-        self._say(key, thread, body, partial(self._reviewing.reply, key.repo, key.number, self._id(key), comment))
+        self._say(key, thread, body, partial(self._writes.reply, self._pull(key), thread, comment))
 
     def comment(self, key: PullKey, body: str) -> None:
         """Sends a general comment. Raises NotSent, and keeps it."""
-        self._say(key, GENERAL_COMMENT, body, partial(self._reviewing.comment, key.repo, key.number, self._id(key)))
+        self._say(key, GENERAL_COMMENT, body, partial(self._writes.comment, self._pull(key)))
 
     def _say(self, key: PullKey, about: str, body: str, send: Callable[[str], None]) -> None:
         """Keeps it until it is sent."""
@@ -488,14 +489,14 @@ class Reviews:
         self._drafts.save_text(key.repo, key.number, self._title(key), about, body)
         try:
             send(body)
-        except FetchError as error:
-            raise NotSent(f"GitHub refused it: {error}") from error
+        except NotDone as error:
+            raise _not_sent(error, _NOT_FOUND.format("what you wrote")) from error
         self._drafts.save_text(key.repo, key.number, "", about, "", was=(body,))
 
     def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
         """Raises NotSent."""
         try:
-            self._reviewing.resolve(self._id(key), thread, is_resolved)
+            self._reviewing.resolve(self._pull(key).id, thread, is_resolved)
         except FetchError as error:
             raise NotSent(f"GitHub refused it: {error}") from error
 
@@ -509,7 +510,7 @@ class Reviews:
     def rerun(self, key: PullKey) -> str | None:
         """Re-runs the failed jobs of every GitHub Actions workflow that failed on the latest commit. Returns what GitHub
         refused, if some of it. Raises NotSent when nothing is re-run."""
-        pr_id = self._id(key)
+        pr_id = self._pull(key).id
         refusals: dict[WorkflowRun, str] = {}
         with self._rerunning:
             try:
@@ -560,7 +561,7 @@ class Reviews:
         try:
             self._writes.review(detailed.item.pr, verdict, summary, shown.new, placed)
         except NotDone as error:
-            raise _not_sent(error, "GitHub didn’t answer, and your review can’t be found there. It may still show: look there before you send it again.") from error
+            raise _not_sent(error, _NOT_FOUND.format("your review")) from error
         self._drafts.forget_sent(key.repo, key.number, summary, comments)
 
     def problem(self, key: PullKey, error: ReviewError) -> str:
@@ -572,11 +573,11 @@ class Reviews:
         cached = self._details.cached(key.repo, key.number)
         return cached.item if cached else self._store.snapshot().find(key.url), cached
 
-    def _id(self, key: PullKey) -> str:
+    def _pull(self, key: PullKey) -> PullRequest:
         """Raises NotSent."""
         item, _ = self._known(key)
         try:
-            return (item or self._read(key).item).pr.id
+            return (item or self._read(key).item).pr
         except ReviewError as error:
             raise NotSent(str(error)) from error
 

@@ -9,6 +9,8 @@ from html import unescape
 from .review_case import ME
 from .test_drafts import DraftCase
 
+UNANSWERED = "GitHub didn’t answer, and what you wrote can’t be found there. It may still show: look there before you send it again."
+
 
 class ConversationCase(DraftCase):
     def html(self) -> str:
@@ -101,3 +103,21 @@ class AnswerTests(ConversationCase):
         self.assertEqual(self.post("/review/acme/app/7/comment", {"body": " \n"})[0], 409)
         self.assertEqual(self.fetch("POST", "/review/acme/app/7/comment", {}, {"body": "x"})[0], 403)
         self.assertEqual(self.github.sent, [])
+
+    def test_one_that_is_there_when_githubs_answer_is_lost_counts_as_sent(self) -> None:
+        self.lose("comments")
+        self.github.reads_before_sent_shows = 1
+        self.assertEqual(self.post("/review/acme/app/7/comment", {"body": "Thanks\n"}), (200, {}))
+        self.assertEqual((len(self.github.sent), self.saved()), (1, ""))
+
+    def test_one_that_cannot_be_found_is_kept_and_can_be_sent_again(self) -> None:
+        self.refresh()
+        self.github.converse(7, ME, "Thanks")  # The same words, from GitHub's page.
+        self.lose("comments", arrives=False)
+        self.github.meanwhile = lambda: (self.github.converse(7, "bob", "Thanks"), self.github.converse(7, ME, "Anyone?"))
+        self.assertEqual(self.post("/review/acme/app/7/comment", {"body": "Thanks"}), (409, {"error": UNANSWERED}))
+        self.assertEqual((self.github.sent, self.saved()), ([], "Thanks"))
+        self.assertIn("Anyone?", str(self.store.snapshot().items))  # It was read again.
+        self.github.lost_answer = None
+        self.assertEqual(self.post("/review/acme/app/7/comment", {"body": "Thanks"}), (200, {}))
+        self.assertEqual((len(self.github.sent), self.saved()), (1, ""))

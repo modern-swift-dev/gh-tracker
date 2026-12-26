@@ -53,6 +53,24 @@ class Writes:
         except FetchError:
             pass  # It was sent all the same: the next fetch shows it.
 
+    def reply(self, pr: PullRequest, thread: str, comment: int, body: str) -> None:
+        """Answers in that thread, which that comment started. Raises NotDone."""
+        self._say(pr, thread, f"repos/{pr.repo}/pulls/{pr.number}/comments/{comment}/replies", body)
+
+    def comment(self, pr: PullRequest, body: str) -> None:
+        """Adds a general comment. Raises NotDone."""
+        self._say(pr, pr.id, f"repos/{pr.repo}/issues/{pr.number}/comments", body)
+
+    def _say(self, pr: PullRequest, where: str, address: str, body: str) -> None:
+        """`where` is the pull request, or a thread."""
+        is_new = self._newly_said(where)
+        try:
+            self._post(address, {"body": body})
+        except Unanswered:
+            self._find(where, lambda said: is_new(said) and said.state is None and _same_words(said.body, body))
+        finally:
+            self._reread(pr)
+
     def _review_at_once(self, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_lines: Sequence[tuple[Draft, Span]]) -> None:
         lines = [
             {"path": draft.path, "body": draft.body, "side": span.end.side.value, "line": span.end.line}

@@ -16,6 +16,7 @@ OLD = "".join(f"line {number}\n" for number in range(1, 41))
 # Lines 10 and 11 become 10, new and 11b; line 30 goes.
 NEW = OLD.replace("line 11\n", "new\nline 11b\n").replace("line 30\n", "")
 Place = tuple[str, int]
+LOST = "Could not run gh: timed out after 120 seconds"
 
 
 class DraftCase(ReviewCase):
@@ -48,6 +49,10 @@ class DraftCase(ReviewCase):
     def save(self, about: str, body: str, *was: str) -> tuple[int, dict[str, Any]]:
         """Saves a text as a page that has read `was`, or nothing."""
         return self.post("/review/acme/app/7/text", {"about": about, "body": body, "was": was or [""]})
+
+    def lose(self, *writes: str, arrives: bool = True, answer: str | FetchError = LOST) -> None:
+        """Loses GitHub's answer to those, which it took all the same if they arrived."""
+        self.github.lost, self.github.lost_answer, self.github.arrives = set(writes), answer, arrives
 
 
 class WriteTests(DraftCase):
@@ -209,15 +214,11 @@ class SendTests(DraftCase):
         self.assertEqual(self.drafts()["texts"], {"summary": "Longer, from another tab"})
 
 
-LOST = "Could not run gh: timed out after 120 seconds"
 UNANSWERED = "GitHub didn’t answer, and your review can’t be found there. It may still show: look there before you send it again."
 
 
 class LostAnswerTests(DraftCase):
     """GitHub's answer doesn't come back, and it may have taken the review all the same."""
-
-    def lose(self, *writes: str, arrives: bool = True, answer: str | FetchError = LOST) -> None:
-        self.github.lost, self.github.lost_answer, self.github.arrives = set(writes), answer, arrives
 
     def test_a_review_that_is_there_counts_as_sent(self) -> None:
         self.write("Why?")

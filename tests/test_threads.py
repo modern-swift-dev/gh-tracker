@@ -8,6 +8,7 @@ from html import unescape
 from typing import Any
 
 from .review_case import ME, Files, shown_query
+from .test_conversation import UNANSWERED
 from .test_drafts import NEW, OLD, DraftCase
 
 
@@ -221,6 +222,23 @@ class AnswerTests(ThreadCase):
         self.github.refusal = None
         self.reply()
         self.assertEqual(self.drafts()["texts"], {})
+
+    def test_a_reply_that_is_there_when_githubs_answer_is_lost_counts_as_sent(self) -> None:
+        self.lose("replies")
+        self.assertEqual(self.reply(), (200, {}))
+        self.assertEqual((len(self.github.sent), self.drafts()["texts"]), (1, {}))
+        self.assertIn("0 replies to you", self.get("/?view=reviews")[1])
+
+    def test_a_reply_that_cannot_be_found_is_kept_and_can_be_sent_again(self) -> None:
+        self.github.discuss(7, 100, ME, "I see")  # The same words, from GitHub's page.
+        self.github.discuss(7, 200, "bob", "Another thread")
+        self.lose("replies", arrives=False)
+        self.github.meanwhile = lambda: self.github.discuss(7, 200, ME, "I see")
+        self.assertEqual(self.reply(), (409, {"error": UNANSWERED}))
+        self.assertEqual((self.github.sent, self.drafts()["texts"]), ([], {"PRRT_100": "I see"}))
+        self.github.lost_answer = None
+        self.assertEqual(self.reply(), (200, {}))
+        self.assertEqual((len(self.github.sent), self.drafts()["texts"]), (1, {}))
 
     def test_resolving_that_fails(self) -> None:
         self.github.refusal = "Resource not accessible"

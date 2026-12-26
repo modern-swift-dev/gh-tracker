@@ -1,4 +1,4 @@
-"""What you do in a review, on GitHub: comment, resolve threads, mark files as viewed, ask for another."""
+"""What you do in a review, on GitHub: resolve threads, mark files as viewed, ask for another."""
 
 from __future__ import annotations
 
@@ -22,16 +22,6 @@ class Reviewing:
             self._store.reread([pr.id])
         except FetchError:
             pass  # They were asked all the same: the next fetch shows it.
-
-    def reply(self, repo: str, number: int, pr_id: str, comment: int, body: str) -> None:
-        """Answers in the thread that comment started. Raises FetchError when GitHub refuses."""
-        self._gh.post((f"repos/{repo}/pulls/{number}/comments/{comment}/replies",), {"body": body})
-        self._reread_after_change(pr_id)
-
-    def comment(self, repo: str, number: int, pr_id: str, body: str) -> None:
-        """Adds a general comment. Raises FetchError when GitHub refuses."""
-        self._gh.post((f"repos/{repo}/issues/{number}/comments",), {"body": body})
-        self._reread_after_change(pr_id)
 
     def resolve(self, pr_id: str, thread: str, is_resolved: bool) -> None:
         """Marks a thread as resolved or not. Raises FetchError when GitHub refuses."""

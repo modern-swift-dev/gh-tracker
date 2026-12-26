@@ -360,7 +360,7 @@ GitHub only takes comments on the lines its own diff shows: the changed ones and
 
 What others said is on the lines it is about, with every comment as GitHub rendered it. A resolved thread is folded; click it to read it. An **outdated** one, whose code changed since, is marked and shows [what its lines became](#what-its-lines-became). When its line is gone, it is at the top of its file, and when its file is, above the files.
 
-`r` replies to the current thread: the one on the current line, or else on screen, the last you went to or the first. A reply is saved as you type, like your comments. **Reply on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review; **Resolve** and **Unresolve** do too. When GitHub refuses, the thread says why and your reply stays.
+`r` replies to the current thread: the one on the current line, or else on screen, the last you went to or the first. A reply is saved as you type, like your comments. **Reply on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review; **Resolve** and **Unresolve** do too. When GitHub refuses, the thread says why and your reply stays. When its answer is lost, that goes as for [a review](#sending-your-review).
 
 The number of threads and of unresolved ones is on the right, and clicking it goes to the next one. The first 100 threads are read, and the first 100 comments of each: when there are more, the page says so and links to GitHub. On the list, a comment on code opens the review at its thread.
 
@@ -377,7 +377,7 @@ An outdated thread shows what changed on its lines, and right beside them, from 
 
 Beside the diff, under the description, is what was said of the pull request as a whole: general comments, and the reviews with a text or a verdict, oldest first. `h` closes and opens it all, and the diff stays where it was. Bots' comments are marked, and the button at the top hides them, in every review; this browser remembers it. The last 100 comments and the last 100 reviews are read: when there are more, the page says so and links to GitHub. On the list, a general comment opens the review at it, with a link to GitHub next to it.
 
-The form at the end adds a general comment. It is saved as you type, like your other comments, and **Comment on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review. When GitHub refuses, the form says why and your comment stays.
+The form at the end adds a general comment. It is saved as you type, like your other comments, and **Comment on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review. When GitHub refuses, the form says why and your comment stays. When its answer is lost, that goes as for [a review](#sending-your-review).
 
 ### What agents find
 
@@ -500,8 +500,8 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `command.py`: runs `gh`
   - `store.py`: runs the searches, and caches your pull requests
   - `details.py`: what a review page needs of a pull request besides code, cached too
-  - `writes.py`: sends reviews, and tells GitHub's refusals from its lost answers
-  - `reviewing.py`: sends comments, resolves threads, marks files as viewed, and asks for another review
+  - `writes.py`: sends reviews, replies and comments, and tells GitHub's refusals from its lost answers
+  - `reviewing.py`: resolves threads, marks files as viewed, and asks for another review
   - `checks.py`: reads checks, finds out why one failed, and re-runs them
   - `merging.py`: merges, through the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server

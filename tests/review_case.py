@@ -210,8 +210,13 @@ class GitHub(Gh):
                 reviews.append(last | {"state": "PENDING", "body": ""})
         if self.pending:
             reviews.append({"id": self.pending_id, "author": user(ME), "state": "PENDING", "body": ""})
-        comments, reviews = ([{"id": node["id"], "viewerDidAuthor": (node["author"] or {}).get("login") == ME, "body": node["body"]} | ({"state": node["state"]} if "state" in node else {}) for node in nodes] for nodes in (comments, reviews))
-        return _answer({"node": {"comments": {"nodes": comments}} | ({"reviews": {"nodes": reviews}} if details else {})})
+
+
+        def said(node: dict[str, Any], *more: str) -> dict[str, Any]:
+            return {"viewerDidAuthor": node["author"] == user(ME)} | {name: node[name] for name in ("id", "body", *more)}
+
+        found: dict[str, Any] = {"comments": {"nodes": [said(node) for node in comments]}}
+        return _answer({"node": found | ({"reviews": {"nodes": [said(node, "state") for node in reviews]}} if details else {})})
 
     def _posted(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
