@@ -27,9 +27,8 @@ from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
 from .github.merging import Merging
-from .github.reviewing import Reviewing
 from .github.store import Snapshot, Store
-from .github.writes import Writes
+from .github.writes import NotDone, Writes
 from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
@@ -69,7 +68,7 @@ _ASSET_TYPES = {
 class App:
     config: Config
     store: Store
-    reviewing: Reviewing
+    writes: Writes
     snoozes: Snoozes
     reviews: Reviews
     merges: Merges
@@ -89,8 +88,9 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
     worktrees = Worktrees(config.workdir_template, build_dir, clones, lfs)
     drafts = Drafts(drafts_dir)
     details = Details(store.gh, store, build_dir, config.long_lived_branches)
-    reviewing = Reviewing(store.gh, store)
-    reviews = Reviews(store, details, Writes(store.gh, store, details), reviewing, Checks(store.gh, store), clones, worktrees, lfs, drafts, build_dir / "runs")
+    checks = Checks(store.gh)
+    writes = Writes(store.gh, store, details, checks)
+    reviews = Reviews(store, details, writes, checks, clones, worktrees, lfs, drafts, build_dir / "runs")
     snoozes = Snoozes(build_dir / "snoozed.json")
     watch = Watch(store, snoozes, notifier.notify if notifier else lambda notification: None)
     store.on_page_saved = reviews.prefetch_in_background
@@ -98,7 +98,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
     return App(
         config=config,
         store=store,
-        reviewing=reviewing,
+        writes=writes,
         snoozes=snoozes,
         reviews=reviews,
         merges=Merges(store, Merging(store.gh, config.long_lived_branches), drafts, build_dir / "runs"),
@@ -640,11 +640,10 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 if not logins:
                     self._json(HTTPStatus.CONFLICT, {"error": "Nobody left to ask: this changed on GitHub since. Reload the page."})
                     return
-                app.reviewing.ask_to_review_again(item.pr, logins)
             except FetchError as e:
-                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"Could not ask for a review: {e}"})
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"GitHub can’t be reached: {e}"})
                 return
-            self._json(HTTPStatus.OK, {})
+            self._change(partial(app.reviews.ask_again, item, logins))
 
         def _host_ok(self) -> bool:
             # Rejects DNS-rebinding attacks, where another site's name resolves to 127.0.0.1.

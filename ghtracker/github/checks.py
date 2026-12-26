@@ -1,25 +1,19 @@
-"""The checks of a pull request: which there are, why one failed, and running them again."""
+"""The checks of a pull request: which there are, and why one failed."""
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection
 from http import HTTPStatus
 
 from ..logs import end_of_step, failed_step
-from ..model import Check, Job, WorkflowRun, parse_checks
+from ..model import Check, parse_checks
 from .command import UNREADABLE, FetchError, Gh, refusal, unreadable
-from .store import Store
-
-_RERUN_READS = 6  # How many times checks that are re-run are read, at most, until they show it.
-_RERUN_WAIT_SECONDS = 1.0  # Checks can still show as failed for a moment after they are re-run.
 
 
 class Checks:
-    def __init__(self, gh: Gh, store: Store) -> None:
+    def __init__(self, gh: Gh) -> None:
         self._gh = gh
-        self._store = store
 
     def all(self, pr_id: str) -> tuple[Check, ...]:
         """Every check of the pull request's latest commit. Asks GitHub each time. Raises FetchError."""
@@ -59,23 +53,6 @@ class Checks:
         if step is None:
             raise no_step
         return end_of_step(log, step)
-
-    def rerun_failed_jobs(self, repo: str, run: WorkflowRun) -> None:
-        """Raises FetchError when GitHub refuses."""
-        self._gh.post((f"repos/{repo}/actions/runs/{run.id}/rerun-failed-jobs",), {})
-
-    def reread_after_rerun(self, pr_id: str, failed: Collection[Job]) -> None:
-        """Reads the pull request again once GitHub shows new jobs in place of those that failed, or after a few seconds:
-        it shows none at first. When that fails, the next fetch does it."""
-        old, waited_for = {job.id for job in failed}, {(job.run.id, job.name) for job in failed}
-        try:
-            for _ in range(_RERUN_READS):
-                if waited_for <= {(check.job.run.id, check.job.name) for check in self.all(pr_id) if check.job and check.job.id not in old}:
-                    break
-                self._gh.wait(_RERUN_WAIT_SECONDS)
-            self._store.reread([pr_id])
-        except FetchError:
-            pass
 
 
 def _not_downloaded(error: FetchError) -> FetchError:

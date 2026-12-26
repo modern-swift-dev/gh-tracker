@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..model import PullRequestDetails, parse_details, parse_pull_request
+from ..model import PullRequestDetails, ViewedState, parse_details, parse_pull_request
 from ..triage import Role, TriagedPR, triage
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
 from .store import Store, digest_of, write
@@ -61,6 +61,22 @@ class Details:
             return self._detailed(repo, number, content) if content["queries"] == self._digest() else None
         except (OSError, *UNREADABLE):
             return None
+
+    def viewed(self, repo: str, number: int) -> dict[str, ViewedState]:
+        """Whether you marked each file of the pull request as viewed, by path. Asks GitHub each time. Raises FetchError."""
+        owner, name = repo.split("/")
+        states: dict[str, ViewedState] = {}
+        after: tuple[str, ...] = ()
+        while True:
+            data, _ = self._gh.graphql("viewed.graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}", *after)
+            try:
+                files = data["repository"]["pullRequest"]["files"]
+                states |= {node["path"]: ViewedState(node["viewerViewedState"]) for node in files["nodes"]}
+                if not files["pageInfo"]["hasNextPage"]:
+                    return states
+                after = ("-f", f"after={files['pageInfo']['endCursor']}")
+            except UNREADABLE as error:
+                raise unreadable(error) from error
 
     def prune(self, urls: Collection[str], now: float) -> None:
         """Forgets the pull requests read over two weeks ago, but for those at `urls`."""

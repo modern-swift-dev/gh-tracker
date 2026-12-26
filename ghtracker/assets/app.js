@@ -293,7 +293,13 @@
   setInterval(() => document.visibilityState === "visible" && check(), 60 * 1000);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && check());
 
-  // Buttons that change a pull request's row, and reload the page to show it.
+  // Buttons that change a pull request's row, and reload the page to show it: also when it wasn't done, or GitHub's
+  // answer was lost, as the row was read again.
+  const showChange = (error, button) => {
+    if (!(error instanceof TypeError)) return notifyAfterReload(error.message);
+    notify(error.message, true); // No answer: nothing changed.
+    button.disabled = false;
+  };
   const onRowButton = (selector, path, confirmation) => {
     for (const button of document.querySelectorAll(selector)) {
       button.addEventListener("click", async () => {
@@ -304,8 +310,7 @@
           await post(path, { url });
           location.reload();
         } catch (error) {
-          notify(error.message, true);
-          button.disabled = false;
+          showChange(error, button);
         }
       });
     }
@@ -321,8 +326,7 @@
         const { problem } = await post(`${button.closest(".pr").dataset.review}/rerun`);
         problem ? notifyAfterReload(problem) : location.reload();
       } catch (error) {
-        notify(error.message, true);
-        button.disabled = false;
+        showChange(error, button);
       }
     });
   }

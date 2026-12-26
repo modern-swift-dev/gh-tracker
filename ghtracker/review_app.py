@@ -27,7 +27,6 @@ from .git.worktrees import Worktrees
 from .github.checks import Checks
 from .github.command import FetchError
 from .github.details import DetailedPR, Details
-from .github.reviewing import Reviewing
 from .github.store import Store
 from .github.writes import NotDone, Refused, Writes
 from .model import Place, PullRequest, PullRequestState, Review, Side, Span, Thread, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
@@ -41,6 +40,7 @@ from .whitespace import WhitespaceView
 
 
 _MOST_SUBMODULE_LINES = 5000
+_UNANSWERED = "GitHub didn’t answer. What you see now is what it has: try again if that isn’t what you asked for."
 _NOT_FOUND = "GitHub didn’t answer, and {} can’t be found there. It may still show: look there before you send it again."
 _AT_ONCE = 4  # Repositories and descriptions fetched ahead at the same time.
 
@@ -70,11 +70,10 @@ class NotSent(Exception):
 
 
 class Reviews:
-    def __init__(self, store: Store, details: Details, writes: Writes, reviewing: Reviewing, checks: Checks, clones: Clones, worktrees: Worktrees, lfs: LfsDownloads, drafts: Drafts, runs_dir: Path) -> None:
+    def __init__(self, store: Store, details: Details, writes: Writes, checks: Checks, clones: Clones, worktrees: Worktrees, lfs: LfsDownloads, drafts: Drafts, runs_dir: Path) -> None:
         self._store = store
         self._details = details
         self._writes = writes
-        self._reviewing = reviewing
         self._checks = checks
         self._clones = clones
         self._worktrees = worktrees
@@ -337,7 +336,7 @@ class Reviews:
     def viewed(self, key: PullKey) -> dict[str, Any]:
         """The files you marked as viewed on GitHub, and those that changed since you did. Raises ReviewError."""
         try:
-            states = self._reviewing.viewed(key.repo, key.number)
+            states = self._details.viewed(key.repo, key.number)
         except FetchError as error:
             raise ReviewError(f"Which files you viewed couldn’t be read from GitHub: {error}") from error
         return {name: [file_key(path) for path, state in states.items() if state is wanted] for name, wanted in (("viewed", ViewedState.VIEWED), ("changed", ViewedState.DISMISSED))}
@@ -345,9 +344,9 @@ class Reviews:
     def mark_viewed(self, key: PullKey, path: str, is_viewed: bool) -> None:
         """Raises NotSent."""
         try:
-            self._reviewing.mark_viewed(self._pull(key).id, path, is_viewed)
-        except FetchError as error:
-            raise NotSent(f"GitHub refused it: {error}") from error
+            self._writes.mark_viewed(self._pull(key), path, is_viewed)
+        except NotDone as error:
+            raise _not_sent(error, _UNANSWERED) from error
 
     def drafts(self, key: PullKey, shown: Shown | None) -> dict[str, Any]:
         """What you wrote and haven't sent: with the whole diff the page shows, on its lines, or lost when they changed."""
@@ -496,9 +495,16 @@ class Reviews:
     def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
         """Raises NotSent."""
         try:
-            self._reviewing.resolve(self._pull(key).id, thread, is_resolved)
-        except FetchError as error:
-            raise NotSent(f"GitHub refused it: {error}") from error
+            self._writes.resolve(self._pull(key), thread, is_resolved)
+        except NotDone as error:
+            raise _not_sent(error, _UNANSWERED) from error
+
+    def ask_again(self, item: TriagedPR, logins: Sequence[str]) -> None:
+        """Asks those reviewers for another review. Raises NotSent."""
+        try:
+            self._writes.ask_again(item.pr, logins)
+        except NotDone as error:
+            raise _not_sent(error, _UNANSWERED) from error
 
     def log(self, key: PullKey, job: int) -> dict[str, str]:
         """Why a GitHub Actions job of the pull request's repository failed. Raises ReviewError."""
@@ -509,12 +515,11 @@ class Reviews:
 
     def rerun(self, key: PullKey) -> str | None:
         """Re-runs the failed jobs of every GitHub Actions workflow that failed on the latest commit. Returns what GitHub
-        refused, if some of it. Raises NotSent when nothing is re-run."""
-        pr_id = self._pull(key).id
-        refusals: dict[WorkflowRun, str] = {}
+        refused or didn't answer about, if some of it. Raises NotSent when nothing is known to be re-run."""
+        pr = self._pull(key)
         with self._rerunning:
             try:
-                jobs = failed_jobs(self._checks.all(pr_id))
+                jobs = failed_jobs(self._checks.all(pr.id))
             except FetchError as error:
                 raise NotSent(f"GitHub can’t be reached: {error}") from error
             failed = runs_of(jobs)
@@ -524,17 +529,17 @@ class Reviews:
                 raise NotSent(obstacle)
             if not (runs := [run for run in failed if (run.id, run.attempt) not in self._reran]):
                 raise NotSent("They were re-run already. GitHub is about to show them as running.")
-            for run in runs:
-                try:
-                    self._checks.rerun_failed_jobs(key.repo, run)
-                    self._reran.add((run.id, run.attempt))
-                except FetchError as error:
-                    refusals[run] = str(error)
-        refused = " ".join(f"GitHub refused to re-run {run.workflow}: {sentence(reason) if len(refusals) > 1 else reason}" for run, reason in refusals.items())
-        if len(refusals) == len(runs):
-            raise NotSent(refused)
-        self._checks.reread_after_rerun(pr_id, [job for job in jobs if job.run in runs and job.run not in refusals])
-        return refused or None
+            self._reran |= {(run.id, run.attempt) for run in runs}
+        problems = self._writes.rerun(pr, [job for job in jobs if job.run in runs])
+        with self._rerunning:
+            self._reran -= {(run.id, run.attempt) for run in problems}
+        said = [f"GitHub refused to re-run {run.workflow}: {error}" for run, error in problems.items() if isinstance(error, Refused)]
+        if unanswered := [run.workflow for run, error in problems.items() if not isinstance(error, Refused)]:
+            said.append(f"GitHub didn’t say whether it re-ran {', '.join(unanswered)}: {'its' if len(unanswered) == 1 else 'their'} checks show it.")
+        text = " ".join(map(sentence, said)) if len(said) > 1 else "".join(said)
+        if len(problems) == len(runs):
+            raise NotSent(text)
+        return text or None
 
     def send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], shown: Shown, despite_new_commits: bool) -> None:
         """Sends your review to GitHub, with the comments you wrote, on the commit that `shown`, the whole diff, ends at.

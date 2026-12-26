@@ -114,7 +114,7 @@ class GitHub(Gh):
         self.refused_stack: str | None = None  # Why it refuses to change them, if it does.
         self.failed_merge: str | None = None  # Why merging fails, once it was accepted.
         self.lost_answer: str | FetchError | None = None  # What gh says when it loses the answer to what was posted and accepted, if it does.
-        self.lost = {"merge-async", "move"}  # What that is about: the ends of REST addresses, and operations of queries/send.graphql.
+        self.lost = {"merge-async", "move"}  # What that is about: REST addresses or their ends, and operations of queries/send.graphql.
         self.arrives = True  # Whether GitHub did it. Otherwise it never got there.
         self.meanwhile: Callable[[], object] = lambda: None  # What happens there then.
         self.unreadable: str | None = None  # The one of queries/ it doesn't answer.
@@ -190,7 +190,7 @@ class GitHub(Gh):
     def _post_or_lose(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
         name = body["operationName"] if path == "graphql" else "move" if command[command.index("--method") + 1] == "PATCH" else path.rpartition("/")[2]
-        lost = self.lost_answer if name in self.lost else None
+        lost = self.lost_answer if {name, path} & self.lost else None
         answer = self._posted(command, body) if lost is None or self.arrives else b""
         if lost is not None:
             self.meanwhile()
@@ -238,6 +238,9 @@ class GitHub(Gh):
             return b"{}"
         if "/issues/" in path:
             self.converse(int(path.split("/")[4]), ME, body["body"])
+            return b"{}"
+        if path.endswith("/requested_reviewers"):
+            self.nodes[int(path.split("/")[4])]["reviewRequests"]["nodes"] += [{"requestedReviewer": user(login)} for login in body["reviewers"]]
             return b"{}"
         self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"], body["body"])
         return b"{}"

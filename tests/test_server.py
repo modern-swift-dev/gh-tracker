@@ -404,7 +404,7 @@ class ServerTests(unittest.TestCase):
 
         body = {"url": "https://github.com/acme/app/pull/1"}
         self.assertEqual(self.post("/ask-again", body)[0], 200)
-        self.assertEqual(gh.posted, [("gh", "api", "--method", "POST", "repos/acme/app/pulls/1/requested_reviewers", "-f", "reviewers[]=alice")])
+        self.assertEqual(gh.posted, [("repos/acme/app/pulls/1/requested_reviewers", {"reviewers": ["alice"]})])
         self.assertNotIn("to review again", self.request("GET", "/", host)[1])  # Read again right after.
         self.assertEqual(self.post("/ask-again", body)[0], 409)  # Nobody left to ask.
         self.assertEqual(len(gh.posted), 1)
@@ -760,14 +760,14 @@ class _Rereading(_FakeGitHub):
     def __init__(self, queries_dir: Path) -> None:
         super().__init__(queries_dir)
         self.nodes: list[dict[str, Any]] = []
-        self.posted: list[tuple[str, ...]] = []
+        self.posted: list[tuple[str, dict[str, Any]]] = []
 
     def wait(self, seconds: float) -> None:
         pass
 
     def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         if "POST" in command:
-            self.posted.append(command)
+            self.posted.append((command[command.index("--input") - 1], json.loads(stdin or b"")))
             return b"{}"
         if "ids[]=PR_1" in command and self.nodes:
             return _answer({"nodes": [self.nodes.pop(0)]})

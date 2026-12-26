@@ -117,7 +117,7 @@ When there is nothing to show, the page says why:
 
 - **GitHub Actions only:** GitHub keeps re-running other services' checks for the apps that made them. Without a failing check from GitHub Actions, there is no button.
 - **While one of those workflows is still running,** the button is off and says which one: GitHub only re-runs a workflow once it ends.
-- **When GitHub refuses,** the page says why, and which workflows if it took the others. It re-runs a workflow for up to 30 days after its first run, at most 50 times, and only if you can write to the repository.
+- **When GitHub refuses,** the page says why, and which workflows if it took the others. When its answer is lost, the page says so, and shows the checks as they are now. It re-runs a workflow for up to 30 days after its first run, at most 50 times, and only if you can write to the repository.
 
 #### Merge
 
@@ -338,7 +338,7 @@ They do nothing while you type in a field, and only `v` sends anything to GitHub
 
 ### Viewed files
 
-`v`, or **Viewed** next to a file's name, marks the file as viewed and folds it. The list of files says how many are left. The marks are GitHub's own, read each time you open a review and written at once, so they are the same there; gh-tracker keeps no copy. A file that changed since you viewed it says so, and the others stay viewed. GitHub takes a mark for the latest commit: when new ones arrived, `v` offers to go there first. When GitHub refuses a mark, it is put back and the page says why.
+`v`, or **Viewed** next to a file's name, marks the file as viewed and folds it. The list of files says how many are left. The marks are GitHub's own, read each time you open a review and written at once, so they are the same there; gh-tracker keeps no copy. A file that changed since you viewed it says so, and the others stay viewed. GitHub takes a mark for the latest commit: when new ones arrived, `v` offers to go there first. When GitHub refuses a mark, it is put back and the page says why. When its answer is lost, the marks are read again.
 
 ### Commenting
 
@@ -360,7 +360,7 @@ GitHub only takes comments on the lines its own diff shows: the changed ones and
 
 What others said is on the lines it is about, with every comment as GitHub rendered it. A resolved thread is folded; click it to read it. An **outdated** one, whose code changed since, is marked and shows [what its lines became](#what-its-lines-became). When its line is gone, it is at the top of its file, and when its file is, above the files.
 
-`r` replies to the current thread: the one on the current line, or else on screen, the last you went to or the first. A reply is saved as you type, like your comments. **Reply on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review; **Resolve** and **Unresolve** do too. When GitHub refuses, the thread says why and your reply stays. When its answer is lost, that goes as for [a review](#sending-your-review).
+`r` replies to the current thread: the one on the current line, or else on screen, the last you went to or the first. A reply is saved as you type, like your comments. **Reply on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review; **Resolve** and **Unresolve** do too. When GitHub refuses, the thread says why and your reply stays. When its answer is lost, that goes as for [a review](#sending-your-review), and the thread is read again.
 
 The number of threads and of unresolved ones is on the right, and clicking it goes to the next one. The first 100 threads are read, and the first 100 comments of each: when there are more, the page says so and links to GitHub. On the list, a comment on code opens the review at its thread.
 
@@ -500,9 +500,8 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `command.py`: runs `gh`
   - `store.py`: runs the searches, and caches your pull requests
   - `details.py`: what a review page needs of a pull request besides code, cached too
-  - `writes.py`: sends reviews, replies and comments, and tells GitHub's refusals from its lost answers
-  - `reviewing.py`: resolves threads, marks files as viewed, and asks for another review
-  - `checks.py`: reads checks, finds out why one failed, and re-runs them
+  - `writes.py`: what you do there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review and re-runs checks. It tells GitHub's refusals from its lost answers
+  - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: merges, through the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server
 - `ghtracker/config.py`: reads your [configuration](#configuration): settings, agents and actions

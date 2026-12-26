@@ -1230,22 +1230,21 @@
     if (!thread) return say("No thread on screen to reply to.");
     openReply(thread).focus();
   };
-  // Changes one on GitHub, which then says how it is.
+  // Changes one on GitHub, which then says how it is: also when it refused, or its answer was lost.
   const change = async (thread, button, part, body) => {
-    const refusal = thread.box.querySelector(".refusal");
     button.disabled = true;
-    refusal.hidden = true;
+    thread.box.querySelector(".refusal").hidden = true;
     let problem = null;
     try {
-      const answer = await post(part, { thread: thread.id, ...body });
-      if (!answer.ok) problem = answer.error;
+      problem = (await post(part, { thread: thread.id, ...body })).error ?? null;
+      await loadDetails();
     } catch {
       problem = SILENT;
     }
     button.disabled = false;
+    const refusal = (threads.get(thread.id) ?? thread).box.querySelector(".refusal");
     refusal.textContent = problem ?? "";
     refusal.hidden = !problem;
-    if (!problem) await loadDetails();
     return !problem;
   };
   const sendReply = async (thread) => {
@@ -1299,8 +1298,8 @@
     if (!rerun) return;
     rerun.disabled = true;
     const answer = await post("rerun", {}).catch(() => ({ error: SILENT }));
-    if (answer.ok) await loadDetails();
-    else rerun.disabled = false;
+    rerun.disabled = false;
+    if ("ok" in answer) await loadDetails(); // Also when it wasn't done: GitHub can have more to say.
     const problem = answer.error ?? answer.problem;
     const refusal = $("details").querySelector(".rerunning + .refusal");
     if (problem && !refusal) say(problem);
@@ -1333,7 +1332,7 @@
     submit.disabled = area.readOnly = false;
     refusal.textContent = problem ?? "";
     refusal.hidden = !problem;
-    if (!problem) await loadDetails();
+    if (problem !== SILENT) await loadDetails();
   };
   general.addEventListener("input", (event) => generalSaving.change(event.target.value));
   general.addEventListener("submit", (event) => {
@@ -1462,6 +1461,10 @@
     box.disabled = false;
     if (!problem) return;
     mark(!isViewed, wasChanged);
+    if (problem !== SILENT) { // GitHub can have taken it, when its answer was lost.
+      await loadViewed();
+      mark(viewed.has(name), changedSince.has(name));
+    }
     say(problem);
   };
   diff.addEventListener("change", (event) => event.target.matches(".viewed input") && markViewed(event.target.closest(".file")));
