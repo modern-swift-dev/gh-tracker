@@ -67,6 +67,11 @@ class Verdict(StrEnum):
     REQUEST_CHANGES = "REQUEST_CHANGES"
     COMMENT = "COMMENT"
 
+    @property
+    def state(self) -> ReviewState:
+        """Of a review with it."""
+        return {Verdict.APPROVE: ReviewState.APPROVED, Verdict.REQUEST_CHANGES: ReviewState.CHANGES_REQUESTED, Verdict.COMMENT: ReviewState.COMMENTED}[self]
+
 
 class RollupState(_GraphQLEnum):
     ERROR = "ERROR"
@@ -400,6 +405,15 @@ class Remark:
 
 
 @dataclass(frozen=True)
+class Said:
+    """A comment or a review of yours, to find what was just sent."""
+
+    id: str
+    body: str
+    state: ReviewState | None  # None for a comment.
+
+
+@dataclass(frozen=True)
 class SearchResult:
     viewer: str
     pull_requests: tuple[PullRequest, ...]
@@ -653,6 +667,12 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
         threads=tuple(thread for n in _nodes(node["reviewThreads"]) if (thread := _thread(n)).comments), thread_count=node["reviewThreads"]["totalCount"],
         conversation=_conversation(node), has_older_remarks=any(node[kind]["totalCount"] > len(_nodes(node[kind])) for kind in ("comments", "reviews")),
     )
+
+
+def parse_said(node: dict[str, Any]) -> tuple[Said, ...]:
+    """Reads what queries/sent.graphql gives: only yours."""
+    said = (*_nodes(node["comments"]), *_nodes(node.get("reviews")))
+    return tuple(Said(n["id"], n["body"], ReviewState(n["state"]) if "state" in n else None) for n in said if n["viewerDidAuthor"])
 
 
 def _conversation(node: dict[str, Any]) -> tuple[Remark, ...]:

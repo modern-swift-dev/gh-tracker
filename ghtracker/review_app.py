@@ -29,6 +29,7 @@ from .github.command import FetchError
 from .github.details import DetailedPR, Details
 from .github.reviewing import Reviewing
 from .github.store import Store
+from .github.writes import NotDone, Refused, Writes
 from .model import Place, PullRequestState, Review, Side, Span, Thread, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
 from .moved import Move, moved_lines
 from .render import review_path
@@ -68,9 +69,10 @@ class NotSent(Exception):
 
 
 class Reviews:
-    def __init__(self, store: Store, details: Details, reviewing: Reviewing, checks: Checks, clones: Clones, worktrees: Worktrees, lfs: LfsDownloads, drafts: Drafts, runs_dir: Path) -> None:
+    def __init__(self, store: Store, details: Details, writes: Writes, reviewing: Reviewing, checks: Checks, clones: Clones, worktrees: Worktrees, lfs: LfsDownloads, drafts: Drafts, runs_dir: Path) -> None:
         self._store = store
         self._details = details
+        self._writes = writes
         self._reviewing = reviewing
         self._checks = checks
         self._clones = clones
@@ -556,9 +558,9 @@ class Reviews:
         if lost := len(comments) - len(placed):
             raise NotSent(f"{lost} of your comments {'is' if lost == 1 else 'are'} on lines that changed since. Place them again, move them to the summary or delete them first.")
         try:
-            self._reviewing.send_review(key.repo, key.number, details.id, verdict, summary, shown.new, placed)
-        except FetchError as error:
-            raise NotSent(f"GitHub refused it: {error}") from error
+            self._writes.review(detailed.item.pr, verdict, summary, shown.new, placed)
+        except NotDone as error:
+            raise _not_sent(error, "GitHub didn’t answer, and your review can’t be found there. It may still show: look there before you send it again.") from error
         self._drafts.forget_sent(key.repo, key.number, summary, comments)
 
     def problem(self, key: PullKey, error: ReviewError) -> str:
@@ -631,6 +633,11 @@ class Reviews:
 
 def sentence(text: str) -> str:
     return text if text.endswith(".") else text + "."
+
+
+def _not_sent(error: NotDone, unanswered: str) -> NotSent:
+    """What the page says: GitHub's reason when it refused, or `unanswered`."""
+    return NotSent(f"GitHub refused it: {error}" if isinstance(error, Refused) else unanswered)
 
 
 def _lines_json(span: Span | None, code: Sequence[str]) -> dict[str, Any]:

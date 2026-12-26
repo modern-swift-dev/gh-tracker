@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from collections.abc import Callable
 from copy import deepcopy
 from html import unescape
 from http.client import HTTPConnection
@@ -99,6 +100,7 @@ class GitHub(Gh):
         self.viewed_files: dict[str, str] = {}  # Each file's viewed state, in the one pull request asked about.
         self.refused: str | None = None  # The one operation of queries/send.graphql it refuses; None for all.
         self.pending: dict[str, Any] | None = None  # The review started there and not submitted.
+        self.pending_id = "PRR_0"
         self.refused_runs: dict[int, str] = {}  # Workflow runs it refuses to re-run, and why.
         self.reads_before_rerun_shows = 0  # How many times a pull request's checks are read without those that were just re-run, as GitHub does.
         self.shows_old_failures = False  # Whether they are still there meanwhile.
@@ -111,7 +113,12 @@ class GitHub(Gh):
         self.stacks: dict[int, list[int]] = {}  # Those it knows, bottom first.
         self.refused_stack: str | None = None  # Why it refuses to change them, if it does.
         self.failed_merge: str | None = None  # Why merging fails, once it was accepted.
-        self.lost_answer: str | None = None  # What gh says when it loses the answer to a merge or a move that was accepted, if it does.
+        self.lost_answer: str | FetchError | None = None  # What gh says when it loses the answer to what was posted and accepted, if it does.
+        self.lost = {"merge-async", "move"}  # What that is about: the ends of REST addresses, and operations of queries/send.graphql.
+        self.arrives = True  # Whether GitHub did it. Otherwise it never got there.
+        self.meanwhile: Callable[[], object] = lambda: None  # What happens there then.
+        self.unreadable: str | None = None  # The one of queries/ it doesn't answer.
+        self.reads_before_sent_shows = 0  # How many times what you said is read as it was, after that.
         self.unsaid_bases: str | None = None  # Why it doesn't say what was merged from the branches others are based on, if it doesn't.
         self.says_other_bases = False  # Whether it answers the rest of that question then.
         self.deleted_branches: set[str] = set()  # Those that merged pull requests went into.
@@ -128,7 +135,7 @@ class GitHub(Gh):
         if self.down:
             raise FetchError(self.down)
         if "--input" in command:
-            return self._posted(command, json.loads(stdin or b""))
+            return self._post_or_lose(command, json.loads(stdin or b""))
         if "user/teams" in command:
             if self.teams is None:
                 raise FetchError("gh: Bad Gateway (HTTP 502)")
@@ -140,10 +147,14 @@ class GitHub(Gh):
         if match := re.fullmatch(r"repos/acme/app/actions/jobs/(\d+)(/logs)?", command[-1]):
             return self._job(int(match[1]), command) if match[2] is None else self._log(int(match[1]), command)
         variables = dict(part.split("=", 1) for part in command if "=" in part)
+        if self.unreadable and variables["query"].endswith(self.unreadable):
+            raise FetchError("gh: Bad Gateway (HTTP 502)")
         if variables["query"].endswith("viewed.graphql"):
             start, files = int(variables.get("after", "0")), list(self.viewed_files.items())
             page = {"hasNextPage": start + 2 < len(files), "endCursor": str(start + 2)}
             return _answer({"repository": {"pullRequest": {"files": {"pageInfo": page, "nodes": [{"path": path, "viewerViewedState": state} for path, state in files[start : start + 2]]}}}})
+        if variables["query"].endswith("sent.graphql"):
+            return self._sent_by_you(variables["id"])
         if variables["query"].endswith("review.graphql"):
             number = int(variables["number"])
             self.reads.append(number)
@@ -176,6 +187,32 @@ class GitHub(Gh):
     def wait(self, seconds: float) -> None:
         pass
 
+    def _post_or_lose(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
+        path = command[command.index("--input") - 1]
+        name = body["operationName"] if path == "graphql" else "move" if command[command.index("--method") + 1] == "PATCH" else path.rpartition("/")[2]
+        lost = self.lost_answer if name in self.lost else None
+        answer = self._posted(command, body) if lost is None or self.arrives else b""
+        if lost is not None:
+            self.meanwhile()
+            raise lost if isinstance(lost, FetchError) else FetchError(lost)
+        return answer
+
+    def _sent_by_you(self, id: str) -> bytes:
+        """What you said on a pull request, or in a thread. What was said last can take a while to show."""
+        details = next((details for number, details in self.details.items() if id == f"PR_{number}"), None)
+        threads = [thread for details in self.details.values() for thread in details["reviewThreads"]["nodes"] if thread["id"] == id]
+        comments = [*(details or threads[0])["comments"]["nodes"]]
+        reviews = [*details["reviews"]["nodes"]] if details else []
+        if self.reads_before_sent_shows > 0 and self.sent:
+            self.reads_before_sent_shows -= 1
+            last = (reviews or comments).pop()
+            if last["id"] == self.pending_id:
+                reviews.append(last | {"state": "PENDING", "body": ""})
+        if self.pending:
+            reviews.append({"id": self.pending_id, "author": user(ME), "state": "PENDING", "body": ""})
+        comments, reviews = ([{"id": node["id"], "viewerDidAuthor": (node["author"] or {}).get("login") == ME, "body": node["body"]} | ({"state": node["state"]} if "state" in node else {}) for node in nodes] for nodes in (comments, reviews))
+        return _answer({"node": {"comments": {"nodes": comments}} | ({"reviews": {"nodes": reviews}} if details else {})})
+
     def _posted(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
         if match := re.fullmatch(r"repos/acme/app/actions/runs/(\d+)/rerun-failed-jobs", path):
@@ -197,7 +234,7 @@ class GitHub(Gh):
         if "/issues/" in path:
             self.converse(int(path.split("/")[4]), ME, body["body"])
             return b"{}"
-        self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"])
+        self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"], body["body"])
         return b"{}"
 
     def _merge_options(self, node: dict[str, Any], branch: str) -> bytes:
@@ -223,8 +260,6 @@ class GitHub(Gh):
         self.sent.append({"operation": "move", "number": number, "base": base})
         under = next((other for other in self.nodes.values() if other["state"] == "MERGED" and other["headRefName"] == base), None)
         self.nodes[number] |= {"baseRefName": base, "baseRef": {"associatedPullRequests": {"nodes": []}} if under else None}
-        if self.lost_answer:
-            raise FetchError(self.lost_answer)
         return b"{}"
 
     def _merge_async(self, number: int, body: dict[str, Any]) -> bytes:
@@ -237,10 +272,7 @@ class GitHub(Gh):
             raise FetchError("gh: HTTP 409", self._merge_result())
         self.sent.append({"operation": "merge", "number": number} | body)
         self._merging = number
-        answer = self._merge_result()
-        if self.lost_answer:
-            raise FetchError(self.lost_answer)
-        return answer
+        return self._merge_result()
 
     def _merge_result(self) -> bytes:
         if self.reads_before_merged > 0:
@@ -360,11 +392,15 @@ class GitHub(Gh):
             self.sent.append({"operation": operation} | variables)
             self.viewed_files[variables["path"]] = "VIEWED" if operation == "MarkViewed" else "UNVIEWED"
             return _answer({})
-        done = {"pullRequestReview": {"id": "PRR_1"}}
+        if operation == "Start":
+            self.pending_id = f"PRR_{int(self.pending_id.removeprefix('PRR_')) + 1}"
+        done = {"pullRequestReview": {"id": self.pending_id}}
         if operation == "Start":
             self.pending = {"pull": variables["pull"], "commit": variables["commit"], "threads": variables["threads"], "files": []}
             return _answer({"addPullRequestReview": done})
-        assert self.pending is not None and variables["review"] == "PRR_1"
+        assert variables["review"] == self.pending_id
+        if self.pending is None:
+            raise _refused("Can not delete a non-pending pull request review")
         match operation:
             case "CommentOnFile":
                 known = variables["path"] != "refused.png"  # GitHub answers with no thread, and no error, for a place it doesn't know.
@@ -372,7 +408,7 @@ class GitHub(Gh):
                 return _answer({"addPullRequestReviewThread": {"thread": {"id": "T_1"} if known else None}})
             case "Submit":
                 self.sent.append(self.pending | {"event": variables["event"], "body": variables["body"]})
-                self._reviewed(int(self.pending["pull"].removeprefix("PR_")), variables["event"], self.pending["commit"])
+                self._reviewed(int(self.pending["pull"].removeprefix("PR_")), variables["event"], self.pending["commit"], variables["body"], self.pending_id)
                 self.pending = None
                 return _answer({"submitPullRequestReview": done})
             case "Discard":
@@ -399,7 +435,7 @@ class GitHub(Gh):
         on_list |= {name: more[name] for name in ("isResolved", "path", "line") if name in more}
         id = thread + its["comments"]["totalCount"]
         url = f"https://github.com/acme/app/pull/{number}#discussion_r{id}"
-        its["comments"]["nodes"].append({"fullDatabaseId": str(id), "author": user(author), "bodyHTML": f"<p>{body}</p>", "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "state": "SUBMITTED"})
+        its["comments"]["nodes"].append({"id": f"PRRC_{id}", "body": body, "fullDatabaseId": str(id), "author": user(author), "bodyHTML": f"<p>{body}</p>", "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "state": "SUBMITTED"})
         its["comments"]["totalCount"] += 1
         on_list["comments"]["nodes"] = [{"author": user(author), "bodyText": body, "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "replyTo": {"author": {"login": on_list["starter"]}}}]
 
@@ -409,17 +445,20 @@ class GitHub(Gh):
         kind = "comments" if verdict is None else "reviews"
         id = 500 + len(details["comments"]["nodes"]) + len(details["reviews"]["nodes"])
         anchor, at = f"{'issuecomment-' if verdict is None else 'pullrequestreview-'}{id}", f"2026-12-20T11:{id % 60:02}:00Z"
-        said = {"author": user(author) | ({"__typename": "Bot"} if is_bot else {}), "url": f"https://github.com/acme/app/pull/{number}#{anchor}"}
+        said = {"id": anchor, "body": body, "author": user(author) | ({"__typename": "Bot"} if is_bot else {}), "url": f"https://github.com/acme/app/pull/{number}#{anchor}"}
         details[kind]["nodes"].append(said | {"bodyHTML": f"<p>{body}</p>" if body else ""} | ({"createdAt": at} if verdict is None else {"submittedAt": at, "state": verdict}))
         details[kind]["totalCount"] += 1
         if verdict is None:
             self.nodes[number]["comments"]["nodes"].append(said | {"bodyText": body, "createdAt": at})
         return anchor
 
-    def _reviewed(self, number: int, event: str, commit: str) -> None:
+    def _reviewed(self, number: int, event: str, commit: str, body: str, id: str | None = None) -> None:
         """As GitHub does: a review answers the request for it."""
         node = self.nodes[number]
         state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[event]
+        self.converse(number, ME, body, state)
+        if id:
+            self.details[number]["reviews"]["nodes"][-1]["id"] = id
         node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=commit)]}
         node["reviewRequests"] = {"nodes": [request for request in node["reviewRequests"]["nodes"] if request["requestedReviewer"].get("login") != ME]}
 

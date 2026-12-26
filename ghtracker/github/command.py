@@ -11,6 +11,12 @@ from pathlib import Path
 from typing import Any
 
 
+# What reading an answer of another shape than expected raises, such as an error page instead of JSON.
+UNREADABLE = (ValueError, KeyError, TypeError, IndexError, AttributeError)
+
+_TIMED_OUT = "Something went wrong while executing your query"  # GitHub's GraphQL API gave up waiting, and may go on.
+
+
 class FetchError(Exception):
     def __init__(self, message: str, output: bytes = b"", status: int | None = None) -> None:
         """`status` is the HTTP status of GitHub's refusal, which gh's own messages give; None when it wasn't reached."""
@@ -21,11 +27,15 @@ class FetchError(Exception):
     @property
     def is_refusal(self) -> bool:
         """Whether GitHub said no. Otherwise the answer was lost, and what was asked may be done all the same."""
-        return self.status is not None and self.status < HTTPStatus.INTERNAL_SERVER_ERROR
-
-
-# What reading an answer of another shape than expected raises, such as an error page instead of JSON.
-UNREADABLE = (ValueError, KeyError, TypeError, IndexError, AttributeError)
+        if self.status is not None:
+            return self.status < HTTPStatus.INTERNAL_SERVER_ERROR
+        try:  # Of its GraphQL API, gh gives the errors but no status.
+            answer = json.loads(self.output)
+            reasons = [str(error["message"]) for error in answer["errors"]]
+            is_done = any((answer.get("data") or {}).values())
+        except UNREADABLE:
+            return False
+        return bool(reasons) and not is_done and not any(reason.startswith(_TIMED_OUT) for reason in reasons)
 
 
 class Gh:

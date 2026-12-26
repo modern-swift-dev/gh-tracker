@@ -409,6 +409,7 @@ For this, have your prompt ask for JSON in the file `{{findings}}`, in this form
 - **When the pull request got new commits** since the ones on screen, nothing is sent: the form says so, and offers to show them or to send your review anyway.
 - **When you have a review pending on GitHub,** it takes no other: the form says so and links to it.
 - **When GitHub refuses,** the form says why, and everything you wrote is kept. GitHub only takes comments on whole files one by one, in a pending review that nobody else sees. If one of them fails, that review is deleted, so nothing is half sent.
+- **When GitHub's answer is lost,** on a timeout for example, gh-tracker looks for your review there. If it is there, it counts as sent. If it can't be found, the form says that GitHub didn't answer, and everything you wrote is kept: GitHub can be slow to show it, so look there before you send it again.
 
 Once sent, the pull request is read again, so it moves to its new section on the list, and the form offers the next one in **Review requested**.
 
@@ -493,12 +494,14 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/checks.graphql`: the query of every check of one pull request, to re-run those that failed
 - `queries/merged-base.graphql`: the query of the merged PRs that others are still based on, apart because it can be slow
 - `queries/merge.graphql`: the query of how a pull request can be merged
+- `queries/sent.graphql`: the query of what you said last on a pull request, to find what was just sent when GitHub's answer is lost
 - `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed and deletes branches
 - `ghtracker/github/`: everything asked of GitHub
   - `command.py`: runs `gh`
   - `store.py`: runs the searches, and caches your pull requests
   - `details.py`: what a review page needs of a pull request besides code, cached too
-  - `reviewing.py`: sends reviews and comments, resolves threads, marks files as viewed, and asks for another review
+  - `writes.py`: sends reviews, and tells GitHub's refusals from its lost answers
+  - `reviewing.py`: sends comments, resolves threads, marks files as viewed, and asks for another review
   - `checks.py`: reads checks, finds out why one failed, and re-runs them
   - `merging.py`: merges, through the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server

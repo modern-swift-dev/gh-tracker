@@ -29,6 +29,7 @@ from .github.details import Details
 from .github.merging import Merging
 from .github.reviewing import Reviewing
 from .github.store import Snapshot, Store
+from .github.writes import Writes
 from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
@@ -88,8 +89,8 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
     worktrees = Worktrees(config.workdir_template, build_dir, clones, lfs)
     drafts = Drafts(drafts_dir)
     details = Details(store.gh, store, build_dir, config.long_lived_branches)
-    reviewing = Reviewing(store.gh, store, details)
-    reviews = Reviews(store, details, reviewing, Checks(store.gh, store), clones, worktrees, lfs, drafts, build_dir / "runs")
+    reviewing = Reviewing(store.gh, store)
+    reviews = Reviews(store, details, Writes(store.gh, store, details), reviewing, Checks(store.gh, store), clones, worktrees, lfs, drafts, build_dir / "runs")
     snoozes = Snoozes(build_dir / "snoozed.json")
     watch = Watch(store, snoozes, notifier.notify if notifier else lambda notification: None)
     store.on_page_saved = reviews.prefetch_in_background

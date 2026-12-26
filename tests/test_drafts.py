@@ -8,8 +8,9 @@ from typing import Any
 from urllib.parse import quote
 
 from ghtracker.config import ROOT
+from ghtracker.github.command import FetchError
 
-from .review_case import Files, ReviewCase, shown_query
+from .review_case import ME, Files, ReviewCase, shown_query
 
 OLD = "".join(f"line {number}\n" for number in range(1, 41))
 # Lines 10 and 11 become 10, new and 11b; line 30 goes.
@@ -206,6 +207,91 @@ class SendTests(DraftCase):
         self.save("summary", "Longer, from another tab")
         self.assertEqual(self.send(summary="Fine")[0], 200)
         self.assertEqual(self.drafts()["texts"], {"summary": "Longer, from another tab"})
+
+
+LOST = "Could not run gh: timed out after 120 seconds"
+UNANSWERED = "GitHub didn’t answer, and your review can’t be found there. It may still show: look there before you send it again."
+
+
+class LostAnswerTests(DraftCase):
+    """GitHub's answer doesn't come back, and it may have taken the review all the same."""
+
+    def lose(self, *writes: str, arrives: bool = True, answer: str | FetchError = LOST) -> None:
+        self.github.lost, self.github.lost_answer, self.github.arrives = set(writes), answer, arrives
+
+    def test_a_review_that_is_there_counts_as_sent(self) -> None:
+        self.write("Why?")
+        self.save("summary", "Hm")
+        self.lose("reviews")
+        self.assertEqual(self.send(summary="Hm"), (200, {"next": None}))
+        self.assertEqual((len(self.github.sent), self.drafts()), (1, {"texts": {}, "comments": []}))
+        self.assertNotIn('id="lane-review"', self.get("/?view=reviews")[1])
+
+    def test_one_with_comments_on_files_counts_as_sent_too(self) -> None:
+        for lost in ("Submit", "Start"):
+            with self.subTest(lost):
+                self.github.sent.clear()
+                self.write("Too dark", None, path="logo.png")
+                self.lose(lost)
+                self.assertEqual(self.send("APPROVE", "Fine")[0], 200)
+                self.assertEqual((len(self.github.sent), self.bodies(), self.github.pending), (1, [], None))
+
+    def test_one_that_cannot_be_found_is_kept_and_can_be_sent_again(self) -> None:
+        for path, start, writes in (("app.py", ("RIGHT", 11), ["reviews"]), ("logo.png", None, ["Start"]), ("logo.png", None, ["CommentOnFile"]), ("logo.png", None, ["Submit"])):
+            with self.subTest(writes):
+                self.github.sent.clear()
+                self.write("Why?", start, path=path)
+                self.save("summary", "Hm")
+                self.lose(*writes, arrives=False)
+                status, answer = self.send(summary="Hm")
+                self.assertEqual((status, answer["error"]), (409, UNANSWERED))
+                self.assertEqual((self.github.sent, self.github.pending, self.bodies(), self.drafts()["texts"]), ([], None, ["Why?"], {"summary": "Hm"}))
+                self.github.lost_answer = None
+                self.assertEqual(self.send(summary="Hm")[0], 200)
+                self.assertEqual((len(self.github.sent), self.bodies()), (1, []))
+
+    def test_github_can_be_slow_to_show_it(self) -> None:
+        self.write("Why?")
+        self.lose("reviews")
+        self.github.reads_before_sent_shows = 2
+        self.assertEqual(self.send()[0], 200)
+
+    def test_an_older_review_is_not_mistaken_for_it(self) -> None:
+        self.assertEqual(self.send("APPROVE", "Fine")[0], 200)
+        self.github.converse(7, "bob", "Good", "APPROVED")
+        self.lose("reviews", arrives=False)
+        self.assertEqual(self.send("APPROVE", "Fine")[1]["error"], UNANSWERED)
+        self.github.converse(7, "bob", "Fine", "APPROVED")
+        self.assertEqual(self.send("APPROVE", "Fine")[1]["error"], UNANSWERED)
+
+    def test_another_review_sent_meanwhile_is_not_mistaken_for_it(self) -> None:
+        self.lose("reviews", arrives=False)
+        self.github.meanwhile = lambda: self.github.converse(7, ME, "From GitHub", "APPROVED")
+        self.assertEqual(self.send("APPROVE", "Fine")[1]["error"], UNANSWERED)
+
+    def test_a_pending_review_is_left_when_nobody_knows_if_it_was_submitted(self) -> None:
+        self.write("Too dark", None, path="logo.png")
+        self.lose("Submit", arrives=False)
+        self.github.unreadable = "sent.graphql"
+        self.assertEqual(self.send("APPROVE")[1]["error"], UNANSWERED)
+        self.assertIsNotNone(self.github.pending)
+        self.assertEqual(self.bodies(), ["Too dark"])
+
+    def test_one_submitted_while_it_is_being_deleted_counts_as_sent(self) -> None:
+        self.write("Too dark", None, path="logo.png")
+        self.lose("Submit")
+        self.github.reads_before_sent_shows = 4
+        self.assertEqual(self.send("APPROVE")[0], 200)
+        self.assertEqual((len(self.github.sent), self.bodies()), (1, []))
+
+    def test_every_way_an_answer_is_lost(self) -> None:
+        """gh gives no HTTP status with the errors of the GraphQL API, a timeout's included."""
+        timeout = "Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug."
+        self.write("Too dark", None, path="logo.png")
+        for lost in ("Could not run gh: timed out after 120 seconds", "gh: HTTP 502", FetchError(f"gh: {timeout}", json.dumps({"data": None, "errors": [{"message": timeout}]}).encode())):
+            with self.subTest(lost):
+                self.lose("Submit", arrives=False, answer=lost)
+                self.assertEqual(self.send()[1]["error"], UNANSWERED)
 
 
 class NewCommitsTests(DraftCase):
