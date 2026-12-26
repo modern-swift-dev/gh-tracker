@@ -1,0 +1,16 @@
+# A lost answer is not a refusal
+
+GitHub can accept a write and lose its answer, on a timeout for example. We used to call that a refusal, so sending again posted a review twice. Every write now ends in one of three ways: it returns when it was done, raises `Refused` when GitHub said no, or raises `Unanswered` when nobody knows. After a lost answer, gh-tracker looks on GitHub for what it sent, and counts it as done if it is there.
+
+## Considered options
+
+- **Treat every error as a failure**, as we did. It is simpler, but it invites you to do again what was already done, for everybody to see.
+- **Send again by itself.** GitHub's writes have nothing that would make it ignore the second one, so this posts twice without even asking.
+- **Look, then ask you**, chosen. It costs a few more requests, and some patience from you when GitHub is slow to show what it took.
+
+## Consequences
+
+- **Not found doesn't mean not done.** The page never says that it failed. It keeps what you wrote, tells you to look on GitHub, and lets you send again.
+- **A pull request that can't be read again isn't a failed write either.** But the page can't claim then that it shows what GitHub has.
+- **Recognizing what was sent is a comparison**, of what is new there with what you wrote. The same review sent from two tabs can't be told apart. Both say the same, so nothing you wrote is lost.
+- **gh-tracker's own pages follow the same rule.** They send a request again by themselves only when the token was refused, as nothing was done then.
