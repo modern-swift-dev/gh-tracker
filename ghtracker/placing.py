@@ -67,7 +67,8 @@ def _written(diff: Diff, id: str, path: str, span: Span | None, body: str) -> Dr
 def _carried(draft: Draft, then: Diff, now: Diff) -> Draft | None:
     """From the whole diff it was written on to a later one."""
     in_new, in_old = now.between(then, Side.NEW), now.between(then, Side.OLD)
-    path = next((file.path for file in in_new.files if file.old_path == draft.path), draft.path)
+    renamed = in_new.once(draft.path)
+    path = renamed.path if renamed else draft.path
     was, file = then.on_github(draft.path), now.on_github(path)
     if was is None or file is None:
         return None
@@ -77,7 +78,7 @@ def _carried(draft: Draft, then: Diff, now: Diff) -> Draft | None:
 
     def moved(place: Place) -> int | None:
         since, name = (in_new, was.path) if place.side is Side.NEW else (in_old, was.old_path)
-        change = next((file for file in since.files if file.old_path == name), None)
+        change = since.once(name)
         if change is None:
             return place.line
         return None if change.is_binary else _moved_line(since.hunks(change), place.line)

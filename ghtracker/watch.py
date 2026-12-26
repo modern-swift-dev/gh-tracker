@@ -54,6 +54,7 @@ class Watch:
         self._searched: frozenset[Role] = frozenset()  # The searches that answered.
         self._undecided: set[str] = set()  # First seen in silence, before GitHub said whether they can be merged.
         self._acting: Counter[str] = Counter()  # Those you are acting on now.
+        self._began: dict[str, Lane] = {}  # The section each was in when you began.
         self._unsettled: set[str] = set()  # Those you acted on, before GitHub said whether they can be merged.
         self._outdated: set[str] = set()  # Those you acted on since the running fetch started: it may have read them before.
 
@@ -70,6 +71,7 @@ class Watch:
     def acting_on(self, urls: Collection[str]) -> Iterator[None]:
         """What you do to those pull requests meanwhile isn't news to you, but what comes of it later is."""
         with self._lock:
+            self._began |= {item.pr.url: item.lane for item, _ in self._shown(self._store.snapshot()) if item.pr.url in urls and not self._acting[item.pr.url]}
             self._acting.update(urls)
         try:
             yield
@@ -87,6 +89,8 @@ class Watch:
                 continue
             if _is_undecided(item, self._known[url]):
                 self._unsettled.add(url)
+            elif self._began.get(url) is item.lane is not self._known[url].lane:
+                pass  # It had changed before: that is news, which the running fetch is about to tell.
             else:
                 # What others said meanwhile is still news.
                 self._known[url] = replace(_known(item, is_shown), said=self._known[url].said)

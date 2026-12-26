@@ -247,7 +247,7 @@ class Reviews:
             with self._open(key, shown) as now:
                 then = now.at(commit, "the commit it was written on")
                 since = now.between(then, Side.NEW)
-                file = next((file for file in since.files if file.old_path == thread.path), None) or next((file for file in since.files if file.path == thread.path), None)
+                file = since.once(thread.path) or next((file for file in since.files if file.path == thread.path), None)
                 if file is None:
                     is_known = thread.path in then.names_on_github() | now.names_on_github()
                     return render_became(thread, "These lines are still the same.") if is_known else None

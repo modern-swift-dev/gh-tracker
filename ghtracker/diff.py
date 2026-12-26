@@ -80,6 +80,10 @@ class Between:
     _old: str
     _new: str
 
+    def once(self, path: str) -> FileChange | None:
+        """The file that had that name in the earlier version; None when it didn't change, or wasn't there."""
+        return next((file for file in self.files if file.old_path == path), None)
+
     def hunks(self, file: FileChange) -> tuple[Hunk, ...]:
         return hunks(self._clone, self._old, self._new, [file])[file.path]
 
@@ -102,28 +106,28 @@ class Diff:
             raise ReviewError("The commits picked are on two branches merged later, so nothing has the changes of both and no others.")
         return replace(self, shown=replace(self.shown, old=first.parents[0] if first.parents else self.shown.base, new=last.oid))
 
-    def since(self, commit: str | None, name: str, branch: str) -> Diff:
-        """Narrowed to what the pull request changed since it was at `commit`, which `name` tells apart in an error.
+    def since(self, commit: str | None, called: str, branch: str) -> Diff:
+        """Narrowed to what the pull request changed since it was at `commit`, which an error calls `called`.
         `branch` is its base branch's latest commit."""
-        fetched = self._fetched(commit, name)
+        fetched = self._fetched(commit, called)
         return replace(self, shown=replace(self.shown, old=fetched, old_base=merge_base(self._clone, fetched, branch)))
 
-    def at(self, commit: str | None, name: str, base: str | None = None) -> Diff:
-        """The whole diff when the pull request was at `commit`, which `name` tells apart in an error. `base` is where it
+    def at(self, commit: str | None, called: str, base: str | None = None) -> Diff:
+        """The whole diff when the pull request was at `commit`, which an error calls `called`. `base` is where it
         started from its base branch then, if known."""
-        fetched = self._fetched(commit, name)
+        fetched = self._fetched(commit, called)
         base = base or merge_base(self._clone, fetched, self.shown.base)
         return replace(self, shown=Shown(base, base, fetched, self.shown.whitespace))
 
-    def _fetched(self, commit: str | None, name: str) -> str:
+    def _fetched(self, commit: str | None, called: str) -> str:
         """A force-push can have dropped it: it is fetched again. Raises CommitGone."""
-        gone = f"GitHub no longer has {name}."
+        gone = f"GitHub no longer has {called}."
         if commit is None:
             raise CommitGone(gone)
         try:
             self._clones.fetch_commit(self._clone, self._number, commit)
         except GitError as error:
-            raise CommitGone(gone if "not our ref" in str(error) else f"{name[0].upper()}{name[1:]} could not be fetched: {error}") from error
+            raise CommitGone(gone if "not our ref" in str(error) else f"{called[0].upper()}{called[1:]} could not be fetched: {error}") from error
         return commit
 
     def between(self, then: Diff, side: Side) -> Between:

@@ -1,4 +1,5 @@
-// The one way that pages send requests to gh-tracker, on the list and in a review.
+// The one way that pages send requests to gh-tracker, on the list and in a review. Only highlight-worker.js reads a file
+// by itself: it isn't in a page.
 const server = (() => {
   const SILENT = "gh-tracker doesn’t answer. Is it still running?";
   class NoAnswer extends Error {
@@ -19,6 +20,13 @@ const server = (() => {
     token.content = page.querySelector('meta[name="ght-token"]')?.content ?? token.content;
   };
 
+  const parsed = async (response) => {
+    try {
+      return { ok: response.ok, ...(await response.json()) };
+    } catch {
+      throw new NoAnswer(); // It stopped before the end.
+    }
+  };
   // Resolves to gh-tracker's answer, with `ok` false and an `error` when it refused. Rejects with NoAnswer without one.
   // `isLeaving` is for what must arrive though the page closes.
   const post = async (address, body = {}, isLeaving = false) => {
@@ -28,17 +36,14 @@ const server = (() => {
       await renewToken();
       response = await ask();
     }
-    try {
-      return { ok: response.ok, ...(await response.json()) };
-    } catch {
-      throw new NoAnswer(); // It stopped before the end.
-    }
+    return parsed(response);
   };
-  // The same, but rejects with the reason when it refused too.
-  const change = async (address, body) => {
-    const { ok, error, ...answer } = await post(address, body);
+  // `change` and `read`, a post and a get, also reject when gh-tracker refused, with its reason.
+  const orThrow = ({ ok, error, ...answer }) => {
     if (!ok) throw new Error(error);
     return answer;
   };
-  return { SILENT, NoAnswer, get: (address) => send(address), post, change };
+  const change = async (address, body) => orThrow(await post(address, body));
+  const read = async (address) => orThrow(await parsed(await send(address)));
+  return { SILENT, NoAnswer, get: (address) => send(address), read, post, change };
 })();

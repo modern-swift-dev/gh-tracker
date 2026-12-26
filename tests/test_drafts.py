@@ -253,6 +253,14 @@ class LostAnswerTests(DraftCase):
         self.github.meanwhile = lambda: self.github.converse(7, ME, "From GitHub", "APPROVED")
         self.assertEqual(self.send("APPROVE", "Fine")[1]["error"], UNANSWERED)
 
+    def test_neither_is_what_you_answered_in_a_thread_meanwhile(self) -> None:
+        """GitHub makes a review of it, without a summary."""
+        self.write("Why?")
+        self.lose("reviews", arrives=False)
+        self.github.meanwhile = lambda: self.github.converse(7, ME, "", "COMMENTED", on_lines=("Because",))
+        self.assertEqual(self.send()[1]["error"], UNANSWERED)
+        self.assertEqual(self.bodies(), ["Why?"])
+
     def test_a_pending_review_is_left_when_nobody_knows_if_it_was_submitted(self) -> None:
         self.write("Too dark", None, path="logo.png")
         self.lose("Submit", arrives=False)

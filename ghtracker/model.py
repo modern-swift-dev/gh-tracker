@@ -411,6 +411,8 @@ class Said:
     id: str
     body: str
     state: ReviewState | None  # None for a comment.
+    comments: tuple[str, ...] = ()  # The first 100 of a review, on its lines.
+    comment_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -671,8 +673,12 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
 
 def parse_said(node: dict[str, Any]) -> tuple[Said, ...]:
     """Reads what queries/sent.graphql gives: only yours."""
-    said = (*_nodes(node["comments"]), *_nodes(node.get("reviews")))
-    return tuple(Said(n["id"], n["body"], ReviewState(n["state"]) if "state" in n else None) for n in said if n["viewerDidAuthor"])
+    comments = [Said(n["id"], n["body"], None) for n in _nodes(node["comments"]) if n["viewerDidAuthor"]]
+    reviews = [
+        Said(n["id"], n["body"], ReviewState(n["state"]), tuple(comment["body"] for comment in _nodes(n["comments"])), n["comments"]["totalCount"])
+        for n in _nodes(node.get("reviews")) if n["viewerDidAuthor"]
+    ]
+    return (*comments, *reviews)
 
 
 def _conversation(node: dict[str, Any]) -> tuple[Remark, ...]:

@@ -153,8 +153,11 @@ class SilentTests(MergeCase):
         self.write("reply", {"thread": "PRRT_100", "comment": 100, "body": "Because"})
         self.write("resolve", {"thread": "PRRT_100", "resolved": False})
         self.write("resolve", {"thread": "PRRT_100", "resolved": True})
-        self.write("viewed", {"file": "1.txt", "viewed": True})
-        self.write("viewed", {"file": "1.txt", "viewed": False})
+        self.notified.clear()
+        for is_viewed in (True, False):  # It changes nothing on the list: checks that fail meanwhile are news.
+            self.assertEqual(self.post("/review/acme/app/1/viewed", {"file": "1.txt", "viewed": is_viewed})[0], 200)
+            self.store.refresh()
+            self.assertEqual(self.notified, [])
         passing = {"commits": rollup("SUCCESS", actions_check("test", 7, "SUCCESS"))} | READY
         self.write("rerun", {}, "Ready to merge", comes=passing, commits=rollup("FAILURE", actions_check("test", 7)))
         self.write("/ask-again", {"url": "https://github.com/acme/app/pull/1"}, comes=FAILING | {"reviews": {"nodes": []}}, reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]})

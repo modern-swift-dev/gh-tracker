@@ -1,5 +1,5 @@
-"""What you do on GitHub. Each write is done once it returns; otherwise it raises Refused or Unanswered. The pull request
-is then read again. None of it is news to you: nothing else posts to GitHub."""
+"""What you do on GitHub. Each write is done once it returns; otherwise it raises Refused or Unanswered. When it changes
+what the list shows, the pull request was read again. None of it is news to you: nothing else posts to GitHub."""
 
 from __future__ import annotations
 
@@ -82,7 +82,8 @@ class Writes:
 
     @contextmanager
     def _silently(self, *pulls: PullRequest) -> Iterator[_Poster]:
-        """The way to post anything: `pulls` are all those it changes. They are to be read again before it ends."""
+        """The way to post anything: `pulls` are all those it changes on the list. They are to be read again before it
+        ends, if they are still there."""
         with self._acting_on([pr.url for pr in pulls]):
             yield _Poster(self._gh)
 
@@ -119,8 +120,8 @@ class Writes:
             github.mutate("Resolve" if is_resolved else "Unresolve", thread=thread)
 
     def mark_viewed(self, pr: PullRequest, path: str, is_viewed: bool) -> None:
-        """Nothing else is read again: only GitHub keeps it. Raises NotDone."""
-        with self._silently(pr) as github:
+        """Only GitHub keeps it: nothing changes on the list. Raises NotDone."""
+        with self._silently() as github:
             github.mutate("MarkViewed" if is_viewed else "UnmarkViewed", pull=pr.id, path=path)
 
     def ask_again(self, pr: PullRequest, logins: Sequence[str]) -> None:
@@ -288,7 +289,7 @@ class Writes:
         try:
             github.post(f"repos/{pr.repo}/pulls/{pr.number}/reviews", {"commit_id": commit, "event": verdict.value, "body": summary, "comments": lines})
         except Unanswered:
-            self._find(pr.id, lambda said: is_new(said) and said.state is verdict.state and _same_words(said.body, summary))
+            self._find(pr.id, lambda said: is_new(said) and said.state is verdict.state and _same_words(said.body, summary) and _has_comments(said, [draft.body for draft, _ in on_lines]))
 
     def _review_in_steps(self, github: _Poster, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_files: Sequence[Draft], on_lines: Sequence[tuple[Draft, Span]]) -> None:
         """Through a pending review, which only you see until it is submitted: GitHub takes comments on files no other
@@ -391,6 +392,11 @@ class Writes:
 
 def _not_done(error: FetchError) -> NotDone:
     return Refused(str(error), error.status, error.output) if error.is_refusal else Unanswered(str(error))
+
+
+def _has_comments(review: Said, bodies: Sequence[str]) -> bool:
+    """Whether it is the one with those comments. What you answer in a thread is a review too, without a summary."""
+    return review.comment_count == len(bodies) and all(any(_same_words(comment, body) for body in bodies) for comment in review.comments)
 
 
 def _same_words(one: str, other: str) -> bool:

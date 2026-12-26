@@ -6,9 +6,7 @@ document.addEventListener("toggle", async (event) => {
   const [shown, status] = [check.querySelector("pre"), check.querySelector("p")];
   status.textContent = "Reading its log…";
   try {
-    const response = await server.get(`${check.closest("[data-review]").dataset.review}/log?job=${check.dataset.job}`);
-    const { log, error } = await response.json();
-    if (!response.ok) throw new Error(error);
+    const { log } = await server.read(`${check.closest("[data-review]").dataset.review}/log?job=${check.dataset.job}`);
     shown.textContent = log || "(empty)";
     shown.hidden = false;
     shown.scrollTop = shown.scrollHeight; // Why it failed is at the end.

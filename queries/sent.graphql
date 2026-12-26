@@ -4,7 +4,7 @@ query($id: ID!) {
     ... on PullRequest {
       comments(last: 50) { nodes { id viewerDidAuthor body } }
       # One that isn't submitted is only there for its author.
-      reviews(last: 50) { nodes { id viewerDidAuthor body state } }
+      reviews(last: 50) { nodes { id viewerDidAuthor body state comments(first: 100) { totalCount nodes { body } } } }
     }
     ... on PullRequestReviewThread {
       comments(last: 50) { nodes { id viewerDidAuthor body } }

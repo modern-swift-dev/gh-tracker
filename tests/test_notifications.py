@@ -155,6 +155,21 @@ class NotificationTests(ReviewCase):
         self.assertEqual(self.bodies(), ["Comment by @alice\nacme/app#1"])
         self.assertEqual(self.bodies(), [])
 
+    def test_what_you_do_before_a_fetch_tells_its_news_does_not_hide_it(self) -> None:
+        """It is on the page already, while the statistics are still being fetched."""
+        for part, body, told in (
+            ("viewed", {"file": "a.txt", "viewed": True}, ["Checks failing\nacme/app#1"]),  # Nothing on the list changes.
+            ("comment", {"body": "Hello"}, []),
+        ):
+            with self.subTest(part):
+                self.github.nodes.clear()
+                self.github.listed["author:@me"].clear()
+                self.mine(mergeStateStatus="BLOCKED", reviewDecision="REVIEW_REQUIRED")
+                self.fetched()
+                with mock.patch.object(self.store, "on_page_saved", lambda: self.post(f"/review/acme/app/1/{part}", body)):
+                    self.assertEqual(self.bodies(commits=red()), told)
+                self.assertEqual(told + self.bodies(), ["Checks failing\nacme/app#1"])
+
     def test_a_fetch_that_was_running_does_not_undo_what_you_did(self) -> None:
         """It read the pull request before."""
         self.mine(commits=red())

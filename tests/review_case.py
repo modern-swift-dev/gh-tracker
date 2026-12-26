@@ -12,8 +12,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from collections import Counter
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
 from html import unescape
@@ -118,7 +117,7 @@ class GitHub(Gh):
         self.lost_answer: str | FetchError | None = None  # What gh says when it loses the answer to what was posted and accepted, if it does.
         self.lost = {"merge-async", "move"}  # What that is about: REST addresses or their ends, and operations of queries/send.graphql.
         self.arrives = True  # Whether GitHub did it. Otherwise it never got there.
-        self.silenced: Counter[str] = Counter()  # The pull requests that gh-tracker keeps out of notifications now, by URL.
+        self.silences = 0  # How many writes say now which pull requests they keep out of notifications.
         self.on_write: Callable[[], object] = lambda: None  # What comes of what is posted, at once.
         self.meanwhile: Callable[[], object] = lambda: None  # What happens there then.
         self.unreadable: str | None = None  # The one of queries/ it doesn't answer.
@@ -139,7 +138,7 @@ class GitHub(Gh):
         if self.down:
             raise FetchError(self.down)
         if "--method" in command:
-            assert self.silenced.total(), f"{command} would notify you of what you do"
+            assert self.silences, f"{command} would notify you of what you do"
             return self._post_or_lose(command, json.loads(stdin or b""))
         if "user/teams" in command:
             if self.teams is None:
@@ -215,14 +214,13 @@ class GitHub(Gh):
             if last["id"] == self.pending_id:
                 reviews.append(last | {"state": "PENDING", "body": ""})
         if self.pending:
-            reviews.append({"id": self.pending_id, "author": user(ME), "state": "PENDING", "body": ""})
-
+            reviews.append({"id": self.pending_id, "author": user(ME), "state": "PENDING", "body": "", "comments": {"totalCount": 0, "nodes": []}})
 
         def said(node: dict[str, Any], *more: str) -> dict[str, Any]:
             return {"viewerDidAuthor": node["author"] == user(ME)} | {name: node[name] for name in ("id", "body", *more)}
 
         found: dict[str, Any] = {"comments": {"nodes": [said(node) for node in comments]}}
-        return _answer({"node": found | ({"reviews": {"nodes": [said(node, "state") for node in reviews]}} if details else {})})
+        return _answer({"node": found | ({"reviews": {"nodes": [said(node, "state", "comments") for node in reviews]}} if details else {})})
 
     def _posted(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
@@ -248,7 +246,7 @@ class GitHub(Gh):
         if path.endswith("/requested_reviewers"):
             self.nodes[int(path.split("/")[4])]["reviewRequests"]["nodes"] += [{"requestedReviewer": user(login)} for login in body["reviewers"]]
             return b"{}"
-        self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"], body["body"])
+        self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"], body["body"], on_lines=[line["body"] for line in body["comments"]])
         return b"{}"
 
     def _merge_options(self, node: dict[str, Any], branch: str) -> bytes:
@@ -454,24 +452,24 @@ class GitHub(Gh):
         its["comments"]["totalCount"] += 1
         on_list["comments"]["nodes"] = [{"author": user(author), "bodyText": body, "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "replyTo": {"author": {"login": on_list["starter"]}}}]
 
-    def converse(self, number: int, author: str, body: str, verdict: str | None = None, is_bot: bool = False) -> str:
-        """Adds a general comment, or a review with that body. Returns where it is on GitHub's page."""
+    def converse(self, number: int, author: str, body: str, verdict: str | None = None, is_bot: bool = False, on_lines: Sequence[str] = ()) -> str:
+        """Adds a general comment, or a review with that body and those comments. Returns where it is on GitHub's page."""
         details = self.details[number]
         kind = "comments" if verdict is None else "reviews"
         id = 500 + len(details["comments"]["nodes"]) + len(details["reviews"]["nodes"])
         anchor, at = f"{'issuecomment-' if verdict is None else 'pullrequestreview-'}{id}", f"2026-12-20T11:{id % 60:02}:00Z"
         said = {"id": anchor, "body": body, "author": user(author) | ({"__typename": "Bot"} if is_bot else {}), "url": f"https://github.com/acme/app/pull/{number}#{anchor}"}
-        details[kind]["nodes"].append(said | {"bodyHTML": f"<p>{body}</p>" if body else ""} | ({"createdAt": at} if verdict is None else {"submittedAt": at, "state": verdict}))
+        details[kind]["nodes"].append(said | {"bodyHTML": f"<p>{body}</p>" if body else ""} | ({"createdAt": at} if verdict is None else {"submittedAt": at, "state": verdict, "comments": {"totalCount": len(on_lines), "nodes": [{"body": line} for line in on_lines[:100]]}}))
         details[kind]["totalCount"] += 1
         if verdict is None:
             self.nodes[number]["comments"]["nodes"].append(said | {"bodyText": body, "createdAt": at})
         return anchor
 
-    def _reviewed(self, number: int, event: str, commit: str, body: str, id: str | None = None) -> None:
+    def _reviewed(self, number: int, event: str, commit: str, body: str, id: str | None = None, on_lines: Sequence[str] = ()) -> None:
         """As GitHub does: a review answers the request for it."""
         node = self.nodes[number]
         state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[event]
-        self.converse(number, ME, body, state)
+        self.converse(number, ME, body, state, on_lines=on_lines)
         if id:
             self.details[number]["reviews"]["nodes"][-1]["id"] = id
         node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=commit)]}
@@ -563,11 +561,11 @@ class ReviewCase(RepositoryCase):
         @contextmanager
         def recorded(watch: Watch, urls: Collection[str]) -> Iterator[None]:
             with acting_on(watch, urls):
-                self.github.silenced.update(urls)
+                self.github.silences += 1
                 try:
                     yield
                 finally:
-                    self.github.silenced.subtract(urls)
+                    self.github.silences -= 1
 
         recording = mock.patch.object(Watch, "acting_on", recorded)
         recording.start()

@@ -26,9 +26,7 @@
     show("Reading it again on GitHub…");
     dialog.showModal();
     try {
-      const response = await server.get(`${asked}/merge?heads=${heads}`);
-      const { form, error } = await response.json();
-      if (!response.ok) throw new Error(error);
+      const { form } = await server.read(`${asked}/merge?heads=${heads}`);
       if (!dialog.open || address !== asked) return;
       dialog.innerHTML = form; // Written by render_merge.py.
       dialog.querySelector("[type=submit]").focus();

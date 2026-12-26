@@ -755,9 +755,7 @@
 
   const loadDetails = async () => {
     try {
-      const response = await server.get(`${review}/details`);
-      const parts = await response.json();
-      if (!response.ok) throw new Error(parts.error);
+      const parts = await server.read(`${review}/details`);
       $("header").innerHTML = parts.header;
       const openChecks = [...$("details").querySelectorAll(".check-log[open]")]; // With the logs they show.
       $("details").innerHTML = parts.details;
@@ -1139,9 +1137,7 @@
     if (!head || !outdated.length) return;
     for (const thread of outdated) thread.becameAt = head;
     try {
-      const response = await server.get(`${review}/became?base=${base}&old=${base}&new=${head}`);
-      if (!response.ok) throw new Error();
-      const answer = await response.json();
+      const answer = await server.read(`${review}/became?base=${base}&old=${base}&new=${head}`);
       for (const thread of outdated) if (thread.becameAt === head && answer[thread.id]) thread.box.querySelector(".became").innerHTML = answer[thread.id];
     } catch {
       for (const thread of outdated) thread.becameAt = null; // The next time the diff or the threads are read. The old code stays.

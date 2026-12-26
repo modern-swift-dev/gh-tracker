@@ -284,7 +284,7 @@
   // answer was lost, as the row was read again.
   const showChange = (error, button) => {
     if (!(error instanceof server.NoAnswer)) return notifyAfterReload(error.message);
-    notify(error.message, true); // No answer: nothing changed.
+    notify(error.message, true); // No answer: there is no page to reload.
     button.disabled = false;
   };
   const onRowButton = (selector, path, confirmation) => {
