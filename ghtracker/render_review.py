@@ -75,6 +75,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
   <p class="buttons"><button type="button" class="button cancel">Not now</button><button type="submit" class="button primary"></button></p>
 </form></dialog>
 <dialog id="keys" class="keys" aria-label="Keyboard shortcuts"></dialog>
+<script src="/assets/requests.js"></script>
 <script src="/assets/check-logs.js"></script>
 <script src="/assets/merge.js"></script>
 <script src="/assets/review.js"></script>

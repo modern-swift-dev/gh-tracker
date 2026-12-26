@@ -199,19 +199,6 @@
     });
   }
 
-  // Talking back to the local server. The token proves the request comes from this page.
-  const token = document.querySelector('meta[name="ght-token"]').content;
-  const post = async (path, body = {}) => {
-    const response = await fetch(path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-GHT-Token": token },
-      body: JSON.stringify(body),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error || `${response.status} ${response.statusText}`);
-    return payload;
-  };
-
   const toast = document.getElementById("toast");
   let toastTimer;
   const notify = (text, isError = false) => {
@@ -245,7 +232,7 @@
     if (newData) return location.reload();
     busy(true);
     try {
-      await post("/refresh");
+      await server.change("/refresh");
       location.reload();
     } catch (error) {
       notify(error.message, true);
@@ -271,7 +258,7 @@
     checking = true;
     try {
       for (;;) {
-        const status = await (await fetch("/status")).json();
+        const status = await (await server.get("/status")).json();
         if (!status.refreshing) {
           // Newer data, an agent that started or ended since the page was made, or notifications that work again or stopped to.
           const { running, problem } = document.body.dataset;
@@ -296,7 +283,7 @@
   // Buttons that change a pull request's row, and reload the page to show it: also when it wasn't done, or GitHub's
   // answer was lost, as the row was read again.
   const showChange = (error, button) => {
-    if (!(error instanceof TypeError)) return notifyAfterReload(error.message);
+    if (!(error instanceof server.NoAnswer)) return notifyAfterReload(error.message);
     notify(error.message, true); // No answer: nothing changed.
     button.disabled = false;
   };
@@ -307,7 +294,7 @@
         if (confirmation && !confirm(confirmation(button, ref))) return;
         button.disabled = true;
         try {
-          await post(path, { url });
+          await server.change(path, { url });
           location.reload();
         } catch (error) {
           showChange(error, button);
@@ -323,7 +310,7 @@
     button.addEventListener("click", async () => {
       button.disabled = true;
       try {
-        const { problem } = await post(`${button.closest(".pr").dataset.review}/rerun`);
+        const { problem } = await server.change(`${button.closest(".pr").dataset.review}/rerun`);
         problem ? notifyAfterReload(problem) : location.reload();
       } catch (error) {
         showChange(error, button);
@@ -453,7 +440,7 @@
     const name = prompt("Name of the new action:")?.trim();
     if (!name) return;
     try {
-      const { id, label, message } = await post("/new-action", { name });
+      const { id, label, message } = await server.change("/new-action", { name });
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.action = id;
@@ -472,7 +459,7 @@
     menu.hidePopover();
     notify(`Starting “${item.firstChild.textContent}” on ${row.dataset.ref}…`);
     try {
-      const { message } = await post("/launch", { action: item.dataset.action, agent: agent.value, url: row.dataset.url });
+      const { message } = await server.change("/launch", { action: item.dataset.action, agent: agent.value, url: row.dataset.url });
       notify(message);
       setTimeout(check, 6000); // Shows it running on its row, once the message is gone.
     } catch (error) {

@@ -1,7 +1,6 @@
 // Merging a pull request, with those under it in its stack, on the list and in a review: they are read again on GitHub,
 // which gives what to confirm. Also moving one off a merged branch.
 (() => {
-  const SILENT = "gh-tracker doesn’t answer. Is it still running?";
   const dialog = document.createElement("dialog");
   dialog.className = "box merging";
   dialog.setAttribute("aria-label", "Merge");
@@ -9,18 +8,6 @@
   let address; // Of the pull request to merge.
   let isSending = false; // A merge or a move, which nothing here can stop.
 
-  const ask = async (part, options) => {
-    let response;
-    try {
-      response = await fetch(`${address}/${part}`, options);
-    } catch {
-      throw new Error(SILENT);
-    }
-    const answer = await response.json();
-    if (!response.ok) throw new Error(answer.error);
-    return answer;
-  };
-  const send = (part, body) => ask(part, { method: "POST", headers: { "X-GHT-Token": document.querySelector('meta[name="ght-token"]').content }, body: JSON.stringify(body) });
   const show = (text, isProblem) => {
     const said = Object.assign(document.createElement("p"), { textContent: text, className: isProblem ? "refusal" : "loading" });
     said.setAttribute("role", isProblem ? "alert" : "status");
@@ -39,7 +26,9 @@
     show("Reading it again on GitHub…");
     dialog.showModal();
     try {
-      const { form } = await ask(`merge?heads=${heads}`);
+      const response = await server.get(`${asked}/merge?heads=${heads}`);
+      const { form, error } = await response.json();
+      if (!response.ok) throw new Error(error);
       if (!dialog.open || address !== asked) return;
       dialog.innerHTML = form; // Written by render_merge.py.
       dialog.querySelector("[type=submit]").focus();
@@ -58,7 +47,7 @@
     dialog.querySelector(".cancel").disabled = isSending = true;
     dialog.showModal();
     try {
-      await send("base", { from, to });
+      await server.change(`${address}/base`, { from, to });
       return location.reload();
     } catch (error) {
       show(error.message, true);
@@ -77,7 +66,7 @@
     submit.textContent = "Merging…";
     refusal.hidden = true;
     try {
-      const { problem } = await send("merge", body);
+      const { problem } = await server.change(`${address}/merge`, body);
       if (!problem) return location.reload();
       show(problem, true);
       dialog.addEventListener("close", () => location.reload());

@@ -2,6 +2,7 @@
 // so that reading the description from GitHub never holds up the diff.
 (() => {
   const review = document.body.dataset.review;
+  const { SILENT } = server;
   const $ = (id) => document.getElementById(id);
 
   const relative = (() => {
@@ -52,6 +53,8 @@
     clearTimeout(saidTimer);
     saidTimer = setTimeout(() => ($("said").hidden = true), 10 * 1000);
   };
+  // For what has no place of its own to say it.
+  addEventListener("unhandledrejection", ({ reason }) => reason instanceof server.NoAnswer && say(reason.message));
 
   const recall = (storage, key) => { try { return storage.getItem(key); } catch { return null; } };
 
@@ -78,7 +81,7 @@
     body.loading ??= (async () => {
       try {
         // Its name is already percent-encoded: it can be bytes that aren't text.
-        const response = await fetch(`${review}/file?${main().dataset.query}&path=${file.dataset.file}`);
+        const response = await server.get(`${review}/file?${main().dataset.query}&path=${file.dataset.file}`);
         body.innerHTML = await response.text();
         delete body.dataset.waiting;
         body.style.minHeight = "";
@@ -86,8 +89,9 @@
         updateTimes();
         placeBoxes(file);
         colour(file);
-      } catch {
+      } catch (error) {
         body.loading = null; // Showing it again tries again.
+        if (error instanceof server.NoAnswer) say(error.message);
       }
     })();
     await body.loading;
@@ -244,7 +248,7 @@
     if (row.closest(".submodule")) return; // Its lines are another repository's.
     writerTimer = setTimeout(async () => {
       const place = placeOf(row);
-      const response = await fetch(`${review}/writer?${main().dataset.query}&path=${row.closest(".file").dataset.file}&side=${place.side}&line=${place.line}`);
+      const response = await server.get(`${review}/writer?${main().dataset.query}&path=${row.closest(".file").dataset.file}&side=${place.side}&line=${place.line}`);
       const { commit, title, author, date } = await response.json();
       if (line !== row || !response.ok) return;
       const bar = $("writer");
@@ -347,7 +351,7 @@
     gap.loading = true;
     try {
       const file = gap.closest(".file").dataset.file;
-      const response = await fetch(`${review}/lines?${main().dataset.query}&path=${file}&from=${from}&count=${wanted}`);
+      const response = await server.get(`${review}/lines?${main().dataset.query}&path=${file}&from=${from}&count=${wanted}`);
       if (!response.ok) return;
       const rows = document.createElement("template");
       rows.innerHTML = await response.text();
@@ -475,7 +479,7 @@
   const sayUnavailable = async ({ target }) => {
     if (!target.matches(".images img, .pair-of img") || target.failed) return;
     target.failed = true;
-    const response = await fetch(target.src).catch(() => null);
+    const response = await server.get(target.src).catch(() => null);
     const reason = response && !response.ok ? `it is unavailable. ${await response.text()}` : "this image can’t be shown.";
     target.replaceWith(Object.assign(document.createElement("p"), { className: "unavailable", textContent: `${target.alt}: ${reason}` }));
   };
@@ -517,7 +521,12 @@
     const id = ++searching; // An answer that comes after a later search's is dropped.
     const text = $("search-text").value;
     if (!text.trim() || !main()) return results.replaceChildren();
-    const html = await (await fetch(`${review}/search?${main().dataset.query}&q=${encodeURIComponent(text)}`)).text();
+    let html;
+    try {
+      html = await (await server.get(`${review}/search?${main().dataset.query}&q=${encodeURIComponent(text)}`)).text();
+    } catch {
+      html = `<p class="none">${SILENT}</p>`;
+    }
     if (id !== searching) return;
     results.innerHTML = html;
     pick(results.querySelector("a"));
@@ -643,7 +652,7 @@
   };
   const listTouching = async (file) => {
     const { base, head } = diff.querySelector(".above").dataset;
-    const response = await fetch(`${review}/commits?base=${base}&old=${base}&new=${head}&path=${file.dataset.file}`);
+    const response = await server.get(`${review}/commits?base=${base}&old=${base}&new=${head}&path=${file.dataset.file}`);
     if (!response.ok) return;
     touching = { name: file.querySelector(".name").textContent, commits: (await response.json()).commits };
     filterCommits();
@@ -702,7 +711,7 @@
     }, 1000);
     let html = null;
     try {
-      html = await (await fetch(`${review}/diff?${wanted}`)).text(); // A problem comes as HTML too.
+      html = await (await server.get(`${review}/diff?${wanted}`)).text(); // A problem comes as HTML too.
     } catch {
       // Said in its place.
     } finally {
@@ -746,7 +755,7 @@
 
   const loadDetails = async () => {
     try {
-      const response = await fetch(`${review}/details`);
+      const response = await server.get(`${review}/details`);
       const parts = await response.json();
       if (!response.ok) throw new Error(parts.error);
       $("header").innerHTML = parts.header;
@@ -764,18 +773,7 @@
     updateTimes();
   };
 
-  const SILENT = "gh-tracker doesn’t answer. Is it still running?";
-  const post = async (part, body, keepalive = false) => {
-    const token = document.querySelector('meta[name="ght-token"]');
-    const ask = () => fetch(`${review}/${part}`, { method: "POST", headers: { "X-GHT-Token": token.content }, body: JSON.stringify(body), keepalive });
-    let response = await ask();
-    if (response.status === 403) { // It was restarted since: its page has the new token.
-      const page = new DOMParser().parseFromString(await (await fetch(review)).text(), "text/html");
-      token.content = page.querySelector('meta[name="ght-token"]').content;
-      response = await ask();
-    }
-    return { ok: response.ok, ...(await response.json()) };
-  };
+  const post = (part, ...more) => server.post(`${review}/${part}`, ...more);
 
   // What you write is saved as you type, by gh-tracker only: one request at a time, so that the last text stays.
   // `send` answers with why it wasn't saved, if so, and whether trying again can help.
@@ -972,7 +970,7 @@
     do {
       await Promise.all([...unsaved].map((saving) => saving.now()));
       before = edits;
-      answer = await (await fetch(`${review}/drafts${head ? `?base=${base}&old=${base}&new=${head}` : ""}`)).json();
+      answer = await (await server.get(`${review}/drafts${head ? `?base=${base}&old=${base}&new=${head}` : ""}`)).json();
       if (id !== askedDrafts) return;
     } while (edits !== before); // You wrote meanwhile: it can lack that.
     const { texts, comments } = answer;
@@ -1141,7 +1139,7 @@
     if (!head || !outdated.length) return;
     for (const thread of outdated) thread.becameAt = head;
     try {
-      const response = await fetch(`${review}/became?base=${base}&old=${base}&new=${head}`);
+      const response = await server.get(`${review}/became?base=${base}&old=${base}&new=${head}`);
       if (!response.ok) throw new Error();
       const answer = await response.json();
       for (const thread of outdated) if (thread.becameAt === head && answer[thread.id]) thread.box.querySelector(".became").innerHTML = answer[thread.id];
@@ -1357,7 +1355,7 @@
     const { base, head } = diff.querySelector(".above")?.dataset ?? {};
     if (!head) return;
     const [version, seen] = findingsAt.split("|");
-    const answer = await (await fetch(`${review}/findings?base=${base}&old=${base}&new=${head}&seen=${version === `${base} ${head}` ? encodeURIComponent(seen) : ""}`)).json();
+    const answer = await (await server.get(`${review}/findings?base=${base}&old=${base}&new=${head}&seen=${version === `${base} ${head}` ? encodeURIComponent(seen) : ""}`)).json();
     if (!answer.findings || head !== headShown()) return;
     findingsAt = `${base} ${head}|${answer.stamp}`;
     for (const { box } of findings.values()) box.remove();
@@ -1422,7 +1420,7 @@
   };
   const loadViewed = async () => {
     try {
-      const answer = await (await fetch(`${review}/viewed`)).json();
+      const answer = await (await server.get(`${review}/viewed`)).json();
       if (answer.error) return say(answer.error);
       [viewed, changedSince] = [new Set(answer.viewed), new Set(answer.changed)];
     } catch {
@@ -1553,8 +1551,8 @@
     const shown = headShown();
     if (!shown) return;
     try {
-      loadFindings(); // An agent can have written some.
-      const { head, count } = await (await fetch(`${review}/news?shown=${shown}`)).json();
+      loadFindings().catch(() => {}); // An agent can have written some.
+      const { head, count } = await (await server.get(`${review}/news?shown=${shown}`)).json();
       news.hidden = head === shown;
       news.dataset.head = head;
       news.querySelector("span").textContent = count === 0 ? "Its last commits were removed since you opened this." : `${count ? plural(count, "new commit") : "New commits"} since you opened this.`;

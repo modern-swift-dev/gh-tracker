@@ -41,6 +41,23 @@ class SingleDiffTests(ReviewCase):
             self.assertEqual(self.get(f"/assets/{asset}")[0], 200)
         self.assertEqual(self.get("/assets/../server.py")[0], 404)
 
+    def test_both_pages_load_what_sends_their_requests_before_the_rest(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1))
+        self.refresh()
+        script = self.get("/assets/requests.js")
+        self.assertEqual(script[0], 200)
+        review_page, listing = self.get("/review/acme/app/1")[1], self.get("/")[1]
+        self.assertEqual(re.findall(r'<script src="/assets/([^"]+)">', review_page)[0], "requests.js")
+        self.assertEqual(re.findall(r"<script>(.*?)</script>", listing, re.DOTALL)[0], script[1])
+
+    def test_other_web_pages_cannot_read_the_token(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1))
+        self.refresh()
+        for path in ("/", "/review/acme/app/1"):
+            status, page, headers = self.fetch("GET", path, {"Origin": "https://example.com", "Sec-Fetch-Site": "cross-site"})
+            self.assertEqual((status, b"secret" in page), (200, True))
+            self.assertNotIn("Access-Control-Allow-Origin", headers)
+
     def test_the_diff_runs_from_the_merge_base(self) -> None:
         self.origin.git("switch", "-qc", "feature")
         head = self.origin.commit({"src/app.py": "one\ntwo\n"})

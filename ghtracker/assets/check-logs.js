@@ -6,7 +6,7 @@ document.addEventListener("toggle", async (event) => {
   const [shown, status] = [check.querySelector("pre"), check.querySelector("p")];
   status.textContent = "Reading its log…";
   try {
-    const response = await fetch(`${check.closest("[data-review]").dataset.review}/log?job=${check.dataset.job}`);
+    const response = await server.get(`${check.closest("[data-review]").dataset.review}/log?job=${check.dataset.job}`);
     const { log, error } = await response.json();
     if (!response.ok) throw new Error(error);
     shown.textContent = log || "(empty)";
@@ -14,7 +14,7 @@ document.addEventListener("toggle", async (event) => {
     shown.scrollTop = shown.scrollHeight; // Why it failed is at the end.
     status.textContent = "";
   } catch (error) {
-    status.textContent = error instanceof TypeError ? "gh-tracker doesn’t answer. Is it still running?" : error.message;
+    status.textContent = error.message;
     delete check.dataset.read; // Opening it again tries again.
   }
 }, true);

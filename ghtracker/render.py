@@ -117,6 +117,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
 {_run_menu(controls)}
 {_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
+<script>{(ASSETS / "requests.js").read_text()}</script>
 <script>{(ASSETS / "check-logs.js").read_text()}</script>
 <script>{(ASSETS / "merge.js").read_text()}</script>
 <script>{(ASSETS / "app.js").read_text()}</script>
