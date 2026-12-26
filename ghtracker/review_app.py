@@ -30,6 +30,7 @@ from .github.details import DetailedPR, Details
 from .github.reviewing import Reviewing
 from .github.store import Store
 from .model import Place, PullRequestState, Review, Side, Span, Thread, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
+from .moved import Move, moved_lines
 from .render import review_path
 from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import CommitStrip, Folder, Layout, ReviewedFile, Shown, SubmoduleUpdate, became, changes_differ, commented_lines, found_lines, in_reading_order, left_out, moved_line, noise_of, with_gaps
@@ -706,6 +707,12 @@ def _shown_hunks(clone: Clone, shown: Shown, files: Sequence[FileChange]) -> dic
     return {path: its_hunks for hidden, its_files in _by_whitespace(shown, files).items() for path, its_hunks in hunks(clone, shown.old, shown.new, its_files, hidden).items()}
 
 
+@lru_cache(maxsize=16)
+def _moves(clone: Clone, shown: Shown) -> dict[str, dict[Place, Move]]:
+    """The lines that only moved, by file. It takes the whole diff, even to show one file."""
+    return moved_lines(_shown_hunks(clone, shown, [file.change for file in _files(clone, shown) if file.noise is None]))
+
+
 def _files(clone: Clone, shown: Shown) -> list[ReviewedFile]:
     files = _counted(clone, shown, _changes(clone, shown))
     marked = generated(clone, tuple(file.path for file in files), attributes=shown.base)
@@ -720,7 +727,8 @@ def _bodies(key: PullKey, clone: Clone, shown: Shown, files: Sequence[FileChange
     pointers = lfs_pointers(clone, contents)
     sizes = blob_sizes(clone, contents) | {oid: pointer.size for oid, pointer in pointers.items()}
     review = review_path(key.repo, key.number)
-    return {file.path: render_file(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file)), shown, review, sizes, frozenset(pointers)) for file in files}
+    moves = _moves(clone, replace(shown, split=False, tree=False))  # The same however it is laid out.
+    return {file.path: render_file(file, with_gaps(by_path.get(file.path, ()), _line_count(clone, file)), shown, review, sizes, frozenset(pointers), moves.get(file.path, {})) for file in files}
 
 
 def _line_count(clone: Clone, file: FileChange) -> int:

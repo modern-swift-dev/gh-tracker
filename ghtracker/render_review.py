@@ -14,7 +14,8 @@ from urllib.parse import quote
 from .git.command import shown_path
 from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace
 from .github.details import DetailedPR
-from .model import Actor, CheckOutcome, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
+from .model import Actor, CheckOutcome, Place, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
+from .moved import Move, Moves
 from .render import failed_checks, plural, rerun_button, review_path, size_chip, status_icon, status_text, time_tag
 from .render_merge import merge_button, move_button
 from .review import Became, CommitStrip, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
@@ -396,9 +397,9 @@ def _mode(file: FileChange) -> str:
     return f'<span class="kind">Mode {file.old_mode} → {file.new_mode}</span>'
 
 
-def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, review: str, sizes: Mapping[str, int], in_lfs: Collection[str]) -> str:
+def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, review: str, sizes: Mapping[str, int], in_lfs: Collection[str], moves: Moves) -> str:
     """One file's diff. `review` is the address of the review, and `sizes` those of its contents, by hash. `in_lfs` are
-    those kept in Git LFS."""
+    those kept in Git LFS, and `moves` its lines that only moved."""
     is_lfs = file.old_oid in in_lfs or file.new_oid in in_lfs
     image = _versions(file, shown, review, sizes, is_lfs) if file.is_binary or is_lfs or is_image(file) else ""
     if file.is_binary or is_lfs or (image and not parts and not file.hides_whitespace):
@@ -407,7 +408,7 @@ def render_file(file: FileChange, parts: Sequence[Hunk | Gap], shown: Shown, rev
         same = file.old_oid == file.new_oid
         text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if file.hides_whitespace else "No line changed."
         return f'{image}<p class="note">{text}</p>'
-    rows = [row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, shown.split))]
+    rows = [row for part in parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, shown.split, moves))]
     return f'{image}<div class="code{" split" if shown.split else ""}">{_chunks(rows)}</div>'
 
 
@@ -437,7 +438,7 @@ def _submodule_file(file: FileChange, update: SubmoduleUpdate) -> str:
     elif file.path not in update.hunks:
         body = '<p class="note">Not shown: the update is too big. It is on GitHub.</p>'
     else:
-        rows = [row for hunk in update.hunks[file.path] for row in ('<div class="gap">⋯</div>', *_rows(hunk.lines, split=False))]
+        rows = [row for hunk in update.hunks[file.path] for row in ('<div class="gap">⋯</div>', *_rows(hunk.lines, split=False, moves={}))]
         body = f'<div class="code">{_chunks(rows)}</div>' if rows else '<p class="note">No line changed.</p>'
     return f'<h4><span class="name">{escape(shown_path(file.path))}</span>{_line_counts(file)}</h4>{body}'
 
@@ -470,7 +471,7 @@ def _size(size: int) -> str:
 
 def render_unchanged(lines: Sequence[Line], split: bool) -> str:
     """The lines a gap left out."""
-    return _chunks(_rows(lines, split))
+    return _chunks(_rows(lines, split, moves={}))
 
 
 _CHUNK = 100
@@ -494,8 +495,9 @@ def _gap(gap: Gap) -> str:
     return f'<div class="gap" data-new="{gap.new_start}" data-count="{gap.count}">{whole}</div>'
 
 
-def _rows(lines: Sequence[Line], split: bool) -> list[str]:
-    """Each line, or in two columns, each pair of lines. Removed lines are compared with the added ones that follow."""
+def _rows(lines: Sequence[Line], split: bool, moves: Moves) -> list[str]:
+    """Each line, or in two columns, each pair of lines. Removed lines are compared with the added ones that follow,
+    unless they moved. A row above those that moved says where."""
     rows: list[str] = []
     for is_change, group in groupby(lines, key=lambda line: line.kind is not LineKind.CONTEXT):
         block = list(group)
@@ -504,36 +506,59 @@ def _rows(lines: Sequence[Line], split: bool) -> list[str]:
             continue
         deleted = [line for line in block if line.kind is LineKind.DELETED]
         added = [line for line in block if line.kind is LineKind.ADDED]
-        words = [changed_words(old.text, new.text) for old, new in zip(deleted, added, strict=False)]
+        words = [((), ()) if _move(old, moves) or _move(new, moves) else changed_words(old.text, new.text) for old, new in zip(deleted, added, strict=False)]
         old_words, new_words = [pair[0] for pair in words], [pair[1] for pair in words]
         if split:
             pairs = zip_longest(deleted, added, old_words, new_words)
-            rows += [_pair(old, new, in_old or (), in_new or (), starts_change=index == 0) for index, (old, new, in_old, in_new) in enumerate(pairs)]
+            for index, (old, new, in_old, in_new) in enumerate(pairs):
+                its_moves = _move(old, moves), _move(new, moves)
+                rows += [_moved_note(move) for move in its_moves if move and move.starts]
+                rows.append(_pair(old, new, in_old or (), in_new or (), starts_change=index == 0, moved=(its_moves[0] is not None, its_moves[1] is not None)))
         else:
             marked = [*zip_longest(deleted, old_words[: len(deleted)]), *zip_longest(added, new_words[: len(added)])]
-            rows += [_line(line, ranges or (), starts_change=index == 0) for index, (line, ranges) in enumerate(marked) if line]
+            for index, (line, ranges) in enumerate(marked):
+                if line is None:
+                    continue
+                move = _move(line, moves)
+                if move and move.starts:
+                    rows.append(_moved_note(move))
+                rows.append(_line(line, ranges or (), starts_change=index == 0, moved=move is not None))
     return rows
+
+
+def _move(line: Line | None, moves: Moves) -> Move | None:
+    """None too for an unchanged line."""
+    if line is None or line.kind is LineKind.CONTEXT:
+        return None
+    return moves.get(Place(Side.OLD, line.old) if line.old is not None else Place(Side.NEW, line.new or 0))
+
+
+def _moved_note(move: Move) -> str:
+    """Goes to where the lines are in the other version: see review.js."""
+    side, number = move.place.side, move.place.line
+    where = f'<a href="#{file_key(move.path)}" data-side="{side.value}" data-line="{number}">{escape(shown_path(move.path))}, line {number}</a>'
+    return f'<div class="moved-note">Moved {"from" if side is Side.OLD else "to"} {where}{", with another indentation" if move.is_reindented else ""}</div>'
 
 
 _LINE_CLASS: dict[LineKind, str] = {LineKind.CONTEXT: "line", LineKind.ADDED: "line added", LineKind.DELETED: "line deleted"}
 
 
-def _line(line: Line, words: Ranges = (), starts_change: bool = False) -> str:
+def _line(line: Line, words: Ranges = (), starts_change: bool = False, moved: bool = False) -> str:
     """The numbers are drawn by the stylesheet, so that copying code leaves them out."""
     numbers = f'<i data-n="{line.old or ""}"></i><i data-n="{line.new or ""}"></i>'
-    return f'<div class="{_LINE_CLASS[line.kind]}{" first" if starts_change else ""}">{numbers}<code>{_code(line, words)}</code></div>'
+    return f'<div class="{_LINE_CLASS[line.kind]}{" first" if starts_change else ""}{" moved" if moved else ""}">{numbers}<code>{_code(line, words)}</code></div>'
 
 
-def _pair(old: Line | None, new: Line | None, old_words: Ranges = (), new_words: Ranges = (), starts_change: bool = False) -> str:
+def _pair(old: Line | None, new: Line | None, old_words: Ranges = (), new_words: Ranges = (), starts_change: bool = False, moved: tuple[bool, bool] = (False, False)) -> str:
     """The old version on the left and the new one on the right; either can be missing."""
 
-    def side(line: Line | None, number: int | None, words: Ranges) -> str:
+    def side(line: Line | None, number: int | None, words: Ranges, moved: bool) -> str:
         if line is None:
             return '<i data-n="" class="none"></i><code class="none"></code>'
-        kind = f' class="{line.kind.name.lower()}"' if line.kind is not LineKind.CONTEXT else ""
+        kind = f' class="{line.kind.name.lower()}{" moved" if moved else ""}"' if line.kind is not LineKind.CONTEXT else ""
         return f'<i data-n="{number}"{kind}></i><code{kind}>{_code(line, words)}</code>'
 
-    return f'<div class="line pair{" first" if starts_change else ""}">{side(old, old.old if old else None, old_words)}{side(new, new.new if new else None, new_words)}</div>'
+    return f'<div class="line pair{" first" if starts_change else ""}">{side(old, old.old if old else None, old_words, moved[0])}{side(new, new.new if new else None, new_words, moved[1])}</div>'
 
 
 def _code(line: Line, words: Ranges) -> str:

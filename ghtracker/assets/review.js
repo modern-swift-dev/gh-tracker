@@ -533,6 +533,12 @@
     search.close();
     reveal(fileNamed(link.getAttribute("href").slice(1)), link.dataset.side, Number(link.dataset.line));
   };
+  diff.addEventListener("click", (event) => { // Where code moved from, or to.
+    const link = event.target.closest(".moved-note a");
+    if (!link) return;
+    event.preventDefault();
+    goToResult(link);
+  });
   const openSearch = () => {
     if (!main()) return;
     search.showModal();

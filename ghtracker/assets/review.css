@@ -175,6 +175,13 @@
 .deleted i { background: var(--deleted-edge); color: var(--muted); }
 .line mark { color: inherit; background: var(--added-word); border-radius: 2px; }
 .deleted mark { background: var(--deleted-word); }
+/* Code that only moved: there is nothing new to read. */
+.moved { background: color-mix(in srgb, var(--added) 40%, var(--surface)); }
+.moved.deleted { background: color-mix(in srgb, var(--deleted) 40%, var(--surface)); }
+.line.moved code, code.moved { opacity: .8; }
+.moved-note { padding: 0 12px; color: var(--muted); background: var(--bg); font: 11.5px/20px system-ui, sans-serif; overflow-wrap: anywhere; user-select: none; }
+.moved-note a { color: var(--info); font-weight: 600; }
+.moved-note a:hover { text-decoration: underline; }
 .hl-comment { --hl: var(--comment); }
 .hl-keyword { --hl: var(--keyword); }
 .hl-string { --hl: var(--string); }

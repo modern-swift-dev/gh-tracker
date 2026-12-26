@@ -244,6 +244,8 @@ Changed images are never folded. `e` unfolds a file, or folds any other.
 
 **Changed words are highlighted** within a line. `s` switches between unified and side by side; this browser remembers it. The buttons in a row of left out lines show 20 more on either side, or all of them, up to the whole file; `m` shows more around the current change.
 
+**Code that only moved is dimmed,** so that you don't read it twice, within a file or from one to another. A line above it says where it came from, or went to, and goes there when you click it. It takes at least 3 lines in a row with letters or digits in them, the same but for their indentation, which can change by as much on every line: the line above says when it did. A line edited on the way isn't dimmed. Code copied to several places only counts as moved to one of them. Folded files are left out, and so is what moved outside of the commits shown. Moved lines still count as added and removed.
+
 **Whitespace changes are hidden where that is safe,** which depends on the file's language:
 
 | Language | Spacing and indentation | Blank lines |
@@ -479,6 +481,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `submodules.py` and `lfs.py`: the submodules, and the files kept in Git LFS
   - `worktrees.py`: the folders that agents work in
 - `ghtracker/review.py`: decides what a review shows
+- `ghtracker/moved.py`: finds the code that only moved
 - `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
 - `ghtracker/merge.py`: merges your pull requests, alone or with those under them in their stack
 - `ghtracker/drafts.py`: the comments you wrote and haven't sent
