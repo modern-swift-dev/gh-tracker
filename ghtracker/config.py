@@ -1,4 +1,4 @@
-"""Settings from `.env` (real environment variables win), agents and the actions in `prompts/`."""
+"""What you set in `~/.config/ghtracker/`: settings in `config.env` (real environment variables win), agents, and the actions in `prompts/`."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROMPTS_DIR = ROOT / "prompts"
+CONFIG_DIR = Path.home() / ".config" / "ghtracker"  # Yours: gh-tracker only reads it.
+CONFIG_FILE = CONFIG_DIR / "config.env"
+PROMPTS_DIR = CONFIG_DIR / "prompts"
 
 # Shell commands run in the PR's working directory. $GHT_PROMPT holds the prompt text,
 # $GHT_PROMPT_FILE the path of a file containing it.
@@ -53,7 +55,7 @@ class Config:
         return next((a for a in self.agents if a.name == name), None)
 
 
-def load_config(env_file: Path = ROOT / ".env") -> Config:
+def load_config(env_file: Path = CONFIG_FILE) -> Config:
     values = _read_env_file(env_file) if env_file.exists() else {}
     values.update({k: v for k, v in os.environ.items() if k.startswith("GHT_")})
 
@@ -84,8 +86,8 @@ def load_config(env_file: Path = ROOT / ".env") -> Config:
     )
 
 
-def load_actions(prompts_dir: Path = PROMPTS_DIR) -> tuple[Action, ...]:
-    """Read on every request, so new or renamed prompt files show up without a restart."""
+def load_actions(prompts_dir: Path) -> tuple[Action, ...]:
+    """None without the folder. Read on every request, so new or renamed prompt files show up without a restart."""
     actions = []
     for path in sorted(prompts_dir.glob("*.md")):
         heading = next((line[2:].strip() for line in path.read_text().splitlines() if line.startswith("# ")), "")

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .config import ROOT, Config, load_actions
+from .config import PROMPTS_DIR, ROOT, Config, load_actions
 from .drafts import Drafts, span_from
 from .github.checks import Checks
 from .github.command import FetchError, Gh
@@ -73,6 +73,7 @@ class App:
     reviews: Reviews
     merges: Merges
     drafts: Drafts
+    prompts_dir: Path
     runs_dir: Path
     watch: Watch
     notifier: Notifier | None  # None when notifications are off.
@@ -81,7 +82,7 @@ class App:
     token: str
 
 
-def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, token: str, notifier: Notifier | None) -> App:
+def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, prompts_dir: Path, token: str, notifier: Notifier | None) -> App:
     clones = Clones(config.workdir_template, build_dir)
     lfs = LfsDownloads(build_dir)
     worktrees = Worktrees(config.workdir_template, build_dir, clones, lfs)
@@ -101,6 +102,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, to
         reviews=reviews,
         merges=Merges(store, Merging(store.gh, config.long_lived_branches), drafts, build_dir / "runs"),
         drafts=drafts,
+        prompts_dir=prompts_dir,
         runs_dir=build_dir / "runs",
         watch=watch,
         notifier=notifier,
@@ -133,7 +135,7 @@ def serve(config: Config) -> None:
     store = Store(Gh(ROOT / "queries"), BUILD_DIR, config.cache_ttl_seconds, config.long_lived_branches)
     address = f"http://127.0.0.1:{config.port}"
     notifier = Notifier(BUILD_DIR, address) if config.notifications else None
-    app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
+    app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, PROMPTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
     if notifier:
         notifier.check()
@@ -281,7 +283,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     drafts = {PullKey(drafts.repo, drafts.number).url: drafts for drafts in app.drafts.all()}
     controls = Controls(
         token=app.token,
-        actions=load_actions(),
+        actions=load_actions(app.prompts_dir),
         agents=tuple(a.name for a in app.config.agents),
         default_agent=app.config.default_agent,
         error=app.store.last_error,
@@ -311,7 +313,7 @@ def _notifications_problem(app: App) -> str:
     """Why notifications can't be shown and what to do about it; empty when they can, or are off."""
     if app.notifier is None or app.notifier.problem is None:
         return ""
-    return f"{app.notifier.problem}\nGHT_NOTIFICATIONS=off in .env turns them off."
+    return f"{app.notifier.problem}\nGHT_NOTIFICATIONS=off in ~/.config/ghtracker/config.env turns them off."
 
 
 def _waiting_for_review(app: App) -> list[TriagedPR]:
@@ -583,7 +585,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._json(HTTPStatus.OK, {"next": {"title": following.pr.title, "address": review_path(following.pr.repo, following.pr.number)} if following else None})
 
         def _launch(self, item: TriagedPR, request: dict[str, Any]) -> None:
-            action = next((a for a in load_actions() if a.id == request.get("action")), None)
+            action = next((a for a in load_actions(app.prompts_dir) if a.id == request.get("action")), None)
             agent = app.config.agent(str(request.get("agent")))
             if action is None or agent is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {'action' if action is None else 'agent'}: reload the page."})

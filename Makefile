@@ -1,6 +1,6 @@
 # Track the pull requests that need your attention.
 #
-#   make          Serve the page on http://127.0.0.1:8765 (port and more in .env)
+#   make          Serve the page on http://127.0.0.1:8765 (port and more in ~/.config/ghtracker/config.env)
 #   make open     ...and open it in your browser
 #   make test     Run the unit tests
 #   make check    Type-check with mypy (via uvx, nothing is installed in the project)

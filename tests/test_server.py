@@ -32,7 +32,7 @@ from .test_triage import ME, check_run, comment, make_pr, repository, review, ro
 class ConfigTests(unittest.TestCase):
     def test_env_file_adds_and_overrides_agents(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            env = Path(tmp) / ".env"
+            env = Path(tmp) / "config.env"
             env.write_text(
                 "# comment\n"
                 "GHT_PORT=9000\n"
@@ -51,14 +51,14 @@ class ConfigTests(unittest.TestCase):
 
     def test_unknown_default_agent_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            env = Path(tmp) / ".env"
+            env = Path(tmp) / "config.env"
             env.write_text("GHT_AGENT=nope\n")
             with self.assertRaises(ValueError):
                 load_config(env)
 
     def test_review_goals_can_be_set(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            env = Path(tmp) / ".env"
+            env = Path(tmp) / "config.env"
             env.write_text("GHT_DAILY_REVIEW_GOAL=0\nGHT_WEEKLY_REVIEW_GOAL=8\nGHT_REVIEWS_PER_PR=1\n")
             config = load_config(env)
         self.assertEqual((config.daily_review_goal, config.weekly_review_goal, config.reviews_per_pr), (0, 8, 1))
@@ -69,6 +69,11 @@ class ConfigTests(unittest.TestCase):
             (Path(tmp) / "a-plain.md").write_text("no heading")
             actions = load_actions(Path(tmp))
         self.assertEqual([(a.id, a.label) for a in actions], [("a-plain", "a-plain"), ("b-fix", "Fix it")])
+
+    def test_nothing_needs_to_be_configured(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(load_config(Path(tmp) / "none" / "config.env").default_agent, "claude")
+            self.assertEqual(load_actions(Path(tmp) / "none" / "prompts"), ())
 
 
 class LaunchTests(unittest.TestCase):
@@ -123,7 +128,7 @@ class ServerTests(unittest.TestCase):
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
-        self.app = make_app(config, store, self.cache, self.cache / "drafts", token="secret", notifier=None)
+        self.app = make_app(config, store, self.cache, self.cache / "drafts", self.cache / "prompts", token="secret", notifier=None)
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -310,6 +315,13 @@ class ServerTests(unittest.TestCase):
         status, text = self.request("POST", "/launch", headers, body)
         self.assertEqual(status, 404)
         self.assertIn("Unknown action", text)
+
+    def test_agents_can_be_run_once_there_is_a_prompt(self) -> None:
+        host = {"Host": f"localhost:{self.port}"}
+        self.assertNotIn('id="run-menu"', self.request("GET", "/", host)[1])
+        (self.cache / "prompts").mkdir()
+        (self.cache / "prompts" / "fix.md").write_text("# Fix it")
+        self.assertIn('data-action="fix">Fix it</button>', self.request("GET", "/", host)[1])
 
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, str]:

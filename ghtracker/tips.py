@@ -119,8 +119,8 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.RUN: (
         ".pr .run",
         "Hand it to an agent",
-        "Starts a coding agent on this pull request in a new terminal, in your clone: fix CI, address reviews, or "
-        "review it. The actions are the Markdown files in <code>prompts/</code>: edit them or add your own.",
+        "Starts a coding agent on this pull request in a new terminal, in your clone, with a prompt you wrote. "
+        "The actions are your Markdown files in <code>~/.config/ghtracker/prompts/</code>.",
     ),
     Tip.FILTER: (
         ".search",

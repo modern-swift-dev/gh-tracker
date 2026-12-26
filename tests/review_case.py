@@ -489,6 +489,8 @@ class ReviewCase(unittest.TestCase):
 
         self.build = self.tmp / "build"
         self.build.mkdir()
+        (self.tmp / "prompts").mkdir()
+        (self.tmp / "prompts" / "review-pr.md").write_text("# Review PR\n\nReview {{url}} in {{workdir}}. Write what you find to `{{findings}}`.\n")
         self.github = GitHub()
         self.mac = Mac()
         self.port = _free_port()
@@ -505,7 +507,7 @@ class ReviewCase(unittest.TestCase):
     def serve(self) -> None:
         """Starts the server, again if it was running: nothing is left but what it saved."""
         self.stop()
-        self.app: App = make_app(self.config, self.store, self.build, self.tmp / "drafts", token="secret", notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
+        self.app: App = make_app(self.config, self.store, self.build, self.tmp / "drafts", self.tmp / "prompts", token="secret", notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

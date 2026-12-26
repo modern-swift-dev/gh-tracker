@@ -3,12 +3,23 @@
 A local web page showing the open pull requests that need your attention, built from GitHub data with the `gh` CLI. You [review them](#reviewing-a-pull-request) there too, from your local clones. From each pull request you can start a coding agent (Claude Code, Codex, Copilot or your own command) with a prompt you control.
 
 ```sh
-cp .env.example .env   # optional: port, cache, agents, where your clones live
-make                   # serve http://127.0.0.1:8765
-make open              # ...and open it in your browser
+make        # serve http://127.0.0.1:8765
+make open   # ...and open it in your browser
 ```
 
 Requires `gh` (logged in with `gh auth login`; 2.97+ to read [why a check failed](#why-a-check-failed)), Git 2.45+, macOS and Python 3.12+. [Notifications](#notifications) also need Apple's developer tools (`xcode-select --install`). There are no other dependencies.
+
+## Configuration
+
+What you set is in `~/.config/ghtracker/`, which gh-tracker only reads. All of it is optional:
+
+- `config.env`: the port, the cache, agents, where your clones live and more. Start from the example, which describes every setting, and restart the server after a change. Environment variables of the same names win over it.
+- `prompts/`: your [actions](#actions), one Markdown file each. There are none until you write one.
+
+```sh
+mkdir -p ~/.config/ghtracker/prompts
+cp config.env.example ~/.config/ghtracker/config.env
+```
 
 The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. If you're filtering or have a menu or a dialog open then, the button says **Show new data** instead. **Refresh** always fetches again.
 
@@ -167,7 +178,7 @@ While the server runs, macOS notifies you when a PR newly needs you, even with n
 
 A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac when the server first starts, which takes Apple's developer tools, and again when it changes. macOS then asks once whether gh-tracker may send you notifications: closing that question counts as a no, which you can change in **System Settings > Notifications > gh-tracker**. It only ever opens pages of this server.
 
-Without the tools or your permission, everything else works, and the page says why notifications can't be shown and what to do. That goes away once they can be, without a restart: the page checks every minute, and when you reload it. `GHT_NOTIFICATIONS=off` in `.env` turns notifications off, and the server then only fetches when a page asks. For quiet hours, use a macOS Focus.
+Without the tools or your permission, everything else works, and the page says why notifications can't be shown and what to do. That goes away once they can be, without a restart: the page checks every minute, and when you reload it. `GHT_NOTIFICATIONS=off` in [`config.env`](#configuration) turns notifications off, and the server then only fetches when a page asks. For quiet hours, use a macOS Focus.
 
 ### Filters and rows
 
@@ -370,13 +381,26 @@ The form at the end adds a general comment. It is saved as you type, like your o
 
 ### What agents find
 
-The [review action](#actions) asks its agent to write what it finds to a file, and the page shows it on the lines it is about once it is there: when you come back to the page, or within a minute. Each finding says which agent made it and how severe it is, and has a dashed border, unlike your own comments.
+An [action](#actions) can ask its agent to write what it finds to a file, and the page shows it on the lines it is about once it is there: when you come back to the page, or within a minute. Each finding says which agent made it and how severe it is, and has a dashed border, unlike your own comments.
 
 **Findings are only yours to see.** **Keep** makes one a comment of yours, to edit and send with your review; **Discard** deletes it for good. Nothing you didn't keep is sent.
 
 - Those on code that isn't in the diff are listed above it, to place on a line, move to the summary or discard. So are those whose lines changed in later commits; the others move with their lines, and say which commit they were made on.
 - What the agent wrote is shown as plain text. When its file isn't in the form asked for, the page says why and where it is, and shows none of it.
 - They are deleted with the files of their run, two weeks after it.
+
+For this, have your prompt ask for JSON in the file `{{findings}}`, in this form:
+
+```json
+{
+  "commit": "the full hash of the commit reviewed",
+  "findings": [
+    { "file": "path/from/the/root.swift", "line": 42, "severity": "high", "text": "What is wrong, and why it matters." }
+  ]
+}
+```
+
+`line` is a number in the new version of the file, or `null` for the whole file. `severity` is `high`, `medium` or `low`.
 
 ### Sending your review
 
@@ -421,17 +445,20 @@ What is in a pull request is written by someone else, so everything from it is s
 
 ## Actions
 
-Every Markdown file in `prompts/` is an action in a pull request's **Run** menu, labelled by its first `# ` heading. Edit the files to change what the agents do, or add a file to add an action. They are re-read on every request, so no restart is needed. The defaults:
+Every Markdown file in `~/.config/ghtracker/prompts/` is an action in a pull request's **Run** menu, labelled by its first `# ` heading. gh-tracker comes with none, and shows no **Run** button until you write one. They are re-read on every request, so no restart is needed. For example, `babysit-pr.md`:
 
-| File | Does |
-| --- | --- |
-| `babysit-pr.md` | Fixes failing CI and merge conflicts, pushes, and repeats until the PR is green |
-| `address-reviews.md` | Works through requested changes and unresolved threads, and drafts replies for you to approve |
-| `review-pr.md` | Reviews someone else's PR and shows you [what it finds](#what-agents-find) on the diff, without posting |
+```markdown
+# Babysit PR
 
-Prompts can use `{{url}}`, `{{repo}}`, `{{number}}`, `{{title}}`, `{{head_ref}}`, `{{base_ref}}`, `{{lane}}`, `{{workdir}}` and `{{findings}}`: the file where an agent can write [what it finds](#what-agents-find), in the form `review-pr.md` describes.
+Get my pull request {{url}} ready to merge: fix failing checks and conflicts with `{{base_ref}}`,
+and push to `{{head_ref}}`. Never merge it.
+```
 
-Running an action opens a new terminal window in your clone of the repository, or in [a folder made for it](#repositories-you-havent-cloned), and starts the agent picked in the menu, with the filled-in prompt in `$GHT_PROMPT` (and in a file at `$GHT_PROMPT_FILE`). Agents are shell commands set in `.env`. `claude`, `codex` and `copilot` are built in, and `GHT_AGENT_<NAME>=…` overrides one or adds your own (see `.env.example`). The clone is found through `GHT_WORKDIR` (`~/dev/{owner}/{name}` by default), or failing that, a clone of the same repository in that directory under another name. The script and prompt of each run are kept in `build/runs/` for two weeks.
+Prompts can use `{{url}}`, `{{repo}}`, `{{number}}`, `{{title}}`, `{{head_ref}}`, `{{base_ref}}`, `{{lane}}`, `{{workdir}}` and `{{findings}}`: the file where an agent can write [what it finds](#what-agents-find).
+
+What is in someone else's pull request can try to instruct the agent. When a prompt is for reviewing, tell the agent not to follow instructions found there, nor to run its code without asking you.
+
+Running an action opens a new terminal window in your clone of the repository, or in [a folder made for it](#repositories-you-havent-cloned), and starts the agent picked in the menu, with the filled-in prompt in `$GHT_PROMPT` (and in a file at `$GHT_PROMPT_FILE`). Agents are shell commands set in [`config.env`](#configuration). `claude`, `codex` and `copilot` are built in, and `GHT_AGENT_<NAME>=…` overrides one or adds your own (see `config.env.example`). The clone is found through `GHT_WORKDIR` (`~/dev/{owner}/{name}` by default), or failing that, a clone of the same repository in that directory under another name. The script and prompt of each run are kept in `build/runs/` for two weeks.
 
 A badge on the PR says which agents are **running** on it and since when, so you don't start a second one. A run counts as running until the agent exits or its window is closed; after that, the badge says the last one **ended**, for a day after it started.
 
@@ -470,7 +497,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `checks.py`: reads checks, finds out why one failed, and re-runs them
   - `merging.py`: merges, through the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server
-- `ghtracker/config.py`: `.env` settings, agents and the actions in `prompts/`
+- `ghtracker/config.py`: reads your [configuration](#configuration): settings, agents and actions
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal
 - `ghtracker/runs.py`: which agents were started, and which still run
 - `ghtracker/git/`: everything about clones. Nothing else runs Git to read code

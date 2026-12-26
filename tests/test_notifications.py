@@ -240,7 +240,7 @@ class NotificationTests(ReviewCase):
         self.assertIn("Mine 1", self.get("/")[1])
 
     def test_it_can_be_turned_off(self) -> None:
-        env = Path(self.tmp / ".env")
+        env = Path(self.tmp / "config.env")
         env.write_text("")
         self.assertTrue(load_config(env).notifications)
         env.write_text("GHT_NOTIFICATIONS=off\n")

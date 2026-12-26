@@ -47,7 +47,7 @@ class Goals:
 
     per_workday: int
     per_workweek: int
-    is_share: bool = False  # Worked out from the pull requests others open, rather than set in .env.
+    is_share: bool = False  # Worked out from the pull requests others open, rather than set in config.env.
 
 
 @dataclass(frozen=True)
@@ -82,7 +82,7 @@ class ReviewStats:
 
 
 def review_goals(daily: int | None, weekly: int | None, share: int) -> Goals:
-    """The goals set in .env, and for those that aren't (None), ones that match: a week is 5 workdays, and with no
+    """The goals set in config.env, and for those that aren't (None), ones that match: a week is 5 workdays, and with no
     goal set at all, it's your weekly share. Under 5 a week there is no daily goal: one a day would overstate it."""
     workdays = len(WORKDAYS)
     is_share = daily is None and weekly is None

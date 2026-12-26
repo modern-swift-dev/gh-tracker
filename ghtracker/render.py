@@ -112,7 +112,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
   <main>{lanes}
     <p class="empty" id="empty" hidden>No pull requests match this filter.</p>
   </main>{_left_with_drafts(controls.left_with_drafts)}
-  <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Actions are the prompt files in <code>prompts/</code>. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
+  <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Each Markdown file in <code>~/.config/ghtracker/prompts/</code> is an action that starts an agent. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
 </div>
 {_run_menu(controls) if rows.has_actions else ""}
 {_tips()}
