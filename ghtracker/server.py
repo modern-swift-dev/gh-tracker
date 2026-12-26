@@ -29,7 +29,7 @@ from .github.command import FetchError, Gh
 from .github.details import Details
 from .github.merging import Merging
 from .github.store import Snapshot, Store
-from .github.writes import NotDone, Writes
+from .github.writes import Writes
 from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads

@@ -14,7 +14,7 @@ from posixpath import commonpath
 from .git.contents import Match
 from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind
 from .git.history import Commit
-from .model import Place, Side, Span
+from .model import Side
 from .moved import Moves
 from .triage import Size
 from .whitespace import WhitespaceView
@@ -332,36 +332,6 @@ def _ranges(words: Sequence[str], spans: Sequence[tuple[int, int]]) -> Ranges:
     return tuple(result)
 
 
-def commented_lines(hunks: Sequence[Hunk], span: Span) -> tuple[Span, tuple[str, ...]] | None:
-    """The span as GitHub takes it, in the diff's order, and the text of its lines. None when no hunk has both ends:
-    GitHub refuses those."""
-    for hunk in hunks:
-        ends = [(index, place) for place in (span.start, span.end) for index, line in enumerate(hunk.lines) if _number(line, place.side) == place.line]
-        if len(ends) < 2:
-            continue
-        (first, start), (last, end) = sorted(ends, key=lambda found: found[0])
-        if start.side is not end.side:  # An unchanged line is in both versions: it goes with the other end.
-            for side in (Side.NEW, Side.OLD):
-                if (from_line := _number(hunk.lines[first], side)) and (to_line := _number(hunk.lines[last], side)):
-                    start, end = Place(side, from_line), Place(side, to_line)
-                    break
-        covered = hunk.lines[first : last + 1]
-        return Span(start, end), tuple(line.text for line in covered if start.side is not end.side or _number(line, start.side))
-    return None
-
-
-def moved_line(hunks: Sequence[Hunk], number: int) -> int | None:
-    """Where a line of the old version of a file is in the new one; None when it changed or is gone."""
-    moved = number
-    for hunk in hunks:
-        if number < hunk.old_start:
-            break
-        if number < hunk.old_start + hunk.old_count:
-            return next(line.new for line in hunk.lines if line.old == number)
-        moved = number - (hunk.old_start + hunk.old_count) + hunk.new_start + hunk.new_count
-    return moved
-
-
 @dataclass(frozen=True)
 class Became:
     """What lines of a file became in a later version."""
@@ -401,10 +371,6 @@ def became(hunks: Sequence[Hunk], start: int, end: int) -> Became:
                 kept.append(line)
         parts.append(tuple(kept))
     return Became(tuple(parts), left_out)
-
-
-def _number(line: Line, side: Side) -> int | None:
-    return line.old if side is Side.OLD else line.new
 
 
 @dataclass(frozen=True)

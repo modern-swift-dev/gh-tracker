@@ -48,12 +48,8 @@ class FindingsTests(DraftCase):
         })
 
     def test_those_without_a_line_of_the_diff_are_told_apart(self) -> None:
-        self.report(
-            {"file": "app.py", "line": 11, "severity": "low", "text": "here"}, {"file": "app.py", "line": 20, "severity": "low", "text": "far"},
-            {"file": "app.py", "line": -4, "severity": "low", "text": "nowhere"}, {"file": "../../etc/passwd", "line": 1, "severity": "low", "text": "outside"},
-            {"file": "logo.png", "line": None, "severity": "low", "text": "whole"}, {"file": "README.md", "line": None, "severity": "low", "text": "unchanged"},
-        )
-        self.assertEqual(self.found(), [("here", 11, False), ("far", None, True), ("nowhere", None, True), ("outside", None, True), ("whole", None, False), ("unchanged", None, True)])
+        self.report({"file": "app.py", "line": 11, "severity": "low", "text": "here"}, {"file": "app.py", "line": 20, "severity": "low", "text": "far"})
+        self.assertEqual(self.found(), [("here", 11, False), ("far", None, True)])
         self.assertEqual(self.read()["findings"][1]["line"], 20)
 
     def test_a_file_that_cannot_be_read_is_reported(self) -> None:

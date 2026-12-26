@@ -15,7 +15,7 @@ from typing import Any
 
 from .diff import CommitGone, Diff, Diffs, ReviewError
 from .drafts import GENERAL_COMMENT, Draft, Drafts, place_json
-from .findings import Finding, FindingsError, mark_handled, read_findings, stamp
+from .findings import FindingsError, mark_handled, read_findings, stamp
 from .git.clones import Clones, PullRef, Tips
 from .git.command import GitError, shown_path
 from .git.diffs import ChangeKind
@@ -27,10 +27,11 @@ from .github.command import FetchError
 from .github.details import DetailedPR, Details
 from .github.store import Store
 from .github.writes import NotDone, Refused, Writes
-from .model import Place, PullRequest, PullRequestState, Side, Span, Thread, Verdict, ViewedState, WorkflowRun, failed_jobs, runs_of
+from .model import PullRequest, PullRequestState, Side, Span, Thread, Verdict, ViewedState, failed_jobs, runs_of
+from .placing import Placing
 from .render import review_path
 from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
-from .review import Arrangement, CommitStrip, Layout, Shown, became, commented_lines, moved_line
+from .review import Arrangement, CommitStrip, Layout, Shown, became
 from .runs import recent_runs, runs_on
 from .triage import Merge, Role, TriagedPR, merges_by_url, rerun_obstacle
 from .whitespace import WhitespaceView
@@ -281,54 +282,19 @@ class Reviews:
             drafts = self._drafts.of(key.repo, key.number)
         comments = []
         for draft in drafts.comments:
-            carried = self._carried(key, draft, shown) if shown else draft
+            carried = self._placing(key, shown).now(draft) if shown else draft
             at = carried or draft
             comments.append({"id": at.id, "file": file_key(at.path), "name": shown_path(at.path), "body": at.body, "isLost": carried is None} | _place_json(at))
         return {"texts": dict(drafts.texts), "comments": comments}
-
-    def _carried(self, key: PullKey, draft: Draft, shown: Shown) -> Draft | None:
-        """The comment on another version of the pull request, whose whole diff is `shown`. None when the lines it is on
-        changed, or aren't in that diff."""
-        if (draft.base, draft.commit) == (shown.base, shown.new):
-            return draft
-        try:
-            with self._open(key, shown) as now:
-                then = now.at(draft.commit, "the commit it was written on", draft.base)
-                in_new, in_old = now.between(then, Side.NEW), now.between(then, Side.OLD)
-                path = next((file.path for file in in_new.files if file.old_path == draft.path), draft.path)
-                file, was = now.on_github(path), then.on_github(draft.path)
-                if file is None or was is None:
-                    return None
-                carried = replace(draft, path=path, base=shown.base, commit=shown.new)
-                if draft.span is None:
-                    return carried
-
-                def moved(place: Place) -> int | None:
-                    since, name = (in_new, was.path) if place.side is Side.NEW else (in_old, was.old_path)
-                    change = next((file for file in since.files if file.old_path == name), None)
-                    if change is None:
-                        return place.line
-                    return None if change.is_binary else moved_line(since.hunks(change), place.line)
-
-                start, end = moved(draft.span.start), moved(draft.span.end)
-                if start is None or end is None:
-                    return None
-                found = commented_lines(now.hunks_on_github(file), Span(Place(draft.span.start.side, start), Place(draft.span.end.side, end)))
-                return replace(carried, span=found[0]) if found and found[1] == draft.code else None
-        except ReviewError:
-            return None  # Its commit can't be read anymore.
 
     def save_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str) -> dict[str, Any]:
         """Keeps a comment, written on the whole diff `shown`, or deletes it when its text is empty. Returns where it is.
         Once it is there, it only moves with its lines, to `shown`. Raises ReviewError when GitHub wouldn't take one
         there."""
         with self._saving:
+            placing = self._placing(key, shown)
             draft = next((draft for draft in self._drafts.of(key.repo, key.number).comments if draft.id == id), None)
-            if draft:
-                draft = replace(self._carried(key, draft, shown) or draft, body=body)
-            else:
-                with self._open(key, shown) as diff:
-                    draft = _new_draft(id, diff, path, span, body)
+            draft = replace(placing.now(draft) or draft, body=body) if draft else placing.written(id, path, span, body)
             if body.strip():
                 self._drafts.save(key.repo, key.number, self._title(key), draft)
             else:
@@ -351,7 +317,7 @@ class Reviews:
                 problems.append({"agent": run.agent, "path": str(run.findings), "reason": str(error)})
                 continue
             with ThreadPoolExecutor(max_workers=_AT_ONCE) as pool:
-                drafts = pool.map(partial(self._found_on, key, shown), findings)
+                drafts = pool.map(self._placing(key, shown).found, findings)
             for finding, draft in zip(findings, drafts):
                 path = draft.path if draft else finding.path
                 about = {"id": finding.id, "file": file_key(path), "name": shown_path(path), "body": finding.text, "severity": finding.severity.value, "agent": run.agent}
@@ -364,17 +330,6 @@ class Reviews:
             for run in runs_on(self._runs_dir, key.url):
                 if run.findings.exists():
                     mark_handled(run.findings, id)
-
-    def _found_on(self, key: PullKey, shown: Shown, finding: Finding) -> Draft | None:
-        """The comment it makes on what the page shows. None when the diff doesn't have its line, then or now."""
-        try:
-            with self._open(key, shown) as now:
-                then = now.at(finding.commit, "the commit it was found on")
-                place = Place(Side.NEW, finding.line) if finding.line is not None else None
-                draft = _new_draft(finding.id, then, finding.path, Span(place, place) if place else None, finding.text)
-        except ReviewError:
-            return None
-        return self._carried(key, draft, shown)
 
     def save_text(self, key: PullKey, about: str, text: str, was: Collection[str]) -> None:
         """Keeps the summary of your review, a general comment, or a reply, in the place of one of `was`. Raises
@@ -469,7 +424,7 @@ class Reviews:
             raise NotSent("Write a summary or a comment first: only an approval can go without.")
         if details.head_oid != shown.new and not despite_new_commits:
             raise NotSent("It got new commits since the ones you see.", new_head=details.head_oid)
-        placed = [carried for draft in comments if (carried := self._carried(key, draft, shown))]
+        placed = [now for now in map(self._placing(key, shown).now, comments) if now]
         if lost := len(comments) - len(placed):
             raise NotSent(f"{lost} of your comments {'is' if lost == 1 else 'are'} on lines that changed since. Place them again, move them to the summary or delete them first.")
         try:
@@ -513,6 +468,9 @@ class Reviews:
     def _open(self, key: PullKey, shown: Shown) -> AbstractContextManager[Diff]:
         """Raises ReviewError, also for what fails while it is open."""
         return self._diffs.open(key.repo, key.number, shown)
+
+    def _placing(self, key: PullKey, shown: Shown) -> Placing:
+        return Placing(self._diffs, key.repo, key.number, shown)
 
     def _opened(self, key: PullKey, wanted: str | None) -> tuple[TriagedPR, Tips, str]:
         """Its commits up to `wanted`, or all of them, and where it starts from its base branch. Raises ReviewError."""
@@ -559,15 +517,3 @@ def _pull_ref(item: TriagedPR) -> PullRef:
 def _detailed_ref(detailed: DetailedPR) -> PullRef:
     details = detailed.details
     return PullRef(number=detailed.item.pr.number, head_oid=details.head_oid, base_branch=details.base_ref, base_oid=details.base_oid)
-
-
-def _new_draft(id: str, diff: Diff, path: str, span: Span | None, body: str) -> Draft:
-    """A comment written on that whole diff. Raises ReviewError when GitHub wouldn't take one there."""
-    file = diff.on_github(path)
-    if file is None:
-        raise ReviewError("The pull request doesn’t change that file.")
-    if span is None:
-        return Draft(id, path, None, body, diff.shown.base, diff.shown.new, ())
-    if (found := commented_lines(diff.hunks_on_github(file), span)) is None:
-        raise ReviewError("GitHub only takes comments on the changed lines and the 3 around them, and not across lines left out.")
-    return Draft(id, path, found[0], body, diff.shown.base, diff.shown.new, found[1])

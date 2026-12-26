@@ -63,28 +63,11 @@ class WriteTests(DraftCase):
             "id": f"{1:032x}", "file": "app.py", "name": "app.py", "body": "Why?", "isLost": False,
         } | at])
 
-    def test_a_range_on_either_side(self) -> None:
-        self.assertEqual(self.write("x", ("LEFT", 10), ("LEFT", 12))[1]["code"], ["line 10", "line 11", "line 12"])
-        self.assertEqual(self.write("x", ("RIGHT", 10), ("RIGHT", 13), id=2)[1]["code"], ["line 10", "new", "line 11b", "line 12"])
-
-    def test_a_range_across_both_sides(self) -> None:
-        answer = self.write("x", ("LEFT", 11), ("RIGHT", 12))[1]
-        self.assertEqual((answer["start"], answer["end"], answer["code"]), ({"side": "LEFT", "line": 11}, {"side": "RIGHT", "line": 12}, ["line 11", "new", "line 11b"]))
-
-    def test_a_range_is_put_in_order_and_on_one_side_when_it_can_be(self) -> None:
-        answer = self.write("x", ("RIGHT", 12), ("RIGHT", 10))[1]
-        self.assertEqual((answer["start"]["line"], answer["end"]["line"]), (10, 12))
-        answer = self.write("x", ("RIGHT", 10), ("LEFT", 11), id=2)[1]  # Line 10 is unchanged: it goes with the old version.
-        self.assertEqual((answer["start"], answer["end"]), ({"side": "LEFT", "line": 10}, {"side": "LEFT", "line": 11}))
-
-    def test_only_lines_of_githubs_diff(self) -> None:
-        for start, end in ((("RIGHT", 7), None), (("RIGHT", 20), None), (("RIGHT", 11), ("RIGHT", 29)), (("RIGHT", 99), None)):
-            status, answer = self.write("x", start, end)
-            self.assertEqual(status, 409, (start, end))
-            self.assertIn("changed lines", answer["error"])
-        self.assertEqual(self.write("x", ("RIGHT", 8))[0], 200)
-        self.assertEqual(self.write("x", path="README.md", id=2)[0], 409)
-        self.assertEqual(self.write("x", path="logo.png", id=3)[0], 409)
+    def test_where_github_takes_none(self) -> None:
+        status, answer = self.write("x", ("RIGHT", 20))
+        self.assertEqual(status, 409)
+        self.assertIn("changed lines", answer["error"])
+        self.assertEqual(self.drafts()["comments"], [])
 
     def test_a_whole_file(self) -> None:
         self.assertEqual(self.write("Too dark", None, path="logo.png"), (200, {"start": None, "end": None, "code": [], "base": self.base, "commit": self.head}))
@@ -335,26 +318,6 @@ class NewCommitsTests(DraftCase):
         self.write("", id=3)
         self.assertEqual(self.send()[0], 200)
 
-    def test_a_line_that_left_the_diff(self) -> None:
-        self.write("gone", ("RIGHT", 29))
-        self.push({"app.py": NEW.replace("line 31\n", "line 30\nline 31\n")})  # Line 30 is back: nothing changes there.
-        self.assertEqual(self.shown(), [("gone", "app.py", 29, True)])
-
-    def test_a_file_that_was_renamed_or_dropped(self) -> None:
-        self.write("line")
-        self.write("dark", None, path="logo.png", id=2)
-        self.push({"app.py": None, "main.py": NEW, "logo.png": b"\x89PNG\0other"})
-        self.assertEqual(self.shown(), [("line", "main.py", 11, False), ("dark", "logo.png", None, False)])
-        self.push({"app.py": OLD + "more\n"})
-        self.assertEqual(self.shown(), [("line", "app.py", 11, True), ("dark", "logo.png", None, True)])
-
-    def test_a_rebase_moves_those_on_the_old_version(self) -> None:
-        self.write("old", ("LEFT", 11))
-        self.write("new", id=2)
-        self.origin.commit({"app.py": "top\n" + OLD}, "Meanwhile")
-        self.push({"app.py": "top\n" + NEW})
-        self.assertEqual(self.shown(), [("old", "app.py", 12, False), ("new", "app.py", 12, False)])
-
     def test_it_can_still_be_written(self) -> None:
         self.write("new")
         self.push({"app.py": "first\n" + NEW})
@@ -380,12 +343,6 @@ class NewCommitsTests(DraftCase):
         self.push({"app.py": NEW.replace("new\n", "newer\n")})
         self.shown()
         self.assertEqual(self.drafts(), before)
-
-    def test_the_commit_it_was_written_on_can_be_gone(self) -> None:
-        self.write("new")
-        path = next((self.tmp / "drafts").glob("*/*/7.json"))
-        path.write_text(path.read_text().replace(self.head, "1" * 40))
-        self.assertEqual(self.shown(), [("new", "app.py", 11, True)])
 
 
 class ListTests(DraftCase):

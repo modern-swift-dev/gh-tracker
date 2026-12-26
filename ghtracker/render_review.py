@@ -12,7 +12,7 @@ from mimetypes import guess_type
 from urllib.parse import quote
 
 from .git.command import shown_path
-from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace
+from .git.diffs import ChangeKind, FileChange, Line, LineKind, Whitespace
 from .github.details import DetailedPR
 from .model import Actor, CheckOutcome, Place, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
 from .moved import Move, Moves

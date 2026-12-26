@@ -518,8 +518,8 @@ class Mac:
                     self.shown.append(Notification(*arguments))
 
 
-class ReviewCase(unittest.TestCase):
-    """acme/app has a file on main, and is cloned where GHT_WORKDIR says. Tests add pull requests."""
+class RepositoryCase(unittest.TestCase):
+    """acme/app has a file on main, and is cloned where GHT_WORKDIR says."""
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -541,8 +541,19 @@ class ReviewCase(unittest.TestCase):
         self.clone = self.tmp / "work" / "acme" / "app"
         _run("git", "clone", "-q", "https://github.com/acme/app.git", str(self.clone))
 
+        self.workdir_template = f"{self.tmp}/work/{{owner}}/{{name}}"
         self.build = self.tmp / "build"
         self.build.mkdir()
+
+    def github_repo(self, name: str) -> Repo:
+        return Repo(self.tmp / "github" / f"{name}.git")
+
+
+class ReviewCase(RepositoryCase):
+    """The same, on the pretend GitHub, with gh-tracker's server running. Tests add pull requests."""
+
+    def setUp(self) -> None:
+        super().setUp()
         (self.tmp / "prompts").mkdir()
         (self.tmp / "prompts" / "review-pr.md").write_text("# Review PR\n\nReview {{url}} in {{workdir}}. Write what you find to `{{findings}}`.\n")
         self.github = GitHub()
@@ -562,15 +573,12 @@ class ReviewCase(unittest.TestCase):
         recording.start()
         self.addCleanup(recording.stop)
         self.port = _free_port()
-        self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=f"{self.tmp}/work/{{owner}}/{{name}}", agents=(), default_agent="claude",
+        self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=self.workdir_template, agents=(), default_agent="claude",
                              daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset({"develop"}), notifications=True)
         self.store = Store(self.github, self.build, self.config.cache_ttl_seconds, self.config.long_lived_branches)
         self.server: LocalServer | None = None
         self.serve()
         self.addCleanup(self.stop)
-
-    def github_repo(self, name: str) -> Repo:
-        return Repo(self.tmp / "github" / f"{name}.git")
 
     def serve(self) -> None:
         """Starts the server, again if it was running: nothing is left but what it saved."""
@@ -682,4 +690,4 @@ def _run(*command: str, stdin: bytes | None = None) -> str:
     return result.stdout.decode().strip()
 
 
-__all__ = ["ME", "Files", "GitHub", "Repo", "ReviewCase", "file_part", "git", "lfs_pointer", "lfs_store", "not_answered", "shown_query", "repository", "user"]
+__all__ = ["ME", "Files", "GitHub", "Repo", "RepositoryCase", "ReviewCase", "file_part", "git", "lfs_pointer", "lfs_store", "not_answered", "shown_query", "repository", "user"]

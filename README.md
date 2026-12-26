@@ -519,6 +519,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/moved.py`: finds the code that only moved
 - `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
 - `ghtracker/merge.py`: merges your pull requests, alone or with those under them in their stack
+- `ghtracker/placing.py`: says where your comments and agents' findings are on the diff on screen, whichever version they were made on
 - `ghtracker/drafts.py`: the comments you wrote and haven't sent
 - `ghtracker/findings.py`: reads what review agents found
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
