@@ -11,7 +11,7 @@ Requires `gh` (logged in with `gh auth login`; 2.97+ to read [why a check failed
 
 ## Configuration
 
-What you set is in `~/.config/ghtracker/`, which gh-tracker only reads. All of it is optional:
+What you set is in `~/.config/ghtracker/`, where gh-tracker only adds the actions you create from the page. All of it is optional:
 
 - `config.env`: the port, the cache, agents, where your clones live and more. Start from the example, which describes every setting, and restart the server after a change. Environment variables of the same names win over it.
 - `prompts/`: your [actions](#actions), one Markdown file each. There are none until you write one.
@@ -445,14 +445,19 @@ What is in a pull request is written by someone else, so everything from it is s
 
 ## Actions
 
-Every Markdown file in `~/.config/ghtracker/prompts/` is an action in a pull request's **Run** menu, labelled by its first `# ` heading. gh-tracker comes with none, and shows no **Run** button until you write one. They are re-read on every request, so no restart is needed. For example, `babysit-pr.md`:
+Every Markdown file in `~/.config/ghtracker/prompts/` is an action in a pull request's **Run** menu. gh-tracker comes with none: **New action…**, in that menu, asks for a name, creates the file and opens it in your default app for Markdown, for you to write the prompt. Files are re-read on every request, so no restart is needed. For example, `babysit-pr.md`:
 
 ```markdown
-# Babysit PR
+---
+name: Babysit PR
+description: Fixes checks and conflicts until it can be merged
+---
 
 Get my pull request {{url}} ready to merge: fix failing checks and conflicts with `{{base_ref}}`,
 and push to `{{head_ref}}`. Never merge it.
 ```
+
+The header between the `---` lines isn't sent to the agent. `name` is the action's label; without it, that is the prompt's first `# ` heading, or the file's name. `description`, which you can leave out, is shown under it.
 
 Prompts can use `{{url}}`, `{{repo}}`, `{{number}}`, `{{title}}`, `{{head_ref}}`, `{{base_ref}}`, `{{lane}}`, `{{workdir}}` and `{{findings}}`: the file where an agent can write [what it finds](#what-agents-find).
 

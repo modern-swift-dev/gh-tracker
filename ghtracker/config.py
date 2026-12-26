@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CONFIG_DIR = Path.home() / ".config" / "ghtracker"  # Yours: gh-tracker only reads it.
+CONFIG_DIR = Path.home() / ".config" / "ghtracker"  # Yours: gh-tracker only adds the actions you create from the page.
 CONFIG_FILE = CONFIG_DIR / "config.env"
 PROMPTS_DIR = CONFIG_DIR / "prompts"
 
@@ -30,11 +30,17 @@ class Agent:
 
 @dataclass(frozen=True)
 class Action:
-    """One prompt file in prompts/. Its first `# ` heading is the label shown in the page."""
+    """One prompt file in prompts/. The label shown in the page is the name in its front matter, or its first `# ` heading."""
 
     id: str
     label: str
+    description: str  # From the front matter; empty without one.
     path: Path
+    prompt: str  # Without the front matter.
+
+
+class NotCreated(Exception):
+    """Why an action can't be created."""
 
 
 @dataclass(frozen=True)
@@ -88,11 +94,56 @@ def load_config(env_file: Path = CONFIG_FILE) -> Config:
 
 def load_actions(prompts_dir: Path) -> tuple[Action, ...]:
     """None without the folder. Read on every request, so new or renamed prompt files show up without a restart."""
-    actions = []
-    for path in sorted(prompts_dir.glob("*.md")):
-        heading = next((line[2:].strip() for line in path.read_text().splitlines() if line.startswith("# ")), "")
-        actions.append(Action(id=path.stem, label=heading or path.stem, path=path))
-    return tuple(actions)
+    return tuple(_read_action(path) for path in sorted(prompts_dir.glob("*.md")))
+
+
+# The comment is in the front matter so that agents don't get it.
+_NEW_ACTION = """---
+name: {name}
+description:
+# Write the prompt under this header, which agents don't get. These are filled in:
+# {{{{url}}}} {{{{repo}}}} {{{{number}}}} {{{{title}}}} {{{{head_ref}}}} {{{{base_ref}}}} {{{{lane}}}} {{{{workdir}}}} {{{{findings}}}}
+---
+
+The pull request is {{{{url}}}}, and you are in {{{{workdir}}}}.
+"""
+
+
+def create_action(name: str, prompts_dir: Path) -> Action:
+    """Makes a prompt file to fill in, named after the action. Raises NotCreated."""
+    name = " ".join(name.split())
+    stem = re.sub(r"[\W_]+", "-", name.lower()).strip("-")
+    if not stem:
+        raise NotCreated("The name needs a letter or a digit.")
+    path = prompts_dir / f"{stem}.md"
+    try:
+        prompts_dir.mkdir(parents=True, exist_ok=True)
+        with path.open("x") as file:
+            file.write(_NEW_ACTION.format(name=name))
+    except FileExistsError as error:
+        raise NotCreated(f"{path} already exists: pick another name.") from error
+    except OSError as error:
+        raise NotCreated(f"Could not create {path}: {error.strerror}.") from error
+    return _read_action(path)
+
+
+_FRONT_MATTER = re.compile(r"\A---\n(.*?)^---[ \t]*(?:\n|\Z)", re.DOTALL | re.MULTILINE)
+
+
+def _read_action(path: Path) -> Action:
+    prompt = path.read_text()
+    name = description = ""
+    if header := _FRONT_MATTER.match(prompt):
+        name, description = _field("name", header[1]), _field("description", header[1])
+        prompt = prompt[header.end():].lstrip("\n")
+    heading = next((line[2:].strip() for line in prompt.splitlines() if line.startswith("# ")), "")
+    return Action(id=path.stem, label=name or heading or path.stem, description=description, path=path, prompt=prompt)
+
+
+def _field(name: str, front_matter: str) -> str:
+    """Its value, on one line; empty without one."""
+    match = re.search(rf"^{name}:[ \t]*(.*?)[ \t]*$", front_matter, re.MULTILINE)
+    return _unquoted(match[1]) if match else ""
 
 
 def _is_on(name: str, value: str) -> bool:
@@ -109,6 +160,11 @@ def _optional_int(value: str | None) -> int | None:
     return int(value) if value else None
 
 
+def _unquoted(value: str) -> str:
+    """Without one pair of surrounding quotes."""
+    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"" else value
+
+
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
 
@@ -122,7 +178,5 @@ def _read_env_file(path: Path) -> dict[str, str]:
         if not match:
             raise ValueError(f"{path}: cannot parse line: {line!r}")
         key, value = match.groups()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
-        values[key] = value
+        values[key] = _unquoted(value)
     return values

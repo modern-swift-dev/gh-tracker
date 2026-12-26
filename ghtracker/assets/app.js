@@ -405,7 +405,6 @@
 
   // One shared "Run" menu, placed under whichever row's button opened it.
   const menu = document.getElementById("run-menu");
-  if (!menu) return;
   const agent = document.getElementById("agent");
   try {
     const saved = localStorage.getItem("ght-agent");
@@ -424,7 +423,7 @@
     const below = rect.bottom + 6;
     menu.style.top = `${Math.max(8, below + height > innerHeight ? rect.top - 6 - height : below)}px`;
     menu.style.left = `${Math.max(8, Math.min(rect.right - width, innerWidth - width - 8))}px`;
-    menu.querySelector("[data-action]").focus();
+    menu.querySelector("button").focus();
   };
   for (const button of document.querySelectorAll(".run")) {
     button.setAttribute("popovertarget", "run-menu");
@@ -444,12 +443,30 @@
   addEventListener("scroll", close, { passive: true });
   addEventListener("resize", close);
 
+  const newAction = document.getElementById("new-action");
+  newAction.addEventListener("click", async () => {
+    menu.hidePopover();
+    const name = prompt("Name of the new action:")?.trim();
+    if (!name) return;
+    try {
+      const { id, label, message } = await post("/new-action", { name });
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.action = id;
+      button.textContent = label;
+      newAction.parentElement.before(button);
+      notify(message);
+    } catch (error) {
+      notify(error.message, true);
+    }
+  });
+
   menu.addEventListener("click", async (event) => {
     const item = event.target.closest("[data-action]");
     if (!item || !opener) return;
     const row = opener.closest(".pr");
     menu.hidePopover();
-    notify(`Starting “${item.textContent}” on ${row.dataset.ref}…`);
+    notify(`Starting “${item.firstChild.textContent}” on ${row.dataset.ref}…`);
     try {
       const { message } = await post("/launch", { action: item.dataset.action, agent: agent.value, url: row.dataset.url });
       notify(message);

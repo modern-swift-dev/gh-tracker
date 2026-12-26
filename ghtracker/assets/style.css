@@ -494,7 +494,7 @@ a.badge:hover { background: color-mix(in srgb, var(--tone) 20%, transparent); }
 .run svg { width: 12px; height: 12px; fill: currentColor; }
 .menu {
   position: fixed; inset: auto; margin: 0;
-  min-width: 220px; padding: 6px;
+  min-width: 220px; max-width: 340px; padding: 6px;
   background: var(--surface); color: var(--text);
   border: 1px solid var(--border); border-radius: 12px;
   box-shadow: 0 10px 30px rgb(0 0 0 / .18);
@@ -514,6 +514,10 @@ a.badge:hover { background: color-mix(in srgb, var(--tone) 20%, transparent); }
   border: 0; border-radius: 7px;
   font: inherit; text-align: left; cursor: pointer;
 }
+.menu small { display: block; color: var(--muted); font-size: 12px; }
+.menu-new { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.menu-agent + .menu-new { margin-top: 0; padding-top: 0; border-top: 0; } /* No actions yet. */
+.menu-new button { color: var(--muted); }
 .menu button:hover, .menu button:focus-visible { background: color-mix(in srgb, var(--focus) 12%, transparent); }
 
 .toast {

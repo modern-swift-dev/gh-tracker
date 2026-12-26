@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .config import PROMPTS_DIR, ROOT, Config, load_actions
+from .config import PROMPTS_DIR, ROOT, Config, NotCreated, create_action, load_actions
 from .drafts import Drafts, span_from
 from .github.checks import Checks
 from .github.command import FetchError, Gh
@@ -33,7 +33,7 @@ from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
-from .launch import LaunchError, launch
+from .launch import LaunchError, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
 from .notifier import Notifier
@@ -485,6 +485,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 app.store.refresh()  # Whatever failed is shown in the page, which reloads.
                 self._json(HTTPStatus.OK, {})
                 return
+            if self.path == "/new-action":
+                self._new_action()
+                return
             if match := _REVIEW_PATH.fullmatch(self.path):
                 try:
                     request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
@@ -583,6 +586,25 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             following = next((item for item in _following(order, key.url) if item.pr.url in {left.pr.url for left in _waiting_for_review(app)}), None)
             self._json(HTTPStatus.OK, {"next": {"title": following.pr.title, "address": review_path(following.pr.repo, following.pr.number)} if following else None})
+
+        def _new_action(self) -> None:
+            """Creates a prompt file, and opens it for you to write the prompt."""
+            try:
+                name = str(json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))["name"])
+            except (ValueError, KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            try:
+                action = create_action(name, app.prompts_dir)
+            except NotCreated as e:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+                return
+            message = f"Created {action.path}. Write its prompt there."
+            try:
+                open_in_editor(action.path)
+            except LaunchError as e:
+                message = f"Created “{action.label}”. {e}"
+            self._json(HTTPStatus.OK, {"id": action.id, "label": action.label, "message": message})
 
         def _launch(self, item: TriagedPR, request: dict[str, Any]) -> None:
             action = next((a for a in load_actions(app.prompts_dir) if a.id == request.get("action")), None)

@@ -27,7 +27,7 @@ def launch(action: Action, agent: Agent, item: TriagedPR, workdir: Path, runs_di
     base = runs_dir / f"{stamp}-{action.id}-{pr.repo.replace('/', '-')}-{pr.number}"
     prompt_file = base.with_suffix(".md")
     script = base.with_suffix(".command")
-    prompt_file.write_text(render_prompt(action.path.read_text(), item, workdir, findings_path(script)))
+    prompt_file.write_text(render_prompt(action.prompt, item, workdir, findings_path(script)))
     # The prompt reaches the agent through an environment variable, so text from GitHub
     # (titles, branch names) is never parsed by the shell.
     script.write_text(
@@ -45,6 +45,13 @@ def launch(action: Action, agent: Agent, item: TriagedPR, workdir: Path, runs_di
     if result.returncode != 0:
         raise LaunchError(f"Could not open a terminal: {result.stderr.strip()}")
     record_run(script, pr.url, action.label, agent.name, now, workdir)
+
+
+def open_in_editor(path: Path) -> None:
+    """In the default app for its type. Raises LaunchError."""
+    result = subprocess.run(["open", str(path)], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise LaunchError(f"Could not open {path}: {result.stderr.strip()}")
 
 
 def render_prompt(template: str, item: TriagedPR, workdir: Path, findings: Path) -> str:

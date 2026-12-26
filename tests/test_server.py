@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
-from ghtracker.config import Config, load_actions, load_config
+from ghtracker.config import Config, NotCreated, create_action, load_actions, load_config
 from ghtracker.github.command import FetchError, Gh
 from ghtracker.github.store import Store
 from ghtracker.git.clones import resolve_workdir
@@ -69,6 +69,35 @@ class ConfigTests(unittest.TestCase):
             (Path(tmp) / "a-plain.md").write_text("no heading")
             actions = load_actions(Path(tmp))
         self.assertEqual([(a.id, a.label) for a in actions], [("a-plain", "a-plain"), ("b-fix", "Fix it")])
+
+    def test_front_matter_names_an_action_and_is_not_in_its_prompt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.md").write_text('---\n# A comment\nname: "Fix: it"\ndescription: Until it <works>\n---\n\n# Heading\n---\nbody')
+            (Path(tmp) / "b.md").write_text("---\nother: x\n---\n# Heading")
+            (Path(tmp) / "c.md").write_text("---\nname: Never closed\n")
+            actions = load_actions(Path(tmp))
+        self.assertEqual([(a.label, a.description, a.prompt) for a in actions],
+                         [("Fix: it", "Until it <works>", "# Heading\n---\nbody"), ("Heading", "", "# Heading"), ("c", "", "---\nname: Never closed\n")])
+
+    def test_an_action_can_be_created(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prompts = Path(tmp) / "none" / "prompts"
+            action = create_action("  Fix: the\nCI {now}! ", prompts)
+            self.assertEqual((action.id, action.label, action.path), ("fix-the-ci-now", "Fix: the CI {now}!", prompts / "fix-the-ci-now.md"))
+            self.assertTrue(action.path.read_text().startswith("---\nname: Fix: the CI {now}!\ndescription:\n"))
+            self.assertEqual(action.description, "")
+            self.assertEqual(load_actions(prompts), (action,))
+            # What the header says is filled in is.
+            item = triage(make_pr(), Role.AUTHOR, ME)
+            self.assertNotIn("{{", render_prompt(action.path.read_text(), item, Path("/w"), Path("/f")))
+            self.assertEqual(render_prompt(action.prompt, item, Path("/w"), Path("/f")), f"The pull request is {item.pr.url}, and you are in /w.\n")
+
+            action.path.write_text("Mine")
+            for name in ("fix the ci now", "../..", " "):
+                with self.assertRaises(NotCreated):
+                    create_action(name, prompts)
+            self.assertEqual(action.path.read_text(), "Mine")
+            self.assertEqual(create_action("../../Évasion", prompts).path, prompts / "évasion.md")
 
     def test_nothing_needs_to_be_configured(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -316,12 +345,28 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertIn("Unknown action", text)
 
-    def test_agents_can_be_run_once_there_is_a_prompt(self) -> None:
+    def test_an_action_is_created_from_the_page(self) -> None:
         host = {"Host": f"localhost:{self.port}"}
-        self.assertNotIn('id="run-menu"', self.request("GET", "/", host)[1])
-        (self.cache / "prompts").mkdir()
-        (self.cache / "prompts" / "fix.md").write_text("# Fix it")
-        self.assertIn('data-action="fix">Fix it</button>', self.request("GET", "/", host)[1])
+        page = self.request("GET", "/", host)[1]
+        self.assertIn('id="new-action"', page)
+        self.assertIn('class="action run"', page)
+        with mock.patch("ghtracker.launch.subprocess.run", return_value=mock.Mock(returncode=0)) as run:
+            status, text = self.post("/new-action", {"name": "Fix it"})
+        file = self.cache / "prompts" / "fix-it.md"
+        self.assertEqual((status, json.loads(text)["id"], json.loads(text)["label"]), (200, "fix-it", "Fix it"))
+        self.assertEqual(run.call_args.args[0], ["open", str(file)])
+        self.assertIn('data-action="fix-it">Fix it</button>', self.request("GET", "/", host)[1])
+        file.write_text(file.read_text().replace("description:", "description: Until it <works>"))
+        self.assertIn("Fix it<small>Until it &lt;works&gt;</small></button>", self.request("GET", "/", host)[1])
+
+        status, text = self.post("/new-action", {"name": "Fix it"})
+        self.assertEqual(status, 400)
+        self.assertIn("already exists", text)
+        self.assertEqual(self.post("/new-action", {})[0], 400)
+        with mock.patch("ghtracker.launch.subprocess.run", return_value=mock.Mock(returncode=1, stderr="No app")):
+            status, text = self.post("/new-action", {"name": "Other"})
+        self.assertEqual(status, 200)
+        self.assertIn("No app", text)
 
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, str]:

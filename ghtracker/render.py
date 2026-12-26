@@ -64,7 +64,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         else "<strong>You're all caught up.</strong> Nothing needs you right now"
     )
     tiles = "".join(_tile(lane, _row_count(by_lane[lane])) for lane in lanes_in_view)
-    rows = _RowContext(has_actions=bool(controls.actions), show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts, merges=controls.merges)
+    rows = _RowContext(show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts, merges=controls.merges)
     lanes = "".join(_lane(lane, by_lane[lane], rows) for lane in lanes_in_view if by_lane[lane])
     error = (
         f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
@@ -114,7 +114,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
   </main>{_left_with_drafts(controls.left_with_drafts)}
   <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Each Markdown file in <code>~/.config/ghtracker/prompts/</code> is an action that starts an agent. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
 </div>
-{_run_menu(controls) if rows.has_actions else ""}
+{_run_menu(controls)}
 {_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
 <script>{(ASSETS / "check-logs.js").read_text()}</script>
@@ -433,12 +433,14 @@ def _run_menu(controls: Controls) -> str:
         for name in controls.agents
     )
     actions = "".join(
-        f'<button type="button" data-action="{escape(a.id)}">{escape(a.label)}</button>' for a in controls.actions
+        f'<button type="button" data-action="{escape(a.id)}">{escape(a.label)}{f"<small>{escape(a.description)}</small>" if a.description else ""}</button>'
+        for a in controls.actions
     )
     return f"""<div class="menu" id="run-menu" popover aria-label="Run an action">
   <p class="menu-pr" id="run-menu-pr"></p>
   <label class="menu-agent">Agent <select id="agent">{agents}</select></label>
   {actions}
+  <div class="menu-new"><button type="button" id="new-action">New action…</button></div>
 </div>"""
 
 
@@ -467,7 +469,6 @@ def _row_count(groups: list[TriagedPR | Stack]) -> int:
 class _RowContext:
     """How every row is drawn."""
 
-    has_actions: bool
     show_repo: bool  # With one repository picked, every row would repeat it.
     review_target: timedelta
     now: datetime
@@ -584,8 +585,6 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
     run = (
         f'<button class="action run" type="button" title="Run an action on #{pr.number}">'
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>Run</button>'
-        if rows.has_actions
-        else ""
     )
     return f"""
         <li class="pr" data-search="{escape(search_text.lower())}" data-url="{escape(pr.url)}" data-ref="{escape(f"{pr.repo}#{pr.number}")}" data-review="{escape(review_path(pr.repo, pr.number))}">
