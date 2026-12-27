@@ -672,6 +672,26 @@ class StackTests(MergeCase):
         self.assertEqual(self.notified, [])
         self.assertIn('id="lane-ready"', self.get("/")[1])
 
+    def assert_not_news(self, says_at_once: bool) -> None:
+        """GitHub was still working out whether #2 can be merged, as after merging another one."""
+        self.stack(2)
+        self.github.nodes[2] |= {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
+        self.store.refresh()
+        self.notified.clear()
+        known = READY | {"mergeable": "MERGEABLE"}
+        self.github.on_write = lambda: self.github.nodes[2].update(known if says_at_once and 1 in self.merged() else {})
+        self.assertEqual(self.merge(1, above=(2,))[0], 200)
+        self.github.nodes[2] |= known
+        self.store.refresh()
+        self.assertEqual(self.notified, [])
+        self.assertIn('id="lane-ready"', self.get("/")[1])
+
+    def test_what_github_was_still_working_out_and_says_at_once_is_not_news(self) -> None:
+        self.assert_not_news(says_at_once=True)
+
+    def test_what_github_was_still_working_out_and_says_later_is_not_news(self) -> None:
+        self.assert_not_news(says_at_once=False)
+
 
 class LeftBehindTests(MergeCase):
     """One that is still based on the branch of a merged one."""
@@ -817,5 +837,15 @@ class LeftBehindTests(MergeCase):
         self.github.nodes[2] |= {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
         self.assertEqual(self.move(), (200, {}))
         self.github.nodes[2] |= READY | {"mergeable": "MERGEABLE"}
+        self.store.refresh()
+        self.assertEqual((self.buttons(2), self.notified), ([True] * 3, []))
+
+    def test_moving_it_is_silent_when_github_was_still_working_out_if_it_can_be_merged(self) -> None:
+        self.left()
+        self.github.nodes[2] |= {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
+        self.store.refresh()
+        self.notified.clear()
+        self.github.on_write = lambda: self.github.nodes[2].update(READY | {"mergeable": "MERGEABLE"})
+        self.assertEqual(self.move(), (200, {}))
         self.store.refresh()
         self.assertEqual((self.buttons(2), self.notified), ([True] * 3, []))

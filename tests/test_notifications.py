@@ -9,8 +9,10 @@ import re
 import threading
 import time
 from contextlib import redirect_stderr
+from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from html import unescape
 from io import StringIO
 from pathlib import Path
@@ -24,7 +26,7 @@ from ghtracker.snooze import Snoozed
 from ghtracker.watch import Notification
 
 from .review_case import ME, ReviewCase, shown_by, user
-from .test_triage import actions_check, asking, comment, requested, review, rollup, thread
+from .test_triage import actions_check, asking, comment, commit, requested, review, rollup, thread
 
 READY: dict[str, Any] = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
 UNKNOWN: dict[str, Any] = {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
@@ -212,6 +214,26 @@ class NotificationTests(NotificationCase):
         self.assertEqual(self.bodies(2, commits=rollup("PENDING", actions_check("test", 7, None, running=True)), **UNKNOWN), [])
         self.assertEqual(self.bodies(2, commits=red()), ["Checks failing\nacme/app#2"])
 
+    def test_what_is_said_while_github_works_out_a_conflict_is_told_at_once(self) -> None:
+        changes: tuple[dict[str, Any], ...] = ({}, {"commits": red()})
+        for more in changes:
+            with self.subTest(**more):
+                self.github.listed["author:@me"].clear()
+                self.serve()
+                self.mine(**CONFLICT, **more)
+                self.fetched()
+                self.assertEqual(self.bodies(**UNKNOWN, comments={"nodes": [comment("alice")]}), ["Comment by @alice\nacme/app#1"])
+                self.assertEqual(self.bodies(**CONFLICT), [])
+
+    def test_a_new_one_is_told_for_what_mergeability_decides_once_it_is_known(self) -> None:
+        optional: dict[str, Any] = {"mergeStateStatus": "UNSTABLE", "reviewDecision": "APPROVED", "commits": red()}
+        self.store.refresh()
+        for number, known, reason in ((1, READY, "Ready to merge"), (2, CONFLICT, "Needs rebase"), (3, optional, "Ready to merge")):
+            with self.subTest(reason, **known):
+                self.mine(number, **known | UNKNOWN)
+                self.assertEqual(self.bodies(number), [])
+                self.assertEqual(self.bodies(number, **{"mergeable": "MERGEABLE"} | known), [f"{reason}\nacme/app#{number}"])
+
     def test_a_download_that_fails_and_comes_back_is_silent(self) -> None:
         self.theirs()
         self.github.failing_search = "review-requested:@me"  # From the start.
@@ -302,6 +324,188 @@ def running() -> dict[str, Any]:
 
 def green() -> dict[str, Any]:
     return rollup("SUCCESS", actions_check("test", 7, "SUCCESS"))
+
+
+class NewsWhileYouActTests(NotificationCase):
+    """What happens by itself before or after what you do is told by the next fetch, once."""
+
+    HAPPENS: tuple[tuple[str, dict[str, Any]], ...] = (("Checks failing", {"commits": red()}), ("Ready to merge", {"commits": green()} | READY), ("Needs rebase", CONFLICT))
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.mine(commits=running())
+        self.before = deepcopy(self.github.nodes[1])
+
+    def start(self, **node: Any) -> None:
+        """A server that has fetched the pull request as it was, with that."""
+        self.github.nodes[1] = deepcopy(self.before) | node
+        self.serve()
+        self.assertEqual(self.fetched(), [])
+
+    def act(self, part: str, body: dict[str, Any], number: int = 1) -> None:
+        self.assertEqual(self.post(f"/review/acme/app/{number}/{part}", body)[0], 200)
+
+    def assert_told(self, reason: str, number: int = 1, **node: Any) -> None:
+        self.assertEqual(self.bodies(number, **node), [f"{reason}\nacme/app#{number}"])
+        self.assertEqual(self.bodies(number), [])
+
+    def test_what_happened_before(self) -> None:
+        for reason, change in self.HAPPENS:
+            for part, body in (("comment", {"body": "Hello", "was": [""]}), ("reply", {"thread": "PRRT_100", "comment": 100, "body": "Because", "was": [""]}), ("resolve", {"thread": "PRRT_100", "resolved": True})):
+                with self.subTest(part, reason=reason):
+                    self.github.details[1]["reviewThreads"] = {"totalCount": 0, "nodes": []}
+                    self.github.nodes[1] = deepcopy(self.before)
+                    if part != "comment":
+                        self.github.discuss(1, 100, "alice", "Why?")
+                    self.start(reviewThreads=self.github.nodes[1]["reviewThreads"])
+                    self.github.nodes[1] |= deepcopy(change)
+                    self.act(part, body)
+                    self.assert_told(reason)
+
+    def test_what_happened_under_a_comment_that_you_answer(self) -> None:
+        """Both came since the last fetch."""
+        self.start()
+        self.github.nodes[1] |= {"commits": green()} | READY
+        self.github.discuss(1, 100, "alice", "Why?")
+        self.act("resolve", {"thread": "PRRT_100", "resolved": True})
+        self.assert_told("Ready to merge")
+
+    def test_what_ended_a_snooze_before(self) -> None:
+        for reason, news in (("Checks failing", {"headRefOid": "c9"}), ("Needs rebase", CONFLICT)):
+            with self.subTest(reason):
+                self.start(commits=red())
+                self.assertEqual(self.press("snooze")[0], 200)
+                self.assertEqual(self.bodies(), [])
+                self.github.nodes[1] |= news
+                self.act("comment", {"body": "Hello", "was": [""]})
+                self.assert_told(reason)
+                self.post("/wake", {"url": "https://github.com/acme/app/pull/1"})
+
+    def test_commits_pushed_before(self) -> None:
+        self.theirs(2, "involves:@me", reviewRequests=asking(), reviews={"nodes": [review(ME, "COMMENTED", on=self.commit)]})
+        self.fetched(2)
+        self.github.nodes[2] |= {"headRefOid": "c9", "allCommits": {"totalCount": 2, "nodes": [commit(self.commit), commit("c9")]}}
+        self.act("comment", {"body": "Hello", "was": [""]}, 2)
+        self.assert_told("New commits", 2)
+
+    def test_what_happens_after_a_push_whose_mergeability_is_not_known_yet(self) -> None:
+        for name, was in (("conflict", CONFLICT), ("ready", READY)):
+            for reason, change in self.HAPPENS:
+                if change is was or name == "ready" and reason == "Ready to merge":
+                    continue  # As the last time.
+                with self.subTest(name, reason=reason):
+                    self.start(commits=green(), **was)
+                    self.github.nodes[1] |= {"headRefOid": "c9", "commits": running()} | UNKNOWN
+                    self.act("comment", {"body": "Rebased", "was": [""]})
+                    self.assertEqual(self.bodies(1, **SETTLED | deepcopy(change)), [] if name == "ready" and reason == "Needs rebase" else [f"{reason}\nacme/app#1"])  # Needs rebase is only told of one that didn't need you.
+                    self.assertEqual(self.bodies(), [])
+
+    def test_what_happens_when_mergeability_was_not_known_at_the_start(self) -> None:
+        for reason, change in (("Checks failing", {"commits": red()}), ("Awaiting your reply", {"comments": {"nodes": [comment("alice")]}}), ("Ready to merge", {"commits": green()} | READY)):
+            for later in (SETTLED, UNKNOWN):
+                if reason == "Ready to merge" and later is UNKNOWN:
+                    continue
+                with self.subTest(reason, **later):
+                    self.start(**UNKNOWN)
+                    self.assert_told(reason, 1, **later | deepcopy(change))
+
+    def test_what_mergeability_alone_explains_is_silent(self) -> None:
+        """It was so already at the start, as far as can be told."""
+        optional: dict[str, Any] = {"mergeStateStatus": "UNSTABLE", "reviewDecision": "APPROVED", "commits": red()}
+        for known in ({"commits": green()} | READY, CONFLICT, optional, optional | {"mergeStateStatus": "BLOCKED"}):
+            with self.subTest(**known):
+                self.start(**known | UNKNOWN)
+                self.assertEqual(self.bodies(), [])
+                self.assertEqual(self.bodies(1, **{"mergeable": "MERGEABLE"} | known), [])
+
+    def test_what_mergeability_explains_after_you_changed_the_base_is_silent(self) -> None:
+        self.mine(5, headRefName="topic-5", state="MERGED")
+        self.start(commits=green(), baseRefName="topic-5", baseRef={"associatedPullRequests": {"nodes": []}}, **READY)
+        self.github.on_write = lambda: self.github.nodes[1].update(UNKNOWN)
+        self.act("base", {"from": "topic-5", "to": "main"})
+        self.assertEqual(self.bodies(1, **READY, mergeable="MERGEABLE"), [])
+
+    def test_a_conflict_known_at_last_is_silent_even_if_the_rest_changed(self) -> None:
+        self.start(**UNKNOWN)
+        self.assertEqual(self.bodies(1, commits=green(), **CONFLICT), [])
+
+    def test_a_conflict_that_comes_with_a_push_is_news_even_if_none_was_known_before(self) -> None:
+        self.start(**UNKNOWN)
+        self.assert_told("Needs rebase", headRefOid="c9", **CONFLICT)
+
+    def test_a_conflict_that_github_works_out_when_you_comment(self) -> None:
+        for says in (CONFLICT, UNKNOWN):  # While you do, or after.
+            with self.subTest(**says):
+                self.start()
+                self.github.nodes[1] |= UNKNOWN
+                self.github.on_write = partial(self.github.nodes[1].update, says)
+                self.act("comment", {"body": "Hello", "was": [""]})
+                self.github.on_write = lambda: None
+                self.assert_told("Needs rebase", **CONFLICT)
+
+    def test_a_conflict_from_before_you_opened_a_thread_again(self) -> None:
+        """Both need you."""
+        self.github.discuss(1, 100, "alice", "Why?", isResolved=True)
+        self.start(reviewThreads=self.github.nodes[1]["reviewThreads"])
+        self.github.nodes[1] |= CONFLICT
+        self.act("resolve", {"thread": "PRRT_100", "resolved": False})
+        self.assert_told("Needs rebase")
+
+    def test_being_ready_after_you_resolved_what_came_since_the_last_fetch_is_silent(self) -> None:
+        self.start(commits=green())
+        self.github.discuss(1, 100, "alice", "Why?")
+        self.github.on_write = lambda: self.github.nodes[1].update(READY)
+        self.act("resolve", {"thread": "PRRT_100", "resolved": True})
+        self.github.on_write = lambda: None
+        self.assertIn("lane-ready", self.get("/")[1])
+        self.assertEqual(self.bodies(), [])
+
+    def test_unsnoozing_while_mergeability_is_not_known_is_silent(self) -> None:
+        self.start()
+        self.fetched(commits=red(), **CONFLICT)
+        self.assertEqual(self.press("snooze")[0], 200)
+        self.assertEqual(self.bodies(**UNKNOWN), [])
+        self.post("/wake", {"url": "https://github.com/acme/app/pull/1"})
+        self.assertEqual(self.bodies(), [])
+        self.assertEqual(self.bodies(**CONFLICT), [])
+        self.assertEqual(self.bodies(comments={"nodes": [comment("alice")]}), ["Comment by @alice\nacme/app#1"])
+
+    def test_unsnoozing_what_no_fetch_had_told_yet_is_silent(self) -> None:
+        self.start()
+        self.github.nodes[1] |= {"commits": red()}
+        self.act("comment", {"body": "Hello", "was": [""]})  # The page shows it then.
+        self.assertEqual(self.press("snooze")[0], 200)
+        self.post("/wake", {"url": "https://github.com/acme/app/pull/1"})
+        self.assertIn("lane-checks", self.get("/")[1])
+        self.assertEqual(self.bodies(), [])
+
+    def test_a_rerun_that_fails_again_while_another_check_kept_failing(self) -> None:
+        lint, test = actions_check("lint", 8), actions_check("test", 7)
+        self.start()
+        self.fetched(commits=rollup("FAILURE", lint, test))
+        self.assertEqual(self.bodies(commits=rollup("FAILURE", lint, actions_check("test", 7, None, running=True, job=71))), [])
+        self.assert_told("Checks failing", commits=rollup("FAILURE", lint, actions_check("test", 7, job=71)))
+
+    def test_a_rerun_is_told_once_however_many_of_its_jobs_fail_again(self) -> None:
+        def jobs(state: str, *numbers: int) -> dict[str, Any]:
+            return rollup(state, *(actions_check(name, 7, job=number) for name, number in zip("ab", numbers)))
+
+        self.start()
+        self.assert_told("Checks failing", commits=jobs("FAILURE", 71, 72))
+        self.assertEqual(self.bodies(commits=running()), [])
+        self.assert_told("Checks failing", commits=jobs("FAILURE", 73))
+        self.assertEqual(self.bodies(commits=jobs("FAILURE", 73, 74)), [])
+        self.assertEqual(self.bodies(commits=running()), [])
+        self.assert_told("Checks failing", commits=jobs("FAILURE", 75))
+
+    def test_checks_that_fail_again_before_their_rerun_was_seen(self) -> None:
+        self.start(commits=red())
+        self.github.reads_before_rerun_shows, self.github.shows_old_failures = 100, True
+        self.act("rerun", {})
+        self.assertIn("lane-checks", self.get("/")[1])
+        self.assertEqual(self.bodies(), [])  # The old ones, still.
+        self.github.reads_before_rerun_shows = 0
+        self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=71)))
 
 
 class SnoozedTests(NotificationCase):

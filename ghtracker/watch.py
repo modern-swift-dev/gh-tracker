@@ -10,11 +10,11 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from .github.store import Snapshot, Store
-from .model import ReviewDecision
+from .model import Job, ReviewDecision, ReviewRequest, ReviewState, RollupState, StackedOn, failed_jobs
+from .news import Seen
 from .render import review_path
 from .snooze import Snoozes
-from .triage import FollowWindow, Lane, Role, TriagedPR, View, within_window
-
+from .triage import FollowWindow, Lane, Reasons, Role, TriagedPR, View, within_window
 
 _OUTCOMES = (Lane.CHECKS_FAILING, Lane.READY_TO_MERGE)  # Of a push or a re-run: news even about one that already needed you.
 
@@ -27,12 +27,94 @@ class Notification:
 
 
 @dataclass(frozen=True)
+class _Branches:
+    """While they are the same, a conflict may have been there before."""
+
+    head_oid: str
+    base_ref: str
+
+
+@dataclass(frozen=True)
+class _Readiness:
+    """What it takes besides, to be ready to merge. While it is the same, it may have been ready before."""
+
+    is_draft: bool
+    auto_merge: bool
+    stacked_on: StackedOn | None
+    review_decision: ReviewDecision | None
+    review_requests: tuple[ReviewRequest, ...]
+    verdicts: tuple[tuple[str | None, ReviewState], ...]
+    rollup: RollupState | None
+
+
+@dataclass(frozen=True)
 class _Known:
     """What a pull request asked of you."""
 
-    lane: Lane
-    needs_you: bool
-    said: frozenset[str]  # What names each comment, review and review request on it, whether it asks something of you or not.
+    reasons: Reasons
+    needs_you: bool  # Not when it is snoozed, or too old for the page.
+    branches: _Branches
+    readiness: _Readiness
+    seen: Seen
+    failed: frozenset[Job]  # All those that ever did.
+
+    @classmethod
+    def of(cls, item: TriagedPR, is_shown: bool) -> _Known:
+        pr = item.pr
+        return cls(
+            reasons=item.reasons,
+            needs_you=is_shown and item.lane.needs_you,
+            branches=_Branches(pr.head_oid, pr.base_ref),
+            readiness=_Readiness(pr.is_draft, pr.auto_merge, pr.stacked_on, pr.review_decision, pr.review_requests, tuple((review.author, review.state) for review in pr.verdicts), pr.rollup),
+            seen=Seen.of(item.events),
+            failed=frozenset(failed_jobs(pr.checks)),
+        )
+
+    @property
+    def lane(self) -> Lane:
+        """The section it would be in, if it weren't snoozed."""
+        return self.reasons.first or Lane.WAITING
+
+    @property
+    def is_set_aside(self) -> bool:
+        """Snoozed, or too old for the page."""
+        return self.lane.needs_you and not self.needs_you
+
+    def after(self, before: _Known) -> _Known:
+        """The same, knowing what was there `before`. What GitHub works out now is as it was, until it says."""
+        known = replace(self, reasons=self.reasons.completed(before.reasons), failed=before.failed | self.failed)
+        return replace(known, needs_you=known.lane.needs_you and (self.needs_you or bool(self.reasons.unsure) and before.needs_you))
+
+    def explaining(self, now: _Known) -> _Known:
+        """The same, with the reasons that are there `now` and were already, as far as can be told: what GitHub has worked
+        out since."""
+        unsure: frozenset[Lane] = frozenset()
+        if self.branches == now.branches:
+            unsure = self.reasons.unsure if self.readiness == now.readiness else self.reasons.unsure & {Lane.NEEDS_REBASE}
+        known = replace(self, reasons=replace(self.reasons, unsure=unsure).completed(now.reasons))
+        return replace(known, needs_you=self.needs_you or known.lane.needs_you and not self.is_set_aside)
+
+    def acted_on(self, began: _Known, now: _Known, unsure: frozenset[Lane]) -> _Known:
+        """The same, knowing what you did too: what differs `now` from when you `began`, except in the sections that are
+        `unsure` to have changed since. What had changed before is still to be told. When nothing else is left, it still
+        counts as one that needed you: what came is told for what it is."""
+        yours = (began.reasons.sections ^ now.reasons.sections) - unsure
+        news = (self.reasons.sections ^ began.reasons.sections) - yours
+        came_back = self.is_set_aside and began.needs_you
+        return replace(
+            self, reasons=replace(self.reasons, sections=(self.reasons.sections - yours) | (now.reasons.sections & yours)),
+            needs_you=now.needs_you and (self.needs_you or not news and not came_back),
+        )
+
+    def times_failed(self) -> dict[int, int]:
+        """How many times each workflow run did, by id: once, and once more for each re-run of its jobs, however many failed."""
+        jobs = Counter((job.run.id, job.name) for job in self.failed)
+        return {run: max(times for (its_run, _), times in jobs.items() if its_run == run) for run, _ in jobs}
+
+    def was_rerun(self, now: _Known) -> bool:
+        """Whether a workflow run that had failed did again, `now`."""
+        before = self.times_failed()
+        return any(times > before.get(run, times) for run, times in now.times_failed().items())
 
 
 @dataclass(frozen=True)
@@ -52,10 +134,8 @@ class Watch:
         self._lock = threading.Lock()  # Guards the fields below.
         self._known: dict[str, _Known] = {}  # By URL.
         self._searched: frozenset[Role] = frozenset()  # The searches that answered.
-        self._undecided: set[str] = set()  # First seen in silence, before GitHub said whether they can be merged.
         self._acting: Counter[str] = Counter()  # Those you are acting on now.
-        self._began: dict[str, Lane] = {}  # The section each was in when you began.
-        self._unsettled: set[str] = set()  # Those you acted on, before GitHub said whether they can be merged.
+        self._began: dict[str, _Known] = {}  # What each asked of you when you began.
         self._outdated: set[str] = set()  # Those you acted on since the running fetch started: it may have read them before.
 
     def fetched(self) -> None:
@@ -68,10 +148,12 @@ class Watch:
             self._notify(_notification(news))
 
     @contextmanager
-    def acting_on(self, urls: Collection[str]) -> Iterator[None]:
-        """What you do to those pull requests meanwhile isn't news to you, but what comes of it later is."""
+    def acting_on(self, urls: Collection[str], decides_merging: bool = False) -> Iterator[None]:
+        """What you do to those pull requests meanwhile isn't news to you, but what comes of it later is, and so is what
+        they were already when you began. `decides_merging` when it changes whether they can be merged: what GitHub works
+        out then comes of it too."""
         with self._lock:
-            self._began |= {item.pr.url: item.lane for item, _ in self._shown(self._read()) if item.pr.url in urls and not self._acting[item.pr.url]}
+            self._began |= {item.pr.url: _Known.of(item, is_shown) for item, is_shown in self._shown(self._read()) if item.pr.url in urls and not self._acting[item.pr.url]}
             self._acting.update(urls)
         try:
             yield
@@ -80,20 +162,22 @@ class Watch:
                 self._acting.subtract(urls)
                 if self._store.is_refreshing:
                     self._outdated.update(urls)
-                self._settle(urls)
+                self._settle(urls, decides_merging)
 
-    def _settle(self, urls: Collection[str]) -> None:
+    def _settle(self, urls: Collection[str], decides_merging: bool) -> None:
+        """Knows of what changed since you began, but of nothing that had changed before."""
         for item, is_shown in self._shown(self._read()):
             if (url := item.pr.url) not in urls or url not in self._known:
                 continue
-            if _is_undecided(item, self._known[url]):
-                self._unsettled.add(url)
-            elif self._began.get(url) is item.lane is not self._known[url].lane:
-                pass  # It had changed before: that is news, which the running fetch is about to tell.
-            else:
-                # What others said meanwhile is still news.
-                self._known[url] = replace(_known(item, is_shown), said=self._known[url].said)
-                self._unsettled.discard(url)
+            known, now = self._known[url], _Known.of(item, is_shown)
+            began = self._began.get(url, known)
+            if item.lane.is_snoozed:  # Nothing there is new to you.
+                self._known[url] = replace(now.after(known), needs_you=False)
+                continue
+            after = known.acted_on(began.after(known), now.after(known), frozenset() if decides_merging else began.reasons.unsure)
+            if decides_merging:
+                after = replace(after, reasons=replace(after.reasons, unsure=now.reasons.unsure), branches=now.branches, readiness=now.readiness)
+            self._known[url] = after
 
     def _read(self) -> Snapshot:
         return self._snoozes.apply(self._store.snapshot)
@@ -110,50 +194,29 @@ class Watch:
         known = dict(self._known) if self._store.last_error else {}
         for item, is_shown in self._shown(snapshot):
             url = item.pr.url
-            before, now = self._known.get(url), _known(item, is_shown)
-            is_silent = before is None and (item.role not in self._searched or url in self._undecided)
-            if before and (self._acting[url] or url in self._outdated):
+            before, now = self._known.get(url), _Known.of(item, is_shown)
+            if before is None:
+                if item.role not in self._searched:
+                    known[url] = now
+                    continue
+                before = replace(now, reasons=Reasons(frozenset(), frozenset()), needs_you=False)
+            elif self._acting[url] or url in self._outdated:
                 known[url] = before
-            elif _is_undecided(item, before):
-                if before:
-                    known[url] = before
-                elif is_silent:
-                    self._undecided.add(url)
-                else:
-                    known[url] = _Known(Lane.WAITING, False, now.said)
-            else:
-                known[url] = now
-                self._undecided.discard(url)
-                if not is_silent and now.needs_you:
-                    if before is None or not before.needs_you:
-                        news.append(_News(item, item.lane.title))
-                    elif new := [event.text for event in item.events if event.is_for_you and event.name not in before.said]:
-                        news.append(_News(item, new[-1]))
-                    elif item.lane in _OUTCOMES and item.lane is not before.lane and url not in self._unsettled:
-                        news.append(_News(item, item.lane.title))
-                self._unsettled.discard(url)
+                continue
+            before = before.explaining(now)
+            known[url] = now = now.after(before)
+            if not now.needs_you:
+                continue
+            if not before.needs_you:
+                news.append(_News(item, now.lane.title))
+            elif new := [event.text for event in item.events if event.is_for_you and not before.seen.has(event)]:
+                news.append(_News(item, new[-1]))
+            elif now.lane is not before.lane and (now.lane in _OUTCOMES or not before.lane.needs_you) or now.lane is Lane.CHECKS_FAILING and before.was_rerun(now):
+                news.append(_News(item, now.lane.title))
         self._known = known
         self._searched |= snapshot.searched
-        listed = {item.pr.url for item in snapshot.items}
-        self._undecided &= listed
-        self._unsettled &= listed
         self._outdated.clear()
         return news
-
-
-def _known(item: TriagedPR, is_shown: bool) -> _Known:
-    return _Known(item.lane, is_shown and item.lane.needs_you, frozenset(event.name for event in item.events))
-
-
-def _is_undecided(item: TriagedPR, before: _Known | None) -> bool:
-    """Whether its section may only be one it goes through while GitHub works out if it can be merged."""
-    pr = item.pr
-    if not pr.awaits_mergeability:
-        return False
-    if item.lane is Lane.WAITING:  # Is it ready, or does it conflict? One that failed or had a comment has really changed.
-        return before is None or before.lane in (Lane.READY_TO_MERGE, Lane.NEEDS_REBASE)
-    # They may be optional, or it may still conflict, which comes first and may be what you snoozed.
-    return item.lane is Lane.CHECKS_FAILING and (pr.review_decision is ReviewDecision.APPROVED or (before is not None and before.lane in (Lane.NEEDS_REBASE, Lane.SNOOZED)))
 
 
 def _notification(news: list[_News]) -> Notification:

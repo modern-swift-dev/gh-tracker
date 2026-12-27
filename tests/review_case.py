@@ -594,8 +594,8 @@ class ReviewCase(RepositoryCase):
         acting_on = Watch.acting_on
 
         @contextmanager
-        def recorded(watch: Watch, urls: Collection[str]) -> Iterator[None]:
-            with acting_on(watch, urls):
+        def recorded(watch: Watch, urls: Collection[str], decides_merging: bool = False) -> Iterator[None]:
+            with acting_on(watch, urls, decides_merging):
                 self.github.silences += 1
                 try:
                     yield

@@ -75,8 +75,9 @@ class _Poster:
 
 
 class Writes:
-    def __init__(self, gh: Gh, store: Store, details: Details, checks: Checks, merging: Merging, acting_on: Callable[[Collection[str]], AbstractContextManager[None]]) -> None:
-        """`acting_on` keeps the pull requests at those addresses out of notifications while it is open."""
+    def __init__(self, gh: Gh, store: Store, details: Details, checks: Checks, merging: Merging, acting_on: Callable[[Collection[str], bool], AbstractContextManager[None]]) -> None:
+        """While `acting_on` is open, what changes on the pull requests at those addresses stays out of notifications: with True,
+        whatever GitHub then says of whether they can be merged too."""
         self._gh = gh
         self._store = store
         self._details = details
@@ -85,10 +86,13 @@ class Writes:
         self._acting_on = acting_on
 
     @contextmanager
-    def _silently(self, *pulls: PullRequest) -> Iterator[_Poster]:
+    def _silently(self, *pulls: PullRequest, decides_merging: bool = False) -> Iterator[_Poster]:
         """The way to post anything: `pulls` are all those it changes on the list. They are to be read again before it
-        ends, if they are still there."""
-        with self._acting_on([pr.url for pr in pulls]):
+        ends, if they are still there. They are read first too: what happened to them since the last fetch would pass
+        for what you do. `decides_merging` when it can change whether they can be merged."""
+        if pulls:
+            self._reread(*pulls)
+        with self._acting_on([pr.url for pr in pulls], decides_merging):
             yield _Poster(self._gh)
 
     def review(self, pr: PullRequest, verdict: Verdict, summary: str, commit: str, comments: Sequence[Draft]) -> None:
@@ -201,7 +205,7 @@ class Writes:
         merge = merges_by_url(items).get(pr.url)
         merged = {item.pr.url: item.pr for item in merge.pulls} if merge else {pr.url: pr}
         left = [item.pr for item in items if item.pr.url not in merged and ((merge and item in merge.above) or (item.pr.stacked_on and item.pr.stacked_on.url in merged))]
-        with self._silently(*merged.values(), *left) as github:
+        with self._silently(*merged.values(), *left, decides_merging=True) as github:
             try:
                 self._merge(github, pr, method)
             except Unanswered:
@@ -260,7 +264,7 @@ class Writes:
 
     def change_base(self, pr: PullRequest, base: str) -> None:
         """Raises NotDone."""
-        with self._silently(pr) as github:
+        with self._silently(pr, decides_merging=True) as github:
             try:
                 github.post(f"repos/{pr.repo}/pulls/{pr.number}", {"base": base}, "PATCH")
             except Unanswered:
@@ -393,10 +397,10 @@ class Writes:
                 raise
             self._reread(pr)
 
-    def _reread(self, pr: PullRequest) -> bool:
+    def _reread(self, *pulls: PullRequest) -> bool:
         """Returns whether it could: when that fails, the next fetch does it."""
         try:
-            self._store.reread([pr.id])
+            self._store.reread([pr.id for pr in pulls])
         except FetchError:
             return False
         return True
