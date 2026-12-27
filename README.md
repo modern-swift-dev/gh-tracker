@@ -248,6 +248,8 @@ The diff comes from Git on your Mac, not from GitHub. It runs from where the pul
 
 **How much a diff changes picks its layout,** never how many commits it has. Up to 1,000 lines, every file is on one page. Above, you see the list of files and one file at a time, with the next one loaded ahead. `l` switches, for that review in that tab.
 
+A file that failed to load says why, and is asked for again when you go back to it.
+
 **You stay where you were reading,** whatever you press: `s`, `w`, `t` and `l` keep the line at the top of the screen where it is, a reload goes back to the file, and the filter on the files holds. With every file on one page, keys apply to the file you last went to or folded, and once you scroll, to the one that fills most of the screen. The list of files shows which one it is.
 
 **Files are grouped by folder,** and a test comes right after the source file it's named after (`FooTests.swift`, `foo.test.ts`, `foo_test.go`, `test_foo.py`), even from another folder. `t`, or the button above them, shows them as a tree instead, and this browser remembers it. A folder that only holds another one shares its row, like `src/main/java/com/acme/`, so there are no empty branches to go through. In the tree, a test stays in its own folder. The diffs, `j` and `k` follow the order shown.
@@ -285,7 +287,7 @@ A file says when it hides whitespace changes, and the lines counted are those sh
 
 ### Images and other binary files
 
-An image shows both its versions, with their dimensions and file sizes, or the one there is when it was added or deleted. Compare them **side by side**, by **swiping** one over the other, by **overlaying** them, or by highlighting the **changed pixels**, which says how many there are. An SVG also shows its text.
+An image shows both its versions, with their dimensions and file sizes, or the one there is when it was added or deleted. Compare them **side by side**, by **swiping** one over the other, by **overlaying** them, or by highlighting the **changed pixels**, which says how many there are. When a version can't be read, the page says why and shows the other one. An SVG also shows its text.
 
 `i` shows all the images the pull request changes on one screen, loaded as you scroll. Click one to go to its file. With a filter on the list of files, only those of its files are there.
 
@@ -317,7 +319,7 @@ It shows the files that the pull request doesn't change the way it did then. Tho
 
 ### Keys
 
-They do nothing while you type in a field, and only `v` sends anything to GitHub by itself: it [marks a file as viewed](#viewed-files), which nobody else sees.
+They do nothing while you type in a field, but a slider only keeps the arrows, `Page Up`, `Page Down`, `Home` and `End`. Only `v` sends anything to GitHub by itself: it [marks a file as viewed](#viewed-files), which nobody else sees.
 
 | Key | Does |
 | --- | --- |

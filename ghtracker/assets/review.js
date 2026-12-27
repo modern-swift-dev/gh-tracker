@@ -84,10 +84,20 @@
     for (const chunk of body.querySelectorAll(".chunk")) chunk.style.containIntrinsicSize = `auto ${chunk.dataset.rows * ROW}px`;
   };
   const isFolded = (file) => file.classList.contains("folded");
+  // Those that failed are asked for again when you scroll back to them.
+  const failed = new IntersectionObserver((entries) => {
+    for (const { target: body, isIntersecting } of entries) {
+      if (isIntersecting && body.wasLeft) {
+        failed.unobserve(body);
+        load(body.closest(".file"));
+      }
+      body.wasLeft = !isIntersecting;
+    }
+  });
   const load = async (file) => { // Not a folded one: most stay so.
     const body = bodyOf(file);
     if (isFolded(file)) return;
-    if (!("waiting" in body.dataset)) return void colour(file); // Without waiting for it.
+    if (!("waiting" in body.dataset) && !body.isFailed) return void colour(file); // Without waiting for it.
     body.loading ??= (async () => {
       try {
         // Its name is already percent-encoded: it can be bytes that aren't text.
@@ -102,8 +112,13 @@
           placeBoxes(file);
         });
         colour(file);
+        body.isFailed = !response.ok; // It says why.
+        if (body.isFailed) {
+          body.loading = null; // Showing it again tries again.
+          failed.observe(body);
+        }
       } catch (error) {
-        body.loading = null; // Showing it again tries again.
+        body.loading = null; // The same.
         if (error instanceof server.NoAnswer) say(error.message);
       }
     })();
@@ -231,9 +246,18 @@
     stay();
     writeAddress();
   };
+  let addressTimer;
   const writeAddress = () => {
+    clearTimeout(addressTimer);
+    const isWritten = () => !current || addressOf(current) === location.hash.slice(1);
+    if (isWritten()) return;
     const name = addressOf(current);
-    if (name !== location.hash.slice(1)) history.replaceState(null, "", `${location.pathname}${location.search}${name && `#${name}`}`);
+    try {
+      history.replaceState(null, "", `${location.pathname}${location.search}${name && `#${name}`}`);
+    } catch {
+      // Safari takes 100 changes in 10 seconds. Others leave the address as it is.
+    }
+    if (!isWritten()) addressTimer = setTimeout(writeAddress, 1000);
   };
   const show = async (file, scroll = true) => {
     if (!file) return;
@@ -551,6 +575,7 @@
   // Images: two versions are compared as chosen, and all of them can be seen at once.
   const comparison = (el) => el.closest(".images");
   const compare = async (images, mode) => {
+    const asked = (images.asked = {}); // Only the last one shows.
     images.dataset.mode = mode;
     for (const button of images.querySelectorAll("[data-mode]")) button.setAttribute("aria-pressed", button.dataset.mode === mode);
     images.querySelector(".at").hidden = mode !== "swipe" && mode !== "overlay";
@@ -558,16 +583,17 @@
     images.querySelector(".differing")?.remove();
     const pair = [...images.querySelectorAll("img")];
     for (const img of pair) img.hidden = mode === "changes";
-    try {
-      await Promise.all(pair.map((img) => ((img.loading = "eager"), img.decode())));
-    } catch {
-      for (const img of pair) img.hidden = false;
-      return; // One can't be read: its place says so.
+    const areRead = await Promise.all(pair.map((img) => ((img.loading = "eager"), img.decode()))).then(() => pair.length === 2, () => false);
+    if (images.asked !== asked) return;
+    if (!areRead) { // Its place says why, beside the other one.
+      if (mode === "side") return;
+      say("One of the two versions can’t be read, so there is nothing to compare.");
+      return compare(images, "side");
     }
     const [width, height] = ["naturalWidth", "naturalHeight"].map((side) => Math.max(1, ...pair.map((img) => img[side])));
     const room = images.querySelector(".stage").clientWidth;
     for (const img of pair) img.style.setProperty("--width", `${Math.min(1, room / width) * img.naturalWidth}px`);
-    if (mode === "changes" && images.dataset.mode === mode) showChanges(images, pair, width, height);
+    if (mode === "changes") showChanges(images, pair, width, height);
   };
   const showChanges = (images, pair, width, height) => {
     const pixels = pair.map((img) => {
@@ -1678,6 +1704,9 @@
   // Files you marked as viewed: GitHub knows, and nothing else does. They are folded.
   let viewed = new Set();
   let changedSince = new Set(); // Since you viewed them.
+  // When you marked each one here: an answer about them that was asked for before can lack it.
+  const markedAt = new Map();
+  let clock = 0;
   const showViewed = (file) => {
     const [isViewed, isChanged] = [viewed.has(file.dataset.file), changedSince.has(file.dataset.file)];
     const label = file.querySelector(".viewed");
@@ -1693,18 +1722,24 @@
     const left = files().filter((file) => !viewed.has(file.dataset.file)).length;
     $("files-left").textContent = left === files().length ? "" : left ? `, ${left} left` : ", all viewed";
   };
+  let viewedAskedAt = 0;
   const loadViewed = async () => {
+    const asked = (viewedAskedAt = ++clock);
     try {
       const answer = await (await server.get(`${review}/viewed`)).json();
+      if (asked !== viewedAskedAt) return; // A later one has the last word.
       if (answer.error) return say(answer.error);
-      [viewed, changedSince] = [new Set(answer.viewed), new Set(answer.changed)];
+      const marked = [...markedAt].filter(([, at]) => at > asked).map(([name]) => name);
+      const read = (names, here) => new Set([...names.filter((name) => !marked.includes(name)), ...marked.filter((name) => here.has(name))]);
+      [viewed, changedSince] = [read(answer.viewed, viewed), read(answer.changed, changedSince)];
     } catch {
       return; // The diff says that gh-tracker doesn't answer.
     }
     keepPlace(placeViewed);
   };
   const placeViewed = () => {
-    for (const file of files()) if (viewed.has(file.dataset.file) || changedSince.has(file.dataset.file)) showViewed(file);
+    const isMarked = (file) => !!file.querySelector(".viewed.changed, .viewed :checked");
+    for (const file of files()) if (viewed.has(file.dataset.file) || changedSince.has(file.dataset.file) || isMarked(file)) showViewed(file);
     countLeft();
   };
   const markViewed = async (file) => {
@@ -1723,6 +1758,7 @@
       if (file && !is && isFolded(file)) fold(file, false);
       countLeft();
     };
+    markedAt.set(name, Infinity); // Until GitHub took it.
     mark(isViewed, false);
     goOnFrom(file);
     box.disabled = true;
@@ -1733,7 +1769,8 @@
       problem = SILENT;
     }
     box.disabled = false;
-    if (!problem) return;
+    if (!problem) return void markedAt.set(name, ++clock);
+    markedAt.delete(name);
     keepPlace(() => mark(!isViewed, wasChanged));
     if (problem !== SILENT) { // GitHub can have taken it, when its answer was lost.
       await loadViewed();
@@ -1914,7 +1951,8 @@
   document.addEventListener("keydown", (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape" && whitespaceMenu.matches(":popover-open")) return; // It closes by itself.
-    const typing = event.target.matches("input, textarea, select, [contenteditable]");
+    const isSlider = event.target.matches("input[type=range]"); // It only takes these keys.
+    const typing = isSlider ? /^(Arrow|Page|Home$|End$|Escape$)/.test(event.key) : event.target.matches("input, textarea, select, [contenteditable]");
     if (typing) {
       if (event.key === "Escape") event.target.blur();
       return;

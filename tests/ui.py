@@ -7,8 +7,10 @@ import itertools
 import json
 import os
 import re
+import struct
 import threading
 import time
+import zlib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
@@ -1872,3 +1874,140 @@ class ReadingTests(DiffUiCase):
         page.wait_for_timeout(200)
         self.assertAlmostEqual(self.line(page, "f4.txt", 100).evaluate("row => row.getBoundingClientRect().top"), 60, delta=3)
         self.assertEqual(self.current(page), "f4.txt")
+
+
+def png(red: int) -> bytes:
+    """A picture of one colour, 40 pixels wide and high."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", 40, 40, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress((b"\0" + bytes((red, 0, 0)) * 40) * 40)) + chunk(b"IEND", b"")
+
+
+class FilesTests(DiffUiCase):
+    """Marking files as viewed, loading them, and comparing images."""
+
+    def of(self, page: Page, name: str) -> Locator:
+        return page.locator(f'.file[data-file="{name}"]')
+
+    def test_a_mark_made_while_those_of_github_load(self) -> None:
+        self.read({}, {f"f{number}.txt": "1\n" for number in range(1, 5)})
+        for is_answer_late in (False, True):  # GitHub's, to the mark.
+            with self.subTest(is_answer_late=is_answer_late):
+                self.github.sent.clear()
+                self.github.viewed_files = {"f3.txt": "VIEWED"}
+                old = json.loads(self.get("/review/acme/app/7/viewed")[1])
+                page = self.open("about:blank")
+                held: dict[str, Route] = {}
+                page.route("**/viewed", lambda route: held.update({route.request.method: route}))
+                with page.expect_request("**/viewed"):
+                    page.goto("/review/acme/app/7")
+                expect(self.of(page, "f1.txt")).to_be_visible()
+                with page.expect_request(lambda request: request.method == "POST"):
+                    page.keyboard.press("v")
+                if not is_answer_late:
+                    held["POST"].continue_()
+                    expect(self.of(page, "f1.txt").locator(".viewed input")).to_be_enabled()
+                held["GET"].fulfill(json=old)
+                expect(self.of(page, "f3.txt").locator(".viewed input")).to_be_checked()
+                if is_answer_late:
+                    held["POST"].continue_()
+                expect(self.of(page, "f1.txt").locator(".viewed input")).to_be_enabled()
+                expect(self.of(page, "f1.txt").locator(".viewed input")).to_be_checked()
+                expect(page.locator(".is-viewed")).to_have_text(["f1.txt", "f3.txt"])
+                expect(page.locator("#files-left")).to_have_text(", 2 left")
+                page.unroute("**/viewed")
+                page.keyboard.press("v")
+                expect(page.locator(".is-viewed")).to_have_text(["f3.txt"])
+                expect(page.locator("#files-left")).to_have_text(", 3 left")
+                expect(self.of(page, "f1.txt").locator(".viewed input")).to_be_enabled()
+                self.assertEqual([sent["operation"] for sent in self.github.sent], ["MarkViewed", "UnmarkViewed"])
+
+    def test_going_through_many_files_quickly(self) -> None:
+        self.read({}, {f"f{number:03}.txt": long("line", 8) for number in range(1, 151)})
+        page = self.open("about:blank")
+        page.add_init_script("""
+            const change = history.replaceState.bind(history);
+            let changes = 0;
+            window.isRefusing = true;
+            history.replaceState = (...how) => {
+              if (window.isRefusing && ++changes > 100) throw new DOMException("Attempt to use history.replaceState() more than 100 times per 10 seconds", "SecurityError"); // As Safari does.
+              change(...how);
+            };
+        """)
+        page.goto("/review/acme/app/7")
+        expect(self.of(page, "f001.txt").locator(".line").first).to_be_visible()
+        page.evaluate("for (let at = 0; at < 149; at++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }))")
+        expect(self.of(page, "f150.txt").locator(".line").first).to_be_visible(timeout=60_000)  # After all those it went by.
+        page.evaluate("window.isRefusing = false")
+        page.wait_for_url("**/7#f150.txt", timeout=10_000)
+
+    def test_a_file_that_failed_to_load_is_asked_for_again(self) -> None:
+        self.read({}, {"a.txt": long("a", 600), "b.txt": long("b", 600)})
+        page = self.open("about:blank")
+        page.route("**/file?*path=b.txt", lambda route: route.fulfill(status=502, body="git took more than 60 seconds"))
+        page.goto("/review/acme/app/7")
+        expect(self.of(page, "a.txt").locator(".line").first).to_be_visible()
+        page.keyboard.press("j")
+        expect(self.of(page, "b.txt")).to_contain_text("git took more than 60 seconds")
+        page.unroute("**/file?*path=b.txt")
+        page.keyboard.press("k")
+        page.keyboard.press("j")
+        expect(self.of(page, "b.txt").locator(".line").first).to_be_visible()
+        expect(self.of(page, "b.txt")).not_to_contain_text("git took more than 60 seconds")
+
+    def test_so_it_is_when_you_scroll_back_to_it(self) -> None:
+        self.read({}, {f"f{number}.txt": long("line", 300) for number in range(1, 5)})
+        page = self.open("about:blank")
+        page.route("**/file?*path=f2.txt", lambda route: route.fulfill(status=502, body="git took more than 60 seconds"))
+        page.goto("/review/acme/app/7")
+        expect(self.of(page, "f1.txt").locator(".line").first).to_be_visible()
+        page.keyboard.press("l")
+        expect(self.of(page, "f2.txt")).to_contain_text("git took more than 60 seconds")
+        for name in ("f2.txt", "f3.txt"):
+            self.of(page, name).evaluate("(file) => file.scrollIntoView()")
+            page.wait_for_timeout(200)
+        page.unroute("**/file?*path=f2.txt")
+        self.of(page, "f2.txt").evaluate("(file) => file.scrollIntoView()")
+        expect(self.of(page, "f2.txt").locator(".line").first).to_be_visible()
+
+    def images(self) -> Page:
+        return self.read({"a.png": png(10), "b.png": b"\x89PNG broken", "c.txt": "1\n"}, {"a.png": png(200), "b.png": png(200), "c.txt": "2\n"})
+
+    def test_the_keys_after_the_slider(self) -> None:
+        page = self.images()
+        its = self.of(page, "a.png")
+        its.get_by_role("button", name="Swipe").click()
+        its.locator(".at").click()
+        page.keyboard.press("ArrowRight")
+        expect(its.locator(".at")).to_have_value("51")
+        page.keyboard.press("j")
+        expect(page.locator(".files [aria-current]")).to_have_attribute("title", "b.png")
+        page.keyboard.press("ArrowLeft")
+        expect(its.locator(".at")).to_have_value("50")
+
+    def test_changed_pixels_show_once(self) -> None:
+        page = self.images()
+        its = self.of(page, "a.png")
+        its.get_by_role("button", name="Changed pixels").dblclick()
+        expect(its.locator("canvas")).to_have_count(1)
+        page.wait_for_timeout(200)
+        expect(its.locator("canvas")).to_have_count(1)
+        expect(its.locator(".differing")).to_have_text("100.0% of the pixels differ")
+
+    def test_a_version_that_cannot_be_read(self) -> None:
+        page = self.images()
+        its = self.of(page, "b.png")
+        for _ in range(2):  # Before it is known, and after.
+            its.get_by_role("button", name="Changed pixels").click()
+            expect(its.locator(".unavailable")).to_have_text("Before: this image can’t be shown.")
+            expect(its.locator("img")).to_be_visible()
+            expect(its.locator("canvas")).to_have_count(0)
+            expect(its.get_by_role("button", name="Side by side")).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("#said")).to_contain_text("can’t be read")
+
+    def test_web_assembly_is_coloured(self) -> None:
+        page = self.read({}, {name: '(module (func $add (param i32) (result i32)))\n' for name in ("a.wat", "b.wast")})
+        for name in ("a.wat", "b.wast"):
+            expect(self.of(page, name).locator(".hl-keyword").first).to_be_visible()

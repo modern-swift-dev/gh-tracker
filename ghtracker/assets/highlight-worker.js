@@ -20,7 +20,7 @@ const LANGUAGES = {
   bashrc: "bash", zshrc: "bash", profile: "bash", fish: "bash",
   cfg: "ini", conf: "ini", properties: "ini", editorconfig: "ini", gitconfig: "ini", xcconfig: "ini",
   ino: "cpp", ipp: "cpp", csx: "csharp", graphqls: "graphql", mdx: "markdown", mdown: "markdown", rmd: "r",
-  makefile: "makefile", gnumakefile: "makefile",
+  makefile: "makefile", gnumakefile: "makefile", wat: "wasm", wast: "wasm",
 };
 // These only count as the whole name: meson.build isn't Bazel's.
 const WHOLE_NAMES = { build: "python", workspace: "python", "cmakelists.txt": "cmake" };
