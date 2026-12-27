@@ -436,6 +436,11 @@ class OverlapTests(DraftCase):
                 self.assertEqual(send()[0], 200)
                 self.assertEqual(len(self.github.sent), 2)
 
+    def test_capitals_in_the_address_do_not_matter(self) -> None:
+        second = self.meanwhile(lambda: self.post("/review/Acme/App/7/comment", {"body": "Nice", "was": ["Nice"]}))
+        self.assertEqual(self.comment()[0], 200)
+        self.assertEqual(second, [(409, {"error": BEING_SENT})])
+
     def test_replies_in_two_threads_are_sent_at_the_same_time(self) -> None:
         second = self.meanwhile(lambda: self.reply(200, "That too"))
         self.assertEqual(self.reply()[0], 200)
@@ -579,6 +584,18 @@ class ListTests(DraftCase):
         self.write("x", id=2)
         self.assertIn("2 unsent comments</a>", self.get("/?view=reviews")[1])
         self.assertNotIn("left this page", self.get("/?view=reviews&repo=acme/other")[1])  # Only filtered out.
+
+    def test_capitals_in_the_address_do_not_matter(self) -> None:
+        self.assertEqual(self.post("/review/Acme/App/7/draft", {"id": f"{1:032x}", "file": "app.py", "lines": None, "body": "x", "was": [""], "base": self.base, "commit": self.head})[0], 200)
+        page = self.get("/?view=reviews")[1]
+        self.assertIn("1 unsent comment</a>", page)
+        self.assertNotIn("left this page", page)
+        self.assertEqual(self.bodies(), ["x"])
+        self.assertEqual(self.write("y")[0], 200)
+        self.assertEqual(json.loads(self.get("/review/ACME/app/7/drafts")[1])["comments"][0]["body"], "y")
+        self.assertEqual(len(list((self.tmp / "drafts").glob("*/*/*.json"))), 1)
+        self.write("")
+        self.assertNotIn("unsent", self.get("/?view=reviews")[1])
 
     def test_a_summary_alone(self) -> None:
         self.save("summary", "Hm")

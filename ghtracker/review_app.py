@@ -80,7 +80,7 @@ class Reviews:
         self._saving = threading.Lock()  # A page asks for what you wrote right after the last one saved it, and one sent meanwhile must not be saved again.
         self._handling = threading.Lock()
         self._sending = threading.Lock()  # Guards the next one.
-        self._being_sent: set[tuple[PullKey, str]] = set()  # What it is, as for the drafts: a review is its summary.
+        self._being_sent: set[tuple[str, str]] = set()  # The pull request's address, and what it is, as for the drafts: a review is its summary.
         self._prefetching = threading.Lock()
         self._rerunning = threading.Lock()  # Guards the next one.
         self._reran: set[tuple[int, int]] = set()  # Each workflow run re-run, and its attempt then.
@@ -383,15 +383,16 @@ class Reviews:
     def _once_at_a_time(self, key: PullKey, about: str) -> Iterator[None]:
         """While that is being sent. GitHub can take minutes to answer, and the page has it all meanwhile. Raises NotSent
         when it is already."""
+        sent = key.url.lower(), about  # GitHub ignores capitals.
         with self._sending:
-            if (key, about) in self._being_sent:
+            if sent in self._being_sent:
                 raise NotSent("It is being sent already, maybe from another tab. Wait until that ends.")
-            self._being_sent.add((key, about))
+            self._being_sent.add(sent)
         try:
             yield
         finally:
             with self._sending:
-                self._being_sent.remove((key, about))
+                self._being_sent.remove(sent)
 
     def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
         """Raises NotSent."""

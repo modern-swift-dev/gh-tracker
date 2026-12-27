@@ -419,12 +419,6 @@ class ReviewTests(ReviewUiCase):
 class OnceTests(ReviewUiCase):
     """However many times you click."""
 
-    def push(self, files: Files) -> None:
-        """Forced: the new commit doesn't have the last one."""
-        self.head = self.origin.open_pull(7, self.origin.commit_aside(files))
-        self.github.nodes[7]["headRefOid"] = self.github.details[7]["headRefOid"] = self.head
-        self.refresh()
-
     def test_a_reply_right_after_typing(self) -> None:
         page = self.review()
         asked: list[str] = []  # gh-tracker refuses a second one, but the page shouldn't even ask.
@@ -686,3 +680,180 @@ class SavingTests(ReviewUiCase):
         for area in areas:
             expect(area).to_be_editable()
         expect(areas[0]).to_have_value("Yesterday’s text")
+
+
+class PlaceTests(ReviewUiCase):
+    """Your place in what you write, and what you wrote, whatever comes meanwhile."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.discuss(7, 200, "bob", "And this file?", path="gone.py", line=None)
+
+    def in_the_left_one(self, page: Page, text: str) -> Locator:
+        """Writes that in the thread on a file that isn't changed anymore."""
+        page.locator(".left-threads > summary").click()
+        thread = page.locator(".left-threads .thread")
+        thread.locator(".reply").click()
+        thread.locator("textarea").press_sequentially(text)
+        return thread.locator("textarea")
+
+    def come_back(self, page: Page) -> None:
+        """To the page: it reads what agents found meanwhile."""
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+    def lock(self, thread: int) -> None:
+        for known in self.github.details[7]["reviewThreads"]["nodes"]:
+            if known["id"] == f"PRRT_{thread}":
+                known["viewerCanReply"] = False
+
+    def delete_there(self, thread: int) -> None:
+        threads = self.github.details[7]["reviewThreads"]
+        threads["nodes"] = [known for known in threads["nodes"] if known["id"] != f"PRRT_{thread}"]
+        threads["totalCount"] -= 1
+
+    def test_you_go_on_typing_while_findings_and_lines_arrive(self) -> None:
+        page = self.review()
+        area = self.in_the_left_one(page, "I was ng")
+        area.press("ArrowLeft")
+        area.press("ArrowLeft")
+        self.found((11, "Off by one"), (20, "Far away"))
+        self.come_back(page)
+        expect(page.locator(".finding")).to_have_count(2)
+        page.keyboard.type("ty")
+        page.evaluate("document.querySelector('.gap [data-show=all]').click()")  # Without the cursor going there.
+        expect(self.number(page, 1)).to_be_visible()
+        page.keyboard.type("pi")
+        expect(area).to_have_value("I was typing")
+        expect(area).to_be_focused()
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_section_you_opened_stays_open(self) -> None:
+        page = self.review()
+        page.locator(".left-threads > summary").click()
+        self.found((20, "Far away"))
+        self.come_back(page)
+        page.locator(".lost-findings > summary").click()
+        page.keyboard.press("s")
+        expect(page.locator(".line.pair").first).to_be_visible()
+        expect(page.locator(".left-threads .thread")).to_be_visible()
+        expect(page.locator(".lost-findings .finding")).to_be_hidden()
+
+    def test_you_go_on_typing_while_its_thread_is_read_again(self) -> None:
+        page = self.review()
+        routes: list[Route] = []
+        page.route("**/details", routes.append)
+        area = self.in_the_left_one(page, "I was ng")
+        with page.expect_request("**/details"):
+            page.locator(".file .thread .resolve").click()
+        self.github.discuss(7, 200, "bob", "Anyone?")
+        area.click()
+        area.press("End")
+        area.press("ArrowLeft")
+        area.press("ArrowLeft")
+        page.unroute("**/details")
+        expect(page.locator(".left-threads")).to_contain_text("Anyone?")
+        page.keyboard.type("typi")
+        expect(area).to_have_value("I was typing")
+        self.assertEqual([sent["operation"] for sent in self.github.sent], ["Resolve"])
+
+    def lose_while_you_write(self, lose: Callable[[int], None]) -> None:
+        page = self.review()
+        routes: list[Route] = []
+        page.route("**/details", routes.append)
+        area = self.in_the_left_one(page, "I was ")
+        with page.expect_request("**/details"):
+            page.locator(".file .thread .resolve").click()
+        area.click()
+        area.press("End")
+        area.press_sequentially("typ")
+        lose(200)
+        page.unroute("**/details")
+        expect(page.locator("#drafts textarea")).to_have_value("I was typ")  # At once, as you were in it.
+        page.keyboard.type("v")
+        expect(page.locator("#details")).to_contain_text("What it does")
+        expect(page.locator(".file .thread")).to_be_visible()
+        self.assertNotIn("MarkViewed", [sent["operation"] for sent in self.github.sent])
+        page.locator("#drafts").get_by_role("button", name="Delete").click()
+        expect(page.locator("#drafts")).to_be_hidden()
+        self.assertEqual(self.texts(), {})
+
+    def test_a_thread_that_takes_no_more_replies_while_you_write(self) -> None:
+        self.lose_while_you_write(self.lock)
+
+    def test_a_thread_that_is_gone_while_you_write(self) -> None:
+        self.lose_while_you_write(self.delete_there)
+
+    def lose_while_you_send(self, lose: Callable[[int], None], why: str) -> None:
+        page = self.review()
+        area = self.in_the_left_one(page, "Because")
+        lose(200)
+        self.github.refusal = "No"
+        area.press("Meta+Enter")
+        expect(page.locator("#drafts textarea")).to_have_value("Because")
+        expect(page.locator("#drafts")).to_contain_text(why)
+        page.keyboard.type("v")
+        page.keyboard.press("Escape")
+        expect(page.locator("#show-drafts")).to_have_text("1 unsent comment")
+        self.assertNotIn("MarkViewed", [sent["operation"] for sent in self.github.sent if "operation" in sent])
+
+    def test_a_thread_that_took_no_more_replies_when_you_sent_yours(self) -> None:
+        self.lose_while_you_send(self.lock, "takes no more replies")
+
+    def test_a_thread_that_was_gone_when_you_sent_your_reply(self) -> None:
+        self.lose_while_you_send(self.delete_there, "is gone")
+
+    def test_you_go_on_typing_in_the_list_of_drafts_while_the_diff_arrives(self) -> None:
+        self.write("I was ng")
+        self.write("Another", id=2)
+        page = self.open("about:blank")
+        routes: list[Route] = []
+        page.route("**/diff?*", routes.append)
+        page.goto("/review/acme/app/7")
+        expect(page.locator("#general textarea")).to_be_editable()
+        page.keyboard.press("d")
+        area = page.locator("#drafts textarea").first
+        area.press("End")
+        area.press("ArrowLeft")
+        area.press("ArrowLeft")
+        page.keyboard.type("ty")
+        page.unroute("**/diff?*")
+        expect(page.locator(".file .thread")).to_be_attached()
+        expect(page.locator("#drafts textarea")).to_have_count(2)
+        page.keyboard.type("pi")
+        expect(area).to_have_value("I was typing")
+        expect(area).to_be_focused()
+
+    def test_a_reply_whose_thread_is_gone_can_be_read_and_deleted(self) -> None:
+        self.save("PRRT_100", "Half an hour of typing")
+        self.save("PRRT_200", "Locked since")
+        self.save("PRRT_300", "Gone since")
+        self.write("On a line")
+        self.lock(200)
+        page = self.review()
+        expect(page.locator("#show-drafts")).to_have_text("3 unsent comments")  # The one that can be sent is in its thread.
+        page.keyboard.press("d")
+        listed = page.locator("#drafts li")
+        expect(listed).to_have_count(3)
+        self.assertEqual([area.input_value() for area in listed.locator("textarea").all()], ["On a line", "Locked since", "Gone since"])
+        expect(listed.nth(1)).to_contain_text("takes no more replies")
+        expect(listed.nth(2)).to_contain_text("is gone")
+        self.stop()
+        listed.nth(2).get_by_role("button", name="Delete").click()
+        expect(listed.nth(2)).to_contain_text(f"Not deleted. {SILENT}")
+        self.restart()
+        for left in (2, 1):
+            listed.last.get_by_role("button", name="Delete").click()
+            expect(listed).to_have_count(left)
+        self.assertEqual((self.bodies(), self.texts()), (["On a line"], {"PRRT_100": "Half an hour of typing"}))
+        expect(page.locator("#show-drafts")).to_have_text("1 unsent comment")
+
+    def test_a_new_comment_where_a_lost_one_was(self) -> None:
+        self.write("Old remark")
+        self.push({"app.py": NEW.replace("new\n", "newer\n")})
+        page = self.review()
+        expect(page.locator(".draft.lost")).to_have_count(1)
+        self.number(page, 11).click()
+        page.keyboard.press("c")
+        page.keyboard.type("New one")
+        expect(page.locator(".draft:not(.lost) .saved")).to_have_text(SAVED)
+        self.assertEqual(self.bodies(), ["Old remark", "New one"])

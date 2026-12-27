@@ -353,7 +353,7 @@ GitHub only takes comments on the lines its own diff shows: the changed ones and
 
 - They are saved as you type, with the commit they were written on, in `drafts/`. A reload or a restart loses nothing, `make clean` leaves them alone, and Git ignores them. The summary of your review is saved the same way.
 - When a file there is damaged, the page names it and says why. Its review saves and sends nothing, and leaves the file as it is, until you repair or delete it and reload the page.
-- `d` lists them all, with the code they are on, to edit or delete before sending.
+- `d` lists them all, with the code they are on, to edit or delete before sending. A reply you can't send anymore, as its [thread](#threads) is gone or locked, is there too, to read and delete.
 - The pull request's row says how many there are. When a pull request leaves the page, because it was merged or closed for example, your drafts are kept until you delete or send them, and the page lists it at the bottom.
 - Comments go on the pull request's latest commit. When the diff doesn't end there, because you narrowed it to some commits or new ones arrived, `c` offers to go there instead. Comments on removed lines need the whole diff: in a part of it, `c` offers to show it.
 - With the review open in two tabs, what one doesn't show is neither replaced, deleted nor sent from it: it says so. That goes for the summary, replies and general comments too, and what one tab sent can't be sent again from the other.

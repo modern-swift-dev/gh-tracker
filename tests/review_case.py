@@ -219,6 +219,8 @@ class GitHub(Gh):
         """What you said on a pull request, or in a thread. What was said last can take a while to show."""
         details = next((details for number, details in self.details.items() if id == f"PR_{number}"), None)
         threads = [thread for details in self.details.values() for thread in details["reviewThreads"]["nodes"] if thread["id"] == id]
+        if not details and not threads:
+            raise _refused(f"Could not resolve to a node with the global id of '{id}'.")
         comments = [*(details or threads[0])["comments"]["nodes"]]
         reviews = [*details["reviews"]["nodes"]] if details else []
         if self.reads_before_sent_shows > 0 and self.sent:

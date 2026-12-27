@@ -685,11 +685,13 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
         base_oid = parents[0]["oid"]
     else:
         base_oid = node["baseRefOid"]
+    read = [_thread(n) for n in _nodes(node["reviewThreads"])]
+    threads = tuple(thread for thread in read if thread.comments)
     return PullRequestDetails(
         id=node["id"], state=state, updated_at=_date(node["updatedAt"]), body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid,
         dropped_bases=tuple(event["beforeCommit"]["oid"] for event in _nodes(node["timelineItems"]) if event["beforeCommit"]),
         pending_review_url=next((review["url"] for review in _nodes(node["pendingReviews"])), None),
-        threads=tuple(thread for n in _nodes(node["reviewThreads"]) if (thread := _thread(n)).comments), thread_count=node["reviewThreads"]["totalCount"],
+        threads=threads, thread_count=node["reviewThreads"]["totalCount"] - (len(read) - len(threads)),  # Without those of a review you haven't sent.
         conversation=_conversation(node), has_older_remarks=any(node[kind]["totalCount"] > len(_nodes(node[kind])) for kind in ("comments", "reviews")),
     )
 

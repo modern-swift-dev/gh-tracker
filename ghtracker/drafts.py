@@ -103,7 +103,8 @@ class Drafts:
             self._write(replace(drafts, texts={about: text for about, text in drafts.texts.items() if (about, text) != (SUMMARY, summary)}, comments=tuple(kept for kept in drafts.comments if kept not in sent)))
 
     def _path(self, repo: str, number: int) -> Path:
-        return self._folder / repo / f"{number}.json"
+        """Where they are, in whichever capitals: GitHub ignores them, and an address can have others than the list."""
+        return next(self._folder.glob(f"{repo}/{number}.json", case_sensitive=False), self._folder / repo / f"{number}.json")
 
     def _read(self, repo: str, number: int) -> PullDrafts:
         """Raises Unreadable for a damaged file: taken for an empty one, the next save would overwrite what is left of it."""

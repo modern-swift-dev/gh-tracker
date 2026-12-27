@@ -79,6 +79,11 @@ class ShowTests(ThreadCase):
         self.github.discuss(7, 100, ME, "Not sent")
         self.github.details[7]["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["state"] = "PENDING"
         self.assertNotIn("Not sent", self.details())
+        self.github.discuss(7, 200, "bob", "Sent", isResolved=True)
+        self.assertIn("1 thread, all resolved.", self.details())
+        self.assertNotIn("were read", self.details())
+        self.github.details[7]["reviewThreads"]["totalCount"] = 140
+        self.assertIn("Only the first 1 were read", self.details())
 
     def test_a_deleted_account_and_a_name_with_html(self) -> None:
         self.github.discuss(7, 100, "bob", "x", path='<img src="x">.py')

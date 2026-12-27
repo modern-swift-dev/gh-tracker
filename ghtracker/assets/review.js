@@ -759,6 +759,7 @@
       $("header").innerHTML = parts.header;
       const openChecks = [...$("details").querySelectorAll(".check-log[open]")]; // With the logs they show.
       $("details").innerHTML = parts.details;
+      areThreadsRead = true;
       for (const check of openChecks) $("details").querySelector(`.check-log[data-job="${check.dataset.job}"]`)?.replaceWith(check);
       takeThreads();
       countDrafts();
@@ -849,7 +850,7 @@
       edits++; // What is being read again can still have it.
       startFrom("");
     };
-    return Object.assign(saving, { startFrom, wasSent, was: () => known, drop });
+    return Object.assign(saving, { startFrom, wasSent, was: () => known, drop, status });
   };
   const textSaver = (about, status) => knowingSaver((text, isLeaving) => post("text", { about, ...text }, isLeaving), status);
   addEventListener("pagehide", () => { for (const saving of unsaved) saving.leave(); });
@@ -929,8 +930,9 @@
     (draft.box.closest("li") ?? draft.box).remove();
     drafts.delete(draft.id);
     countDrafts();
-    if (!written().length) $("drafts").close();
+    closeIfNoDraft();
   };
+  const closeIfNoDraft = () => written().length || unsendable().length || $("drafts").close();
   let placing = null; // The lost comment, or finding, that goes on the next line picked.
   const pickPlace = (lost) => {
     place(lost);
@@ -985,8 +987,9 @@
     const count = written().length;
     const lost = written().filter((draft) => draft.isLost).length;
     if ($("show-drafts")) {
-      $("show-drafts").hidden = !count;
-      $("show-drafts").textContent = plural(count, "unsent comment") + (lost ? `, ${lost} to place again` : "");
+      const all = count + unsendable().length;
+      $("show-drafts").hidden = !all;
+      $("show-drafts").textContent = plural(all, "unsent comment") + (lost ? `, ${lost} to place again` : "");
     }
     const withIt = finishForm.querySelector(".with-it");
     withIt.hidden = !count;
@@ -1031,7 +1034,7 @@
       area.value = text;
       saving.startFrom(text);
     }
-    replies = texts;
+    replies = Object.fromEntries(Object.entries(texts).filter(([about]) => about !== "summary" && about !== "comment"));
     if (!areDraftsRead) {
       const forms = [finishForm, general, ...[...threads.values()].map(({ box }) => box)]; // Threads wait for the diff to be in the page.
       for (const form of forms) for (const area of form.querySelectorAll("textarea")) area.readOnly = false;
@@ -1040,7 +1043,8 @@
     for (const thread of threads.values()) resumeReply(thread);
     if (placing && !findings.has(placing.id)) place(null);
     placeBoxes();
-    if (writing && !area.isConnected) {
+    if ($("drafts").open && closeIfNoDraft()) listDrafts(); // Its boxes were replaced.
+    if (writing && area !== document.activeElement) {
       const again = drafts.get(writing.id)?.box.querySelector("textarea");
       again?.focus({ preventScroll: true });
       again?.setSelectionRange(from, to);
@@ -1067,7 +1071,7 @@
       return say("Comments on removed lines go on the whole diff, and this is a part of it.", button("Show the whole diff", showWhole));
     }
     const at = JSON.stringify([start, end]);
-    const there = [...drafts.values()].find((draft) => draft.file === file.dataset.file && JSON.stringify([draft.start, draft.end]) === at);
+    const there = [...drafts.values()].find((draft) => !draft.isLost && draft.file === file.dataset.file && JSON.stringify([draft.start, draft.end]) === at);
     if (there && !placing) return there.box.querySelector("textarea").focus();
     const where = { file: file.dataset.file, name: file.querySelector(".name").textContent, start, end };
     const replaced = placing;
@@ -1122,7 +1126,8 @@
     const dialog = $("drafts");
     const order = files().map((file) => file.dataset.file);
     const all = written().sort((a, b) => b.isLost - a.isLost || order.indexOf(a.file) - order.indexOf(b.file) || (a.end?.line ?? 0) - (b.end?.line ?? 0));
-    if (!all.length) return say("You have no unsent comment.");
+    const kept = unsendable().map(listedReply);
+    if (!all.length && !kept.length) return say("You have no unsent comment.");
     const items = all.map((draft) => {
       const file = fileNamed(draft.file);
       const goTo = () => {
@@ -1132,8 +1137,24 @@
       const name = make("p", { className: "name" }, file ? button(draft.name, goTo, { title: "Go to it" }) : draft.name);
       return make("li", {}, name, draft.box);
     });
-    dialog.replaceChildren(make("h2", { textContent: plural(all.length, "unsent comment") }), make("ol", {}, ...items));
+    dialog.replaceChildren(make("h2", { textContent: plural(all.length + kept.length, "unsent comment") }), make("ol", {}, ...items, ...kept));
     dialog.showModal();
+  };
+  // One that can only be read and deleted.
+  const listedReply = ([id, text]) => {
+    const saving = replySaving(id);
+    if (!unsaved.has(saving)) saving.startFrom(text);
+    const why = threads.has(id) ? "The thread you answered takes no more replies" : "The thread you answered is gone";
+    const remove = button("Delete", async () => {
+      if (!confirm("Delete this reply?") || !(await saving.drop())) return;
+      delete replies[id];
+      item.remove();
+      countDrafts();
+      closeIfNoDraft();
+    });
+    const box = make("section", { className: "draft lost" }, make("p", { className: "where" }, why, saving.status), make("textarea", { value: text, readOnly: true, ariaLabel: `Your reply. ${why}` }), make("p", {}, remove));
+    const item = make("li", {}, box);
+    return item;
   };
   $("drafts").addEventListener("close", () => {
     placeBoxes();
@@ -1148,11 +1169,23 @@
 
   // Threads: what others said. They come with the description, and go on their lines, or at the top of their file.
   const threads = new Map(); // By id.
+  let areThreadsRead = false; // Those that come with the page can be old.
   let replies = {}; // What you started writing, by thread.
+  // Those you can't send, as their thread is gone or takes no more replies.
+  const unsendable = () => (areThreadsRead ? Object.entries(replies).filter(([id, text]) => text.trim() && !threads.get(id)?.box.querySelector("form")) : []);
+  const isUnsendable = (thread) => unsendable().some(([id]) => id === thread);
+  const repliesSaving = new Map(); // By thread, which they outlive.
+  const replySaving = (id) => {
+    if (!repliesSaving.has(id)) repliesSaving.set(id, textSaver(id, make("p", { className: "saved", role: "status" })));
+    return repliesSaving.get(id);
+  };
   let wanted = /^#(discussion_r|issuecomment-|pullrequestreview-)\d+$/.test(location.hash) ? location.hash.slice(1) : null; // The comment to open at, from the list.
   const isResolved = (box) => box.querySelector(".resolve")?.dataset.resolved === "false";
   const takeThreads = () => {
     const came = $("threads");
+    const area = document.activeElement?.closest(".thread form") && document.activeElement; // You may be typing in one.
+    const [from, to] = [area?.selectionStart, area?.selectionEnd];
+    const answered = area && threadOf(area).id;
     const before = new Map(threads);
     threads.clear();
     for (const box of [...(came?.children ?? [])]) {
@@ -1166,20 +1199,18 @@
       threads.set(id, thread);
       if (thread !== known) {
         const oldForm = known?.box.querySelector("form");
-        if (known && isResolved(known.box) === isResolved(box)) box.open = known.box.open;
-        if (oldForm) { // You may be typing in it.
-          const area = document.activeElement?.closest("form") === oldForm && document.activeElement;
-          const [from, to] = [area?.selectionStart, area?.selectionEnd];
-          thread.saving = known.saving;
-          box.querySelector("form").replaceWith(oldForm);
-          if (area) requestAnimationFrame(() => (area.focus(), area.setSelectionRange?.(from, to)));
-        }
+        if (known && (id === answered || isResolved(known.box) === isResolved(box))) box.open = known.box.open;
+        if (oldForm) box.querySelector("form")?.replaceWith(oldForm); // Without one, it takes no more replies.
         resumeReply(thread);
       }
     }
     for (const { box } of before.values()) box.remove();
     came?.replaceChildren();
     placeBoxes();
+    if (area?.isConnected && area !== document.activeElement) {
+      area.focus({ preventScroll: true });
+      area.setSelectionRange?.(from, to);
+    } else if (area && !area.readOnly && isUnsendable(answered)) listDrafts(); // As when it can't be sent.
     goToWanted();
     loadBecame();
   };
@@ -1196,16 +1227,34 @@
       for (const thread of outdated) thread.becameAt = null; // The next time the diff or the threads are read. The old code stays.
     }
   };
-  // Those on files that the whole diff doesn't have anymore are listed above it.
+  // A list above the files, open or closed as you left it. What your cursor is in isn't moved, as that would take it out.
+  const listAbove = (className, open) => {
+    const title = make("summary");
+    const list = make("details", { className: `${className} apart`, open }, title);
+    const show = (text, items) => {
+      title.textContent = text;
+      const all = [title, ...items];
+      const at = all.findIndex((item) => item.parentElement === list && item.contains(document.activeElement));
+      if (at < 0) list.replaceChildren(...all);
+      else {
+        for (const old of [...list.children]) if (old !== all[at]) old.remove();
+        all[at].before(...all.slice(0, at));
+        all[at].after(...all.slice(at + 1));
+      }
+      const above = diff.querySelector(".above");
+      if (list.parentElement !== above) above.append(list);
+    };
+    return { show, hide: () => list.remove() };
+  };
+  // Those on files that the whole diff doesn't have anymore.
+  const leftThreads = listAbove("left-threads", false);
   const listLeftThreads = () => {
-    diff.querySelector(".left-threads")?.remove();
     const shown = new URLSearchParams(main()?.dataset.query);
-    if (!main() || shown.get("new") !== headShown() || shown.get("old") !== shown.get("base")) return;
+    if (!main() || shown.get("new") !== headShown() || shown.get("old") !== shown.get("base")) return leftThreads.hide();
     const left = [...threads.values()].filter((thread) => !fileNamed(thread.file));
-    if (!left.length) return;
-    const title = make("summary", { textContent: `${plural(left.length, "thread")} on files it doesn’t change anymore` });
+    if (!left.length) return leftThreads.hide();
     const items = left.flatMap((thread) => [make("p", { className: "name", textContent: decodeURIComponent(thread.file) }), thread.box]);
-    diff.querySelector(".above").append(make("details", { className: "left-threads apart" }, title, ...items));
+    leftThreads.show(`${plural(left.length, "thread")} on files it doesn’t change anymore`, items);
   };
   let threadSeen = null; // The last one gone to.
   const goToThread = async (id) => {
@@ -1252,7 +1301,7 @@
     const form = thread.box.querySelector("form");
     if (!form) return;
     const area = form.querySelector("textarea");
-    thread.saving ??= textSaver(thread.id, form.querySelector(".saved"));
+    form.querySelector(".saved").replaceWith(replySaving(thread.id).status);
     if (!areDraftsRead) area.readOnly = true;
     thread.box.open = true;
     form.hidden = false;
@@ -1263,7 +1312,7 @@
     const form = thread.box.querySelector("form");
     if (!text || !form || (!form.hidden && form.querySelector("textarea").value)) return;
     openReply(thread).value = text;
-    thread.saving.startFrom(text);
+    replySaving(thread.id).startFrom(text);
   };
   // To the thread on the current line, or else on screen: the one last gone to, or the first.
   const replyHere = () => {
@@ -1296,18 +1345,19 @@
     return !problem;
   };
   const sendReply = async (thread) => {
-    const form = thread.box.querySelector("form");
+    const [form, saving] = [thread.box.querySelector("form"), replySaving(thread.id)];
     const [area, submit] = [form.querySelector("textarea"), form.querySelector("[type=submit]")];
     if (submit.disabled || area.readOnly) return;
     submit.disabled = area.readOnly = true;
-    await thread.saving.now();
-    const isSent = !thread.saving.problem && (await change(thread, submit, "reply", { comment: Number(thread.box.dataset.first), body: area.value, was: thread.saving.was() }));
+    await saving.now();
+    const isSent = !saving.problem && (await change(thread, submit, "reply", { comment: Number(thread.box.dataset.first), body: area.value, was: saving.was() }));
     submit.disabled = area.readOnly = false;
-    if (!isSent) return;
+    if (!isSent) return isUnsendable(thread.id) && listDrafts(); // What you go on typing would be keys of the page.
     area.value = "";
-    thread.saving.wasSent();
+    saving.wasSent();
     form.hidden = true;
     delete replies[thread.id];
+    countDrafts();
   };
   document.addEventListener("click", (event) => {
     const at = event.target.closest(".thread button, #next-thread");
@@ -1324,14 +1374,19 @@
     const area = form.querySelector("textarea");
     if (area.readOnly || (area.value.trim() && !confirm("Delete this reply?"))) return;
     area.readOnly = true;
-    const isGone = await thread.saving.drop();
+    const isGone = await replySaving(thread.id).drop();
     area.readOnly = false;
     if (!isGone) return;
     area.value = "";
     form.hidden = true;
     delete replies[thread.id];
   };
-  document.addEventListener("input", (event) => event.target.matches(".thread textarea") && threadOf(event.target).saving.change(event.target.value));
+  document.addEventListener("input", ({ target }) => {
+    if (!target.matches(".thread textarea")) return;
+    const { id } = threadOf(target);
+    replies[id] = target.value;
+    replySaving(id).change(target.value);
+  });
   document.addEventListener("submit", (event) => {
     if (!event.target.matches(".thread form")) return;
     event.preventDefault();
@@ -1443,15 +1498,14 @@
     listLostFindings();
   };
   // Those the diff has no line for, and files that can't be read, are above it.
+  const lostFindings = listAbove("lost-findings", true);
   const listLostFindings = () => {
-    const wasOpen = diff.querySelector(".lost-findings")?.open ?? true;
-    diff.querySelector(".lost-findings")?.remove();
     const lost = [...findings.values()].filter((finding) => finding.isLost);
-    if (!diff.querySelector(".above") || (!lost.length && !problems.length)) return;
+    if (!diff.querySelector(".above") || (!lost.length && !problems.length)) return lostFindings.hide();
     const title = lost.length ? `${plural(lost.length, "finding")} on code that isn’t in the diff` : "Findings that can’t be read";
     const items = lost.flatMap(({ name, box }) => [make("p", { className: "name", textContent: name }), box]);
     const unread = problems.map(({ agent, path, reason }) => make("p", { className: "reason" }, `What ${agent} found can’t be read. ${reason} It is in ${path}`));
-    diff.querySelector(".above").append(make("details", { className: "lost-findings apart", open: wasOpen }, make("summary", { textContent: title }), ...unread, ...items));
+    lostFindings.show(title, [...unread, ...items]);
   };
 
   // Files you marked as viewed: GitHub knows, and nothing else does. They are folded.

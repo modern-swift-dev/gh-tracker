@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from . import commands
 from .config import PROMPTS_DIR, ROOT, Config, NotCreated, create_action, load_actions
 from .diff import ReviewError
-from .drafts import Drafts, span_from
+from .drafts import Drafts, PullDrafts, span_from
 from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
@@ -321,7 +321,11 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     repositories = _counts((item.pr.repo for item in by_authors(in_view, query.authors)), query.repos)
     authors = _counts((item.pr.author_login for item in in_repositories(in_view, query.repos)), query.authors)
     all_drafts, damaged_drafts = app.drafts.all()
-    drafts = {PullKey(drafts.repo, drafts.number).url: drafts for drafts in all_drafts}
+    urls = {item.pr.url.lower(): item.pr.url for item in listed}  # Drafts can be under other capitals.
+    drafts: dict[str, PullDrafts] = {}
+    for its_drafts in all_drafts:
+        url = PullKey(its_drafts.repo, its_drafts.number).url
+        drafts[urls.get(url.lower(), url)] = its_drafts
     actions, unreadable_prompts = load_actions(app.prompts_dir)
     controls = Controls(
         token=app.token,
@@ -346,7 +350,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         runs=recent_runs(app.runs_dir, now),
         drafts=drafts,
         merges=merges_by_url(snapshot.items),
-        left_with_drafts=tuple(drafts[url] for url in drafts.keys() - {item.pr.url for item in listed}),
+        left_with_drafts=tuple(drafts[url] for url in drafts.keys() - urls.values()),
     )
     items = [item for item in picked if item.lane.view is query.view]
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
