@@ -4,13 +4,41 @@ from __future__ import annotations
 
 import posixpath
 import re
+import subprocess
+from collections.abc import Mapping
 from urllib.parse import urljoin
 
+from ..commands import run
 from .command import Clone, git
+
+_HOSTS = ("github.com", "www.github.com", "ssh.github.com")  # The last one is for SSH through the HTTPS port.
+_SSH_TIMEOUT = 10
+_REMOTE = re.compile(r"(?:(?P<scheme>[\w+]+)://)?(?P<user>[^/@\s]*@)?(?P<host>[^-/:@\s][^/:@\s]*)(?::\d+/|[:/])/*(?P<repo>.+?)(?:\.git)?/?")
 
 
 def github_url(repo: str) -> str:
     return f"https://github.com/{repo}.git"
+
+
+def rewritten(address: str, others: Mapping[str, str]) -> str:
+    """What Git makes of it: the longest start that `others` has another one for is replaced."""
+    start = max(filter(address.startswith, others), key=len, default=None)
+    return address if start is None else others[start] + address.removeprefix(start)
+
+
+def is_on_github(address: str, repo: str) -> bool:
+    """Whether that is the address of `repo` there. With SSH, your settings can have another name for github.com: False
+    too when SSH can't say where it leads."""
+    found = _REMOTE.fullmatch(address)
+    if found is None or found["repo"].lower() != repo.lower():
+        return False
+    if found["host"].lower() in _HOSTS or (found["scheme"] and "ssh" not in found["scheme"]):
+        return found["host"].lower() in _HOSTS
+    try:
+        settings = run(("ssh", "-G", "--", f"{found['user'] or ''}{found['host']}"), timeout=_SSH_TIMEOUT).stdout.decode(errors="replace")  # It connects to nothing.
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return any(line == f"hostname {host}" for line in settings.lower().splitlines() for host in _HOSTS)
 
 
 def https_address(clone: Clone, url: str) -> tuple[str, tuple[str, ...]]:

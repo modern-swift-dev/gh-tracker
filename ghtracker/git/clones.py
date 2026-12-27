@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from .addresses import github_url, https_address
+from .addresses import github_url, https_address, is_on_github, rewritten
 from .command import FETCH_TIMEOUT, NO_OBJECT, OWN_KEPT_SECONDS, SUBMODULE, Clone, GitError, call, git
 from .history import commits, has_commit, merge_base
 
@@ -250,13 +250,19 @@ def resolve_workdir(template: str, repo: str) -> Path | None:
 
 
 def _remotes_for(folder: Path, repo: str) -> set[str]:
-    """The names of a clone's remotes that are `repo`; none too when the folder isn't a clone, or is a broken one. Any
-    host will do: your SSH settings can have another name for github.com."""
+    """The names of a clone's remotes that are `repo` on GitHub; none too when the folder isn't a clone, or is a broken
+    one."""
     if not (folder / ".git").exists():
         return set()
     # Git would look for a clone in the parent folders, if it wasn't told where.
-    listed = call(Clone(repo, folder), "--git-dir=.git", "remote", "--verbose").stdout.decode(errors="replace")
-    return set(re.findall(rf"^(.+)\t.*[:/]{re.escape(repo)}(?:\.git)?/? \(", listed, re.IGNORECASE | re.MULTILINE))
+    listed = call(Clone(repo, folder), "--git-dir=.git", "config", "--null", "--get-regexp", r"^(remote\..*\.(push)?url|url\..*\.(push)?insteadof)$").stdout.decode(errors="replace")
+    settings = [(name, value) for name, separator, value in (entry.partition("\n") for entry in listed.split("\0")) if separator]
+    to_fetch, to_push = ({value: name.removeprefix("url.").removesuffix(kind) for name, value in settings if name.startswith("url.") and name.endswith(kind)} for kind in (".insteadof", ".pushinsteadof"))
+    # As written, and as your settings change it: they can have a short name for GitHub, or another address to download from.
+    return {
+        name.removeprefix("remote.").rpartition(".")[0] for name, address in settings
+        if name.startswith("remote.") and any(is_on_github(one, repo) for one in {address, rewritten(address, to_fetch), rewritten(address, to_push)})
+    }
 
 
 def _make(clone: Clone) -> None:

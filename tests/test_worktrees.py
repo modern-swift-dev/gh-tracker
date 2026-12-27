@@ -15,6 +15,7 @@ from typing import Any
 from unittest import mock
 
 from ghtracker.config import ROOT, Agent
+from ghtracker.git.clones import resolve_workdir
 
 from .review_case import Files, ReviewCase, git, lfs_pointer, lfs_store
 
@@ -313,10 +314,67 @@ class WorkdirTests(WorktreeCase):
         git(self.clone, "remote", "add", "origin", "git@github.com:me/app.git")
         self.check_yours_is_used()
 
-    def test_its_remote_has_a_host_of_your_ssh_settings(self) -> None:
+    def ssh_leads_to(self, host: str | None) -> None:
+        """What your SSH settings say of git@github-work and git@work; None when they can't be read."""
+        ssh = self.tmp / "bin" / "ssh"
+        ssh.parent.mkdir(exist_ok=True)
+        ssh.write_text(f"#!/bin/sh\ncase \"$*\" in '-G -- git@'*work|*-oProxyCommand=work) echo hostname {host};; *) echo hostname unknown;; esac\n" if host else "#!/bin/sh\nexit 255\n")
+        ssh.chmod(0o755)
+        patch = mock.patch.dict(os.environ, {"PATH": f"{ssh.parent}:{os.environ['PATH']}"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def set_remote(self, address: str) -> None:
         self.yours.rename(self.clone)
-        git(self.clone, "remote", "set-url", "origin", "git@github-work:acme/app.git")
+        git(self.clone, "remote", "set-url", "origin", address)
+
+    def test_its_remote_has_a_host_of_your_ssh_settings(self) -> None:
+        self.ssh_leads_to("github.com")
+        self.set_remote("git@github-work:acme/app.git")
         self.check_yours_is_used()
+
+    def test_its_remote_is_github_whatever_the_way(self) -> None:
+        self.ssh_leads_to(None)
+        self.set_remote("")
+        git(self.clone, "config", "url.git@github.com:.insteadOf", "gh:")
+        git(self.clone, "config", "url.git@example.com:.insteadOf", "g")  # Git takes the longest one.
+        git(self.clone, "config", "url.git@example.com:.pushInsteadOf", "gh:")
+        for address in ("https://github.com/acme/app", "https://me:secret@github.com/acme/app.git", "git@github.com:Acme/App.git", "ssh://git@github.com/acme/app.git/", "ssh://git@ssh.github.com:443/acme/app.git",
+                        "git+ssh://git@github.com/acme/app.git", "gh:acme/app"):
+            with self.subTest(address):
+                git(self.clone, "remote", "set-url", "origin", address)
+                self.assertEqual(resolve_workdir(str(self.clone), "acme/app"), self.clone)
+
+    def test_it_is_on_github_for_what_you_push_only(self) -> None:
+        self.ssh_leads_to(None)
+        self.set_remote("https://mirror.example.com/acme/app.git")
+        self.assertIsNone(resolve_workdir(str(self.clone), "acme/app"))
+        for name, value in (("remote.origin.pushurl", "git@github.com:acme/app.git"), ("url.git@github.com:.pushInsteadOf", "https://mirror.example.com/")):
+            with self.subTest(name):
+                git(self.clone, "config", name, value)
+                self.assertEqual(resolve_workdir(str(self.clone), "acme/app"), self.clone)
+                git(self.clone, "config", "--unset", name)
+
+    def test_its_remote_is_on_another_host(self) -> None:
+        self.ssh_leads_to("git.example.com")
+        self.set_remote("")
+        for address in ("https://git.example.com/acme/app.git", "https://github.com.example.com/acme/app.git", "https://git.example.com/github.com/acme/app.git", "git@work:acme/app.git",
+                        "ssh://git@git.example.com:22/acme/app.git", "/srv/acme/app.git"):
+            with self.subTest(address):
+                git(self.clone, "remote", "set-url", "origin", address)
+                self.assertIsNone(resolve_workdir(str(self.clone), "acme/app"))
+        self.check_own_is_used()
+        self.assertNotIn("gh-tracker", git(self.clone, "for-each-ref"))
+
+    def test_its_remote_has_an_ssh_option_for_a_host(self) -> None:
+        self.ssh_leads_to("github.com")
+        self.set_remote("ssh://-oProxyCommand=work/acme/app.git")
+        self.assertIsNone(resolve_workdir(str(self.clone), "acme/app"))
+
+    def test_ssh_does_not_say_where_its_remote_leads(self) -> None:
+        self.ssh_leads_to(None)
+        self.set_remote("git@github-work:acme/app.git")
+        self.check_own_is_used()
 
     def test_a_broken_clone_does_not_stop_the_cleaning(self) -> None:
         self.assertTrue(self.own.exists())
