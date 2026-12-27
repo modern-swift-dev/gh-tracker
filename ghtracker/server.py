@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import hmac
 import json
+import os
 import re
 import secrets
+import signal
 import socketserver
 import sys
 import threading
@@ -22,6 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+from . import commands
 from .config import PROMPTS_DIR, ROOT, Config, NotCreated, create_action, load_actions
 from .diff import ReviewError
 from .drafts import Drafts, span_from
@@ -54,6 +58,7 @@ BUILD_DIR = ROOT / "build"
 DRAFTS_DIR = ROOT / "drafts"  # What you wrote: not in the build folder, which can be deleted.
 TOKEN_HEADER = "X-GHT-Token"
 _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
+_PATIENCE_SECONDS = 1.0  # What stopping waits for.
 # /review/<owner>/<name>/<number>, and the parts of that page.
 _REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})(?:/(?P<part>[a-z-]+))?")
 # Where the images of descriptions and comments come from: those of private repositories included.
@@ -136,22 +141,46 @@ class LocalServer(ThreadingHTTPServer):
         self.server_name, self.server_port = "localhost", self.server_address[1]
 
 
+class NotStarted(Exception):
+    """Why the server can't start."""
+
+
+def _claim(folder: Path) -> None:
+    """Keeps every other server off the folder until this process ends, killed or not: each one's saves would undo the
+    other's. Raises NotStarted when there is one."""
+    try:
+        fcntl.flock(os.open(folder, os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)  # Never closed: that would free it.
+    except BlockingIOError as error:
+        raise NotStarted(f"gh-tracker is already running from {folder}. Use that one, or stop it first.") from error
+
+
+def _interrupt_when_asked_to_end() -> None:
+    """Closing the terminal's window, or `kill`, then ends the server as Ctrl-C does."""
+    for asked in (signal.SIGHUP, signal.SIGTERM):
+        if signal.getsignal(asked) is signal.SIG_DFL:  # `nohup` ignores the first.
+            signal.signal(asked, signal.default_int_handler)
+
+
 def serve(config: Config) -> None:
+    """Until you stop it, which ends the process. Raises NotStarted."""
+    _claim(ROOT)
     store = Store(Gh(ROOT / "queries"), BUILD_DIR, config.cache_ttl_seconds, config.long_lived_branches)
     address = f"http://127.0.0.1:{config.port}"
     notifier = Notifier(BUILD_DIR, address) if config.notifications else None
     app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, PROMPTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
-    if notifier:
-        notifier.check()
-        keep_fetching(store, _FRESHNESS_CHECK_SECONDS)
-    print(f"Serving on {address} (Ctrl-C to stop)", file=sys.stderr)
     try:
+        _interrupt_when_asked_to_end()
+        if notifier:
+            notifier.check()
+            keep_fetching(store, _FRESHNESS_CHECK_SECONDS)
+        print(f"Serving on {address} (Ctrl-C to stop)", file=sys.stderr, flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+        for asked in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            signal.signal(asked, signal.SIG_IGN)  # It is stopping already.
+        commands.stop(_PATIENCE_SECONDS)
+        os._exit(0)  # Otherwise Python would first run everything that waits in thread pools.
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -12,6 +13,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
+from .. import commands
 
 # What reading an answer of another shape than expected raises, such as an error page instead of JSON.
 UNREADABLE = (ValueError, KeyError, TypeError, IndexError, AttributeError)
@@ -50,16 +52,21 @@ class Problem:
 
 class Gh:
     def __init__(self, queries_dir: Path) -> None:
-        self._queries_dir = queries_dir
+        # Read once: the code that reads the answers stays the same until a restart too, whatever `git pull` changes.
+        self._queries = {path.name: path.read_bytes().decode() for path in queries_dir.glob("*.graphql")}
 
-    def query(self, name: str) -> Path:
-        return self._queries_dir / name
+    def digest(self, *queries: str) -> str:
+        """Of those of queries/; empty when they are missing."""
+        return "".join(hashlib.sha256(self._queries[name].encode()).hexdigest() for name in queries if name in self._queries)
+
+    def _query(self, name: str) -> str:
+        return self._queries.get(name, "")  # GitHub refuses an empty one, and says so.
 
     def graphql(self, query: str, *variables: str) -> tuple[dict[str, Any], list[Problem]]:
         """The data of one of queries/, and GitHub's errors about what it left out: one organization requiring single sign-on
         doesn't hide the others' pull requests. Raises FetchError when there is nothing to use."""
         try:
-            output = self.run(("gh", "api", "graphql", "-F", f"query=@{self.query(query)}", *variables))
+            output = self.run(("gh", "api", "graphql", "--raw-field", f"query={self._query(query)}", *variables))
         except FetchError as error:
             try:
                 answer = json.loads(error.output)
@@ -74,7 +81,7 @@ class Gh:
 
     def mutate(self, operation: str, **variables: Any) -> dict[str, Any]:
         """Runs one of the operations of queries/send.graphql. Raises FetchError."""
-        answer: dict[str, Any] = json.loads(self.post(("graphql",), {"query": self.query("send.graphql").read_text(), "operationName": operation, "variables": variables}))["data"]
+        answer: dict[str, Any] = json.loads(self.post(("graphql",), {"query": self._query("send.graphql"), "operationName": operation, "variables": variables}))["data"]
         return answer
 
     def post(self, address: tuple[str, ...], body: dict[str, Any], method: str = "POST") -> bytes:
@@ -86,7 +93,7 @@ class Gh:
 
     def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         try:
-            result = subprocess.run(command, capture_output=True, input=stdin, timeout=120)
+            result = commands.run(command, stdin or b"", timeout=120)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise FetchError(f"Could not run gh: {error}") from error
         if result.returncode != 0:

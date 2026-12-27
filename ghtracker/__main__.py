@@ -10,18 +10,24 @@ import threading
 import webbrowser
 
 from .config import load_config
-from .server import serve
+from .server import NotStarted, serve
 
 
 def main(argv: list[str]) -> int:
     if argv not in ([], ["--open"]):
         print(__doc__, file=sys.stderr)
         return 2
-    config = load_config()
-    if argv:
-        # The socket is bound before the browser's request can arrive.
-        threading.Timer(0.5, webbrowser.open, [f"http://127.0.0.1:{config.port}/"]).start()
-    serve(config)
+    try:
+        config = load_config()
+        if argv:
+            # The socket is bound before the browser's request can arrive.
+            opening = threading.Timer(0.5, webbrowser.open, [f"http://127.0.0.1:{config.port}/"])
+            opening.daemon = True  # Not when the server can't start.
+            opening.start()
+        serve(config)
+    except (ValueError, NotStarted) as error:
+        print(f"Not started: {error}", file=sys.stderr)
+        return 1
     return 0
 
 

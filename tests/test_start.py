@@ -1,0 +1,174 @@
+"""Starting and stopping the server as you do: a process of its own, on a copy of gh-tracker in a temporary folder, with
+fake gh and git commands. They only write down that they were started, and take their time."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import suppress
+from http.client import HTTPConnection
+from pathlib import Path
+
+from ghtracker.config import ROOT
+from ghtracker.github.store import Store
+
+from .test_server import _free_port, _ManyPullRequests
+
+# The one it starts is git's own git-remote-https, say.
+SLOW = """#!/bin/sh
+sleep {seconds} &
+echo "$$ $! ${{0##*/}} $1" >> {log}
+wait
+exit 1
+"""
+
+
+class StartCase(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.app = self.tmp / "app"
+        for name in ("ghtracker", "queries"):
+            shutil.copytree(ROOT / name, self.app / name, ignore=shutil.ignore_patterns("__pycache__"))
+        self.log = self.tmp / "commands"
+        self.log.touch()
+        self.port = _free_port()
+        self.commands_take(60)
+        self.addCleanup(self.end_commands)
+        # Tests that run in the background of a script ignore Ctrl-C, and what they start would too.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+
+    def commands_take(self, seconds: float) -> None:
+        (self.tmp / "bin").mkdir(exist_ok=True)
+        for name in ("gh", "git"):
+            path = self.tmp / "bin" / name
+            path.write_text(SLOW.format(seconds=seconds, log=self.log))
+            path.chmod(0o755)
+
+    def start(self, **settings: str) -> subprocess.Popen[str]:
+        """In a session of its own, as in a terminal."""
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GHT_")}
+        environment |= {"HOME": str(self.tmp / "home"), "PATH": f"{self.tmp / 'bin'}:/usr/bin:/bin", "GHT_PORT": str(self.port), "GHT_NOTIFICATIONS": "off", "GHT_WORKDIR": f"{self.tmp}/none/{{owner}}/{{name}}"}
+        process = subprocess.Popen([sys.executable, "-m", "ghtracker"], cwd=self.app, env=environment | settings, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        return process
+
+    def serving(self, **settings: str) -> subprocess.Popen[str]:
+        process = self.start(**settings)
+        assert process.stderr is not None
+        self.assertIn("Serving on", process.stderr.readline())
+        return process
+
+    def refusal(self, **settings: str) -> str:
+        """What it says instead of starting."""
+        process = self.start(**settings)
+        _, said = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 1, said)
+        self.assertEqual(len(said.splitlines()), 1, said)
+        return said
+
+    def end_commands(self) -> None:
+        for pid in self.pids():
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+    def pids(self) -> list[int]:
+        return [int(pid) for line in self.started() for pid in line.split()[:2]]
+
+    def ask(self) -> HTTPConnection:
+        """For the list, without waiting for it."""
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/")
+        return connection
+
+    def started(self) -> list[str]:
+        return self.log.read_text().splitlines()
+
+    def wait_for_commands(self, count: int) -> None:
+        deadline = time.monotonic() + 10
+        while len(self.started()) < count:
+            self.assertLess(time.monotonic(), deadline, self.started())
+            time.sleep(0.02)
+
+    def assert_stops(self, process: subprocess.Popen[str], how: signal.Signals = signal.SIGINT) -> None:
+        """Within 2 seconds, with every command, and without starting another."""
+        os.killpg(process.pid, how)
+        began = time.monotonic()
+        time.sleep(0.2)
+        before = self.started()
+        _, said = process.communicate(timeout=10)
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual((process.returncode, [line for line in said.splitlines() if '"GET / ' not in line]), (0, []))
+        self.assertEqual(self.started(), before)
+        self.assertEqual([pid for pid in self.pids() if _is_running(pid)], [])
+        for path in (self.app / "build").rglob("*"):
+            self.assertNotEqual(path.suffix, ".tmp")
+            if path.suffix == ".json":
+                json.loads(path.read_text())
+
+
+class StopTests(StartCase):
+    def test_ctrl_c_during_the_first_fetch(self) -> None:
+        for how in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            self.log.write_text("")
+            process = self.serving()
+            self.ask()
+            self.wait_for_commands(6)
+            self.assert_stops(process, how)
+
+    def test_ctrl_c_while_pull_requests_are_fetched_ahead(self) -> None:
+        build = self.app / "build"
+        Store(_ManyPullRequests(self.app / "queries"), build, ttl_seconds=60).refresh()
+        for path in build.iterdir():
+            os.utime(path, (0, 0))
+        self.commands_take(0.1)
+        process = self.serving()
+        self.assertEqual(self.ask().getresponse().status, 200)
+        self.wait_for_commands(12)  # Of the 6 downloads, then about 60 to come.
+        self.assert_stops(process)
+        self.assertLess(len(self.started()), 30)
+
+    def test_ctrl_c_when_nothing_runs(self) -> None:
+        self.assert_stops(self.serving())
+
+
+class OneServerTests(StartCase):
+    def test_another_on_the_same_folder_is_refused_until_the_first_one_ends(self) -> None:
+        first = self.serving()
+        said = self.refusal(GHT_PORT=str(_free_port()))
+        self.assertIn("already running", said)
+        self.assertIn(str(self.app), said)
+
+        # Killed while it fetches: what it started goes on, and doesn't count.
+        self.ask()
+        self.wait_for_commands(6)
+        first.kill()
+        first.wait()
+        self.assertTrue(all(map(_is_running, self.pids())))
+        self.port = _free_port()
+        self.serving()
+
+
+class SettingTests(StartCase):
+    def test_a_wrong_one_is_named(self) -> None:
+        for name, value in (("GHT_PORT", ""), ("GHT_PORT", "70000"), ("GHT_CACHE_TTL", "15m"), ("GHT_CACHE_TTL", "59"), ("GHT_CACHE_TTL", "0"), ("GHT_REVIEWS_PER_PR", "two"),
+                            ("GHT_DAILY_REVIEW_GOAL", "-1"), ("GHT_REVIEW_TARGET_HOURS", "8h"), ("GHT_NOTIFICATIONS", "maybe"), ("GHT_AGENT", "nope")):
+            self.assertIn(f"{name}={value}", self.refusal(**{name: value}))
+
+
+def _is_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True

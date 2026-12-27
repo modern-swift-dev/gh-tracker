@@ -4,11 +4,12 @@ what it found."""
 from __future__ import annotations
 
 import json
-import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+
+from . import commands
 
 _KEPT = timedelta(days=14)  # Older runs' files are deleted when another one starts.
 _SHOWN = timedelta(days=1)  # How long the page shows that a run ended.
@@ -91,5 +92,5 @@ def _all_runs(runs_dir: Path) -> list[Run]:
 def _process_commands() -> list[str]:
     """The command line of every process of yours: a run's is `/bin/zsh <its script>`, until the agent exits or its
     window is closed."""
-    result = subprocess.run(["ps", "-xww", "-o", "command="], capture_output=True, text=True, errors="replace")
-    return [line.rstrip() for line in result.stdout.splitlines()]
+    result = commands.run(["ps", "-xww", "-o", "command="])
+    return [line.rstrip() for line in result.stdout.decode(errors="replace").splitlines()]

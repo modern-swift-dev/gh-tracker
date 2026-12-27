@@ -49,9 +49,11 @@ class Worktrees:
                 git(clone, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")  # As in any clone: agents count on it.
                 git(clone, "worktree", "add", "--quiet", "--detach", "--no-checkout", str(path), tips.head)
             self._check_out(replace(clone, path=path, is_own=False), tips.head, merge_base(clone, tips.head, tips.base), github_url(repo))
-        except Exception:
-            call(clone, "worktree", "remove", "--force", str(path))
-            shutil.rmtree(path, ignore_errors=True)  # When it wasn't one yet.
+        except BaseException:  # Also when the server stops.
+            try:
+                call(clone, "worktree", "remove", "--force", str(path))
+            finally:
+                shutil.rmtree(path, ignore_errors=True)  # When it wasn't one yet.
             raise
         return path
 

@@ -7,13 +7,15 @@ make        # serve http://127.0.0.1:8765
 make open   # ...and open it in your browser
 ```
 
+`Ctrl-C` stops it at once, with the `gh` and `git` commands it started. Only one server runs from the same folder: a second one says so and exits.
+
 Requires `gh` (logged in with `gh auth login`; 2.97+ to read [why a check failed](#why-a-check-failed)), Git 2.45+, macOS and Python 3.12+. [Notifications](#notifications) also need Apple's developer tools (`xcode-select --install`). There are no other dependencies.
 
 ## Configuration
 
 What you set is in `~/.config/ghtracker/`, where gh-tracker only adds the actions you create from the page. All of it is optional:
 
-- `config.env`: the port, the cache, agents, where your clones live and more. Start from the example, which describes every setting, and restart the server after a change. Environment variables of the same names win over it.
+- `config.env`: the port, the cache, agents, where your clones live and more. Start from the example, which describes every setting, and restart the server after a change. It doesn't start with a wrong setting, and says which one. Environment variables of the same names win over it.
 - `prompts/`: your [actions](#actions), one Markdown file each. There are none until you write one.
 
 ```sh
@@ -21,7 +23,7 @@ mkdir -p ~/.config/ghtracker/prompts
 cp config.env.example ~/.config/ghtracker/config.env
 ```
 
-The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. If you're filtering or have a menu or a dialog open then, the button says **Show new data** instead. **Refresh** always fetches again.
+The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default, and 60 at least). The page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. The server uses the queries it started with until you restart it. If you're filtering or have a menu or a dialog open then, the button says **Show new data** instead. **Refresh** always fetches again.
 
 ### How fresh is it?
 
@@ -510,6 +512,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server
+- `ghtracker/commands.py`: runs `gh`, `git` and others, and ends them when the server stops
 - `ghtracker/config.py`: reads your [configuration](#configuration): settings, agents and actions
 - `ghtracker/launch.py`: fills a prompt and opens the agent in a terminal
 - `ghtracker/runs.py`: which agents were started, and which still run
@@ -541,4 +544,5 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/render.py`, `ghtracker/render_review.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list, of a review and of what to confirm before a merge. `requests.js` sends the requests of both pages. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs only Python and Git
+- `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands
 - `tests/recorded/`: GitHub's real answers about public PRs, with people's names replaced. `python3 -m tests.record <name> <PR URL> <login>` adds one, as GitHub answers the person with that login; record them again when `queries/pulls.graphql` reads more fields

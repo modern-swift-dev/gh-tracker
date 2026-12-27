@@ -14,6 +14,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
+from ghtracker.config import ROOT
+
 from .review_case import ME, user
 from .test_drafts import DraftCase
 from .test_merge import MergeCase
@@ -56,12 +58,13 @@ class FetchCase(DraftCase, MergeCase):
         """What is done meanwhile happens after the fetch read the pull requests, and before it knows the answers. It skips
         that many of those reads first. The fetch has ended after that."""
         left = sum(1 for numbers in self.github.listed.values() if numbers) if skipping == 0 else 1
+        query = (ROOT / "queries" / "pulls.graphql").read_text()
         run, lock, was_read, release = self.github.run, threading.Lock(), threading.Event(), threading.Event()
 
         def held_back(command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
             nonlocal left, skipping
             answer = run(command, stdin)
-            if any(part.startswith("query=") and part.endswith("/pulls.graphql") for part in command):
+            if f"query={query}" in command:
                 with lock:
                     is_held = skipping == 0 and left > 0
                     skipping, left = max(skipping - 1, 0), left - is_held

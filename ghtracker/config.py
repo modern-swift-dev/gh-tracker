@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,6 +65,7 @@ class Config:
 
 
 def load_config(env_file: Path = CONFIG_FILE) -> Config:
+    """Raises ValueError for a setting that is wrong, and says which."""
     values = _read_env_file(env_file) if env_file.exists() else {}
     values.update({k: v for k, v in os.environ.items() if k.startswith("GHT_")})
 
@@ -78,15 +80,15 @@ def load_config(env_file: Path = CONFIG_FILE) -> Config:
         raise ValueError(f"GHT_AGENT={default_agent} but no such agent; known: {', '.join(commands)}")
 
     return Config(
-        port=int(values.get("GHT_PORT", "8765")),
-        cache_ttl_seconds=int(values.get("GHT_CACHE_TTL", "900")),
+        port=_number(values, "GHT_PORT", 8765, least=1, most=65535),
+        cache_ttl_seconds=_number(values, "GHT_CACHE_TTL", 900, least=60),  # Under the time a fetch takes, an open page would fetch without end.
         workdir_template=values.get("GHT_WORKDIR", "~/dev/{owner}/{name}"),
         agents=agents,
         default_agent=default_agent,
-        daily_review_goal=_optional_int(values.get("GHT_DAILY_REVIEW_GOAL")),
-        weekly_review_goal=_optional_int(values.get("GHT_WEEKLY_REVIEW_GOAL")),
-        reviews_per_pr=int(values.get("GHT_REVIEWS_PER_PR", "2")),
-        review_target_hours=int(values.get("GHT_REVIEW_TARGET_HOURS", "8")),
+        daily_review_goal=_goal(values, "GHT_DAILY_REVIEW_GOAL"),
+        weekly_review_goal=_goal(values, "GHT_WEEKLY_REVIEW_GOAL"),
+        reviews_per_pr=_number(values, "GHT_REVIEWS_PER_PR", 2),
+        review_target_hours=_number(values, "GHT_REVIEW_TARGET_HOURS", 8),
         long_lived_branches=frozenset(
             name for part in values.get("GHT_LONG_LIVED_BRANCHES", "main,master,develop").split(",") if (name := part.strip())
         ),
@@ -168,13 +170,24 @@ def _is_on(name: str, value: str) -> bool:
             raise ValueError(f"{name}={value}, instead of on or off")
 
 
-def _optional_int(value: str | None) -> int | None:
-    return int(value) if value else None
+def _number(values: Mapping[str, str], name: str, default: int, least: int = 0, most: int | None = None) -> int:
+    value = values.get(name, str(default))
+    if not re.fullmatch(r"[0-9]{1,18}", value) or not least <= (number := int(value)) <= (most or number):
+        raise ValueError(f"{name}={value}, instead of a whole number " + (f"from {least} to {most}" if most else f"of {least} or more"))
+    return number
+
+
+def _goal(values: Mapping[str, str], name: str) -> int | None:
+    return _number(values, name, 0) if values.get(name) else None
+
+
+_QUOTED = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)\"""")
 
 
 def _unquoted(value: str) -> str:
-    """Without one pair of surrounding quotes."""
-    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"" else value
+    """Without the quotes around it, if those are one pair: a command can start and end with two others."""
+    match = _QUOTED.fullmatch(value)
+    return value if match is None else match[1] if match[1] is not None else match[2]
 
 
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
@@ -183,7 +196,11 @@ _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$"
 def _read_env_file(path: Path) -> dict[str, str]:
     """KEY=VALUE lines. One pair of surrounding quotes is removed; nothing is expanded."""
     values: dict[str, str] = {}
-    for line in path.read_text().splitlines():
+    try:
+        text = path.read_text()
+    except (OSError, UnicodeDecodeError) as error:
+        raise ValueError(str(Unreadable(path, reason_of(error)))) from error
+    for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         match = _LINE.match(line)

@@ -6,7 +6,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import threading
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
+from ..commands import run
 from .addresses import github_url, https_address
 from .command import FETCH_TIMEOUT, NO_OBJECT, OWN_KEPT_SECONDS, SUBMODULE, Clone, GitError, call, git
 from .history import commits, has_commit, is_ancestor, merge_base
@@ -238,9 +238,9 @@ def resolve_workdir(template: str, repo: str) -> Path | None:
 
 
 def _origin_is(clone: Path, repo: str) -> bool:
-    result = subprocess.run(["git", "-C", str(clone), "remote", "get-url", "origin"], capture_output=True, text=True)
+    result = run(["git", "-C", str(clone), "remote", "get-url", "origin"])
     pattern = rf"github\.com[:/]{re.escape(repo)}(\.git)?/?$"
-    return result.returncode == 0 and re.search(pattern, result.stdout.strip(), re.IGNORECASE) is not None
+    return result.returncode == 0 and re.search(pattern, os.fsdecode(result.stdout).strip(), re.IGNORECASE) is not None
 
 
 def _make(clone: Clone) -> None:

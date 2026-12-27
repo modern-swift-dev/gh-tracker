@@ -51,6 +51,28 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.agents[-1].command, 'my-tool --file "$GHT_PROMPT_FILE"')
         self.assertEqual([a.name for a in config.agents], ["claude", "codex", "copilot", "mytool"])
 
+    def test_quotes_are_only_removed_when_they_are_a_pair(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / "config.env"
+            for value, command in (
+                ('"/My Tools/x" "$GHT_PROMPT"', '"/My Tools/x" "$GHT_PROMPT"'), ("'/My Tools/x' '$GHT_PROMPT_FILE'", "'/My Tools/x' '$GHT_PROMPT_FILE'"),
+                ('"/My Tools/x"', "/My Tools/x"), ("'\"/My Tools/x\" \"$GHT_PROMPT\"'", '"/My Tools/x" "$GHT_PROMPT"'), ('"x \\"$GHT_PROMPT\\""', 'x \\"$GHT_PROMPT\\"'), ('"', '"'),
+            ):
+                env.write_text(f"GHT_AGENT_X={value}\n")
+                self.assertEqual(load_config(env).agents[-1].command, command)
+            (Path(tmp) / "a.md").write_text('---\nname: "Fix" and "merge"\ndescription: "Both"\n---\n')
+            ((action,), _) = load_actions(Path(tmp))
+            self.assertEqual((action.label, action.description), ('"Fix" and "merge"', "Both"))
+
+    def test_the_cache_is_kept_for_a_minute_at_least(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / "config.env"
+            env.write_text("GHT_CACHE_TTL=60\n")
+            self.assertEqual(load_config(env).cache_ttl_seconds, 60)
+            env.write_text("GHT_CACHE_TTL=59\n")
+            with self.assertRaisesRegex(ValueError, "GHT_CACHE_TTL=59, instead of a whole number of 60 or more"):
+                load_config(env)
+
     def test_unknown_default_agent_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env = Path(tmp) / "config.env"
@@ -489,9 +511,34 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(store.has_cache())
             (queries / "pulls.graphql").write_text("query")  # As `git checkout` does: newer, same content.
             os.utime(queries / "pulls.graphql", (time.time() + 60, time.time() + 60))
-            self.assertTrue(store.has_cache())
+            self.assertTrue(Store(_FakeGitHub(queries), cache, ttl_seconds=60).has_cache())  # After a restart.
             (queries / "pulls.graphql").write_text("query { more }")
-            self.assertFalse(store.has_cache())
+            self.assertFalse(Store(_FakeGitHub(queries), cache, ttl_seconds=60).has_cache())
+
+    def test_a_query_changed_on_disk_changes_nothing_until_a_restart(self) -> None:
+        def answer(command: tuple[str, ...]) -> bytes:
+            asked.extend(part.removeprefix("query=") for part in command if part.startswith("query="))
+            return github.run(command)
+
+        asked: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, queries = Path(tmp) / "cache", Path(tmp) / "queries"
+            queries.mkdir()
+            for name in ("search", "pulls", "history"):
+                (queries / f"{name}.graphql").write_text(f"query {{ {name} }}")
+            github, gh = _FakeGitHub(queries), _Answering(queries)
+            github.refuse_involves, gh.answer = False, answer
+            store = Store(gh, cache, ttl_seconds=60)
+            store.refresh()
+            for path in queries.iterdir():  # As `git pull` does.
+                path.write_text("query { new }")
+            self.assertTrue(store.has_cache())
+            self.assertFalse(store.refresh_in_background_if_stale())
+            asked.clear()
+            store.refresh()
+            self.assertEqual(set(asked), {"query { search }", "query { pulls }", "query { history }"})
+            self.assertEqual((store.last_error, len(store.snapshot().items)), (None, 1))
+            self.assertFalse(Store(_FakeGitHub(queries), cache, ttl_seconds=60).has_cache())
 
     def test_the_page_is_ready_before_the_statistics(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -520,6 +567,9 @@ class StoreTests(unittest.TestCase):
             store.refresh()
             self.assertIsNotNone(store.snapshot().history)
             (queries / "history.graphql").write_text("query { more }")
+            gh = _FakeGitHub(queries)
+            gh.refuse_involves = False
+            store = Store(gh, cache, ttl_seconds=60)
             self.assertTrue(store.has_cache())  # The page is still shown at once...
             self.assertIsNone(store.snapshot().history)  # ...but not the statistics,
             self.assertTrue(store.refresh_in_background_if_stale())  # which are fetched again.

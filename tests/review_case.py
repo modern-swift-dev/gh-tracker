@@ -156,6 +156,7 @@ class GitHub(Gh):
         if match := re.fullmatch(r"repos/acme/app/actions/jobs/(\d+)(/logs)?", command[-1]):
             return self._job(int(match[1]), command) if match[2] is None else self._log(int(match[1]), command)
         variables = dict(part.split("=", 1) for part in command if "=" in part)
+        variables["query"] = next(path.name for path in (ROOT / "queries").iterdir() if path.read_text() == variables["query"])
         if self.unreadable and variables["query"].endswith(self.unreadable):
             raise FetchError("gh: Bad Gateway (HTTP 502)")
         if variables["query"].endswith("viewed.graphql"):

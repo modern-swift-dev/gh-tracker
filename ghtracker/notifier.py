@@ -12,6 +12,7 @@ from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path
 
+from . import commands
 from .watch import Notification
 
 _SOURCE = Path(__file__).parent / "notifier" / "main.swift"
@@ -36,13 +37,13 @@ class NotifierError(Exception):
 
 def _run(*command: str) -> None:
     try:
-        result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=_ANSWER_SECONDS)
+        result = commands.run(command, timeout=_ANSWER_SECONDS)
     except subprocess.TimeoutExpired as error:
         raise NotifierError(f"{command[0]} took too long.") from error
     except OSError as error:
         raise NotifierError(str(error)) from error
     if result.returncode != 0:
-        raise NotifierError(result.stderr.strip() or f"{command[0]} exited with {result.returncode}.")
+        raise NotifierError(result.stderr.decode(errors="replace").strip() or f"{command[0]} exited with {result.returncode}.")
 
 
 class Notifier:

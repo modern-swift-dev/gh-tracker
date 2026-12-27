@@ -12,7 +12,7 @@ from typing import Any
 from ..model import PullRequestDetails, ViewedState, parse_details, parse_pull_request
 from ..triage import Role, TriagedPR, triage
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
-from .store import Store, digest_of, write
+from .store import Store, write
 
 _DETAILS_KEPT_SECONDS = 14 * 24 * 60 * 60
 
@@ -99,7 +99,7 @@ class Details:
         return self._dir / repo / f"{number}.json"
 
     def _digest(self) -> str:
-        return "".join(digest_of(query) for query in map(self._gh.query, ("review.graphql", "pulls.graphql")) if query.exists())
+        return self._gh.digest("review.graphql", "pulls.graphql")
 
 
 def pull_url(repo: str, number: int) -> str:

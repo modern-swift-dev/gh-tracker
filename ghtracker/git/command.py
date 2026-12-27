@@ -7,6 +7,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..commands import run
+
 FETCH_TIMEOUT = 600
 _READ_TIMEOUT = 60
 MAX_PATHS = 200  # In one command.
@@ -69,7 +71,7 @@ def call(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: flo
         "LC_ALL": "C",
     } | ({"GIT_NO_LAZY_FETCH": "1"} if is_local else {}) | ({"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)} if objects else {})
     try:
-        return subprocess.run(["git", "-C", str(clone.path), *git_dir, *settings, *arguments], capture_output=True, input=stdin, env=environment, timeout=timeout)
+        return run(["git", "-C", str(clone.path), *git_dir, *settings, *arguments], stdin, timeout, environment)
     except subprocess.TimeoutExpired as error:
         raise GitError(f"git took more than {timeout:.0f} seconds and was stopped.") from error
     except OSError as error:

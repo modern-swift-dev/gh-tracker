@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import threading
@@ -256,7 +255,7 @@ class Store:
         if path == self._teams_path:
             return None
         names = ("pulls.graphql", "merged-base.graphql") if path in self._paths else ("history.graphql",)
-        return "".join(digest_of(query) for query in map(self.gh.query, names) if query.exists()) or None
+        return self.gh.digest(*names) or None
 
     def _outdated(self, path: Path) -> bool:
         """Whether the file was fetched with another version of its queries (or before digests were saved)."""
@@ -540,10 +539,6 @@ def write(path: Path, content: bytes, modified_at: float | None = None) -> None:
     if modified_at is not None:
         os.utime(tmp, (modified_at, modified_at))
     tmp.replace(path)
-
-
-def digest_of(query: Path) -> str:
-    return hashlib.sha256(query.read_bytes()).hexdigest()
 
 
 def _digest_path(path: Path) -> Path:
