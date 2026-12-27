@@ -466,7 +466,7 @@ class ParticipantTests(unittest.TestCase):
 
     def test_author_and_reviewer_roles_win_over_participant(self) -> None:
         mine = make_pr(url="https://x/1")
-        asked = make_pr(url="https://x/2", author=user("bob"))
+        asked = make_pr(url="https://x/2", author=user("bob"), reviewRequests=asking({"login": ME}))
         items = triage_all([(Role.AUTHOR, [mine]), (Role.REVIEWER, [asked]), (Role.PARTICIPANT, [mine, asked])], ME)
         self.assertEqual(sorted(i.role.value for i in items), ["author", "reviewer"])
 

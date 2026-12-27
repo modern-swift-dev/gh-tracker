@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from html import unescape
 from io import StringIO
+from itertools import product
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -506,6 +507,119 @@ class NewsWhileYouActTests(NotificationCase):
         self.assertEqual(self.bodies(), [])  # The old ones, still.
         self.github.reads_before_rerun_shows = 0
         self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=71)))
+
+
+class OldNewsTests(NotificationCase):
+    """What you were told about isn't news again."""
+
+    def test_deleting_the_last_comment(self) -> None:
+        alice, bob, carol = (comment(login, at=f"2026-12-0{day}T12:00:00Z") for login, day in (("alice", 3), ("bob", 4), ("carol", 5)))
+        in_a_thread = [{"reviewThreads": {"nodes": [thread(one)], "totalCount": 1}} for one in (alice, bob, carol)]
+        for before, last, new in ([{"comments": {"nodes": [one]}} for one in (alice, bob, carol)], in_a_thread):
+            with self.subTest(before):
+                self.github.listed["author:@me"].clear()
+                self.serve()
+                self.mine(commits=red(), **before)
+                self.fetched()
+                self.assertEqual(self.bodies(1, **last), ["Comment by @bob\nacme/app#1"])
+                self.assertEqual(self.bodies(1, **before), [])
+                self.assertEqual(self.bodies(1, **last), [])
+                self.serve()
+                self.fetched()  # It only sees bob's.
+                self.assertEqual(self.bodies(1, **before), [])
+                self.assertEqual(self.bodies(1, **new), ["Comment by @carol\nacme/app#1"])
+
+    def test_deleting_what_hid_a_comment_that_waits(self) -> None:
+        """It didn't need you just before."""
+        mention, carols, yours = comment("bob", at="2026-12-03T12:00:00Z", body=f"@{ME}?"), comment("carol", at="2026-12-04T12:00:00Z"), comment(ME, at="2026-12-04T12:00:00Z")
+        for number, hides in ((1, yours), (2, carols), (2, yours)):
+            with self.subTest(number, hides=hides):
+                self.github.listed = {name: [] for name in self.github.listed}
+                self.serve()
+                waiting: dict[str, Any] = {"comments": {"nodes": [mention]}}
+                self.mine(**waiting) if number == 1 else self.theirs(2, "involves:@me", reviewRequests=asking(), **waiting)
+                self.fetched()
+                self.assertEqual(self.bodies(number, comments={"nodes": [mention, hides]}), [])
+                self.assertEqual(self.bodies(number, **waiting), [])
+                self.assertEqual(self.bodies(number, comments={"nodes": [mention, comment("dave", at="2026-12-05T12:00:00Z", body=f"@{ME}!")]}), [f"Comment by @dave\nacme/app#{number}"])
+
+    def test_deleting_your_answer_before_a_fetch_saw_it(self) -> None:
+        waiting: dict[str, Any] = {"comments": {"nodes": [comment("alice", at="2026-12-03T12:00:00Z")]}}
+        self.mine(**deepcopy(waiting))
+        self.fetched()
+        self.assertEqual(self.post("/review/acme/app/1/comment", {"body": "Because", "was": [""]})[0], 200)
+        self.assertEqual(self.bodies(1, **waiting), [])
+
+    def test_a_conflict_that_comes_as_your_answer_is_deleted_is_news(self) -> None:
+        waiting: dict[str, Any] = {"comments": {"nodes": [comment("alice", at="2026-12-03T12:00:00Z")]}}
+        self.mine(**deepcopy(waiting))
+        self.fetched()
+        self.assertEqual(self.post("/review/acme/app/1/comment", {"body": "Because", "was": [""]})[0], 200)
+        self.assertEqual(self.bodies(), [])
+        self.assertEqual(self.bodies(1, **waiting, **CONFLICT), ["Needs rebase\nacme/app#1"])
+
+    def test_a_thread_that_somebody_opens_again_is_news(self) -> None:
+        self.mine(reviewThreads={"nodes": [thread(comment("alice"), resolved=True)], "totalCount": 1})
+        self.fetched()
+        self.assertEqual(self.bodies(reviewThreads={"nodes": [thread(comment("alice"))], "totalCount": 1}), ["Awaiting your reply\nacme/app#1"])
+
+    def test_an_answer_written_before_yours_and_sent_after_it_is_news(self) -> None:
+        """Yours is in another thread on that file."""
+        asked, yours = comment("alice", at="2026-12-03T09:00:00Z"), comment(ME, at="2026-12-03T10:30:00Z")
+        drafted = comment("alice", at="2026-12-03T10:00:00Z") | {"url": "https://example.com/late", "publishedAt": "2026-12-03T11:00:00Z"}
+        self.mine(commits=red(), reviewThreads={"nodes": [thread(asked), thread(yours)], "totalCount": 2})
+        self.fetched()
+        self.assertEqual(self.bodies(reviewThreads={"nodes": [thread(drafted), thread(yours)], "totalCount": 2}), ["Comment by @alice\nacme/app#1"])
+
+    def test_renaming_the_repository(self) -> None:
+        address = "https://github.com/acme/app/pull/1"
+        self.mine(commits=red(), comments={"nodes": [comment("alice") | {"url": f"{address}#issuecomment-1"}]}, reviews={"nodes": [review("carol", "COMMENTED") | {"url": f"{address}#pullrequestreview-1"}]})
+        self.theirs(2, timelineItems={"nodes": [requested("2026-12-20T10:00:00Z", ME)]})
+        self.mine(3, commits=red())
+        self.fetched()
+        self.assertEqual(self.press("snooze")[0], 200)
+        kept = ["checks", self.commit, [], [], ""]  # As the version before saved it.
+        snoozes = json.loads((self.build / "snoozed.json").read_text()) | {"https://github.com/acme/app/pull/3": hashlib.sha256(json.dumps(kept).encode()).hexdigest()}
+        (self.build / "snoozed.json").write_text(json.dumps(snoozes))
+        self.assertEqual(self.bodies(), [])
+        for number, node in self.github.nodes.items():
+            self.github.nodes[number] = json.loads(json.dumps(node).replace("acme/app", "acme/new"))
+        self.assertEqual(self.bodies(), [])
+        page = self.get("/")[1]
+        self.assertIn("acme/new", page)
+        self.assertEqual(page.count("Unsnooze</button>"), 2)
+        self.assertEqual(self.bodies(1, headRefOid="c9"), ["Checks failing\nacme/new#1"])
+
+    def test_a_search_that_is_late(self) -> None:
+        """It still finds one you just reviewed."""
+        others: tuple[dict[str, Any], ...] = ({"login": "carol"}, {"slug": "core", "organization": {"login": "acme"}})
+        teams: tuple[list[str] | None, ...] = (None, [], ["ios"])  # Not known, none, and not that one.
+        for yours, left in product(teams, ((), others[:1], others)):
+            with self.subTest(left, teams=yours):
+                self.github.teams = yours
+                self.github.listed["review-requested:@me"].clear()
+                self.serve()
+                self.theirs(reviewRequests=asking({"login": ME}, *left), timelineItems={"nodes": [requested("2026-11-20T10:00:00Z", ME), requested("2026-11-20T10:00:00Z", team="acme/core")]})
+                self.fetched()
+                self.assertIn('id="lane-review"', self.get("/?view=reviews")[1])
+                self.assertEqual(self.post("/review/acme/app/1/send", {"base": self.origin.head, "commit": self.commit, "verdict": "APPROVE", "summary": "", "was": [""], "comments": {}})[0], 200)
+                self.assertEqual(self.bodies(), [])
+                self.assertNotIn('id="lane-review"', self.get("/?view=reviews")[1])
+                self.assertEqual(self.bodies(1, reviewRequests=asking({"login": ME}, *left)), ["Review requested\nacme/app#1"])
+                self.assertIn('id="lane-review"', self.get("/?view=reviews")[1])
+
+    def test_a_request_among_more_than_are_read_is_still_one(self) -> None:
+        self.mine()
+        self.fetched()
+        self.theirs(2, reviewRequests=asking(*({"login": f"user-{number}"} for number in range(20))))
+        self.assertEqual(self.bodies(2), ["Review requested\nacme/app#2"])
+
+    def test_a_team_that_is_not_known_to_be_yours_can_still_ask_you(self) -> None:
+        self.github.teams = ["ios"]  # GitHub's search finds what a team above it is asked for.
+        self.mine()
+        self.fetched()
+        self.theirs(2, reviewRequests=asking({"slug": "mobile", "organization": {"login": "acme"}}))
+        self.assertEqual(self.bodies(2), ["Review requested\nacme/app#2"])
 
 
 class SnoozedTests(NotificationCase):

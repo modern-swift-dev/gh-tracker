@@ -31,7 +31,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.snooze import Snoozed, Snoozes
 from ghtracker.triage import Lane, Role, TriagedPR, triage
 
-from .test_triage import ME, check_run, comment, commit, make_pr, repository, review, rollup, user
+from .test_triage import ME, asking, check_run, comment, commit, make_pr, repository, review, rollup, user
 
 
 class ConfigTests(unittest.TestCase):
@@ -278,7 +278,7 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("@bob</span>", web)
 
     def test_failing_parameter_hides_reviews_with_failing_checks(self) -> None:
-        red = _pr_node() | {"number": 2, "url": "https://github.com/acme/app/pull/2", "author": user("bob"), "commits": rollup("FAILURE", check_run("build", "FAILURE"))}
+        red = _pr_node() | {"number": 2, "url": "https://github.com/acme/app/pull/2", "author": user("bob"), "reviewRequests": asking({"login": ME}), "commits": rollup("FAILURE", check_run("build", "FAILURE"))}
         (self.cache / "review-requested.json").write_text(json.dumps({"viewer": ME, "pullRequests": [red]}))
         host = {"Host": f"localhost:{self.port}"}
         _, shown = self.request("GET", "/?view=reviews", host)

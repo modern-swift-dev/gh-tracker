@@ -25,6 +25,9 @@ class Seen:
             last[event.place] = max(event.at, last.get(event.place, event.at))
         return cls(frozenset(names), last)
 
+    def __or__(self, later: Seen) -> Seen:
+        return Seen(self.names | later.names, {**self.last, **{place: max(at, self.last.get(place, at)) for place, at in later.last.items()}})
+
     def has(self, event: Event) -> bool:
         """One from before the last one in its place was there too, under one that was deleted since."""
         return event.name in self.names or (event.place in self.last and event.at < self.last[event.place])

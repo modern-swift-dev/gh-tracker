@@ -76,7 +76,7 @@ class _Poster:
 
 class Writes:
     def __init__(self, gh: Gh, store: Store, details: Details, checks: Checks, merging: Merging, acting_on: Callable[[Collection[str], bool], AbstractContextManager[None]]) -> None:
-        """While `acting_on` is open, what changes on the pull requests at those addresses stays out of notifications: with True,
+        """While `acting_on` is open, what changes on the pull requests with those ids stays out of notifications: with True,
         whatever GitHub then says of whether they can be merged too."""
         self._gh = gh
         self._store = store
@@ -92,7 +92,7 @@ class Writes:
         for what you do. `decides_merging` when it can change whether they can be merged."""
         if pulls:
             self._reread(*pulls)
-        with self._acting_on([pr.url for pr in pulls], decides_merging):
+        with self._acting_on([pr.id for pr in pulls], decides_merging):
             yield _Poster(self._gh)
 
     def review(self, pr: PullRequest, verdict: Verdict, summary: str, commit: str, comments: Sequence[Draft]) -> None:

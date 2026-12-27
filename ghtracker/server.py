@@ -679,13 +679,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except ValueError:
                 self._stale()
                 return
-            with app.watch.acting_on([item.pr.url]):
+            with app.watch.acting_on([item.pr.id]):
                 app.snoozes.snooze(item, shown, app.store.snapshot().items)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 
         def _wake(self, item: TriagedPR, request: dict[str, Any]) -> None:
-            with app.watch.acting_on([item.pr.url]):
+            with app.watch.acting_on([item.pr.id]):
                 app.snoozes.wake(item)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})

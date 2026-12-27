@@ -70,8 +70,9 @@ query($ids: [ID!]!, $viewer: String!) {
           line
           # Several, to find the last one that was sent: yours that wait in a review you haven't finished are here too.
           # Every reply in a thread replies to its first comment: whoever started the thread, at no extra cost.
+          # One is created when its author starts to write it, which can be long before others see it.
           comments(last: 5) {
-            nodes { state author { __typename login } bodyText createdAt url replyTo { author { login } } }
+            nodes { state author { __typename login } bodyText createdAt: publishedAt url replyTo { author { login } } }
           }
         }
       }

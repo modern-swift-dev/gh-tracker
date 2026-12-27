@@ -28,7 +28,7 @@ final class Notifier: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             guard arguments.count == 3 else { return Self.quit(saying: "allowed") }
             let content = UNMutableNotificationContent()
             content.title = arguments[0]
-            content.body = arguments[1]
+            content.body = arguments[1].replacingOccurrences(of: "%", with: "%%")  // As Apple's documentation asks, of the body only.
             content.userInfo = [Self.page: arguments[2]]
             center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
                 Self.quit(saying: error?.localizedDescription ?? "allowed")

@@ -14,7 +14,7 @@ from .model import Job, ReviewDecision, ReviewRequest, ReviewState, RollupState,
 from .news import Seen
 from .render import review_path
 from .snooze import Snoozes
-from .triage import FollowWindow, Lane, Reasons, Role, TriagedPR, View, within_window
+from .triage import Event, EventKind, FollowWindow, Lane, Reasons, Role, TriagedPR, View, within_window
 
 _OUTCOMES = (Lane.CHECKS_FAILING, Lane.READY_TO_MERGE)  # Of a push or a re-run: news even about one that already needed you.
 
@@ -55,8 +55,9 @@ class _Known:
     needs_you: bool  # Not when it is snoozed, or too old for the page.
     branches: _Branches
     readiness: _Readiness
-    seen: Seen
-    failed: frozenset[Job]  # All those that ever did.
+    events: tuple[Event, ...]  # The last ones.
+    seen: Seen  # All those there ever were.
+    failed: frozenset[Job]  # The same.
 
     @classmethod
     def of(cls, item: TriagedPR, is_shown: bool) -> _Known:
@@ -66,6 +67,7 @@ class _Known:
             needs_you=is_shown and item.lane.needs_you,
             branches=_Branches(pr.head_oid, pr.base_ref),
             readiness=_Readiness(pr.is_draft, pr.auto_merge, pr.stacked_on, pr.review_decision, pr.review_requests, tuple((review.author, review.state) for review in pr.verdicts), pr.rollup),
+            events=item.events,
             seen=Seen.of(item.events),
             failed=frozenset(failed_jobs(pr.checks)),
         )
@@ -82,17 +84,21 @@ class _Known:
 
     def after(self, before: _Known) -> _Known:
         """The same, knowing what was there `before`. What GitHub works out now is as it was, until it says."""
-        known = replace(self, reasons=self.reasons.completed(before.reasons), failed=before.failed | self.failed)
+        known = replace(self, reasons=self.reasons.completed(before.reasons), seen=before.seen | self.seen, failed=before.failed | self.failed)
         return replace(known, needs_you=known.lane.needs_you and (self.needs_you or bool(self.reasons.unsure) and before.needs_you))
 
     def explaining(self, now: _Known) -> _Known:
         """The same, with the reasons that are there `now` and were already, as far as can be told: what GitHub has worked
-        out since."""
+        out since, and comments that only show again."""
         unsure: frozenset[Lane] = frozenset()
         if self.branches == now.branches:
             unsure = self.reasons.unsure if self.readiness == now.readiness else self.reasons.unsure & {Lane.NEEDS_REBASE}
+        last = {event.name for event in self.events}
+        waiting = [event for event in now.events if event.kind is EventKind.COMMENT and event.is_for_you]
+        if waiting and all(self.seen.has(event) and event.name not in last for event in waiting):
+            unsure |= {Lane.AWAITING_REPLY, Lane.REPLIES}
         known = replace(self, reasons=replace(self.reasons, unsure=unsure).completed(now.reasons))
-        return replace(known, needs_you=self.needs_you or known.lane.needs_you and not self.is_set_aside)
+        return replace(known, needs_you=self.needs_you or now.lane.needs_you and known.lane is now.lane and not self.is_set_aside)
 
     def acted_on(self, began: _Known, now: _Known, unsure: frozenset[Lane]) -> _Known:
         """The same, knowing what you did too: what differs `now` from when you `began`, except in the sections that are
@@ -103,7 +109,7 @@ class _Known:
         came_back = self.is_set_aside and began.needs_you
         return replace(
             self, reasons=replace(self.reasons, sections=(self.reasons.sections - yours) | (now.reasons.sections & yours)),
-            needs_you=now.needs_you and (self.needs_you or not news and not came_back),
+            needs_you=now.needs_you and (self.needs_you or not news and not came_back), events=now.events,
         )
 
     def times_failed(self) -> dict[int, int]:
@@ -132,7 +138,7 @@ class Watch:
         self._snoozes = snoozes
         self._notify = notify
         self._lock = threading.Lock()  # Guards the fields below.
-        self._known: dict[str, _Known] = {}  # By URL.
+        self._known: dict[str, _Known] = {}  # By GitHub's id, as every pull request here: it stays when the repository is renamed.
         self._searched: frozenset[Role] = frozenset()  # The searches that answered.
         self._acting: Counter[str] = Counter()  # Those you are acting on now.
         self._began: dict[str, _Known] = {}  # What each asked of you when you began.
@@ -148,44 +154,44 @@ class Watch:
             self._notify(_notification(news))
 
     @contextmanager
-    def acting_on(self, urls: Collection[str], decides_merging: bool = False) -> Iterator[None]:
+    def acting_on(self, ids: Collection[str], decides_merging: bool = False) -> Iterator[None]:
         """What you do to those pull requests meanwhile isn't news to you, but what comes of it later is, and so is what
         they were already when you began. `decides_merging` when it changes whether they can be merged: what GitHub works
         out then comes of it too."""
         with self._lock:
-            self._began |= {item.pr.url: _Known.of(item, is_shown) for item, is_shown in self._shown(self._read()) if item.pr.url in urls and not self._acting[item.pr.url]}
-            self._acting.update(urls)
+            self._began |= {item.pr.id: _Known.of(item, is_shown) for item, is_shown in self._shown(self._read()) if item.pr.id in ids and not self._acting[item.pr.id]}
+            self._acting.update(ids)
         try:
             yield
         finally:
             with self._lock:
-                self._acting.subtract(urls)
+                self._acting.subtract(ids)
                 if self._store.is_refreshing:
-                    self._outdated.update(urls)
-                self._settle(urls, decides_merging)
+                    self._outdated.update(ids)
+                self._settle(ids, decides_merging)
 
-    def _settle(self, urls: Collection[str], decides_merging: bool) -> None:
+    def _settle(self, ids: Collection[str], decides_merging: bool) -> None:
         """Knows of what changed since you began, but of nothing that had changed before."""
         for item, is_shown in self._shown(self._read()):
-            if (url := item.pr.url) not in urls or url not in self._known:
+            if (id := item.pr.id) not in ids or id not in self._known:
                 continue
-            known, now = self._known[url], _Known.of(item, is_shown)
-            began = self._began.get(url, known)
+            known, now = self._known[id], _Known.of(item, is_shown)
+            began = self._began.get(id, known)
             if item.lane.is_snoozed:  # Nothing there is new to you.
-                self._known[url] = replace(now.after(known), needs_you=False)
+                self._known[id] = replace(now.after(known), needs_you=False)
                 continue
             after = known.acted_on(began.after(known), now.after(known), frozenset() if decides_merging else began.reasons.unsure)
             if decides_merging:
                 after = replace(after, reasons=replace(after.reasons, unsure=now.reasons.unsure), branches=now.branches, readiness=now.readiness)
-            self._known[url] = after
+            self._known[id] = after
 
     def _read(self) -> Snapshot:
         return self._snoozes.apply(self._store.snapshot)
 
     def _shown(self, snapshot: Snapshot) -> list[tuple[TriagedPR, bool]]:
         """Every pull request, and whether the page shows it with its default period and no filter."""
-        shown = {item.pr.url for item in within_window(snapshot.items, FollowWindow.default(), datetime.now(UTC))}
-        return [(item, item.pr.url in shown) for item in snapshot.items]
+        shown = {item.pr.id for item in within_window(snapshot.items, FollowWindow.default(), datetime.now(UTC))}
+        return [(item, item.pr.id in shown) for item in snapshot.items]
 
     def _news(self) -> list[_News]:
         news: list[_News] = []
@@ -193,18 +199,18 @@ class Watch:
         # One that is gone was closed or left you alone, unless its download failed.
         known = dict(self._known) if self._store.last_error else {}
         for item, is_shown in self._shown(snapshot):
-            url = item.pr.url
-            before, now = self._known.get(url), _Known.of(item, is_shown)
+            id = item.pr.id
+            before, now = self._known.get(id), _Known.of(item, is_shown)
             if before is None:
                 if item.role not in self._searched:
-                    known[url] = now
+                    known[id] = now
                     continue
                 before = replace(now, reasons=Reasons(frozenset(), frozenset()), needs_you=False)
-            elif self._acting[url] or url in self._outdated:
-                known[url] = before
+            elif self._acting[id] or id in self._outdated:
+                known[id] = before
                 continue
             before = before.explaining(now)
-            known[url] = now = now.after(before)
+            known[id] = now = now.after(before)
             if not now.needs_you:
                 continue
             if not before.needs_you:

@@ -169,7 +169,7 @@ Rows show the **replies to you**, **unseen commits** and the merge status.
 
 ### Snooze
 
-**Snooze** sets a PR that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you: a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed. What came since the page was loaded, and isn't on it yet, is new too. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. Snoozes are kept in `build/snoozed.json`, so `make clean` forgets them.
+**Snooze** sets a PR that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you: a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed, nor renaming the repository. What came since the page was loaded, and isn't on it yet, is new too. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. Snoozes are kept in `build/snoozed.json`, so `make clean` forgets them.
 
 ### Notifications
 
@@ -179,6 +179,7 @@ While the server runs, macOS notifies you when a PR newly needs you, even with n
 - **The same PRs as the page,** with its default period and no filter. A snoozed PR is silent until it comes back by itself.
 - **What you do here is silent,** but what happened before it, what others say meanwhile and what comes of it later aren't: checks that failed before your comment, or that fail after your re-run, do notify, as they do after your push.
 - **While GitHub works out whether a PR can be merged,** the sections it may only go through are silent, and so is what that alone explains once it's known, or what comes of your merging or changing a base branch. Anything else notifies at once.
+- **What was there already is silent** when the comment after it is deleted, or the repository renamed.
 - **The first fetch after a start is silent:** it only shows where things stand.
 
 A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac when the server first starts, which takes Apple's developer tools, and again when it changes. macOS then asks once whether gh-tracker may send you notifications: closing that question counts as a no, which you can change in **System Settings > Notifications > gh-tracker**. It only ever opens pages of this server.

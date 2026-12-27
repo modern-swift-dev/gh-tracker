@@ -629,6 +629,19 @@ def _asks_you(pr: PullRequest, viewer: str, teams: frozenset[str]) -> bool:
     return any(r.user == viewer for r in pr.review_requests) or bool(teams and _of_your_teams(pr, teams))
 
 
+_REQUESTS_READ = 20  # At most: see pulls.graphql.
+
+
+def _may_ask_you(pr: PullRequest, viewer: str, teams: frozenset[str]) -> bool:
+    """Whether one of its review requests can be to you. It can be when there are more than are read. One to a team that isn't known to be yours can be, or to a
+    reviewer you can't see, unless you reviewed since: that answers what is asked of your teams."""
+    if _asks_you(pr, viewer, teams) or len(pr.review_requests) == _REQUESTS_READ:
+        return True
+    last = pr.your_last_review
+    asked = [e.at for e in pr.review_timeline if isinstance(e, ReviewRequested) and not e.user]
+    return any(not r.user for r in pr.review_requests) and (last is None or any(at > last.submitted_at for at in asked))
+
+
 def _asked_since(pr: PullRequest, request: ReviewRequest, answered_by: str | None, ready: datetime) -> datetime:
     """When the reviewer was first asked since `answered_by`'s last review (any time, for a team whose members
     aren't known); when it was opened or marked ready if no such request was read."""
@@ -729,7 +742,7 @@ def _events(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str], pen
         )
         for review in pr.latest_reviews
     ]
-    any_team_may_be_yours = role is Role.REVIEWER and not _asks_you(pr, viewer, teams)  # GitHub found it for you: you can be in a team under the one that was asked.
+    any_team_may_be_yours = role is Role.REVIEWER and not _asks_you(pr, viewer, teams)  # As in _may_ask_you.
     events += [
         Event(
             EventKind.REQUEST, f"requested {event.user or event.team} {event.at}", f"request {event.user or event.team}", event.at,
@@ -750,14 +763,14 @@ def triage_all(
     last the ones with failing checks.
 
     GitHub's search index lags behind: a pull request it still finds may have been closed or merged since.
-    Those are left out."""
+    Those are left out. One that doesn't ask for your review anymore is one you take part in."""
     seen: set[str] = set()
     result: list[TriagedPR] = []
     for role, prs in searches:
         for pr in prs:
             if pr.state is PullRequestState.OPEN and pr.url not in seen:
                 seen.add(pr.url)
-                result.append(triage(pr, role, viewer, teams))
+                result.append(triage(pr, Role.PARTICIPANT if role is Role.REVIEWER and not _may_ask_you(pr, viewer, teams) else role, viewer, teams))
     result = _with_stacked_counts(result)
     lane_order = list(Lane)
 

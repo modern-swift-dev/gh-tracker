@@ -31,7 +31,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
 
 from .test_server import _answer, _free_port, _pr_node, _search_data, shown_by
-from .test_triage import ME, commit, repository, review, reviews_by, user
+from .test_triage import ME, asking, commit, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
 SAML = "Resource protected by organization SAML enforcement."
@@ -185,9 +185,12 @@ class GitHub(Gh):
         if ids and self.hidden:
             raise FetchError(self.hidden, json.dumps({"data": {"nodes": [None] * len(ids)}, "errors": [{"message": self.hidden}]}).encode())
         if ids:
+            says_published = "createdAt: publishedAt" in (ROOT / "queries" / "pulls.graphql").read_text()
             answer = _answer({"nodes": [
                 _first_checks(self.nodes[int(number)], are_missing=bool(self._to_show) and not self.shows_old_failures) | {"yourReviews": reviews_by(variables["viewer"], self.nodes[int(number)])} for number in ids
             ]})
+            if says_published:  # A comment is created when its author starts to write it.
+                answer = json.dumps(json.loads(answer, object_hook=lambda node: node | {"createdAt": node["publishedAt"]} if "publishedAt" in node else node)).encode()
             for id in ids:
                 self.nodes[int(id)] |= self.settles.pop(int(id), {})
             return _without(json.loads(answer)["data"], ("nodes",), [self.unread.get(int(number)) for number in ids])
@@ -594,8 +597,8 @@ class ReviewCase(RepositoryCase):
         acting_on = Watch.acting_on
 
         @contextmanager
-        def recorded(watch: Watch, urls: Collection[str], decides_merging: bool = False) -> Iterator[None]:
-            with acting_on(watch, urls, decides_merging):
+        def recorded(watch: Watch, ids: Collection[str], decides_merging: bool = False) -> Iterator[None]:
+            with acting_on(watch, ids, decides_merging):
                 self.github.silences += 1
                 try:
                     yield
@@ -644,7 +647,7 @@ class ReviewCase(RepositoryCase):
             "id": f"PR_{number}", "number": number, "url": f"https://github.com/acme/app/pull/{number}", "author": user("bob"),
             "headRefOid": head, "baseRefName": base, "allCommits": {"totalCount": 1, "nodes": [commit(head)]},
             "reviewThreads": {"totalCount": 0, "nodes": []},
-        } | node
+        } | ({"reviewRequests": asking({"login": ME})} if search == "review-requested:@me" else {}) | node
         self.github.details[number] = {
             "id": f"PR_{number}", "state": "OPEN", "updatedAt": self.github.nodes[number]["updatedAt"], "bodyHTML": "<p>What it does</p>", "headRefOid": head, "baseRefName": base,
             "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None, "timelineItems": {"nodes": []}, "pendingReviews": {"nodes": []}, "reviewThreads": {"totalCount": 0, "nodes": []},
