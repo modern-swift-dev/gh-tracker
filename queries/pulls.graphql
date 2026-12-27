@@ -64,9 +64,10 @@ query($ids: [ID!]!, $viewer: String!) {
           isResolved
           path
           line
+          # Several, to find the last one that was sent: yours that wait in a review you haven't finished are here too.
           # Every reply in a thread replies to its first comment: whoever started the thread, at no extra cost.
-          comments(last: 1) {
-            nodes { author { __typename login } bodyText createdAt url replyTo { author { login } } }
+          comments(last: 5) {
+            nodes { state author { __typename login } bodyText createdAt url replyTo { author { login } } }
           }
         }
       }
@@ -91,12 +92,11 @@ query($ids: [ID!]!, $viewer: String!) {
       }
       allCommits: commits(last: 100) {
         totalCount
-        nodes { commit { oid } }
+        nodes { commit { oid authoredDate committedDate author { user { login } } committer { user { login } } } }
       }
       commits(last: 1) {
         nodes {
           commit {
-            committedDate
             statusCheckRollup {
               state
               contexts(first: 100) {

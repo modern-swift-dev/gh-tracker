@@ -30,7 +30,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
 
 from .test_server import _answer, _free_port, _pr_node, _search_data
-from .test_triage import ME, repository, review, reviews_by, user
+from .test_triage import ME, commit, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
 
@@ -452,7 +452,7 @@ class GitHub(Gh):
         url = f"https://github.com/acme/app/pull/{number}#discussion_r{id}"
         its["comments"]["nodes"].append({"id": f"PRRC_{id}", "body": body, "fullDatabaseId": str(id), "author": user(author), "bodyHTML": f"<p>{body}</p>", "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "state": "SUBMITTED"})
         its["comments"]["totalCount"] += 1
-        on_list["comments"]["nodes"] = [{"author": user(author), "bodyText": body, "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "replyTo": {"author": {"login": on_list["starter"]}}}]
+        on_list["comments"]["nodes"] = [{"author": user(author), "bodyText": body, "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "state": "SUBMITTED", "replyTo": {"author": {"login": on_list["starter"]}}}]
 
     def converse(self, number: int, author: str, body: str, verdict: str | None = None, is_bot: bool = False, on_lines: Sequence[str] = ()) -> str:
         """Adds a general comment, or a review with that body and those comments. Returns where it is on GitHub's page."""
@@ -598,7 +598,7 @@ class ReviewCase(RepositoryCase):
         """Makes GitHub know the pull request, by bob, and list it for that search, if any."""
         self.github.nodes[number] = _pr_node() | {
             "id": f"PR_{number}", "number": number, "url": f"https://github.com/acme/app/pull/{number}", "author": user("bob"),
-            "headRefOid": head, "baseRefName": base, "allCommits": {"totalCount": 1, "nodes": [{"commit": {"oid": head}}]},
+            "headRefOid": head, "baseRefName": base, "allCommits": {"totalCount": 1, "nodes": [commit(head)]},
             "reviewThreads": {"totalCount": 0, "nodes": []},
         } | node
         self.github.details[number] = {

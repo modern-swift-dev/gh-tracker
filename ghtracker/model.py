@@ -136,7 +136,14 @@ class ReviewThread:
     path: str
     line: int | None  # None when the thread is on a whole file or its line no longer exists.
     started_by: str | None  # Login of whoever wrote the first comment.
-    last_comment: Comment | None
+    last_comment: Comment | None  # Without yours that you haven't sent.
+
+
+@dataclass(frozen=True)
+class Commit:
+    oid: str
+    author: str | None  # None when GitHub can't tie its email to an account.
+    at: datetime  # When its author last made it: a rebase by somebody else doesn't count.
 
 
 @dataclass(frozen=True)
@@ -303,9 +310,8 @@ class PullRequest:
     review_threads: tuple[ReviewThread, ...]  # The first 50.
     review_thread_count: int  # All of them.
     last_comment: Comment | None  # The last by a person, among the last 10 comments.
-    last_commit_at: datetime | None
     commit_count: int
-    commit_oids: tuple[str, ...]  # The last 100 commits, oldest first.
+    commits: tuple[Commit, ...]  # The last 100, oldest first.
     rollup: RollupState | None  # None when the head commit has no checks at all.
     checks: tuple[Check, ...]  # The first 100.
     check_count: int  # All of them.
@@ -614,21 +620,11 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         latest_reviews=_last_by_author(reviews),
         your_last_review=next((_review(n) for n in reversed(_nodes(node["yourReviews"])) if n["submittedAt"] and not _only_answers(n)), None),
         verdicts=_last_by_author(r for r in reviews if r.state is not ReviewState.COMMENTED),
-        review_threads=tuple(
-            ReviewThread(
-                is_resolved=n["isResolved"],
-                path=n["path"],
-                line=n["line"],
-                started_by=_thread_starter(_nodes(n["comments"])[-1]) if _nodes(n["comments"]) else None,
-                last_comment=_comment(_nodes(n["comments"])[-1]) if _nodes(n["comments"]) else None,
-            )
-            for n in _nodes(node["reviewThreads"])
-        ),
+        review_threads=tuple(_review_thread(n) for n in _nodes(node["reviewThreads"])),
         review_thread_count=node["reviewThreads"]["totalCount"],
         last_comment=next((c for c in reversed(comments) if c.author is None or not c.author.is_bot), None),
-        last_commit_at=_date(head_commit["committedDate"]) if head_commit else None,
         commit_count=node["allCommits"]["totalCount"],
-        commit_oids=tuple(n["commit"]["oid"] for n in _nodes(node["allCommits"])),
+        commits=tuple(_commit(n["commit"]) for n in _nodes(node["allCommits"])),
         rollup=RollupState(rollup["state"]) if rollup else None,
         checks=tuple(_check(n) for n in _nodes(rollup["contexts"])) if rollup else (),
         check_count=rollup["contexts"]["totalCount"] if rollup else 0,
@@ -737,6 +733,22 @@ def _comment(node: dict[str, Any]) -> Comment:
     return Comment(
         author=_actor(node["author"]), body=node["bodyText"], created_at=_date(node["createdAt"]), url=node["url"]
     )
+
+
+def _review_thread(node: dict[str, Any]) -> ReviewThread:
+    last = next((comment for comment in reversed(_nodes(node["comments"])) if comment["state"] != "PENDING"), None)
+    return ReviewThread(
+        is_resolved=node["isResolved"],
+        path=node["path"],
+        line=node["line"],
+        started_by=_thread_starter(last) if last else None,
+        last_comment=_comment(last) if last else None,
+    )
+
+
+def _commit(node: dict[str, Any]) -> Commit:
+    author, committer = ((node[who] or {}).get("user") for who in ("author", "committer"))
+    return Commit(oid=node["oid"], author=author["login"] if author else None, at=_date(node["committedDate" if author == committer else "authoredDate"]))
 
 
 def _review(node: dict[str, Any]) -> Review:

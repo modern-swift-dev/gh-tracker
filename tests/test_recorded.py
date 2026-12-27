@@ -51,6 +51,10 @@ class RecordedTests(unittest.TestCase):
         self.assertIn("person1", [review.author for review in pr.latest_reviews])  # Three answers.
         self.assertIsNone(pr.your_last_review)
 
+    def test_commits_can_be_by_somebody_else_than_the_author(self) -> None:
+        pr = parse_pull_request(recorded("re-requested"))
+        self.assertEqual((pr.author_login, {commit.author for commit in pr.commits}), ("person1", {"person5"}))
+
     def test_a_person_s_comment_is_found_before_a_bot_s(self) -> None:
         node = recorded("bot-comments-last")
         last = parse_pull_request(node).last_comment

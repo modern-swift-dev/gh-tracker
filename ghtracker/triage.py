@@ -536,14 +536,15 @@ def _unseen_commits(pr: PullRequest, role: Role) -> UnseenCommits | None:
     latest = pr.your_last_review
     if latest is None:
         return None if role is Role.PARTICIPANT else UnseenCommits(pr.commit_count, None, "You haven't reviewed it yet")
-    if latest.commit_oid not in pr.commit_oids:
-        if pr.commit_count > len(pr.commit_oids):
+    oids = [commit.oid for commit in pr.commits]
+    if latest.commit_oid not in oids:
+        if pr.commit_count > len(oids):
             # The reviewed commit may simply be older than the commits read.
-            hint = f"More than {len(pr.commit_oids)} commits since {since}, or the branch was rewritten"
-            return UnseenCommits(len(pr.commit_oids), latest, hint, at_least=True)
+            hint = f"More than {len(oids)} commits since {since}, or the branch was rewritten"
+            return UnseenCommits(len(oids), latest, hint, at_least=True)
         # Force-pushed since: the reviewed commit is gone from the branch, so all of it is new.
         return UnseenCommits(pr.commit_count, latest, f"The branch was rewritten since {since}")
-    count = len(pr.commit_oids) - pr.commit_oids.index(latest.commit_oid) - 1
+    count = len(oids) - oids.index(latest.commit_oid) - 1
     return UnseenCommits(count, latest, f"Commits pushed since {since}")
 
 
@@ -604,8 +605,8 @@ def _pending_comments(pr: PullRequest, role: Role, viewer: str) -> list[PendingC
     """Comments where someone else spoke last and you haven't answered.
 
     Review threads: any unresolved one on your own pull request, only the ones you started on others'.
-    Conversation: the latest comment by a person, if it isn't you, and either it's on your own pull
-    request and newer than your last commit, or it's on someone else's and @mentions you.
+    Conversation: the latest comment by a person, if it isn't you, you haven't reviewed since, and either it's on
+    your own pull request and newer than your last commit, or it's on someone else's and @mentions you.
     """
     result: list[PendingComment] = []
     for thread in pr.review_threads:
@@ -620,10 +621,12 @@ def _pending_comments(pr: PullRequest, role: Role, viewer: str) -> list[PendingC
     last = pr.last_comment
     if last is None or last.author is None or last.author.login == viewer:
         return result
-    if role is Role.AUTHOR:
-        if pr.last_commit_at is None or last.created_at >= pr.last_commit_at:
-            result.append(_pending(last, None))
-    elif _mentions(last.body, viewer):
+    if role is not Role.AUTHOR and not _mentions(last.body, viewer):
+        return result
+    answers = [commit.at for commit in pr.commits if role is Role.AUTHOR and commit.author == viewer]
+    if pr.your_last_review:
+        answers.append(pr.your_last_review.submitted_at)
+    if not any(at > last.created_at for at in answers):
         result.append(_pending(last, None))
     return result
 

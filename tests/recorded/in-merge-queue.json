@@ -240,7 +240,19 @@
   "nodes": [
    {
     "commit": {
-     "oid": "017335cb40eafb1a88f4ce6a3c8df9c9c19a0b89"
+     "oid": "017335cb40eafb1a88f4ce6a3c8df9c9c19a0b89",
+     "authoredDate": "2026-10-08T06:39:34Z",
+     "committedDate": "2026-10-08T06:39:34Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    }
   ]
@@ -249,7 +261,6 @@
   "nodes": [
    {
     "commit": {
-     "committedDate": "2026-10-08T06:39:34Z",
      "statusCheckRollup": {
       "state": "PENDING",
       "contexts": {

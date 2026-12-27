@@ -64,8 +64,8 @@ def make_pr(**overrides: Any) -> PullRequest:
         "reviews": {"nodes": []},
         "reviewThreads": {"nodes": []},
         "comments": {"nodes": []},
-        "allCommits": {"totalCount": 3, "nodes": [{"commit": {"oid": oid}} for oid in ("c1", "c2", "c3")]},
-        "commits": {"nodes": [{"commit": {"committedDate": "2026-12-02T09:00:00Z", "statusCheckRollup": None}}]},
+        "allCommits": {"totalCount": 3, "nodes": [commit(oid) for oid in ("c1", "c2", "c3")]},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": None}}]},
         "timelineItems": {"nodes": []},
     }
     node.update(overrides)
@@ -82,6 +82,14 @@ def repository(name: str, default_branch: str = "main") -> dict[str, Any]:
     return {"nameWithOwner": name, "defaultBranchRef": {"name": default_branch}}
 
 
+def commit(oid: str, author: str | None = ME, at: str = "2026-12-02T09:00:00Z", *, committer: str | None = None, committed_at: str | None = None) -> dict[str, Any]:
+    """`author` is None when GitHub can't tie its email to an account. The author committed it too, unless said otherwise."""
+    def account(login: str | None) -> dict[str, Any]:
+        return {"user": {"login": login} if login else None}
+
+    return {"commit": {"oid": oid, "authoredDate": at, "committedDate": committed_at or at, "author": account(author), "committer": account(committer or author)}}
+
+
 def comment(login: str, at: str = "2026-12-02T12:00:00Z", kind: str = "User", body: str = "Looks off") -> dict[str, Any]:
     return {"author": user(login, kind), "bodyText": body, "createdAt": at, "url": f"https://example.com/{login}"}
 
@@ -92,7 +100,7 @@ def thread(*comments: dict[str, Any], resolved: bool = False, line: int | None =
         "isResolved": resolved,
         "path": "Sources/App.swift",
         "line": line,
-        "comments": {"nodes": [{**c, "replyTo": {"author": {"login": starter}}} for c in comments]},
+        "comments": {"nodes": [{"state": "SUBMITTED", **c, "replyTo": {"author": {"login": starter}}} for c in comments]},
     }
 
 
@@ -132,7 +140,6 @@ def rollup(state: str, *contexts: dict[str, Any]) -> dict[str, Any]:
         "nodes": [
             {
                 "commit": {
-                    "committedDate": "2026-12-02T09:00:00Z",
                     "statusCheckRollup": {"state": state, "contexts": {"totalCount": len(contexts), "nodes": list(contexts)}},
                 }
             }
@@ -247,6 +254,37 @@ class AuthoredLaneTests(unittest.TestCase):
         bot = comment("codecov", kind="Bot")
         self.assertEqual(lane_of(make_pr(comments={"nodes": [old]})), Lane.WAITING)
         self.assertEqual(lane_of(make_pr(comments={"nodes": [bot]})), Lane.WAITING)
+
+    def test_only_your_own_commit_answers_a_comment(self) -> None:
+        def lane(*since: dict[str, Any]) -> Lane:
+            asked = {"nodes": [comment("alice", at="2026-12-02T12:00:00Z")]}
+            return lane_of(make_pr(comments=asked, allCommits={"totalCount": 1 + len(since), "nodes": [commit("c1"), *since]}))
+
+        mine, later = commit("c2", at="2026-12-02T13:00:00Z"), "2026-12-02T14:00:00Z"
+        self.assertEqual(lane(mine), Lane.WAITING)
+        self.assertEqual(lane(mine, commit("c3", "bob", later)), Lane.WAITING)  # Yours is still there, under theirs.
+        for who, other in {"a colleague": "bob", "a bot": "autofix[bot]", "nobody GitHub knows": None}.items():
+            with self.subTest(who):
+                self.assertEqual(lane(commit("c2", other, later)), Lane.AWAITING_REPLY)
+
+    def test_your_review_of_your_own_pull_request_answers_a_comment(self) -> None:
+        reviewed = review(ME, "COMMENTED", at="2026-12-02T13:00:00Z", summary="Because of the cache")
+        self.assertEqual(lane_of(make_pr(comments={"nodes": [comment("alice")]}, reviews={"nodes": [reviewed]})), Lane.WAITING)
+
+    def test_a_rebase_by_somebody_else_answers_nothing(self) -> None:
+        def lane(committer: str) -> Lane:
+            rebased = commit("c1", ME, "2026-12-01T09:00:00Z", committer=committer, committed_at="2026-12-02T14:00:00Z")
+            return lane_of(make_pr(comments={"nodes": [comment("alice", at="2026-12-02T12:00:00Z")]}, allCommits={"totalCount": 1, "nodes": [rebased]}))
+
+        self.assertEqual(lane("bob"), Lane.AWAITING_REPLY)
+        self.assertEqual(lane(ME), Lane.WAITING)  # You amended it since, say.
+
+    def test_an_answer_you_have_not_sent_leaves_the_thread_waiting(self) -> None:
+        unsent = comment(ME) | {"state": "PENDING"}
+        result = triage(make_pr(reviewThreads={"nodes": [thread(comment("alice", body="Why?"), unsent, unsent)]}), Role.AUTHOR, ME)
+        self.assertEqual((result.lane, [c.body for c in result.pending_comments]), (Lane.AWAITING_REPLY, ["Why?"]))
+        started = make_pr(reviewThreads={"nodes": [thread(unsent, starter=ME)]})  # Only you see this one.
+        self.assertEqual(lane_of(started), Lane.WAITING)
 
     def test_a_bot_s_comment_does_not_hide_a_person_s_before_it(self) -> None:
         result = triage(make_pr(comments={"nodes": [comment("alice"), comment("codecov", kind="Bot")]}), Role.AUTHOR, ME)
@@ -373,6 +411,18 @@ class ParticipantTests(unittest.TestCase):
         result = triage(pr, Role.PARTICIPANT, ME)
         self.assertEqual(result.lane, Lane.REPLIES)
         self.assertEqual([c.body for c in result.pending_comments], ["What do you think, @Me?"])
+
+    def test_your_review_answers_a_mention_before_it(self) -> None:
+        def lane(*reviews: dict[str, Any]) -> Lane:
+            asked = {"nodes": [comment("bob", at="2026-12-02T12:00:00Z", body="@me PTAL")]}
+            return lane_of(make_pr(author=user("bob"), comments=asked, reviews={"nodes": list(reviews)}), Role.PARTICIPANT)
+
+        for verdict in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED"):
+            with self.subTest(verdict):
+                self.assertEqual(lane(review(ME, verdict, at="2026-12-02T13:00:00Z")), Lane.FOLLOWING)
+        self.assertEqual(lane(review(ME, "APPROVED", at="2026-12-02T11:00:00Z")), Lane.REPLIES)  # The mention came after it.
+        self.assertEqual(lane(review("alice", "APPROVED", at="2026-12-02T13:00:00Z")), Lane.REPLIES)
+        self.assertEqual(lane(review(ME, "COMMENTED", at="2026-12-02T13:00:00Z", answers=1)), Lane.REPLIES)  # In a thread, to something else.
 
     def test_a_longer_login_or_email_is_not_a_mention(self) -> None:
         for body in ("cc @me-too", "mail bob@me", "@meh"):
@@ -502,7 +552,7 @@ class ParsingTests(unittest.TestCase):
     def test_a_thread_is_started_by_whom_its_last_comment_replies_to(self) -> None:
         replied = make_pr(reviewThreads={"nodes": [thread(comment("bob"), starter="alice")]})
         self.assertEqual(replied.review_threads[0].started_by, "alice")
-        unanswered = make_pr(reviewThreads={"nodes": [thread(comment("bob")) | {"comments": {"nodes": [comment("bob") | {"replyTo": None}]}}]})
+        unanswered = make_pr(reviewThreads={"nodes": [thread(comment("bob")) | {"comments": {"nodes": [comment("bob") | {"state": "SUBMITTED", "replyTo": None}]}}]})
         self.assertEqual(unanswered.review_threads[0].started_by, "bob")  # Not a reply: its first comment.
 
 
@@ -527,7 +577,7 @@ class CompletenessTests(unittest.TestCase):
         self.assertEqual(triage(make_pr(), Role.AUTHOR, ME).badges, ())
 
     def test_a_review_older_than_the_commits_read_shows_at_least(self) -> None:
-        many = {"totalCount": 250, "nodes": [{"commit": {"oid": f"c{n}"}} for n in range(150, 251)]}
+        many = {"totalCount": 250, "nodes": [commit(f"c{n}") for n in range(150, 251)]}
         unseen = unseen_of(make_pr(allCommits=many, headRefOid="c250", reviews={"nodes": [review(ME, "COMMENTED", on="c3")]}, author=user("bob")), Role.REVIEWER)
         self.assertEqual((unseen.count, unseen.at_least), (101, True))
         rewritten = unseen_of(make_pr(reviews={"nodes": [review(ME, "COMMENTED", on="gone")]}, author=user("bob")), Role.REVIEWER)

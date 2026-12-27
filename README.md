@@ -88,7 +88,7 @@ The PRs you opened. Each goes into the first section that matches:
 | Changes requested | a reviewer requested changes and hasn't been asked to re-review |
 | Needs rebase | it has merge conflicts, branch protection says it's behind its base branch, or it's [still based on a merged PR's branch](#left-on-a-merged-branch) |
 | Checks failing | a CI check run or commit status failed, unless it's approved and GitHub would merge it all the same: then the failing checks are optional, and a badge says so. (Without an approval required, GitHub calls every check optional, so they count.) |
-| Awaiting your reply | someone else spoke last in an unresolved review thread, or the last comment by a person isn't yours and came after your last commit |
+| Awaiting your reply | someone else spoke last in an unresolved review thread, or the last comment by a person isn't yours, and you neither pushed a commit of your own nor sent a review since. Others' commits don't answer for you, nor does an answer you haven't sent |
 | Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it (bots don't count), it isn't [stacked](#stacks) on another open PR, and auto-merge is off |
 | Waiting on others | none of the above, e.g. reviews pending or checks running. A PR in a **merge queue** is here whatever else it has, unless the queue can't merge it |
 | Drafts | it's a draft (checked first) |
@@ -155,7 +155,7 @@ Others' PRs. The ones you're only involved in are limited to those updated durin
 | Section | When… |
 | --- | --- |
 | Review requested | your review is requested, for the first time or again. Those with failing checks come last, with a badge |
-| Replies to you | someone replied in a review thread you started, or the latest comment @mentions you |
+| Replies to you | someone replied in a review thread you started, or the latest comment @mentions you and you sent no review since, whatever its verdict. An answer in a thread alone is no such review |
 | Checks failing | your review isn't requested, and any of its checks is failing, optional ones included. Shown last, collapsed and not counted as needing you |
 | New commits | you reviewed it before, and commits were pushed since |
 | Following | nothing new for you. Collapsed |

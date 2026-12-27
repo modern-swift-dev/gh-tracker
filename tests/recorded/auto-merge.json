@@ -304,6 +304,7 @@
     "comments": {
      "nodes": [
       {
+       "state": "SUBMITTED",
        "author": {
         "__typename": "User",
         "login": "person1"
@@ -327,6 +328,7 @@
     "comments": {
      "nodes": [
       {
+       "state": "SUBMITTED",
        "author": {
         "__typename": "User",
         "login": "person1"
@@ -350,6 +352,7 @@
     "comments": {
      "nodes": [
       {
+       "state": "SUBMITTED",
        "author": {
         "__typename": "User",
         "login": "person1"
@@ -462,72 +465,240 @@
   "nodes": [
    {
     "commit": {
-     "oid": "b3a429e51c435eb3e7372d24cc5f944d43709a85"
+     "oid": "b3a429e51c435eb3e7372d24cc5f944d43709a85",
+     "authoredDate": "2026-12-04T14:00:59Z",
+     "committedDate": "2026-12-04T14:00:59Z",
+     "author": {
+      "user": {
+       "login": "person7"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person7"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "60ee5eeb910c88615b82c8624e8609e4955c1ea9"
+     "oid": "60ee5eeb910c88615b82c8624e8609e4955c1ea9",
+     "authoredDate": "2026-12-04T17:48:37Z",
+     "committedDate": "2026-12-04T17:48:37Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "65279c9a2849c7c3ed09e001df39d8955104a9d5"
+     "oid": "65279c9a2849c7c3ed09e001df39d8955104a9d5",
+     "authoredDate": "2026-12-04T17:48:37Z",
+     "committedDate": "2026-12-04T17:48:37Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "061604400348af3feb998ba12917b73a7e9247d9"
+     "oid": "061604400348af3feb998ba12917b73a7e9247d9",
+     "authoredDate": "2026-12-04T19:07:23Z",
+     "committedDate": "2026-12-04T19:07:23Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "a24438cbc507fcb70e37d69c518dc91f64d3db82"
+     "oid": "a24438cbc507fcb70e37d69c518dc91f64d3db82",
+     "authoredDate": "2026-12-04T23:46:59Z",
+     "committedDate": "2026-12-04T23:46:59Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "43bf3d8d906068a032363547042269cc850c890d"
+     "oid": "43bf3d8d906068a032363547042269cc850c890d",
+     "authoredDate": "2026-12-04T23:48:30Z",
+     "committedDate": "2026-12-04T23:48:30Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "ea546ee8d5f798559764d26d219a416c40649e54"
+     "oid": "ea546ee8d5f798559764d26d219a416c40649e54",
+     "authoredDate": "2026-12-04T23:49:24Z",
+     "committedDate": "2026-12-04T23:49:24Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "b797cda7fa861c5ea785e6f4181f14dcb8af1de1"
+     "oid": "b797cda7fa861c5ea785e6f4181f14dcb8af1de1",
+     "authoredDate": "2026-12-04T23:49:45Z",
+     "committedDate": "2026-12-04T23:49:45Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "73abbdb3d08289f0a737b92001f6790e6ef57da3"
+     "oid": "73abbdb3d08289f0a737b92001f6790e6ef57da3",
+     "authoredDate": "2026-12-04T23:51:15Z",
+     "committedDate": "2026-12-04T23:51:15Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "9454c8358a27f94d3694fb9ef5561e765227fa57"
+     "oid": "9454c8358a27f94d3694fb9ef5561e765227fa57",
+     "authoredDate": "2026-12-08T15:33:12Z",
+     "committedDate": "2026-12-08T15:33:12Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "a48d8cd9578dd0fc890999de27ae96a2ac3437a3"
+     "oid": "a48d8cd9578dd0fc890999de27ae96a2ac3437a3",
+     "authoredDate": "2026-12-08T15:33:48Z",
+     "committedDate": "2026-12-08T15:33:48Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "11392c8ffe233699cc2e23e57ec19a3d486d0ea2"
+     "oid": "11392c8ffe233699cc2e23e57ec19a3d486d0ea2",
+     "authoredDate": "2026-12-08T15:34:15Z",
+     "committedDate": "2026-12-08T15:34:15Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "92fcdb1442ae7d9d08f1d9b3d4cb5d65bbce513e"
+     "oid": "92fcdb1442ae7d9d08f1d9b3d4cb5d65bbce513e",
+     "authoredDate": "2026-12-08T15:35:17Z",
+     "committedDate": "2026-12-08T15:35:17Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    },
    {
     "commit": {
-     "oid": "37ab378371a9fb07b41f2980ea3d64f79ca8167f"
+     "oid": "37ab378371a9fb07b41f2980ea3d64f79ca8167f",
+     "authoredDate": "2026-12-10T16:25:15Z",
+     "committedDate": "2026-12-10T16:25:15Z",
+     "author": {
+      "user": {
+       "login": "person1"
+      }
+     },
+     "committer": {
+      "user": {
+       "login": "person1"
+      }
+     }
     }
    }
   ]
@@ -536,7 +707,6 @@
   "nodes": [
    {
     "commit": {
-     "committedDate": "2026-12-10T16:25:15Z",
      "statusCheckRollup": {
       "state": "FAILURE",
       "contexts": {

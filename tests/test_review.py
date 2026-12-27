@@ -17,7 +17,7 @@ from unittest import mock
 from urllib.parse import quote, unquote
 
 from .review_case import ME, Files, ReviewCase, file_part, git, lfs_pointer, lfs_store, repository, shown_query
-from .test_triage import review, user
+from .test_triage import commit, review, user
 
 
 class SingleDiffTests(ReviewCase):
@@ -934,7 +934,7 @@ class SinceReviewTests(ReviewCase):
         second = self.origin.commit({"one.txt": "1\n2\n"}, "Second")
         head = self.origin.commit({"kept.txt": "changed\n"}, "Third")
         mine = [review(ME, "COMMENTED", on=self.reviewed, starts=1), review(ME, "COMMENTED", on=head, answers=1)]
-        commits = {"totalCount": 3, "nodes": [{"commit": {"oid": oid}} for oid in (self.reviewed, second, head)]}
+        commits = {"totalCount": 3, "nodes": [commit(oid) for oid in (self.reviewed, second, head)]}
         self.add_pull(1, self.origin.open_pull(1), "involves:@me", reviews={"nodes": mine}, allCommits=commits)
         self.refresh()
         page = self.get("/?view=reviews")[1]

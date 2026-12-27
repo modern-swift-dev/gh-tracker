@@ -26,7 +26,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.snooze import Snoozes
 from ghtracker.triage import Lane, Role, TriagedPR, triage
 
-from .test_triage import ME, check_run, comment, make_pr, repository, review, rollup, user
+from .test_triage import ME, check_run, comment, commit, make_pr, repository, review, rollup, user
 
 
 class ConfigTests(unittest.TestCase):
@@ -842,7 +842,7 @@ def _pr_node() -> dict[str, Any]:
         "yourReviews": {"nodes": []},
         "reviewThreads": {"totalCount": 0, "nodes": []},
         "comments": {"nodes": []},
-        "allCommits": {"totalCount": 1, "nodes": [{"commit": {"oid": "c1"}}]},
+        "allCommits": {"totalCount": 1, "nodes": [commit("c1")]},
         "commits": {"nodes": []},
         "timelineItems": {"nodes": []},
     }
