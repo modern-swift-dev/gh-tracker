@@ -88,9 +88,9 @@ class Writes:
     @contextmanager
     def _silently(self, *pulls: PullRequest, decides_merging: bool = False) -> Iterator[_Poster]:
         """The way to post anything: `pulls` are all those it changes on the list. They are to be read again before it
-        ends, if they are still there. They are read first too: what happened to them since the last fetch would pass
-        for what you do. `decides_merging` when it can change whether they can be merged."""
-        if pulls:
+        ends, if they are still there. They are read first too, in two tries: what happened to them since the last fetch
+        would pass for what you do. `decides_merging` when it can change whether they can be merged."""
+        if pulls and not self._reread(*pulls):
             self._reread(*pulls)
         with self._acting_on([pr.id for pr in pulls], decides_merging):
             yield _Poster(self._gh)

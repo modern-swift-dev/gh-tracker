@@ -21,6 +21,7 @@ from typing import Any
 from unittest import mock
 
 from ghtracker.config import load_config
+from ghtracker.github.command import FetchError
 from ghtracker.github.store import Snapshot
 from ghtracker.server import LocalServer, _handler, keep_fetching
 from ghtracker.snooze import Snoozed
@@ -362,6 +363,30 @@ class NewsWhileYouActTests(NotificationCase):
                     self.github.nodes[1] |= deepcopy(change)
                     self.act(part, body)
                     self.assert_told(reason)
+
+    def failing_reads(self, times: int) -> Any:
+        """GitHub doesn't answer the next times that a pull request is read."""
+        run, left = self.github.run, iter(range(times))
+
+        def flaky(command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+            if any(part.startswith("ids[]=") for part in command) and next(left, None) is not None:
+                raise FetchError("gh: Bad Gateway (HTTP 502)")
+            return run(command, stdin)
+
+        return mock.patch.object(self.github, "run", flaky)
+
+    def test_what_happened_before_when_reading_it_fails_once(self) -> None:
+        self.start()
+        self.github.nodes[1] |= {"commits": red()}
+        with self.failing_reads(1):
+            self.act("comment", {"body": "Hello", "was": [""]})
+        self.assert_told("Checks failing")
+
+    def test_what_you_do_is_done_though_it_can_not_be_read_before(self) -> None:
+        self.start()
+        with self.failing_reads(2):
+            self.act("comment", {"body": "Hello", "was": [""]})
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["Hello"])
 
     def test_what_happened_under_a_comment_that_you_answer(self) -> None:
         """Both came since the last fetch."""
