@@ -24,6 +24,7 @@ class FailedStep:
     first_second: bytes
     last_second: bytes
     shared: int  # How many steps before it started in its first second.
+    together: int  # How many did in all, itself included.
 
 
 def failed_step(job: Mapping[str, Any]) -> FailedStep | None:
@@ -32,25 +33,30 @@ def failed_step(job: Mapping[str, Any]) -> FailedStep | None:
     for conclusion in ("failure", "timed_out", "cancelled"):
         for index, step in enumerate(steps):
             if step["conclusion"] == conclusion and step["started_at"]:
-                shared = sum(other["started_at"] == step["started_at"] and other["conclusion"] != "skipped" and other["name"] != "Set up job" for other in steps[:index])
-                return FailedStep(step["name"], _second(step["started_at"]), _second(step["completed_at"] or "9999"), shared)
+                same = [at for at, other in enumerate(steps) if other["started_at"] == step["started_at"] and other["conclusion"] != "skipped" and other["name"] != "Set up job" and at != index]
+                return FailedStep(step["name"], _second(step["started_at"]), _second(step["completed_at"] or "9999"), shared=sum(at < index for at in same), together=len(same) + 1)
     return None
 
 
 def end_of_step(log: bytes, step: FailedStep) -> str:
     """The step's last lines, with the last error among them, as plain text. A log doesn't say which step a line is from:
-    its time does, to the second, then how steps start. When in doubt, lines of the step before are kept."""
+    its time does, to the second, then how steps start. Some leave no line: when fewer starts show than steps started in
+    its first second, which one is its own isn't known. When in doubt, lines of the steps before are kept."""
     lines: list[bytes] = []
+    starts: list[int] = []  # Where steps start in its first second.
     second = b""
     for line in BytesIO(log.removeprefix(b"\xef\xbb\xbf")):
         if time := _TIME.match(line):
             second = line[:_SECOND]
             line = line[time.end() :]
         if step.first_second <= second <= step.last_second:
+            if second == step.first_second and line.startswith(_AFTER):
+                starts.append(len(lines))
             lines.append(line)
-    starts = [index for index, line in enumerate(lines) if line.startswith(_STEP)]
-    if step.shared < len(starts):
-        lines = lines[starts[step.shared] :]
+    if step.together <= len(starts) and lines[starts[step.shared]].startswith(_STEP):
+        own = lines[starts[step.shared] :]
+        if any(line.startswith(_ERROR) for line in own):  # Without one, a step started others, which count as many.
+            lines = own
     error = max((index for index, line in enumerate(lines) if line.startswith(_ERROR)), default=None)
     if error is not None:
         end = next((index for index in range(error + 1, len(lines)) if lines[index].startswith(_AFTER)), len(lines))

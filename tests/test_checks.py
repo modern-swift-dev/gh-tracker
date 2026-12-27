@@ -131,6 +131,37 @@ class LogTests(ReviewCase):
         )
         self.assertEqual(lines, ["##[group]Run make test", "##[endgroup]", "expected 2, got <b>3</b>", "##[error]Process completed with exit code 1."])
 
+    def test_a_step_of_the_same_second_that_left_no_line_does_not_hide_the_failed_one(self) -> None:
+        """As in vercel/next.js, whose steps that wait for others write nothing when these are done."""
+        lines = self.shown(
+            step("Restore", "05", "05"), step("Wait", "05", "05"), step("Test", "05", "09", "failure"), step("Save cache", "09", "09"),
+            log=log(("05.10", "##[group]Run actions/cache/restore"), ("05.20", "restored"), ("05.30", "##[group]Run make test"), ("08.00", "expected 2, got 3"), ("09.10", "##[error]Process completed with exit code 1."),
+                    ("09.20", "##[group]Run actions/cache/save"), ("09.30", "saving")),
+        )
+        self.assertEqual(lines, ["##[group]Run actions/cache/restore", "restored", "##[group]Run make test", "expected 2, got 3", "##[error]Process completed with exit code 1."])
+
+    def test_nor_does_it_when_the_next_step_starts_within_that_second_too(self) -> None:
+        lines = self.shown(
+            step("Wait", "05", "05"), step("Test", "05", "05", "failure"), step("Save cache", "05", "06"),
+            log=log(("05.10", "##[group]Run make test"), ("05.20", "expected 2, got 3"), ("05.30", "##[error]Process completed with exit code 1."), ("05.40", "##[group]Run actions/cache/save"), ("06.10", "saving")),
+        )
+        self.assertEqual(lines, ["##[group]Run make test", "expected 2, got 3", "##[error]Process completed with exit code 1."])
+
+    def test_nor_does_it_when_the_next_step_starts_others(self) -> None:
+        lines = self.shown(
+            step("Wait", "05", "05"), step("Test", "05", "05", "failure"), step("Upload", "05", "06"),
+            log=log(("05.10", "##[group]Run make test"), ("05.20", "##[error]Process completed with exit code 1."), ("05.30", "##[group]Run acme/upload"), ("05.40", "##[group]Run zip"), ("06.10", "zipping")),
+        )
+        self.assertEqual(lines, ["##[group]Run make test", "##[error]Process completed with exit code 1."])
+
+    def test_a_whole_job_within_a_second(self) -> None:
+        lines = self.shown(
+            step("Set up job", "05", "05"), step("Lint", "05", "05"), step("Test", "05", "05", "failure"), step("Post Lint", "05", "05"), step("Complete job", "05", "05"),
+            log=log(("05.05", "Current runner version"), ("05.10", "##[group]Run make lint"), ("05.20", "linted"), ("05.30", "##[group]Run make test"), ("05.40", "##[error]Process completed with exit code 1."),
+                    ("05.50", "Post job cleanup."), ("05.60", "Cleaning up orphan processes")),
+        )
+        self.assertEqual(lines, ["##[group]Run make test", "##[error]Process completed with exit code 1."])
+
     def test_only_its_last_100_lines_are_sent(self) -> None:
         noise = [("03.00", f"line {n}") for n in range(300)]
         lines = self.shown(step("Test", "02", "04", "failure"), step("Clean up", "05", "08"),

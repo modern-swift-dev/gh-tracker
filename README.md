@@ -103,7 +103,7 @@ Once you push commits after a reviewer requested changes, the row offers to **As
 
 Open a failing GitHub Actions check, in the list of failing checks or in the pull request's [review](#reviewing-a-pull-request), to read the last 100 lines of the step that failed, as plain text. **Whole log** opens it on GitHub, and other services' checks only link to their page. The log is downloaded when you open the check, not before. This takes `gh` 2.97 or later.
 
-GitHub's logs don't say which step a line is from, only when it was written. When the step before ended within the same second, some of its lines can come first.
+GitHub's logs don't say which step a line is from, only when it was written. When steps before it ran within the second it started in, some of their lines can come first.
 
 When there is nothing to show, the page says why:
 
