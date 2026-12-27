@@ -62,6 +62,7 @@ def make_pr(**overrides: Any) -> PullRequest:
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},
         "reviews": {"nodes": []},
+        "latestOpinionatedReviews": {"nodes": []},
         "reviewThreads": {"nodes": []},
         "comments": {"nodes": []},
         "allCommits": {"totalCount": 3, "nodes": [commit(oid) for oid in ("c1", "c2", "c3")]},
@@ -205,6 +206,21 @@ class AuthoredLaneTests(unittest.TestCase):
         result = triage(pr, Role.AUTHOR, ME)
         self.assertEqual(result.lane, Lane.WAITING)
         self.assertIs(result.merge_status, MergeStatus.BLOCKED)  # GitHub still blocks the merge.
+
+    def test_not_ready_while_who_requested_changes_was_asked_again(self) -> None:
+        reviews = {"nodes": [review("alice", "CHANGES_REQUESTED", on="c1"), review("bob", "APPROVED")]}
+        clean: dict[str, Any] = {"mergeStateStatus": "CLEAN", "reviewDecision": None, "reviews": reviews}  # No review is required there.
+        result = triage(make_pr(reviewRequests=asking({"login": "alice"}), **clean), Role.AUTHOR, ME)
+        self.assertEqual((result.lane, result.merge_reasons), (Lane.WAITING, ("Changes requested by @alice",)))
+        self.assertEqual(lane_of(make_pr(**clean)), Lane.CHANGES_REQUESTED)
+
+    def test_changes_requested_before_the_reviews_that_are_read(self) -> None:
+        newer = {"nodes": [review("bob", "COMMENTED", answers=1)]}
+        verdicts = {"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]}
+        old: dict[str, Any] = {"reviewDecision": "CHANGES_REQUESTED", "reviews": newer, "latestOpinionatedReviews": verdicts}
+        result = triage(make_pr(**old), Role.AUTHOR, ME)
+        self.assertEqual((result.lane, result.merge_reasons, result.ask_again), (Lane.CHANGES_REQUESTED, ("Changes requested by @alice",), ("alice",)))
+        self.assertEqual(lane_of(make_pr(reviewRequests=asking({"login": "alice"}), **old)), Lane.WAITING)
 
     def test_conflicts_need_rebase(self) -> None:
         self.assertEqual(lane_of(make_pr(mergeable="CONFLICTING", mergeStateStatus="DIRTY")), Lane.NEEDS_REBASE)
@@ -544,6 +560,12 @@ class ReviewerLaneTests(unittest.TestCase):
         self.assertEqual(triage(again, Role.REVIEWER, ME).badges[0].label, "Re-review requested")
         self.assertEqual(triage(team, Role.REVIEWER, ME).badges[0].label, "Via team @ios")
 
+    def test_the_team_named_is_yours(self) -> None:
+        pr = make_pr(author=user("bob"), reviewRequests=asking({"slug": "web"}, {"slug": "ios"}))
+        for teams, named in ((frozenset({"acme/ios"}), "ios"), (frozenset({"other/ios"}), "web"), (frozenset[str](), "web")):  # The last: not fetched yet.
+            with self.subTest(teams):
+                self.assertEqual([b.label for b in triage(pr, Role.REVIEWER, ME, teams).badges], [f"Via team @{named}"])
+
 
 class ParsingTests(unittest.TestCase):
     def test_unknown_enum_values_do_not_crash(self) -> None:
@@ -704,6 +726,8 @@ class ReviewRequestWaitTests(unittest.TestCase):
         self.assertEqual(wait_of(ready, Role.AUTHOR), Wait(since=at("2026-12-03T10:00:00Z"), on=()))  # ...or marked ready.
         self.assertEqual(wait_of(make_pr(reviews={"nodes": [review(ME, "COMMENTED")]}), Role.AUTHOR),  # Your replies aren't reviews.
                          Wait(since=at("2026-12-01T10:00:00Z"), on=()))
+        self.assertEqual(wait_of(make_pr(reviews={"nodes": [review("copilot", "COMMENTED", kind="Bot")]}), Role.AUTHOR),  # Nor are bots'.
+                         Wait(since=at("2026-12-01T10:00:00Z"), on=()))
 
     def test_rows_show_the_wait_coloured_against_the_review_target(self) -> None:
         now = datetime.now(UTC)
@@ -843,6 +867,8 @@ class StackTests(unittest.TestCase):
     def test_branches_in_a_loop_are_grouped_once(self) -> None:
         (stack,) = groups_of(stacked(1, on=2), stacked(2, on=1))
         self.assertEqual(sorted(numbers(stack)), [1, 2])
+        assert isinstance(stack, Stack)
+        self.assertIsNone(stack.stacked_on)  # Not on one that isn't in the list.
 
     def test_stack_is_shown_once_with_its_merge_order(self) -> None:
         controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,

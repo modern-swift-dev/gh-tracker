@@ -57,6 +57,10 @@ query($ids: [ID!]!, $viewer: String!) {
           comments(first: 100) { nodes { replyTo { id } } }
         }
       }
+      # Each reviewer's verdict, however old: every answer in a thread is a review, so many can hide it above.
+      latestOpinionatedReviews(last: 100) {
+        nodes { author { __typename login } state submittedAt url commit { oid } }
+      }
       # GitHub charges for the most nodes a query could return: these threads are most of its cost.
       reviewThreads(first: 50) {
         totalCount

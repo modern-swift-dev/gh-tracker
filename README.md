@@ -34,7 +34,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 - **Closed or merged PRs are left out:** GitHub's search can still find a PR for a while after it's closed or merged; each PR's own state is checked.
 - **Cut lists say so:**
   - **Review threads:** only the first 50 of a PR are checked, and a badge says when there are more.
-  - **Reviews and comments:** the last 100 reviews, the last 30 of yours and the last 10 comments of a PR are read.
+  - **Reviews and comments:** the last 100 reviews, the last 30 of yours and the last 10 comments of a PR are read. A reviewer's verdict counts however old it is.
   - **Commits:** only the last 100 are read, so the count shows `100+` when your last review is older than those.
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
@@ -89,8 +89,8 @@ The PRs you opened. Each goes into the first section that matches:
 | Needs rebase | it has merge conflicts, branch protection says it's behind its base branch, or it's [still based on a merged PR's branch](#left-on-a-merged-branch) |
 | Checks failing | a CI check run or commit status failed, unless it's approved and GitHub would merge it all the same: then the failing checks are optional, and a badge says so. (Without an approval required, GitHub calls every check optional, so they count.) |
 | Awaiting your reply | someone else spoke last in an unresolved review thread, or the last comment by a person isn't yours, and you neither pushed a commit of your own nor sent a review since. Others' commits don't answer for you, nor does an answer you haven't sent |
-| Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it (bots don't count), it isn't [stacked](#stacks) on another open PR, and auto-merge is off |
-| Waiting on others | none of the above, e.g. reviews pending or checks running. A PR in a **merge queue** is here whatever else it has, unless the queue can't merge it |
+| Ready to merge | GitHub would merge it, it's approved or nobody is still requested to review it (bots don't count), no reviewer's requested changes stand, it isn't [stacked](#stacks) on another open PR, and auto-merge is off |
+| Waiting on others | none of the above, e.g. checks running or reviews pending, also by a reviewer who requested changes and was asked again. A PR in a **merge queue** is here whatever else it has, unless the queue can't merge it |
 | Drafts | it's a draft (checked first) |
 | Snoozed | you [snoozed](#snooze) it. Collapsed |
 
@@ -190,11 +190,11 @@ Each pull request is three lines:
 
 1. Merge status icon, title. Click the title to [review](#reviewing-a-pull-request) the pull request
 2. `owner/repo#number` (just `#number` with one repository picked), which opens it on GitHub, size, author, last update
-3. Comments (and, in My Reviews, unseen commits), labels, then failing checks (My PRs) and a few badges (re-review requested, via team, merge conflicts, draft)
+3. Comments (and, in My Reviews, unseen commits), labels, then failing checks (My PRs) and a few badges (re-review requested, via which of your teams, merge conflicts, draft)
 
 The **size** chip says how many lines the PR changes, added plus deleted: **S** up to 50, **M** up to 250, **L** up to 1,000, **H** (huge) above. Hover it for the exact figures.
 
-In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to one of your teams (any team asked, until your teams are fetched); a review from you answers it, and asking again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all; with nobody asked and no review yet, the badge says **No reviewer asked** and counts from when the PR was opened or marked ready. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists requests to you before requests to your team, then longest wait first; drafts come after them, and requests with failing checks last. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
+In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to one of your teams (any team asked, until your teams are fetched); a review from you answers it, and asking again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all; with nobody asked and no review by a person yet, the badge says **No reviewer asked** and counts from when the PR was opened or marked ready. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists requests to you before requests to your team, then longest wait first; drafts come after them, and requests with failing checks last. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
 
 Two badges in **Review requested** say when your review unblocks more than itself:
 

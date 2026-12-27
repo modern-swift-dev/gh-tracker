@@ -294,6 +294,22 @@
    }
   ]
  },
+ "latestOpinionatedReviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person4"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-12-14T11:45:49Z",
+    "url": "https://github.com/grafana/grafana/pull/139749#pullrequestreview-6329904040",
+    "commit": {
+     "oid": "37ab378371a9fb07b41f2980ea3d64f79ca8167f"
+    }
+   }
+  ]
+ },
  "reviewThreads": {
   "totalCount": 3,
   "nodes": [

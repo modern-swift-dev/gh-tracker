@@ -256,7 +256,7 @@ class _Findings:
     checks_pending: bool
     checks_optional: bool  # GitHub would merge it whatever the checks not passing say.
     queued: bool  # In a merge queue, which merges it on its own.
-    ready: bool  # GitHub would merge it now.
+    ready: bool  # GitHub would merge it now, and nobody's requested changes stand.
     pending_comments: tuple[PendingComment, ...]
     unseen_commits: UnseenCommits | None
 
@@ -274,7 +274,7 @@ def triage(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str] = fro
         size=Size.of(pr),
         merge_status=merge_status,
         merge_reasons=merge_reasons,
-        badges=_badges(pr, role, viewer, found),
+        badges=_badges(pr, role, viewer, teams, found),
         checks_failing=found.checks_failing,
         failed_checks=found.failed_checks,
         unlisted_checks=max(pr.check_count - len(pr.checks), 0),
@@ -309,7 +309,8 @@ def _findings(pr: PullRequest, role: Role, viewer: str) -> _Findings:
         queued=pr.merge_queue is not None and pr.merge_queue.state is not MergeQueueState.UNMERGEABLE,
         ready=not pr.is_draft
         and (pr.merge_state in (MergeState.CLEAN, MergeState.HAS_HOOKS) or checks_optional)
-        and (approved or not pr.review_requests),
+        and (approved or not pr.review_requests)
+        and not any(r.state is ReviewState.CHANGES_REQUESTED for r in pr.verdicts),
         pending_comments=tuple(_pending_comments(pr, role, viewer)),
         unseen_commits=None if role is Role.AUTHOR else _unseen_commits(pr, role),
     )
@@ -350,10 +351,10 @@ def _lane_of_theirs(role: Role, found: _Findings) -> Lane:
     return Lane.FOLLOWING
 
 
-def _badges(pr: PullRequest, role: Role, viewer: str, found: _Findings) -> tuple[Badge, ...]:
+def _badges(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str], found: _Findings) -> tuple[Badge, ...]:
     badges: list[Badge] = []
     if role is Role.REVIEWER:
-        badges.extend(_review_request_badges(pr, viewer))
+        badges.extend(_review_request_badges(pr, viewer, teams))
         if _approval_unblocks(pr, viewer, found):
             tip = (
                 "Approved by others, checks green and no conflicts, yet GitHub still requires a review: probably yours. "
@@ -468,7 +469,9 @@ class Stack:
     @property
     def stacked_on(self) -> StackedOn | None:
         """An open pull request under the bottom one that isn't in the list: the whole stack waits for it."""
-        return self.entries[0].item.pr.stacked_on
+        under = self.entries[0].item.pr.stacked_on
+        # Branches can point at each other in a loop.
+        return None if under is None or any(entry.item.pr.url == under.url for entry in self.entries) else under
 
     @property
     def ready_count(self) -> int:
@@ -554,20 +557,24 @@ def _wait(pr: PullRequest, role: Role, viewer: str, teams: frozenset[str]) -> Wa
     first review. None when no review is awaited."""
     if role is Role.AUTHOR:
         asked = [(r, r.user) for r in pr.review_requests if r.user or r.team]
-        if not asked and any(r.author != viewer for r in pr.latest_reviews):
-            return None  # Reviewed, and nobody asked again.
+        if not asked and any(r.author != viewer and not r.by_bot for r in pr.latest_reviews):
+            return None  # Reviewed by a person, and nobody asked again.
         names = tuple(r.user or r.team or "" for r, _ in asked)
     else:
-        # A team request (team slugs are within the repository's organization) is answered by your review.
-        org = pr.repo.split("/")[0]
-        yours = [r for r in pr.review_requests if r.team and (not teams or f"{org}/{r.team}" in teams)]
-        asked = [(r, viewer) for r in pr.review_requests if r.user == viewer] or [(r, viewer) for r in yours]
+        # A team request is answered by your review.
+        asked = [(r, viewer) for r in pr.review_requests if r.user == viewer] or [(r, viewer) for r in _of_your_teams(pr, teams)]
         names = ()
     readies = [e.at for e in pr.review_timeline if isinstance(e, ReadyForReview)]
     ready = max(readies, default=pr.created_at)
     # No request among the events read (or none you can see): waiting since it was opened or marked ready.
     since = min((_asked_since(pr, request, answered_by, ready) for request, answered_by in asked), default=ready)
     return Wait(since=max(since, ready), on=names)
+
+
+def _of_your_teams(pr: PullRequest, teams: frozenset[str]) -> list[ReviewRequest]:
+    """The review requests to your teams, or to any while yours aren't known."""
+    org = pr.repo.split("/")[0]  # Team slugs are within the repository's organization.
+    return [r for r in pr.review_requests if r.team and (not teams or f"{org}/{r.team}" in teams)]
 
 
 def _asked_since(pr: PullRequest, request: ReviewRequest, answered_by: str | None, ready: datetime) -> datetime:
@@ -745,16 +752,16 @@ def _approval_unblocks(pr: PullRequest, viewer: str, found: _Findings) -> bool:
     )
 
 
-def _review_request_badges(pr: PullRequest, viewer: str) -> list[Badge]:
+def _review_request_badges(pr: PullRequest, viewer: str, teams: frozenset[str]) -> list[Badge]:
     files_url = f"{pr.url}/files"
     badges: list[Badge] = []
-    teams = [r.team for r in pr.review_requests if r.team]
+    asked = _of_your_teams(pr, teams) or [r for r in pr.review_requests if r.team]
     if any(r.user == viewer for r in pr.review_requests):
         # A first request needs no badge: its section already says so.
         if pr.your_last_review:
             badges.append(Badge("Re-review requested", Tone.INFO, files_url))
-    elif teams:
-        badges.append(Badge(f"Via team @{teams[0]}", Tone.INFO, files_url))
+    elif asked:
+        badges.append(Badge(f"Via team @{asked[0].team}", Tone.INFO, files_url))
     if pr.is_draft:
         badges.append(Badge("Draft", Tone.NEUTRAL, pr.url))
     return badges

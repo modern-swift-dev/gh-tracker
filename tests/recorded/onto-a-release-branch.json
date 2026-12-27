@@ -68,6 +68,22 @@
  "yourReviews": {
   "nodes": []
  },
+ "latestOpinionatedReviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person2"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-12-21T23:08:59Z",
+    "url": "https://github.com/radis/radis/pull/1100#pullrequestreview-6450162407",
+    "commit": {
+     "oid": "ee63e36c329b925d63f38b715ed909925b198b41"
+    }
+   }
+  ]
+ },
  "reviewThreads": {
   "totalCount": 0,
   "nodes": []

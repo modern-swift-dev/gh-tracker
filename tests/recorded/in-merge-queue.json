@@ -189,6 +189,22 @@
  "yourReviews": {
   "nodes": []
  },
+ "latestOpinionatedReviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person4"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-10-21T01:33:50Z",
+    "url": "https://github.com/NixOS/nixpkgs/pull/571624#pullrequestreview-5593906276",
+    "commit": {
+     "oid": "017335cb40eafb1a88f4ce6a3c8df9c9c19a0b89"
+    }
+   }
+  ]
+ },
  "reviewThreads": {
   "totalCount": 0,
   "nodes": []

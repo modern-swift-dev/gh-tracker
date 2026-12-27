@@ -619,7 +619,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         ),
         latest_reviews=_last_by_author(reviews),
         your_last_review=next((_review(n) for n in reversed(_nodes(node["yourReviews"])) if n["submittedAt"] and not _only_answers(n)), None),
-        verdicts=_last_by_author(r for r in reviews if r.state is not ReviewState.COMMENTED),
+        verdicts=_last_by_author((*map(_review, _nodes(node["latestOpinionatedReviews"])), *(r for r in reviews if r.state is not ReviewState.COMMENTED))),
         review_threads=tuple(_review_thread(n) for n in _nodes(node["reviewThreads"])),
         review_thread_count=node["reviewThreads"]["totalCount"],
         last_comment=next((c for c in reversed(comments) if c.author is None or not c.author.is_bot), None),
@@ -770,7 +770,7 @@ def _only_answers(review: dict[str, Any]) -> bool:
 
 
 def _last_by_author(reviews: Iterable[Review]) -> tuple[Review, ...]:
-    """Each author's last review; `reviews` are oldest first."""
+    """Each author's last review; each author's `reviews` are oldest first."""
     return tuple({review.author: review for review in reviews}.values())
 
 

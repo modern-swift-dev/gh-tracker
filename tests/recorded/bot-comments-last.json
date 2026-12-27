@@ -308,6 +308,58 @@
    }
   ]
  },
+ "latestOpinionatedReviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person5"
+    },
+    "state": "CHANGES_REQUESTED",
+    "submittedAt": "2026-11-13T10:39:36Z",
+    "url": "https://github.com/home-assistant/core/pull/188683#pullrequestreview-5889563664",
+    "commit": {
+     "oid": "376429a2c6a712be49b19c1afdd6eddb0fbb3cb8"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person4"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-11-13T03:46:49Z",
+    "url": "https://github.com/home-assistant/core/pull/188683#pullrequestreview-5885694464",
+    "commit": {
+     "oid": "376429a2c6a712be49b19c1afdd6eddb0fbb3cb8"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person3"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-11-12T15:17:43Z",
+    "url": "https://github.com/home-assistant/core/pull/188683#pullrequestreview-5876944355",
+    "commit": {
+     "oid": "376429a2c6a712be49b19c1afdd6eddb0fbb3cb8"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person2"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-10-27T19:38:59Z",
+    "url": "https://github.com/home-assistant/core/pull/188683#pullrequestreview-5673192408",
+    "commit": {
+     "oid": "eeeb46ede70dcd1643d7218f8510656f07f6bda7"
+    }
+   }
+  ]
+ },
  "reviewThreads": {
   "totalCount": 1,
   "nodes": [

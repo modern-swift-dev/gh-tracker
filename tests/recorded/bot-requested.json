@@ -235,6 +235,34 @@
  "yourReviews": {
   "nodes": []
  },
+ "latestOpinionatedReviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person2"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-10-01T11:55:15Z",
+    "url": "https://github.com/home-assistant/core/pull/183502#pullrequestreview-5378871441",
+    "commit": {
+     "oid": "2a54a0c008fc81aeb9f6e13474dbdde31f655894"
+    }
+   },
+   {
+    "author": {
+     "__typename": "Bot",
+     "login": "home-assistant"
+    },
+    "state": "CHANGES_REQUESTED",
+    "submittedAt": "2026-09-29T15:06:27Z",
+    "url": "https://github.com/home-assistant/core/pull/183502#pullrequestreview-5354499548",
+    "commit": {
+     "oid": "728cbe5274fec0f1e7346cae646dbe10c2adab51"
+    }
+   }
+  ]
+ },
  "reviewThreads": {
   "totalCount": 5,
   "nodes": [

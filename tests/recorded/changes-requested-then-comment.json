@@ -414,6 +414,34 @@
    }
   ]
  },
+ "latestOpinionatedReviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person4"
+    },
+    "state": "CHANGES_REQUESTED",
+    "submittedAt": "2026-09-25T19:37:08Z",
+    "url": "https://github.com/home-assistant/core/pull/182179#pullrequestreview-5321923029",
+    "commit": {
+     "oid": "203785704d957b10758207acc6ca71aa81201ddf"
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person2"
+    },
+    "state": "APPROVED",
+    "submittedAt": "2026-09-25T18:14:32Z",
+    "url": "https://github.com/home-assistant/core/pull/182179#pullrequestreview-5321095276",
+    "commit": {
+     "oid": "203785704d957b10758207acc6ca71aa81201ddf"
+    }
+   }
+  ]
+ },
  "reviewThreads": {
   "totalCount": 9,
   "nodes": [
