@@ -12,6 +12,7 @@ from ghtracker.model import (
     PullRequestHistory,
     ReadyForReview,
     ReviewRequested,
+    ReviewRequestRemoved,
     ReviewState,
     SubmittedReview,
     TimelineEvent,
@@ -43,6 +44,14 @@ def reviewed_by(login: str, when: datetime, state: ReviewState = ReviewState.COM
 
 def asked(when: datetime, user: str | None = None, team: str | None = None) -> ReviewRequested:
     return ReviewRequested(at=when, user=user, team=team)
+
+
+def withdrawn(when: datetime, user: str | None = None, team: str | None = None) -> ReviewRequestRemoved:
+    return ReviewRequestRemoved(at=when, user=user, team=team)
+
+
+def by_deleted_account(when: datetime, state: ReviewState = ReviewState.COMMENTED) -> SubmittedReview:
+    return SubmittedReview(at=when, author=None, state=state)
 
 
 def history(*events: TimelineEvent, url: str = "https://github.com/acme/app/pull/1", created: datetime = at(1), cut: bool = False,
@@ -117,9 +126,11 @@ class GoalTests(unittest.TestCase):
 
 
     def test_reviews_of_bots_pull_requests_do_not_count(self) -> None:
-        bot = history(reviewed_by(ME, at(16)), author=person("dependabot", ActorKind.BOT))
-        result = stats([bot, history(reviewed_by(ME, at(16)), url="https://github.com/acme/app/pull/2")])
+        bot = history(asked(at(10), user=ME), reviewed_by(ME, at(16), ReviewState.APPROVED), author=person("dependabot", ActorKind.BOT), merged=at(16, 11), cut=True)
+        others = history(asked(at(16, 9), user=ME), reviewed_by(ME, at(16)), url="https://github.com/acme/app/pull/2")
+        result = stats([bot, others])
         self.assertEqual((result.today, result.this_week, result.reviews, result.outcomes), (1, 1, 1, ((Outcome.COMMENTED, 1),)))
+        self.assertEqual(result, stats([others]))
 
 
 class WeeklyShareTests(unittest.TestCase):
@@ -212,6 +223,30 @@ class TurnaroundTests(unittest.TestCase):
         self.assertEqual(hours(result.my_prs), [3, 0.5, 3])
 
 
+    def test_a_withdrawn_request_is_not_waited_for(self) -> None:
+        teams = frozenset({"acme/core"})
+        for user, team in ((ME, None), (None, "acme/core")):
+            with self.subTest(user=user, team=team):
+                again = history(asked(at(1, 9), user, team), withdrawn(at(1, 10), user, team), asked(at(14, 9), user, team), reviewed_by(ME, at(14)))
+                unasked = history(asked(at(1, 9), user, team), withdrawn(at(1, 10), user, team), reviewed_by(ME, at(14)))
+                self.assertEqual(hours(stats([again, unasked], teams=teams).my_reviews), [1])
+        both = history(asked(at(14, 9), user=ME), asked(at(14, 11), team="acme/core"), withdrawn(at(14, 12), user=ME), reviewed_by(ME, at(14, 14)))
+        someone_else_s = history(asked(at(14, 9), user=ME), asked(at(14, 9), user="alice"), withdrawn(at(14, 10), user="alice"), reviewed_by(ME, at(14, 14)))
+        self.assertEqual(hours(stats([both, someone_else_s], teams=teams).my_reviews), [3, 5])
+
+    def test_my_prs_do_not_wait_for_withdrawn_requests(self) -> None:
+        again = history(asked(at(14, 9), user="alice"), withdrawn(at(14, 10), user="alice"), asked(at(14, 12), user="alice"), reviewed_by("alice", at(14, 13)))
+        other = history(asked(at(14, 9), user="alice"), asked(at(14, 11), team="acme/core"), withdrawn(at(14, 12), user="alice"), reviewed_by("bob", at(14, 13)))
+        # Nobody is asked anymore: it waits since it was opened.
+        unasked = history(asked(at(14, 11), user="alice"), withdrawn(at(14, 12), user="alice"), reviewed_by("bob", at(14, 13)), created=at(14, 9))
+        self.assertEqual(hours(stats(authored=[again, other, unasked]).my_prs), [1, 2, 4])
+
+    def test_a_deleted_account_is_somebody_else(self) -> None:
+        mine = history(asked(at(14, 9), user="alice"), by_deleted_account(at(14, 10), ReviewState.APPROVED), reviewed_by("alice", at(14, 12)))
+        result = stats(authored=[mine])
+        self.assertEqual((hours(result.my_prs), result.received), ([1], 2))
+
+
 class GivenAndReceivedTests(unittest.TestCase):
     def test_received_counts_each_reviewer_once_per_pull_request_and_day(self) -> None:
         mine = history(
@@ -290,6 +325,7 @@ class LoadTests(unittest.TestCase):
                     {"__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T10:01:00Z", "requestedReviewer": {"__typename": "User", "login": ME}},
                     {"__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T10:02:00Z", "requestedReviewer": {"__typename": "Team", "combinedSlug": "acme/core"}},
                     {"__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T10:03:00Z", "requestedReviewer": {"__typename": "Bot"}},
+                    {"__typename": "ReviewRequestRemovedEvent", "createdAt": "2026-12-01T10:03:30Z", "requestedReviewer": {"__typename": "Team", "combinedSlug": "acme/core"}},
                     {"__typename": "ReadyForReviewEvent", "createdAt": "2026-12-01T10:04:00Z"},
                     {"__typename": "PullRequestReview", "submittedAt": None, "state": "PENDING", "author": {"__typename": "User", "login": ME}},
                     {"__typename": "PullRequestReview", "submittedAt": "2026-12-01T11:00:00Z", "state": "APPROVED", "author": {"__typename": "User", "login": ME}},
@@ -306,6 +342,7 @@ class LoadTests(unittest.TestCase):
                 ReviewRequested(at=datetime(2026, 12, 1, 10, 1, tzinfo=UTC), user=ME, team=None),
                 ReviewRequested(at=datetime(2026, 12, 1, 10, 2, tzinfo=UTC), user=None, team="acme/core"),
                 ReviewRequested(at=datetime(2026, 12, 1, 10, 3, tzinfo=UTC), user=None, team=None),
+                ReviewRequestRemoved(at=datetime(2026, 12, 1, 10, 3, 30, tzinfo=UTC), user=None, team="acme/core"),
                 ReadyForReview(at=datetime(2026, 12, 1, 10, 4, tzinfo=UTC)),
                 SubmittedReview(at=datetime(2026, 12, 1, 11, tzinfo=UTC), author=person(ME), state=ReviewState.APPROVED),
             ),

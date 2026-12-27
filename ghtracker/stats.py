@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from enum import StrEnum
 
-from .model import PullRequestHistory, ReadyForReview, ReviewRequested, ReviewState, SubmittedReview
+from .model import PullRequestHistory, ReadyForReview, ReviewRequested, ReviewRequestRemoved, ReviewState, SubmittedReview
 
 # Working hours, in the local time zone. Only these count towards a review's waiting time.
 WORKDAY_START = time(9)
@@ -147,6 +147,7 @@ def review_stats(
     which GitHub records as reviews) on the same pull request that day are one review.
     Reviews of bots' pull requests don't count, as those don't count towards the goals either.
     """
+    reviewed = [pr for pr in reviewed if not pr.is_by_bot]
     today = _day(now, tz)
     first_day = today - timedelta(days=days - 1)
     since = _at(first_day, time(0), tz)
@@ -154,8 +155,6 @@ def review_stats(
     # Per pull request and day, the most telling outcome of your reviews that day.
     outcomes: dict[tuple[str, date], Outcome] = {}
     for pr in reviewed:
-        if pr.is_by_bot:
-            continue
         for event in pr.events:
             if isinstance(event, SubmittedReview) and _by_viewer(event, viewer):
                 key = (pr.url, _day(event.at, tz))
@@ -182,10 +181,10 @@ def review_stats(
         my_reviews=tuple(t for pr in reviewed for t in _my_reviews(pr, viewer, teams, tz) if t.reviewed_at >= since),
         received=len(
             {
-                (pr.url, event.author.login.lower(), day)
+                (pr.url, event.author.login.lower() if event.author else None, day)
                 for pr in authored
                 for event in pr.events
-                if isinstance(event, SubmittedReview) and event.author is not None and _by_someone_else(event, viewer)
+                if isinstance(event, SubmittedReview) and _by_someone_else(event, viewer)
                 and first_day <= (day := _day(event.at, tz)) <= today
             }
         ),
@@ -221,30 +220,45 @@ def working_time(start: datetime, end: datetime, tz: tzinfo | None = None) -> ti
 
 def _first_review(pr: PullRequestHistory, viewer: str, tz: tzinfo | None) -> Turnaround | None:
     """Your pull request's wait, from when you asked for a review (else when it was opened or marked ready),
-    until its first review by a person other than you."""
+    until its first review by a person other than you. A request that was withdrawn by then doesn't count."""
     review = next((e for e in pr.events if isinstance(e, SubmittedReview) and _by_someone_else(e, viewer)), None)
     if review is None:
         return None
     before = [e for e in pr.events if e.at <= review.at]
-    asked = next((e.at for e in before if isinstance(e, ReviewRequested) and (e.user or e.team)), None)
+    waiting: dict[str, datetime] = {}
+    for event in before:
+        if isinstance(event, ReviewRequested | ReviewRequestRemoved):
+            _follow(waiting, event)
+    asked = min(waiting.values(), default=None)
     ready = next((e.at for e in reversed(before) if isinstance(e, ReadyForReview)), pr.created_at)
     start = asked or ready
     return Turnaround(pr.url, start, review.at, working_time(start, review.at, tz))
 
 
 def _my_reviews(pr: PullRequestHistory, viewer: str, teams: frozenset[str], tz: tzinfo | None) -> list[Turnaround]:
-    """Each of your reviews that answered a request: from the first request (to you or one of your teams)
-    since your previous review, until this one. Reviews nobody asked of you are left out."""
+    """Each of your reviews that answered a request: from the first request (to you or one of your teams) that wasn't
+    withdrawn since your previous review, until this one. Reviews nobody asked of you are left out."""
     turnarounds = []
-    asked: datetime | None = None
+    waiting: dict[str, datetime] = {}
     for event in pr.events:
-        if isinstance(event, ReviewRequested) and asked is None and (_is(event.user, viewer) or event.team in teams):
-            asked = event.at
+        if isinstance(event, ReviewRequested | ReviewRequestRemoved):
+            if _is(event.user, viewer) or event.team in teams:
+                _follow(waiting, event)
         elif isinstance(event, SubmittedReview) and _by_viewer(event, viewer):
-            if asked is not None:
+            if waiting:
+                asked = min(waiting.values())
                 turnarounds.append(Turnaround(pr.url, asked, event.at, working_time(asked, event.at, tz)))
-            asked = None
+            waiting.clear()
     return turnarounds
+
+
+def _follow(waiting: dict[str, datetime], event: ReviewRequested | ReviewRequestRemoved) -> None:
+    """Keeps `waiting`, when each user or team that is still asked was, up to date. Ignores bots and those you can't see."""
+    if reviewer := event.user or event.team:
+        if isinstance(event, ReviewRequested):
+            waiting.setdefault(reviewer.lower(), event.at)
+        else:
+            waiting.pop(reviewer.lower(), None)
 
 
 def _approved_before(pr: PullRequestHistory, moment: datetime, viewer: str) -> bool:
@@ -262,7 +276,7 @@ def _by_viewer(review: SubmittedReview, viewer: str) -> bool:
 
 
 def _by_someone_else(review: SubmittedReview, viewer: str) -> bool:
-    return review.author is not None and not review.author.is_bot and not _is(review.author.login, viewer)
+    return review.author is None or (not review.author.is_bot and not _is(review.author.login, viewer))  # None once its account is deleted.
 
 
 def _is(login: str | None, viewer: str) -> bool:

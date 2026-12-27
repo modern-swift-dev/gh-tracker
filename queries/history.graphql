@@ -9,11 +9,19 @@ query($q: String!, $endCursor: String) {
         mergedAt
         author { __typename login }
         # Oldest first. Only the first 100 of these events are read; hasNextPage says a pull request was cut short.
-        timelineItems(first: 100, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT, PULL_REQUEST_REVIEW]) {
+        timelineItems(first: 100, itemTypes: [REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, READY_FOR_REVIEW_EVENT, PULL_REQUEST_REVIEW]) {
           pageInfo { hasNextPage }
           nodes {
             __typename
             ... on ReviewRequestedEvent {
+              createdAt
+              requestedReviewer {
+                __typename
+                ... on User { login }
+                ... on Team { combinedSlug }
+              }
+            }
+            ... on ReviewRequestRemovedEvent {
               createdAt
               requestedReviewer {
                 __typename

@@ -438,6 +438,15 @@ class ReviewRequested:
 
 
 @dataclass(frozen=True)
+class ReviewRequestRemoved:
+    """That request was withdrawn. A review answers a request without removing it."""
+
+    at: datetime
+    user: str | None
+    team: str | None
+
+
+@dataclass(frozen=True)
 class ReadyForReview:
     at: datetime
 
@@ -449,7 +458,7 @@ class SubmittedReview:
     state: ReviewState
 
 
-TimelineEvent = ReviewRequested | ReadyForReview | SubmittedReview
+TimelineEvent = ReviewRequested | ReviewRequestRemoved | ReadyForReview | SubmittedReview
 
 
 @dataclass(frozen=True)
@@ -503,10 +512,10 @@ def parse_teams(content: bytes) -> frozenset[str]:
 
 def _event(node: dict[str, Any]) -> TimelineEvent | None:
     match node["__typename"]:
-        case "ReviewRequestedEvent":
+        case "ReviewRequestedEvent" | "ReviewRequestRemovedEvent" as name:
             reviewer = node["requestedReviewer"] or {}
             kind = reviewer.get("__typename")
-            return ReviewRequested(
+            return (ReviewRequested if name == "ReviewRequestedEvent" else ReviewRequestRemoved)(
                 at=_date(node["createdAt"]),
                 user=reviewer.get("login") if kind == "User" else None,
                 team=reviewer.get("combinedSlug") if kind == "Team" else None,
