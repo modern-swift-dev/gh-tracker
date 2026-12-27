@@ -100,7 +100,7 @@ The PRs you opened. Each goes into the first section that matches:
 
 Rows show the **unanswered comments** from others, **failing checks** and the merge status, and a badge when the PR is in a merge queue (with its position) or has auto-merge on.
 
-Once you push commits after a reviewer requested changes, the row offers to **Ask @reviewer to review again**. It asks you to confirm, then requests the review on GitHub. It first checks on GitHub that they weren't asked, and didn't review, in the meantime. Bots aren't asked.
+Once you push commits after a reviewer requested changes, the row offers to **Ask @reviewer to review again**. It asks you to confirm, then requests the review on GitHub, only of those the button names. It first checks on GitHub that they weren't asked, and didn't review, in the meantime. Bots aren't asked.
 
 #### Why a check failed
 
@@ -169,7 +169,7 @@ Rows show the **replies to you**, **unseen commits** and the merge status.
 
 ### Snooze
 
-**Snooze** sets a PR that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you: a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. Snoozes are kept in `build/snoozed.json`, so `make clean` forgets them.
+**Snooze** sets a PR that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you: a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed. What came since the page was loaded, and isn't on it yet, is new too. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. Snoozes are kept in `build/snoozed.json`, so `make clean` forgets them.
 
 ### Notifications
 

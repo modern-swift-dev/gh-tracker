@@ -21,7 +21,7 @@ _OF_COMMENTS = frozenset({Lane.AWAITING_REPLY, Lane.REPLIES})
 
 @dataclass(frozen=True)
 class Snoozed:
-    """What was there when you snoozed a pull request."""
+    """What the page showed of a pull request when you snoozed it."""
 
     reasons: Reasons
     commit: str  # The latest one.
@@ -76,12 +76,13 @@ class Snoozes:
         self._path = path
         self._lock = threading.Lock()
 
-    def snooze(self, item: TriagedPR, items: Sequence[TriagedPR]) -> None:
-        """`items` are all the ones known: snoozes of pull requests that aren't open anymore are forgotten."""
+    def snooze(self, item: TriagedPR, shown: Snoozed, items: Sequence[TriagedPR]) -> None:
+        """`shown` is what you saw: what came since is new. `items` are all the ones known: snoozes of pull requests that
+        aren't open anymore are forgotten."""
         known = {key for one in items for key in (one.pr.id, one.pr.url)}
         with self._lock:
             kept = {key: snoozed for key, snoozed in self._read().items() if key in known and key != item.pr.url}
-            self._write(kept | {item.pr.id: Snoozed.of(item)})
+            self._write(kept | {item.pr.id: shown})
 
     def wake(self, item: TriagedPR) -> None:
         with self._lock:

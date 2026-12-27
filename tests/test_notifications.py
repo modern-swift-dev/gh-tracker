@@ -23,7 +23,7 @@ from ghtracker.server import LocalServer, _handler, keep_fetching
 from ghtracker.snooze import Snoozed
 from ghtracker.watch import Notification
 
-from .review_case import ME, ReviewCase, user
+from .review_case import ME, ReviewCase, shown_by, user
 from .test_triage import actions_check, asking, comment, requested, review, rollup, thread
 
 READY: dict[str, Any] = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
@@ -123,10 +123,10 @@ class NotificationTests(NotificationCase):
         self.mine(commits=red())
         self.fetched()
         address = {"url": "https://github.com/acme/app/pull/1"}
-        self.post("/snooze", address)
+        self.press("snooze")
         self.assertEqual(self.bodies(), [])
         self.assertEqual(self.bodies(headRefOid="c9"), ["Checks failing\nacme/app#1"])
-        self.post("/snooze", address)
+        self.press("snooze")
         self.assertEqual(self.bodies(), [])
         self.post("/wake", address)
         self.assertEqual(self.bodies(), [])  # You did it.
@@ -135,7 +135,7 @@ class NotificationTests(NotificationCase):
         conflict: dict[str, Any] = {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}
         self.mine(commits=red(), **conflict)
         self.fetched()
-        self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/1"})[0], 200)
+        self.assertEqual(self.press("snooze")[0], 200)
         self.assertEqual(self.bodies(**UNKNOWN), [])
         self.assertEqual(self.bodies(**conflict), [])
 
@@ -309,7 +309,7 @@ class SnoozedTests(NotificationCase):
 
     def snoozed(self, number: int = 1) -> None:
         self.fetched()
-        self.assertEqual(self.post("/snooze", {"url": f"https://github.com/acme/app/pull/{number}"}), (200, {}))
+        self.assertEqual(self.press("snooze", number), (200, {}))
         self.assertTrue(self.is_snoozed())
 
     def is_snoozed(self) -> bool:
@@ -483,6 +483,29 @@ class SnoozedTests(NotificationCase):
         self.fetched(2)
         self.snoozed(2)
         self.assert_silent(2, comments={"nodes": [comment("alice")]})  # You deleted your answer.
+
+    def test_what_the_page_did_not_show_yet_ends_it(self) -> None:
+        self.mine(commits=red())
+        for reason, news in (("a comment", {"comments": {"nodes": [comment("alice")]}}), ("a review", {"reviews": {"nodes": [review("alice", "COMMENTED")]}}), ("a push", {"headRefOid": "c9"}), ("a conflict", {"mergeable": "CONFLICTING"})):
+            with self.subTest(reason):
+                self.fetched()
+                page = self.get("/")[1]
+                self.fetched(1, **news)
+                self.assertEqual(self.press("snooze", 1, page), (200, {}))
+                self.assertFalse(self.is_snoozed())
+                self.assertEqual(self.bodies(), [])  # It was told already.
+        self.assertEqual(self.press("snooze"), (200, {}))
+        self.assertTrue(self.is_snoozed())
+
+    def test_a_page_that_does_not_say_what_it_shows_is_out_of_date(self) -> None:
+        self.mine(commits=red())
+        self.fetched()
+        shown = json.loads(shown_by("snooze", "https://github.com/acme/app/pull/1", self.get("/")[1]))
+        changes: tuple[dict[str, Any], ...] = ({"sections": ["none"]}, {"names": 1}, {"last": {"conversation": "soon"}}, {"last": []}, {"last": {"conversation": "2026-12-20"}}, {"unsure": None})
+        for wrong in (None, "", "[]", "{}", "[" * 200_000, *(json.dumps(shown | change) for change in changes)):
+            with self.subTest(wrong):
+                self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/1", "shown": wrong}), (400, {"error": "Stale page: reload it and try again."}))
+        self.assertFalse(self.is_snoozed())
 
     def test_a_snooze_from_the_version_before_holds(self) -> None:
         """It kept a digest of the section, the commit, what waited for you, the reviews and the last request."""

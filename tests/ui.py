@@ -126,6 +126,23 @@ class ListTests(UiCase, MergeCase):
         expect(page.locator(".ask-again")).to_have_count(0)
         self.assertEqual([sent["reviewers"] for sent in self.github.sent], [["alice"]])
 
+    def test_a_page_that_is_behind_acts_on_what_it_shows(self) -> None:
+        page = self.to_ask_again()
+        page.locator("#q").fill("Mine")  # It doesn't reload meanwhile.
+        self.github.nodes[1]["reviews"]["nodes"].append(review("bob", "CHANGES_REQUESTED", on="c1", at="2026-12-02T12:00:00Z"))
+        self.refresh()
+        page.locator(".snooze").click()
+        expect(page.locator(".ask-again")).to_contain_text("@alice, @bob")  # It reloaded.
+        expect(page.locator(".snooze")).to_have_count(1)
+        page.locator("#q").fill("Mine")
+        self.github.nodes[1]["reviews"]["nodes"].append(review("carol", "CHANGES_REQUESTED", on="c1", at="2026-12-02T13:00:00Z"))
+        self.refresh()
+        page.locator(".ask-again").click()
+        expect(page.locator(".ask-again")).to_contain_text("Ask @carol to")
+        self.assertEqual([sent["reviewers"] for sent in self.github.sent], [["alice", "bob"]])
+        page.locator(".snooze").click()
+        expect(page.locator(".wake")).to_have_count(1)
+
     def test_without_gh_tracker_a_button_can_be_used_again(self) -> None:
         self.mine()
         self.refresh()
@@ -251,7 +268,7 @@ class ListTests(UiCase, MergeCase):
                 self.mine()
                 self.refresh()
                 if button == ".wake":
-                    self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/1"})[0], 200)
+                    self.assertEqual(self.press("snooze")[0], 200)
                 page = self.open("/")
                 page.locator("#q").fill("Mine")
                 self.mark(page)
@@ -593,7 +610,7 @@ class OpenListTests(UiCase, FetchCase):
     def test_what_you_do_in_another_tab(self) -> None:
         url = {"url": "https://github.com/acme/app/pull/7"}
         done: dict[str, Callable[[], object]] = {
-            "snooze": lambda: self.post("/snooze", url),
+            "snooze": lambda: self.press("snooze", 7),
             "wake": lambda: self.post("/wake", url),
             "write": lambda: self.write("Why?"),
             "delete": lambda: self.write(""),
@@ -640,7 +657,7 @@ class OpenListTests(UiCase, FetchCase):
         self.store.refresh()
         self.expect_reload()
         expect(self.page.locator(".error")).to_contain_text("no network")
-        self.post("/snooze", {"url": "https://github.com/acme/app/pull/7"})
+        self.press("snooze", 7)
         self.expect_reload()
         expect(self.page.locator(".wake")).to_have_count(1)
 

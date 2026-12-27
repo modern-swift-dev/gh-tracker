@@ -47,7 +47,7 @@ from .render import ASSETS, Controls, render_page, review_path
 from .review import Arrangement, Shown, image_type
 from .review_app import NotSent, PullKey, Reviews
 from .runs import recent_runs
-from .snooze import Snoozes
+from .snooze import Snoozed, Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, merges_by_url, within_window, without_authors, without_failing_checks
 from .unreadable import Unreadable
@@ -674,8 +674,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._json(HTTPStatus.OK, {"message": message})
 
         def _snooze(self, item: TriagedPR, request: dict[str, Any]) -> None:
+            try:
+                shown = Snoozed.read(self._shown(request))
+            except ValueError:
+                self._stale()
+                return
             with app.watch.acting_on([item.pr.url]):
-                app.snoozes.snooze(item, app.store.snapshot().items)
+                app.snoozes.snooze(item, shown, app.store.snapshot().items)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 
@@ -686,12 +691,18 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._json(HTTPStatus.OK, {})
 
         def _ask_again(self, item: TriagedPR, request: dict[str, Any]) -> None:
-            """Asks for another review the reviewers the page offered to ask, unless they've been asked or have
-            reviewed since the last fetch."""
+            """Asks for another review the reviewers the button named, unless they've been asked or have reviewed since."""
+            try:
+                named = self._shown(request)
+            except ValueError:
+                named = None
+            if not isinstance(named, list) or not all(isinstance(login, str) for login in named):
+                self._stale()
+                return
             try:
                 app.store.reread([item.pr.id])
                 current = app.store.snapshot().find(item.pr.url)
-                logins = [login for login in item.ask_again if current is not None and login in current.ask_again]
+                logins = [login for login in (current.ask_again if current else ()) if login in named]
                 if not logins:
                     self._json(HTTPStatus.CONFLICT, {"error": "Nobody left to ask: this changed on GitHub since. Reload the page."})
                     return
@@ -699,6 +710,17 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": f"GitHub can’t be reached: {e}"})
                 return
             self._change(partial(app.reviews.ask_again, item, logins))
+
+        def _shown(self, request: dict[str, Any]) -> Any:
+            """What the row showed, as its button says. Raises ValueError."""
+            try:
+                return json.loads(request["shown"])
+            except (KeyError, TypeError, RecursionError) as error:
+                raise ValueError(request) from error
+
+        def _stale(self) -> None:
+            """The page doesn't say what it shows, as this version's does."""
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "Stale page: reload it and try again."})
 
         def _host_ok(self) -> bool:
             # Rejects DNS-rebinding attacks, where another site's name resolves to 127.0.0.1.

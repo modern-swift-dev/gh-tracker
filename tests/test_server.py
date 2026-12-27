@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -14,6 +15,7 @@ from dataclasses import replace
 from http.client import HTTPConnection
 from pathlib import Path
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from typing import Any
 from unittest import mock
 
@@ -26,7 +28,7 @@ from ghtracker.launch import render_prompt
 from ghtracker.review_app import Reviews
 from ghtracker.runs import prune_runs, recent_runs, record_run
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
-from ghtracker.snooze import Snoozes
+from ghtracker.snooze import Snoozed, Snoozes
 from ghtracker.triage import Lane, Role, TriagedPR, triage
 
 from .test_triage import ME, check_run, comment, commit, make_pr, repository, review, rollup, user
@@ -158,6 +160,15 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(resolve_workdir(template, "acme/app"), fork)
             with self.assertRaises(GitError):
                 resolve_workdir("{oops}", "acme/app")
+
+
+def shown_by(button: str, url: str, page: str) -> str:
+    """What the button says that the pull request's row shows."""
+    match = re.search(rf'data-url="{re.escape(url)}".*?</li>', page, re.DOTALL)
+    assert match is not None
+    shown = re.search(rf'<button[^>]* class="[^"]*\b{button}"[^>]* data-shown="([^"]*)"', match[0])
+    assert shown is not None, match[0]
+    return unescape(shown[1])
 
 
 def _free_port() -> int:
@@ -482,7 +493,7 @@ class ServerTests(unittest.TestCase):
         host = {"Host": f"localhost:{self.port}"}
         self.assertIn('id="lane-ready"', self.request("GET", "/", host)[1])
 
-        self.assertEqual(self.post("/snooze", {"url": url})[0], 200)
+        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, self.request("GET", "/", host)[1])})[0], 200)
         _, body = self.request("GET", "/", host)
         self.assertNotIn('id="lane-ready"', body)
         self.assertIn('id="lane-snoozed"', body)
@@ -505,7 +516,7 @@ class ServerTests(unittest.TestCase):
         host = {"Host": f"localhost:{self.port}"}
         self.assertIn("Ask @alice, @bob to review again", self.request("GET", "/", host)[1])
 
-        body = {"url": "https://github.com/acme/app/pull/1"}
+        body = {"url": "https://github.com/acme/app/pull/1", "shown": '["alice", "bob"]'}
         self.assertEqual(self.post("/ask-again", body)[0], 200)
         self.assertEqual(gh.posted, [("repos/acme/app/pulls/1/requested_reviewers", {"reviewers": ["alice"]})])
         self.assertNotIn("to review again", self.request("GET", "/", host)[1])  # Read again right after.
@@ -789,7 +800,7 @@ class SnoozeTests(unittest.TestCase):
 
             def lane(**overrides: Any) -> Lane:
                 """As snoozed when it was as at first."""
-                snoozes.snooze(item(), [item()])
+                snoozes.snooze(item(), Snoozed.of(item()), [item()])
                 return snoozes.apply(lambda: snapshot_of(item(**overrides))).items[0].lane
 
             self.assertEqual(lane(), Lane.SNOOZED)
@@ -807,8 +818,8 @@ class SnoozeTests(unittest.TestCase):
             path.write_text("{oops")
             snoozes = Snoozes(path)
             self.assertEqual(snoozes.apply(lambda: snapshot_of(one)).items[0].lane, Lane.READY_TO_MERGE)
-            snoozes.snooze(one, [one, two])
-            snoozes.snooze(two, [two])
+            snoozes.snooze(one, Snoozed.of(one), [one, two])
+            snoozes.snooze(two, Snoozed.of(two), [two])
             self.assertEqual(list(json.loads(path.read_text())), ["PR_2"])
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -13,6 +14,7 @@ from .config import Action
 from .drafts import PullDrafts
 from .render_merge import merge_button, move_button
 from .runs import Run
+from .snooze import Snoozed
 from .tips import Tip
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
 from .triage import Badge, FollowWindow, Lane, Merge, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle
@@ -625,7 +627,7 @@ def _snooze(item: TriagedPR) -> str:
     if not item.lane.needs_you:
         return ""
     tip = "Set it aside until there is something new for you: a push, a comment, a review, or another section"
-    return f'<button class="action snooze" type="button" title="{tip}">Snooze</button>'
+    return f'<button class="action snooze" type="button" data-shown="{escape(json.dumps(Snoozed.of(item).saved()))}" title="{tip}">Snooze</button>'
 
 
 def _ask_again(item: TriagedPR) -> str:
@@ -633,7 +635,7 @@ def _ask_again(item: TriagedPR) -> str:
         return ""
     names = ", ".join(f"@{login}" for login in item.ask_again)
     tip = f"You pushed commits since {names} requested changes. Requests another review on GitHub"
-    return f'<button type="button" class="toggle ask-again" data-names="{escape(names)}" title="{escape(tip)}">{_ICON_AGAIN}Ask {escape(names)} to review again</button>'
+    return f'<button type="button" class="toggle ask-again" data-shown="{escape(json.dumps(item.ask_again))}" title="{escape(tip)}">{_ICON_AGAIN}Ask {escape(names)} to review again</button>'
 
 
 def _run_badges(item: TriagedPR, rows: _RowContext) -> str:

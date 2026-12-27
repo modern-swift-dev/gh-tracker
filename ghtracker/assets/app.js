@@ -350,7 +350,7 @@
         if (confirmation && !confirm(confirmation(button, ref))) return;
         button.disabled = true;
         try {
-          await ask(path, { url });
+          await ask(path, { url, shown: button.dataset.shown }); // What the row says may not be so anymore.
           reload();
         } catch (error) {
           whenNotDone(error, button);
@@ -360,7 +360,7 @@
   };
   onRowButton(".snooze", "/snooze", sayNotDone); // GitHub has no part in these two: nothing was read again.
   onRowButton(".wake", "/wake", sayNotDone);
-  onRowButton(".ask-again", "/ask-again", showChange, (button, ref) => `Ask ${button.dataset.names} on GitHub to review ${ref} again?`);
+  onRowButton(".ask-again", "/ask-again", showChange, (button, ref) => `Ask ${JSON.parse(button.dataset.shown).map((login) => `@${login}`).join(", ")} on GitHub to review ${ref} again?`);
 
   for (const button of document.querySelectorAll(".rerun")) {
     button.addEventListener("click", async () => {

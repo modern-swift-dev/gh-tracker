@@ -99,7 +99,7 @@ class AskAgainTests(DraftCase):
         self.refresh()
 
     def ask(self) -> tuple[int, dict[str, Any]]:
-        return self.post("/ask-again", {"url": "https://github.com/acme/app/pull/1"})
+        return self.post("/ask-again", {"url": "https://github.com/acme/app/pull/1", "shown": '["alice"]'})
 
     def test_a_lost_answer_is_not_a_refusal_and_it_is_read_again(self) -> None:
         self.assertIn("Ask @alice to review again", self.get("/")[1])
@@ -118,6 +118,28 @@ class AskAgainTests(DraftCase):
         self.github.refusal = None
         self.assertEqual(self.ask(), (200, {}))
         self.assertEqual(self.github.sent, [{"path": "repos/acme/app/pulls/1/requested_reviewers", "reviewers": ["alice"]}])
+
+
+    def test_only_those_the_page_named_are_asked(self) -> None:
+        def requests(*logins: str) -> dict[str, Any]:
+            return {"nodes": [review(login, "CHANGES_REQUESTED", on="c1") for login in logins]}
+
+        self.assertEqual(self.press("ask-again", page=self.get("/")[1])[0], 200)
+        self.github.sent.clear()
+        self.github.nodes[1] |= {"reviewRequests": asking(), "reviews": requests("alice", "bob")}
+        self.refresh()
+        page = self.get("/")[1]
+        self.assertIn("Ask @alice, @bob to review again", page)
+        self.github.nodes[1] |= {"reviewRequests": asking({"login": "bob"}), "reviews": requests("alice", "bob", "carol")}  # Somebody asked bob since, and carol wants changes too.
+        self.refresh()
+        self.assertEqual(self.press("ask-again", page=page), (200, {}))
+        self.assertEqual([sent["reviewers"] for sent in self.github.sent], [["alice"]])
+
+        self.assertEqual(self.post("/ask-again", {"url": "https://github.com/acme/app/pull/1", "shown": '["mallory", "alice"]'})[0], 409)
+        for wrong in (None, "alice", "{}", '"alice"', "[1]"):
+            with self.subTest(wrong):
+                self.assertEqual(self.post("/ask-again", {"url": "https://github.com/acme/app/pull/1", "shown": wrong}), (400, {"error": "Stale page: reload it and try again."}))
+        self.assertEqual(len(self.github.sent), 1)
 
 
 FAILING: dict[str, Any] = {"commits": rollup("FAILURE", actions_check("test", 9, job=90)), "mergeStateStatus": "BLOCKED"}
@@ -187,7 +209,7 @@ class SilentTests(MergeCase):
             self.assertEqual(self.notified, [])
         passing = {"commits": rollup("SUCCESS", actions_check("test", 7, "SUCCESS"))} | READY
         self.write("rerun", {}, "Ready to merge", comes=passing, commits=rollup("FAILURE", actions_check("test", 7)))
-        self.write("/ask-again", {"url": "https://github.com/acme/app/pull/1"}, comes=FAILING | {"reviews": {"nodes": []}}, reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]})
+        self.write("/ask-again", {"url": "https://github.com/acme/app/pull/1", "shown": '["alice"]'}, comes=FAILING | {"reviews": {"nodes": []}}, reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]})
 
         self.mine(5)
         self.github.nodes[5]["state"] = "MERGED"
