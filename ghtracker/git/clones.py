@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -11,9 +12,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote
 
-from ..commands import run
 from .addresses import github_url, https_address
 from .command import FETCH_TIMEOUT, NO_OBJECT, OWN_KEPT_SECONDS, SUBMODULE, Clone, GitError, call, git
 from .history import commits, has_commit, merge_base
@@ -36,8 +35,9 @@ class PullRef:
 
     @property
     def _base_ref(self) -> str:
-        """Named after what it was fetched from: a pull request can change base branch."""
-        return f"{REFS}/{self.number}/base/{quote(self.base_oid or self.base_branch, safe='')}"
+        """Named after what it was fetched from: a pull request can change base branch. By its hash, as Git makes a file
+        of that name, which a branch's can be too long for."""
+        return f"{REFS}/{self.number}/base/{hashlib.sha256((self.base_oid or self.base_branch).encode()).hexdigest()}"
 
     @property
     def refspecs(self) -> tuple[str, str]:
@@ -69,12 +69,10 @@ class Clones:
         none."""
         try:
             path = resolve_workdir(self._workdir_template, repo)
+            if path and git(yours := Clone(repo, path), "rev-parse", "--is-shallow-repository").strip() == b"false":
+                return _with_promisor(yours)
         except GitError:
-            path = None
-        if path and (path / ".git").exists():
-            clone = Clone(repo, path)
-            if git(clone, "rev-parse", "--is-shallow-repository").strip() == b"false":
-                return _with_promisor(clone)
+            pass  # It is broken, or the setting is wrong.
         own = self._own.get(repo.lower()) or Clone(repo, self._own_dir / f"{repo.lower()}.git", is_own=True)
         if not own.path.is_dir():
             raise GitError(f"There is no clone of {repo} yet.")
@@ -105,17 +103,23 @@ class Clones:
         if tips := self.fetched(clone, pull):
             return tips  # Without waiting for others being fetched.
         with self.fetching(clone.repo):
-            if tips := self.fetched(clone, pull):
-                return tips
-            self._remember(clone.repo)
-            problem = None
-            try:
-                _fetch(clone, pull.refspecs)
-            except GitError as error:
-                problem = str(error)
-            else:
-                _fetch_contents(clone, _tips(clone, [pull]))
-            refs = _refs(clone, pull.number)
+            return self.fetched(clone, pull) or self._pull_now(clone, pull)
+
+    def pull_now(self, clone: Clone, pull: PullRef) -> Tips:
+        """The same, but always fetched: it can have commits that GitHub hadn't when it last gave its head."""
+        with self.fetching(clone.repo):
+            return self._pull_now(clone, pull)
+
+    def _pull_now(self, clone: Clone, pull: PullRef) -> Tips:
+        self._remember(clone.repo)
+        problem = None
+        try:
+            _fetch(clone, pull.refspecs)
+        except GitError as error:
+            problem = str(error)
+        else:
+            _fetch_contents(clone, _tips(clone, [pull]))
+        refs = _refs(clone, pull.number)
         head, base = refs.get(pull._head_ref), refs.get(pull._base_ref)
         if head is None or base is None:
             raise GitError(problem or f"GitHub did not send #{pull.number}.")
@@ -154,8 +158,9 @@ class Clones:
         clone = self.find_or_make(repo) if pulls else self.find(repo)
         with self.fetching(repo):
             refs = _refs(clone)
-            numbers = {str(pull.number) for pull in pulls}
-            _delete_refs(clone, [ref for ref in refs if ref.removeprefix(f"{REFS}/").split("/")[0] not in numbers])
+            numbers, bases = {str(pull.number) for pull in pulls}, {pull._base_ref for pull in pulls}
+            parts = {ref: ref.removeprefix(f"{REFS}/").split("/") for ref in refs}
+            _delete_refs(clone, [ref for ref, (number, kind, *_) in parts.items() if number not in numbers or (kind == "base" and ref not in bases)])
             if not pulls:
                 return
             self._remember(repo)
@@ -221,27 +226,37 @@ class Clones:
 
 
 def resolve_workdir(template: str, repo: str) -> Path | None:
-    """The clone of `repo` named by GHT_WORKDIR, or a sibling clone whose origin is `repo`, if there is one. Raises
-    GitError when the setting is wrong."""
+    """Your clone of `repo`: the one named by GHT_WORKDIR, or else one next to it, if there is one. Raises GitError when
+    the setting is wrong."""
+    if not template:
+        return None
     owner, name = repo.split("/", 1)
     try:
         path = Path(template.format(owner=owner, name=name)).expanduser()
     except (KeyError, IndexError, ValueError) as error:
         raise GitError(f"GHT_WORKDIR={template!r} is invalid; use {{owner}} and {{name}}") from error
-    if path.is_dir():
+    if _remotes_for(path, repo):
         return path
     # The clone may use another directory name (e.g. gh-tracker cloned as ghtracker).
+    of_fork = None
     if path.parent.is_dir():
         for candidate in sorted(path.parent.iterdir()):
-            if (candidate / ".git").exists() and _origin_is(candidate, repo):
+            remotes = _remotes_for(candidate, repo)
+            if "origin" in remotes:
                 return candidate
-    return None
+            if remotes and of_fork is None:
+                of_fork = candidate
+    return of_fork
 
 
-def _origin_is(clone: Path, repo: str) -> bool:
-    result = run(["git", "-C", str(clone), "remote", "get-url", "origin"])
-    pattern = rf"github\.com[:/]{re.escape(repo)}(\.git)?/?$"
-    return result.returncode == 0 and re.search(pattern, os.fsdecode(result.stdout).strip(), re.IGNORECASE) is not None
+def _remotes_for(folder: Path, repo: str) -> set[str]:
+    """The names of a clone's remotes that are `repo`; none too when the folder isn't a clone, or is a broken one. Any
+    host will do: your SSH settings can have another name for github.com."""
+    if not (folder / ".git").exists():
+        return set()
+    # Git would look for a clone in the parent folders, if it wasn't told where.
+    listed = call(Clone(repo, folder), "--git-dir=.git", "remote", "--verbose").stdout.decode(errors="replace")
+    return set(re.findall(rf"^(.+)\t.*[:/]{re.escape(repo)}(?:\.git)?/? \(", listed, re.IGNORECASE | re.MULTILINE))
 
 
 def _make(clone: Clone) -> None:

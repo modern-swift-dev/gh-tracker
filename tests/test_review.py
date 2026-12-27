@@ -178,7 +178,7 @@ class SingleDiffTests(ReviewCase):
         after, index_after, status_after = state()
         self.assertEqual((index_after, status_after), (index, status))
         added = set(after.splitlines()) - set(refs.splitlines())
-        self.assertEqual({line.split("\t")[1] for line in added}, {"refs/gh-tracker/1/head", "refs/gh-tracker/1/base/main"})
+        self.assertEqual({re.sub("/base/.*", "/base", line.split("\t")[1]) for line in added}, {"refs/gh-tracker/1/head", "refs/gh-tracker/1/base"})
         self.assertTrue(set(refs.splitlines()) <= set(after.splitlines()))
         self.assertFalse((self.clone / ".git" / "FETCH_HEAD").exists())
 
@@ -1388,27 +1388,48 @@ class PrefetchTests(ReviewCase):
         self.add_pull(1, "f" * 40)
         self.add_pull(2, self.origin.open_pull(2, self.origin.commit_aside({"new.txt": "x\n"})))
         self.refresh()
-        self.assertEqual(self._refs(), {"2/head", "2/base/main"})
+        self.assertEqual(self._refs(), {"2/head", "2/base"})
 
     def test_pull_requests_that_left_the_page_are_forgotten(self) -> None:
         for number in (1, 2):
             self.add_pull(number, self.origin.open_pull(number, self.origin.commit_aside({f"{number}.txt": "x\n"})))
         self.refresh()
-        self.assertEqual(self._refs(), {"1/head", "1/base/main", "2/head", "2/base/main"})
+        self.assertEqual(self._refs(), {"1/head", "1/base", "2/head", "2/base"})
         self.github.listed["review-requested:@me"].remove(1)
         self.refresh()
-        self.assertEqual(self._refs(), {"2/head", "2/base/main"})
+        self.assertEqual(self._refs(), {"2/head", "2/base"})
         self.github.listed["review-requested:@me"].remove(2)  # The last one of its repository.
         self.refresh()
         self.assertEqual(self._refs(), set())
 
     def test_a_new_base_branch_is_fetched(self) -> None:
-        self.origin.git("branch", "team/next")
-        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})))
+        self.origin.git("switch", "-qc", "team/next")
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit({"next.txt": "x\n"})))
         self.refresh()
+        self.assertIn("next.txt", self.diff(1))
         self.github.nodes[1] |= {"baseRefName": "team/next"}
         self.refresh()
-        self.assertIn("1/base/team%2Fnext", self._refs())
+        self.assertNotIn("next.txt", self.diff(1))
+
+    def test_a_base_branch_with_a_long_name_in_any_alphabet(self) -> None:
+        for number, name in enumerate(("機能" * 41, "a" * 240, "é/" * 60 + "é"), 1):
+            self.origin.git("branch", name)
+            self.add_pull(number, self.origin.open_pull(number, self.origin.commit_aside({f"{number}.txt": "x\n"})), base=name)
+        self.add_pull(9, self.origin.open_pull(9, self.origin.commit_aside({"9.txt": "x\n"})))
+        self.refresh()
+        self.assertEqual(self._refs(), {f"{number}/{kind}" for number in (1, 2, 3, 9) for kind in ("head", "base")})
+        for number in (1, 2, 3, 9):
+            self.assertIn(f"{number}.txt", self.diff(number))
+
+    def test_refs_that_are_no_longer_used_are_deleted(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})))
+        git(self.clone, "update-ref", "refs/gh-tracker/1/base/main", "HEAD")  # As earlier versions named it.
+        git(self.clone, "update-ref", "refs/gh-tracker/1/commit/kept", "HEAD")
+        self.refresh()
+        listed = git(self.clone, "for-each-ref", "--format=%(refname)", "refs/gh-tracker").splitlines()
+        self.assertEqual(len(listed), 3, listed)
+        self.assertNotIn("refs/gh-tracker/1/base/main", listed)
+        self.assertIn("refs/gh-tracker/1/commit/kept", listed)
 
     def test_new_commits_show_only_when_asked(self) -> None:
         first = self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "first\n"}))
@@ -1491,8 +1512,8 @@ class PrefetchTests(ReviewCase):
         return answer
 
     def _refs(self) -> set[str]:
-        """What is kept in your clone for pull requests."""
-        return {line.removeprefix("refs/gh-tracker/") for line in git(self.clone, "for-each-ref", "--format=%(refname)", "refs/gh-tracker").splitlines()}
+        """What is kept in your clone for pull requests, whatever base branches are kept as."""
+        return {re.sub("/base/.*", "/base", line.removeprefix("refs/gh-tracker/")) for line in git(self.clone, "for-each-ref", "--format=%(refname)", "refs/gh-tracker").splitlines()}
 
     @staticmethod
     def _fetches(trace: Path) -> int:

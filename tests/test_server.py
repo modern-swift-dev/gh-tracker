@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -149,6 +150,12 @@ class LaunchTests(unittest.TestCase):
             template = f"{tmp}/{{owner}}/{{name}}"
             self.assertEqual(resolve_workdir(template, "acme/app"), clone)
             self.assertIsNone(resolve_workdir(template, "acme/other"))
+            fork = Path(tmp) / "acme" / "a-fork"  # It comes first, but the other is closer.
+            subprocess.run(["git", "init", "-q", str(fork)], check=True)
+            subprocess.run(["git", "-C", str(fork), "remote", "add", "upstream", "https://github.com/acme/app"], check=True)
+            self.assertEqual(resolve_workdir(template, "acme/app"), clone)
+            shutil.rmtree(clone)
+            self.assertEqual(resolve_workdir(template, "acme/app"), fork)
             with self.assertRaises(GitError):
                 resolve_workdir("{oops}", "acme/app")
 

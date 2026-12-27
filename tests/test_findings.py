@@ -136,7 +136,8 @@ class FindingsTests(DraftCase):
         self.script.with_suffix(".json").unlink()
         self.config = replace(self.config, agents=(Agent("claude", "true"),))
         self.serve()
-        with mock.patch("ghtracker.launch.subprocess.run", return_value=mock.Mock(returncode=0)):
+        with mock.patch("ghtracker.launch.subprocess") as terminal:  # Only there: Git still runs.
+            terminal.run.return_value.returncode = 0
             status, answer = self.post("/launch", {"url": "https://github.com/acme/app/pull/7", "action": "review-pr", "agent": "claude"})
         self.assertEqual(status, 200, answer)
         (script,) = (self.build / "runs").glob("*.command")

@@ -39,7 +39,7 @@ class Worktrees:
         if yours is not None:
             return yours
         clone = self._clones.find_or_make(repo)
-        tips = self._clones.pull(clone, pull)
+        tips = self._clones.pull_now(clone, pull)
         if tips.problem:
             raise GitError(f"Its latest commits can’t be fetched. {tips.problem}")
         self._dir.mkdir(parents=True, exist_ok=True)

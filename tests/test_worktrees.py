@@ -91,6 +91,13 @@ class LaunchTests(WorktreeCase):
         self.assertIn(str(folder), script.with_suffix(".md").read_text())
         self.assertNotEqual(self.folder(), folder)  # Each run has its own.
 
+    def test_a_commit_pushed_since_the_last_fetch_is_there(self) -> None:
+        self.origin.git("switch", "-q", "--detach", self.head)
+        pushed = self.origin.open_pull(1, self.origin.commit({"app.py": "newer\n"}))
+        folder = self.folder()
+        self.assertEqual(git(folder, "rev-parse", "HEAD"), pushed)
+        self.assertEqual((folder / "app.py").read_text(), "newer\n")
+
     def test_your_clone_is_used_when_there_is_one(self) -> None:
         (self.tmp / "elsewhere").rename(self.clone)
         status, answer = self.launch()
@@ -241,6 +248,85 @@ class MakeCleanTests(unittest.TestCase):
         self.assertEqual(self.clean().returncode, 0)
         self.assertFalse((self.folder / "build").exists())
         self.assertEqual(self.clean().returncode, 0)
+
+
+class WorkdirTests(WorktreeCase):
+    """What is in the folder that GHT_WORKDIR gives."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.open(self.origin.commit_aside({"app.py": "new\n"}))
+        self.yours = self.tmp / "elsewhere"
+
+    def check_own_is_used(self) -> None:
+        for _ in range(2):  # Once it is made, too.
+            self.assertIn("app.py", self.diff(1))
+            self.assertEqual((self.folder() / "app.py").read_text(), "new\n")
+        self.assertTrue(self.own.exists())
+
+    def check_yours_is_used(self) -> None:
+        self.refresh()
+        self.assertIn("app.py", self.diff(1))
+        status, answer = self.launch()
+        self.assertEqual(status, 200, answer)
+        self.assertTrue(answer["message"].endswith(f"in {self.clone}"), answer)
+        self.assertEqual(self.folders, [])
+        self.assertIn("refs/gh-tracker/1/head", git(self.clone, "for-each-ref"))
+
+    def test_it_is_not_a_clone(self) -> None:
+        self.clone.mkdir()
+        (self.clone / "notes.txt").write_text("x\n")
+        self.check_own_is_used()
+        self.assertEqual([path.name for path in self.clone.iterdir()], ["notes.txt"])
+
+    def test_it_is_a_clone_of_another_repository(self) -> None:
+        self.github_repo("other/app").commit({"other.txt": "x\n"})
+        git(self.tmp, "clone", "-q", "https://github.com/other/app.git", str(self.clone))
+        self.check_own_is_used()
+        self.refresh()
+        self.assertNotIn("gh-tracker", git(self.clone, "for-each-ref"))
+
+    def test_it_is_a_broken_clone(self) -> None:
+        self.clone.mkdir()
+        (self.clone / ".git").write_text("gitdir: /nowhere\n")
+        self.check_own_is_used()
+
+    def test_it_is_a_broken_clone_inside_a_good_one(self) -> None:
+        self.yours.joinpath(".git").rename(self.clone.parent / ".git")
+        (self.clone / ".git").mkdir(parents=True)
+        self.check_own_is_used()
+        self.assertNotIn("gh-tracker", git(self.clone.parent, "for-each-ref"))
+
+    def test_the_setting_is_empty(self) -> None:
+        self.yours.rename(self.clone)
+        self.config = replace(self.config, workdir_template="")
+        self.serve()
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.clone)
+        self.check_own_is_used()
+        self.assertNotIn("gh-tracker", git(self.clone, "for-each-ref"))
+
+    def test_it_is_a_clone_of_your_fork(self) -> None:
+        self.yours.rename(self.clone)
+        git(self.clone, "remote", "rename", "origin", "upstream")
+        git(self.clone, "remote", "add", "origin", "git@github.com:me/app.git")
+        self.check_yours_is_used()
+
+    def test_its_remote_has_a_host_of_your_ssh_settings(self) -> None:
+        self.yours.rename(self.clone)
+        git(self.clone, "remote", "set-url", "origin", "git@github-work:acme/app.git")
+        self.check_yours_is_used()
+
+    def test_a_broken_clone_does_not_stop_the_cleaning(self) -> None:
+        self.assertTrue(self.own.exists())
+        self.clone.mkdir()
+        (self.clone / ".git").write_text("gitdir: /nowhere\n")
+        for number in range(9):  # Some come after it, in whatever order folders are listed.
+            shutil.copytree(self.own, unused := self.own.with_name(f"unused-{number}.git"))
+            os.utime(unused / "HEAD", (0, 0))
+        self.refresh()
+        self.assertEqual(list(self.own.parent.iterdir()), [self.own])
 
 
 class SubmoduleTests(WorktreeCase):
