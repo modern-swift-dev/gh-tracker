@@ -4,6 +4,7 @@ Everything in a pull request is untrusted: it is escaped, except the HTML GitHub
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
@@ -12,7 +13,8 @@ from mimetypes import guess_type
 from urllib.parse import quote
 
 from .git.command import shown_path
-from .git.diffs import ChangeKind, FileChange, Line, LineKind, Whitespace
+from .git.contents import has_capitals
+from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace
 from .github.details import DetailedPR
 from .model import Actor, CheckOutcome, Place, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
 from .moved import Move, Moves
@@ -404,14 +406,18 @@ def render_file(diff: FileDiff, shown: Shown, arrangement: Arrangement, review: 
     """One file's diff. `review` is the address of the review."""
     file = diff.change
     image = _versions(diff, shown, arrangement, review) if file.is_binary or diff.is_in_lfs or is_image(file) else ""
-    if file.is_binary or diff.is_in_lfs or (image and not diff.parts and not file.hides_whitespace):
+    if file.is_binary or diff.is_in_lfs:
         return image
-    if not diff.parts:
+    note = ""
+    has_changes = any(isinstance(part, Hunk) for part in diff.parts)
+    if not has_changes and (not image or file.hides_whitespace):
         same = file.old_oid == file.new_oid
         text = "Renamed without changes." if same and file.kind is ChangeKind.RENAMED else "Only whitespace changed." if file.hides_whitespace else "No line changed."
-        return f'{image}<p class="note">{text}</p>'
+        note = f'<p class="note">{text}</p>'
+    if not diff.parts:
+        return image + note
     rows = [row for part in diff.parts for row in ([_gap(part)] if isinstance(part, Gap) else _rows(part.lines, arrangement.split, diff.moves))]
-    return f'{image}<div class="code{" split" if arrangement.split else ""}">{_chunks(rows)}</div>'
+    return f'{image}{note}<div class="code{" split" if arrangement.split else ""}">{_chunks(rows)}</div>'
 
 
 def _submodule_versions(file: FileChange) -> str:
@@ -609,8 +615,8 @@ def _match_tag(match: Found) -> str:
 
 
 def _excerpt(line: str, text: str) -> str:
-    """The line from a little before the text found, which is marked."""
-    at = line.find(text) if text in line else line.lower().find(text.lower())
+    """The line from a little before the text found, which is marked. With the same capitals as `search`."""
+    match = re.search(re.escape(text), line, re.NOFLAG if has_capitals(text) else re.IGNORECASE | (re.ASCII if text.isascii() else re.NOFLAG))
+    at, end = match.span() if match else (0, 0)
     start = max(at - _BEFORE_MATCH, 0) if at > _BEFORE_MATCH else len(line) - len(line.lstrip())
-    end = at + len(text)
     return f"{'…' if at > _BEFORE_MATCH else ''}{_text(line[start:at])}<mark>{_text(line[at:end])}</mark>{_text(line[end : end + 200])}"

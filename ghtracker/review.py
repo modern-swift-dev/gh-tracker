@@ -248,7 +248,8 @@ class Gap:
 
 
 def with_gaps(hunks: Sequence[Hunk], line_count: int) -> list[Hunk | Gap]:
-    """The hunks of a file, and what is left out before, between and after them. `line_count` is its new version's."""
+    """The hunks of a file, and what is left out before, between and after them. `line_count` is its new version's. Without
+    hunks, all of it is left out."""
     result: list[Hunk | Gap] = []
     old = new = 1  # The next line of each version.
     for hunk in hunks:
@@ -256,7 +257,7 @@ def with_gaps(hunks: Sequence[Hunk], line_count: int) -> list[Hunk | Gap]:
             result.append(Gap(old, hunk.old_start, new, hunk.new_start - new))
         result.append(hunk)
         old, new = hunk.old_start + hunk.old_count, hunk.new_start + hunk.new_count
-    if hunks and line_count >= new:
+    if line_count >= new:
         result.append(Gap(old, None, new, line_count - new + 1))
     return result
 
@@ -386,15 +387,15 @@ class Found:
 
 def found_lines(files: Sequence[FileChange], in_new: Sequence[Match], in_old: Sequence[Match], hunks: Mapping[str, Sequence[Hunk]]) -> list[Found]:
     """Matches in the new version of the files, and in the lines removed from the old one: the others are in both.
-    In the order of `files`."""
+    Only in `files`, and in their order."""
     lines = {path: [line for hunk in its_hunks for line in hunk.lines if line.kind is not LineKind.CONTEXT] for path, its_hunks in hunks.items()}
     added = {(path, line.new) for path, changed in lines.items() for line in changed if line.new}
     removed = {(path, line.old) for path, changed in lines.items() for line in changed if line.old}
-    new_names = {file.old_path: file.path for file in files}
-    found = [Found(match.path, Side.NEW, match.line, match.text, (match.path, match.line) in added) for match in in_new]
-    for match in in_old:
-        path = new_names[match.path]
-        if (path, match.line) in removed:
-            found.append(Found(path, Side.OLD, match.line, match.text, True))
+    new_names = {file.old_path: file.path for file in files if file.old_oid}  # A new file can have the old name of another.
     order = {file.path: index for index, file in enumerate(files)}
+    found = [Found(match.path, Side.NEW, match.line, match.text, (match.path, match.line) in added) for match in in_new if match.path in order]
+    for match in in_old:
+        path = new_names.get(match.path)
+        if path is not None and (path, match.line) in removed:
+            found.append(Found(path, Side.OLD, match.line, match.text, True))
     return sorted(found, key=lambda match: (order[match.path], match.line, match.side is Side.NEW))

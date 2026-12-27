@@ -60,8 +60,9 @@ def git(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: floa
     return result.stdout
 
 
-def call(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: float = _READ_TIMEOUT, is_local: bool = False, objects: Path | None = None) -> subprocess.CompletedProcess[bytes]:
-    """`is_local` keeps a partial clone from fetching what it lacks. `objects` are another repository's, to read too."""
+def call(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: float = _READ_TIMEOUT, is_local: bool = False, objects: Path | None = None, locale: str = "C") -> subprocess.CompletedProcess[bytes]:
+    """`is_local` keeps a partial clone from fetching what it lacks. `objects` are another repository's, to read too.
+    In the default `locale`, letters with accents are only bytes."""
     settings = [part for setting in (*_SETTINGS, *clone.settings) for part in ("-c", setting)]
     git_dir = ("--git-dir=.",) if clone.is_own else ()  # Your own Git settings can keep it from looking for a bare one.
     environment = {name: value for name, value in os.environ.items() if name not in _DROPPED}
@@ -70,7 +71,7 @@ def call(clone: Clone, *arguments: str | bytes, stdin: bytes = b"", timeout: flo
         "GIT_ASKPASS": "",  # Set but empty: SSH_ASKPASS isn't used either.
         "GIT_ALLOW_PROTOCOL": "https:file",  # SSH could ask for a password or a touch.
         "GIT_OPTIONAL_LOCKS": "0",
-        "LC_ALL": "C",
+        "LC_ALL": locale,
     } | ({"GIT_NO_LAZY_FETCH": "1"} if is_local else {}) | ({"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)} if objects else {})
     try:
         return run(["git", "-C", str(clone.path), *git_dir, *settings, *arguments], stdin, timeout, environment)

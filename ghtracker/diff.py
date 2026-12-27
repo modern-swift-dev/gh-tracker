@@ -165,13 +165,16 @@ class Diff:
         return Folder.tree(reviewed).in_order() if in_tree else in_reading_order(reviewed)
 
     def search(self, text: str, in_tree: bool) -> list[Found]:
-        """Every line of its files that contains the text, on screen or not, in the order of those files."""
+        """Every line of its files that contains the text, on screen or not, in the order of those files. Those kept in Git
+        LFS aren't searched: what the repository has in their place isn't what they contain."""
         files = [file.change for file in self.files(in_tree) if file.change.has_lines]
         in_new = search(self._clone, self.shown.new, [file.path for file in files if file.new_oid], text)
         in_old = search(self._clone, self.shown.old, [file.old_path for file in files if file.old_oid], text)
         named = {match.path for match in (*in_new, *in_old)}
         matching = [file for file in files if file.path in named or file.old_path in named]
-        return found_lines(files, in_new, in_old, hunks(self._clone, self.shown.old, self.shown.new, matching))
+        pointers = lfs_pointers(self._clone, {oid for file in matching for oid in (file.old_oid, file.new_oid) if oid})
+        shown = [file for file in matching if file.old_oid not in pointers and file.new_oid not in pointers]
+        return found_lines(shown, in_new, in_old, self._hunks(shown))
 
     # One file. None when it isn't one of those that differ.
 
@@ -290,7 +293,8 @@ class Diff:
         return {path: its_hunks for hidden, its_files in self._by_whitespace(files).items() for path, its_hunks in hunks(self._clone, self.shown.old, self.shown.new, its_files, hidden).items()}
 
     def _line_count(self, file: FileChange) -> int:
-        if file.new_oid is None or not file.has_lines or not file.lines:
+        """Of its new version, when it can have unchanged ones."""
+        if file.old_oid is None or file.new_oid is None or not file.has_lines:
             return 0
         return len(file_lines(self._clone, file.new_oid))
 

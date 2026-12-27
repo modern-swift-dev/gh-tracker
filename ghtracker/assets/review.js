@@ -526,18 +526,31 @@
   // Searches every file, on screen or not. What is picked shows in the diff.
   const search = $("search");
   const results = $("search-results");
-  let searching = 0;
-  const runSearch = async () => {
-    const id = ++searching; // An answer that comes after a later search's is dropped.
-    const text = $("search-text").value;
-    if (!text.trim() || !main()) return results.replaceChildren();
-    let html;
-    try {
-      html = await (await server.get(`${review}/search?${main().dataset.query}&q=${encodeURIComponent(text)}`)).text();
-    } catch {
-      html = `<p class="none">${SILENT}</p>`;
+  let searched = {}; // The diff and the text last searched for, and when the results show. An answer that comes later is dropped.
+  const runSearch = () => {
+    clearTimeout(searchTimer);
+    const [query, text] = [main()?.dataset.query, $("search-text").value];
+    if (query !== searched.query) results.replaceChildren(); // Their lines are another diff's.
+    if (query !== searched.query || text !== searched.text) {
+      searched = { query, text };
+      searched.done = showResults(searched);
     }
-    if (id !== searching) return;
+    return searched.done;
+  };
+  const showResults = async (asked) => {
+    const { query, text } = asked;
+    if (!text.trim() || !query) return results.replaceChildren();
+    let html = `<p class="none">${SILENT}</p>`;
+    let isAnswered = false;
+    try {
+      const response = await server.get(`${review}/search?${query}&q=${encodeURIComponent(text)}`);
+      html = await response.text();
+      isAnswered = response.ok;
+    } catch {
+      // Said in their place.
+    }
+    if (asked !== searched) return;
+    if (!isAnswered) searched = {}; // Searching for it again tries again.
     results.innerHTML = html;
     pick(results.querySelector("a"));
   };
@@ -548,7 +561,7 @@
     link.scrollIntoView({ block: "nearest" });
   };
   const goToResult = (link) => {
-    if (!link) return;
+    if (!link || !main()) return;
     search.close();
     reveal(fileNamed(link.getAttribute("href").slice(1)), link.dataset.side, Number(link.dataset.line));
   };
@@ -562,6 +575,14 @@
     if (!main()) return;
     search.showModal();
     $("search-text").select();
+    runSearch();
+  };
+  const goToPicked = async () => {
+    const text = $("search-text").value;
+    const done = runSearch(); // The results can still be those of the text before.
+    const asked = searched;
+    await done;
+    if (search.open && asked === searched && text === $("search-text").value) goToResult(results.querySelector("[aria-current]"));
   };
   let searchTimer;
   $("search-text").addEventListener("input", () => {
@@ -572,7 +593,7 @@
     const links = [...results.querySelectorAll("a")];
     const at = links.findIndex((link) => link.hasAttribute("aria-current"));
     if (event.key === "ArrowDown" || event.key === "ArrowUp") pick(links[at + (event.key === "ArrowDown" ? 1 : -1)]);
-    else if (event.key === "Enter") goToResult(links[at]);
+    else if (event.key === "Enter") goToPicked();
     else return;
     event.preventDefault();
   });
@@ -742,6 +763,7 @@
     updateTimes();
     filterCommits();
     listCommits(commitsOpen);
+    if (search.open) runSearch();
     if (!main()) return;
     settle(diff);
     placeBoxes();

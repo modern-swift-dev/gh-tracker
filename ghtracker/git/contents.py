@@ -29,6 +29,11 @@ def file_lines(clone: Clone, oid: str) -> tuple[str, ...]:
     return tuple(decoded(line) for line in lines)
 
 
+def has_capitals(text: str) -> bool:
+    """Whether they matter in a search for it."""
+    return text != text.lower()
+
+
 @dataclass(frozen=True)
 class Match:
     path: str
@@ -37,12 +42,14 @@ class Match:
 
 
 def search(clone: Clone, commit: str, paths: Sequence[str], text: str) -> list[Match]:
-    """The lines of those files that contain the text, as it is: it's no pattern. Capitals only matter when it has some."""
+    """The lines of those files that contain the text, as it is: it's no pattern. Capitals only matter when it has some,
+    also those with accents, which Git only knows of in a UTF-8 locale. For a text without accents, it only takes A to Z
+    for the capitals."""
     matches = []
     for start in range(0, len(paths), MAX_PATHS):
         batch = [path.encode("utf-8", "surrogateescape") for path in paths[start : start + MAX_PATHS]]
-        case = ("-i",) if text == text.lower() else ()
-        result = call(clone, "--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "-I", "-n", "-z", "-F", *case, "-e", text, commit, "--", *batch)
+        case = () if has_capitals(text) else ("-i",)
+        result = call(clone, "--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "-I", "-n", "-z", "-F", *case, "-e", text, commit, "--", *batch, locale="en_US.UTF-8")
         if result.returncode > 1:  # 1 is for no match.
             raise GitError(result.stderr.decode(errors="replace").strip())
         rest = result.stdout

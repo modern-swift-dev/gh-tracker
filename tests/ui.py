@@ -1532,3 +1532,96 @@ class PlaceTests(ReviewUiCase):
         page.keyboard.type("New one")
         expect(page.locator(".draft:not(.lost) .saved")).to_have_text(SAVED)
         self.assertEqual(self.bodies(), ["Old remark", "New one"])
+
+
+class DiffUiCase(ReviewUiCase):
+    def read(self, before: Files, *after: Files) -> Page:
+        """The review of a pull request whose commits do that, once everything was read."""
+        self.origin.commit(before)
+        self.origin.git("switch", "-qc", "feature")
+        for number, files in enumerate(after[:-1], 1):
+            self.origin.commit(files, f"Commit {number}")
+        self.push(after[-1])
+        page = self.open("about:blank")
+        with page.expect_response(re.compile(r"/viewed$")):
+            page.goto("/review/acme/app/7")
+        expect(page.locator(".left-threads")).to_be_visible()
+        expect(page.locator("#general textarea")).to_be_editable()
+        return page
+
+
+class SearchTests(DiffUiCase):
+    def search(self, page: Page, text: str, expected: str | re.Pattern[str]) -> None:
+        """Waits for its only result."""
+        page.keyboard.press("/")
+        page.locator("#search-text").fill(text)
+        expect(page.locator("#search-results a")).to_have_text(expected)
+
+    def test_enter_goes_to_what_you_typed_not_to_the_text_before(self) -> None:
+        page = self.read({"a.txt": "x\n"}, {"a.txt": "alpha\nbeta\nbeta again\n"})
+        self.search(page, "alpha", "alphachanged")
+        page.route("**/search?*", lambda route: None)  # No answer yet.
+        page.locator("#search-text").fill("beta")
+        page.keyboard.press("Enter")
+        expect(page.locator("#search")).to_be_visible()
+        page.unroute("**/search?*")
+        expect(page.locator(".line.at code")).to_have_text("beta")
+        expect(page.locator("#search")).to_be_hidden()
+
+    def test_enter_then_other_text_goes_nowhere(self) -> None:
+        page = self.read({"a.txt": "x\n"}, {"a.txt": "alpha\nbeta\n"})
+        page.keyboard.press("/")
+        page.route("**/search?*q=alpha", lambda route: None)
+        page.locator("#search-text").fill("alpha")
+        page.keyboard.press("Enter")
+        page.locator("#search-text").fill("beta")
+        expect(page.locator("#search-results a")).to_have_text("betachanged")
+        with page.expect_response("**/search?*q=alpha"):
+            page.unroute("**/search?*q=alpha")
+        page.wait_for_timeout(200)
+        expect(page.locator("#search")).to_be_visible()
+
+    def test_enter_never_goes_to_results_that_were_there_before(self) -> None:
+        page = self.read({"a.txt": "x\n"}, {"a.txt": "alpha\nbeta\n"})
+        self.search(page, "alpha", "alphachanged")
+        held: list[Route] = []
+        page.route("**/search?*", held.append)
+        page.locator("#search-text").fill("beta")
+        page.keyboard.press("Enter")
+        with page.expect_request("**/search?*q=betax"):
+            page.keyboard.type("x")
+        with page.expect_request("**/search?*q=beta"):
+            page.keyboard.press("Backspace")
+        held[0].continue_()
+        page.wait_for_timeout(300)
+        expect(page.locator("#search")).to_be_visible()
+        held[-1].continue_()
+        expect(page.locator("#search-results a")).to_have_text("betachanged")
+
+    def test_the_results_are_those_of_the_diff_shown(self) -> None:
+        page = self.read({"a.txt": "x\n", "b.txt": "x\n"}, {"a.txt": "alpha one\n"}, {"b.txt": "alpha two\n"})
+        self.search(page, "alpha one", "alpha onechanged")
+        page.mouse.click(5, 5)  # Outside.
+        page.keyboard.press("K")
+        expect(page.locator(".file")).to_have_count(1)
+        page.keyboard.press("/")
+        expect(page.locator("#search-results")).to_have_text("No match in the files it changes.")
+        page.keyboard.press("Enter")
+        expect(page.locator("#search")).to_be_visible()
+
+    def test_the_diff_that_arrives_while_you_search_is_searched(self) -> None:
+        page = self.read({"a.txt": "x\n", "b.txt": "x\n"}, {"a.txt": "alpha one\n"}, {"b.txt": "alpha two\n"})
+        page.route("**/diff?*", lambda route: None)
+        page.keyboard.press("K")
+        self.search(page, "one", "alpha onechanged")
+        page.unroute("**/diff?*")
+        expect(page.locator("#search-results")).to_have_text("No match in the files it changes.")
+
+    def test_a_result_in_a_file_without_a_changed_line(self) -> None:
+        text = "".join(f"line {number}\n" for number in range(1, 60))
+        page = self.read({"old.txt": f"{text}far away\n", "ws.js": "f(a, b); // right here\n"}, {"old.txt": None, "new.txt": f"{text}far away\n", "ws.js": "f(a,  b); // right here\n"})
+        for words, name in (("far away", "new.txt"), ("right here", "ws.js")):
+            with self.subTest(name):
+                self.search(page, words, re.compile(words))
+                page.keyboard.press("Enter")
+                expect(page.locator(f'.file[data-file="{name}"] .line.at code')).to_contain_text(words)

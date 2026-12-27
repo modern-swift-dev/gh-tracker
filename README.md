@@ -244,7 +244,7 @@ Click a pull request's title, on either view, to open its review: title, checks,
 
 ### The diff
 
-The diff comes from Git on your Mac, not from GitHub. It runs from where the pull request leaves its base branch to its latest commit, so it leaves out what the base branch got since, the pull request's own commits included, and a [stacked](#stacks) pull request shows only its own changes. It shows the changed lines and 3 unchanged ones around them; a row in place of the others says how many are left out. Files that aren't UTF-8 are read as Latin-1.
+The diff comes from Git on your Mac, not from GitHub. It runs from where the pull request leaves its base branch to its latest commit, so it leaves out what the base branch got since, the pull request's own commits included, and a [stacked](#stacks) pull request shows only its own changes. It shows the changed lines and 3 unchanged ones around them; a row in place of the others says how many are left out, also in a file without a changed line, such as a renamed one. Files that aren't UTF-8 are read as Latin-1.
 
 **How much a diff changes picks its layout,** never how many commits it has. Up to 1,000 lines, every file is on one page. Above, you see the list of files and one file at a time, with the next one loaded ahead. `l` switches, for that review in that tab.
 
@@ -279,7 +279,7 @@ A file says when it hides whitespace changes, and the lines counted are those sh
 
 **Code is coloured by its syntax** a moment after the diff shows, by [highlight.js](https://highlightjs.org) in a background thread, which reads both versions of each file whole. It works from patterns, so complex code is sometimes coloured wrongly. These stay plain: folded files until you unfold them, files over 10,000 lines or 2 MB, lines over 1,000 characters, submodules' code, and other languages than Bash, C, C++, C#, CMake, CSS, Dockerfile, Go, Gradle, GraphQL, INI and TOML, Java, JavaScript, JSON, Kotlin, Less, Lua, Makefile, Markdown, Objective-C, Perl, PHP, Python, R, Ruby, Rust, SCSS, SQL, Swift, Terraform and HCL, TypeScript, VB.NET, WebAssembly, XML and HTML, YAML, and Zig. The language comes from the file's name. A few are coloured as the closest of these: Starlark as Python, Vue and Svelte as HTML, fish as Bash, and `.xcconfig` as INI.
 
-**`/` searches the whole pull request:** every line of every file it changes, on screen or not, not only the changed ones, which are marked. The text is taken as it is, and capitals only matter when it has some. Arrows pick a result and `Enter` goes to it.
+**`/` searches the whole pull request:** every line of every file it changes, on screen or not, not only the changed ones, which are marked. The text is taken as it is, and capitals only matter when it has some. Arrows pick a result and `Enter` goes to it. A line is found as the diff shows it: once when only its hidden whitespace changed. Files in Git LFS aren't searched.
 
 ### Images and other binary files
 

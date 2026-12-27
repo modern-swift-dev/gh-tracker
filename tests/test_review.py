@@ -501,6 +501,11 @@ class LfsTests(ReviewCase):
         self.assertEqual(self.content(html, "movie.mp4", "RIGHT"), (200, self.NEW))
         self.assertFalse((self.build / "lfs.git").exists())
 
+    def test_pointers_are_not_searched(self) -> None:
+        html = self.open()
+        self.assertIn("No match", self.get(f"/review/acme/app/1/search?{shown_query(html)}&q=sha256")[1])
+        self.assertIn("text.txt", self.get(f"/review/acme/app/1/search?{shown_query(html)}&q=2")[1])
+
     @unittest.skipUnless(shutil.which("git-lfs"), "needs git-lfs")
     def test_the_others_are_downloaded_and_your_clone_is_left_alone(self) -> None:
         for content in (self.OLD, self.NEW):
@@ -690,6 +695,57 @@ class SearchTests(ReviewCase):
         self.assertEqual(len(self.search("<needle>")), 1)
         self.assertEqual(self.get(f"/review/acme/app/1/search?{self.shown}&q=a%0Ab")[0], 404)
         self.assertEqual(self.get(f"/review/acme/app/1/search?{self.shown}&q=")[0], 404)
+
+    def open_with(self, before: Files, after: Files) -> str:
+        """Another pull request, which does that. Returns its diff."""
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit(before)
+        self.add_pull(3, self.origin.open_pull(3, self.origin.commit_aside(after)))
+        self.refresh()
+        html = self.diff(3)
+        self.shown = shown_query(html)
+        return html
+
+    def test_capitals_of_letters_with_accents(self) -> None:
+        self.open_with({"u.txt": "x\n"}, {"u.txt": "École\nune école\nCAFÉ\n"})
+        self.assertEqual([match[2:4] for match in self.search("école")], [("1", "<mark>École</mark>"), ("2", "une <mark>école</mark>")])
+        self.assertEqual([match[2:4] for match in self.search("École")], [("1", "<mark>École</mark>")])
+        self.assertEqual([match[2:4] for match in self.search("café")], [("3", "<mark>CAFÉ</mark>")])
+
+    def test_what_is_marked_is_what_was_found(self) -> None:
+        self.open_with({"u.txt": "x\n"}, {"u.txt": "İİİİ Needle tail\nİ İstanbul, istanbul\n"})
+        self.assertEqual([match[3] for match in self.search("needle")], ["İİİİ <mark>Needle</mark> tail"])
+        self.assertEqual([match[3] for match in self.search("istanbul")], ["İ İstanbul, <mark>istanbul</mark>"])
+
+    def test_a_line_whose_whitespace_change_is_hidden_is_found_once(self) -> None:
+        self.open_with({"ws.js": "indented();\nold();\n"}, {"ws.js": "  indented();\nnew();\n"})
+        self.assertEqual(self.search("indented"), [("ws.js", "RIGHT", "1", "<mark>indented</mark>();", "")])
+        self.shown += "&whitespace=all"
+        self.assertEqual([match[1::3] for match in self.search("indented")], [("LEFT", "removed"), ("RIGHT", "changed")])
+
+    def test_what_is_found_in_a_file_without_a_changed_line_can_be_shown(self) -> None:
+        text = "".join(f"line {n}\n" for n in range(1, 60)) + "far away\n"
+        run = self.origin.path / "run.sh"
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"old.txt": text, "run.sh": "far away, in a program\n", "ws.js": "f(far, away); // far away\n", "drawing.svg": "<svg>\n<!-- far away -->\n</svg>\n"})
+        self.origin.git("switch", "-qc", "other")
+        self.origin.git("mv", "old.txt", "new.txt")
+        self.origin.git("mv", "drawing.svg", "picture.svg")
+        run.chmod(0o755)
+        self.add_pull(3, self.origin.open_pull(3, self.origin.commit({"ws.js": "f(far,  away); // far away\n"})))
+        self.refresh()
+        html = self.diff(3)
+        self.shown = shown_query(html)
+        found = [(path, line) for path, _, line, _, _ in self.search("far away")]
+        self.assertEqual(found, [("new.txt", "60"), ("picture.svg", "2"), ("run.sh", "1"), ("ws.js", "1")])
+        notes = {"new.txt": "Renamed without changes.", "picture.svg": 'class="images"', "run.sh": "No line changed.", "ws.js": "Only whitespace changed."}
+        for path, line in found:
+            with self.subTest(path):
+                body = self.file(3, html, path)
+                self.assertIn(notes[path], body)
+                self.assertIn('data-new="1"', body)
+                status, lines = self.get(f"/review/acme/app/3/lines?{self.shown}&path={path}&from={line}&count=1")
+                self.assertEqual((status, "far" in lines), (200, True))
 
 
 class TreeTests(ReviewCase):
