@@ -135,6 +135,11 @@ class LaunchTests(unittest.TestCase):
         text = render_prompt("{{repo}}#{{number}} {{title}} on {{head_ref}} in {{workdir}} to {{findings}} {{unknown}}", item, Path("/w"), Path("/r/1.findings"))
         self.assertEqual(text, "acme/app#1 Add $(rm -rf) feature on feature in /w to /r/1.findings {{unknown}}")
 
+    def test_placeholders_in_what_is_filled_in_stay(self) -> None:
+        title = "Document {{workdir}}, {{findings}} and {{title}}"
+        item = triage(make_pr(title=title), Role.AUTHOR, ME)
+        self.assertEqual(render_prompt("{{title}} in {{workdir}}", item, Path("/{{findings}}"), Path("/f")), f"{title} in /{{{{findings}}}}")
+
     def test_workdir_falls_back_to_a_clone_with_another_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             clone = Path(tmp) / "acme" / "application"
@@ -422,6 +427,43 @@ class ServerTests(unittest.TestCase):
         body = self.request("GET", "/", host)[1]
         self.assertNotIn("can’t be read", body)
         self.assertIn('data-action="latin"', body)
+
+    def test_runs_started_in_the_same_second_each_have_their_own_files(self) -> None:
+        nodes = [_pr_node() | {"id": f"PR_{number}", "number": number, "url": f"https://github.com/acme/next.js/pull/{number}", "repository": repository("acme/next.js")} for number in (1, 2)]
+        (self.cache / "authored.json").write_text(json.dumps({"viewer": ME, "pullRequests": nodes}))
+        prompts, runs = self.cache / "prompts", self.cache / "runs"
+        prompts.mkdir()
+        for name in ("fix", "fix.v2"):
+            (prompts / f"{name}.md").write_text(f"{name} {{{{url}}}} to {{{{findings}}}}")
+        self.serve(self.app.store, replace(self.app.config, agents=(Agent("claude", "true"),)))
+        now = datetime.now(UTC)
+        old = runs / "20261220-101010-fix-acme-next.command"  # As named before: without the number.
+        runs.mkdir()
+        record_run(old, "https://github.com/acme/next.js/pull/1", "Old", "claude", now, self.cache)
+
+        started = [(name, f"https://github.com/acme/next.js/pull/{number}") for name in ("fix", "fix.v2") for number in (1, 2) for _ in range(2)]
+        opened: list[Path] = []
+
+        def open_terminal(command: list[str], **_: Any) -> mock.Mock:
+            opened.append(Path(command[1]))
+            return mock.Mock(returncode=0)
+
+        with (mock.patch.object(Reviews, "workdir", return_value=self.cache), mock.patch("ghtracker.launch.datetime", mock.Mock(now=lambda zone: now)),
+              mock.patch("ghtracker.launch.subprocess.run", side_effect=open_terminal)):
+            for name, url in started:
+                status, body = self.post("/launch", {"url": url, "action": name, "agent": "claude"})
+                self.assertEqual(status, 200, body)
+        self.assertEqual(len(set(opened)), len(started))
+        by_id = {run.id: run for run in recent_runs(runs, now)}
+        for (name, url), script in zip(started, opened, strict=True):
+            run = by_id.pop(script.name.removesuffix(".command"))
+            prompt = script.with_name(f"{run.id}.md")
+            self.assertEqual(prompt.read_text(), f"{name} {url} to {run.findings}")
+            self.assertIn(str(prompt), script.read_text())
+            self.assertEqual((run.url, run.action, run.findings.name), (url, name, f"{run.id}.findings"))
+            self.assertTrue(os.access(script, os.X_OK))
+        (left,) = by_id.values()
+        self.assertEqual((left.action, left.findings), ("Old", old.with_name("20261220-101010-fix-acme-next.findings")))
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, str]:
         return self.request("POST", path, {"Host": f"127.0.0.1:{self.port}", TOKEN_HEADER: "secret"}, body)

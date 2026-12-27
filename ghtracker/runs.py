@@ -59,8 +59,9 @@ def prune_runs(runs_dir: Path, now: datetime) -> None:
     """Deletes the files of runs that ended and are older than two weeks, records or not."""
     running = {run.id for run in _all_runs(runs_dir) if run.is_running}
     for path in runs_dir.iterdir() if runs_dir.is_dir() else ():
-        if path.stem not in running and now.timestamp() - path.stat().st_mtime > _KEPT.total_seconds():
-            path.unlink()
+        with suppress(FileNotFoundError):  # Another run that starts now can have deleted it.
+            if path.stem not in running and now.timestamp() - path.stat().st_mtime > _KEPT.total_seconds():
+                path.unlink()
 
 
 def _all_runs(runs_dir: Path) -> list[Run]:

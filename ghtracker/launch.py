@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shlex
 import subprocess
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,36 +25,43 @@ def launch(action: Action, agent: Agent, item: TriagedPR, workdir: Path, runs_di
 
     now = datetime.now(UTC)
     stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
-    base = runs_dir / f"{stamp}-{action.id}-{pr.repo.replace('/', '-')}-{pr.number}"
-    prompt_file = base.with_suffix(".md")
-    script = base.with_suffix(".command")
     try:
         prune_runs(runs_dir, now)
         runs_dir.mkdir(parents=True, exist_ok=True)
-        prompt_file.write_text(render_prompt(action.prompt, item, workdir, findings_path(script)))
-        # The prompt reaches the agent through an environment variable, so text from GitHub
-        # (titles, branch names) is never parsed by the shell.
-        script.write_text(
-            "#!/bin/zsh\n"
-            f"cd -- {shlex.quote(str(workdir))} || exit 1\n"
-            f"export GHT_PROMPT_FILE={shlex.quote(str(prompt_file))}\n"
-            'export GHT_PROMPT="$(cat "$GHT_PROMPT_FILE")"\n'
-            f"print -r -- {shlex.quote(f'▶ {action.label} · {agent.name} · {pr.repo}#{pr.number} · {workdir}')}\n"
-            f"{agent.command}\n"
-        )
-        script.chmod(0o755)
-        record_run(script, pr.url, action.label, agent.name, now, workdir)  # First: once the agent started, nothing can fail.
-
-        # macOS opens .command files in the default terminal app.
-        result = subprocess.run(["open", str(script)], capture_output=True, text=True)
-        if result.returncode != 0:
-            raise LaunchError(f"Could not open a terminal: {result.stderr.strip()}")
+        # A name that no other run has: two can start in the same second.
+        created, name = tempfile.mkstemp(prefix=f"{stamp}-{action.id}-{pr.repo.replace('/', '-')}-{pr.number}-", suffix=".command", dir=runs_dir)
+        os.close(created)
+        script = Path(name)
+        try:
+            _start(script, action, agent, item, workdir, now)
+        except Exception:
+            delete_run(script)
+            raise
     except OSError as error:
-        delete_run(script)
         raise LaunchError(f"Could not start the agent: {error}") from error
-    except LaunchError:
-        delete_run(script)
-        raise
+
+
+def _start(script: Path, action: Action, agent: Agent, item: TriagedPR, workdir: Path, now: datetime) -> None:
+    pr = item.pr
+    prompt_file = script.with_suffix(".md")
+    prompt_file.write_text(render_prompt(action.prompt, item, workdir, findings_path(script)))
+    # The prompt reaches the agent through an environment variable, so text from GitHub
+    # (titles, branch names) is never parsed by the shell.
+    script.write_text(
+        "#!/bin/zsh\n"
+        f"cd -- {shlex.quote(str(workdir))} || exit 1\n"
+        f"export GHT_PROMPT_FILE={shlex.quote(str(prompt_file))}\n"
+        'export GHT_PROMPT="$(cat "$GHT_PROMPT_FILE")"\n'
+        f"print -r -- {shlex.quote(f'▶ {action.label} · {agent.name} · {pr.repo}#{pr.number} · {workdir}')}\n"
+        f"{agent.command}\n"
+    )
+    script.chmod(0o755)
+    record_run(script, pr.url, action.label, agent.name, now, workdir)  # First: once the agent started, nothing can fail.
+
+    # macOS opens .command files in the default terminal app.
+    result = subprocess.run(["open", str(script)], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise LaunchError(f"Could not open a terminal: {result.stderr.strip()}")
 
 
 def open_in_editor(path: Path) -> None:
@@ -74,6 +84,5 @@ def render_prompt(template: str, item: TriagedPR, workdir: Path, findings: Path)
         "workdir": str(workdir),
         "findings": str(findings),
     }
-    for key, value in values.items():
-        template = template.replace("{{" + key + "}}", value)
-    return template
+    # All at once: a title can have placeholders too, which are only text.
+    return re.sub(r"\{\{(\w+)\}\}", lambda placeholder: values.get(placeholder[1], placeholder[0]), template)

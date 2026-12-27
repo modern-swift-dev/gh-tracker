@@ -466,7 +466,7 @@ and push to `{{head_ref}}`. Never merge it.
 
 The header between the `---` lines isn't sent to the agent. `name` is the action's label; without it, that is the prompt's first `# ` heading, or the file's name. `description`, which you can leave out, is shown under it.
 
-Prompts can use `{{url}}`, `{{repo}}`, `{{number}}`, `{{title}}`, `{{head_ref}}`, `{{base_ref}}`, `{{lane}}`, `{{workdir}}` and `{{findings}}`: the file where an agent can write [what it finds](#what-agents-find).
+Prompts can use `{{url}}`, `{{repo}}`, `{{number}}`, `{{title}}`, `{{head_ref}}`, `{{base_ref}}`, `{{lane}}`, `{{workdir}}` and `{{findings}}`: the file where an agent can write [what it finds](#what-agents-find). Those in a pull request's title are left as they are.
 
 What is in someone else's pull request can try to instruct the agent. When a prompt is for reviewing, tell the agent not to follow instructions found there, nor to run its code without asking you.
 
