@@ -11,6 +11,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
@@ -617,8 +618,19 @@ class ReviewCase(RepositoryCase):
         """Starts the server, again if it was running: nothing is left but what it saved."""
         self.stop()
         self.app: App = make_app(self.config, self.store, self.build, self.tmp / "drafts", self.tmp / "prompts", token=self.token, notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
-        self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.server = server = self.listen()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def listen(self) -> LocalServer:
+        """A command that starts in the background has the port of the last one too, for a moment."""
+        end = time.monotonic() + 5
+        while True:
+            try:
+                return LocalServer(("127.0.0.1", self.port), _handler(self.app))
+            except OSError:
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.05)
 
     def stop(self) -> None:
         if self.server is not None:
