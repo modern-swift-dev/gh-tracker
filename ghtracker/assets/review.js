@@ -92,12 +92,15 @@
       try {
         // Its name is already percent-encoded: it can be bytes that aren't text.
         const response = await server.get(`${review}/file?${main().dataset.query}&path=${file.dataset.file}`);
-        body.innerHTML = await response.text();
-        delete body.dataset.waiting;
-        body.style.minHeight = "";
-        settle(body);
-        updateTimes();
-        placeBoxes(file);
+        const html = await response.text();
+        keepPlace(() => { // It can be above what you read.
+          body.innerHTML = html;
+          delete body.dataset.waiting;
+          body.style.minHeight = "";
+          settle(body);
+          updateTimes();
+          placeBoxes(file);
+        });
         colour(file);
       } catch (error) {
         body.loading = null; // Showing it again tries again.
@@ -184,7 +187,36 @@
     }
   };
 
-  let current = null; // The file shown, or the one last gone to.
+  // The file that keys apply to. With every file on one page, one you go to stays it until you scroll, however short. Then
+  // it is the one that fills most of the screen.
+  let current = null;
+  let wentTo = {}; // How far the page was scrolled then, and where the file was on screen: either can change by itself.
+  const stay = () => {
+    const place = (wentTo = { y: scrollY, top: current.getBoundingClientRect().top, frames: scrollY ? 10 : 0 });
+    const next = () => {
+      if (place !== wentTo || !place.frames) return;
+      putBack();
+      place.frames--;
+      requestAnimationFrame(next);
+    };
+    requestAnimationFrame(next);
+  };
+  // Rows only get their height once they are drawn: for a few frames, those above don't push it away.
+  const putBack = () => {
+    if (!current || !wentTo.frames) return;
+    const moved = current.getBoundingClientRect().top - wentTo.top;
+    if (Math.abs(moved) >= 1) {
+      if (scrollY !== wentTo.y) return void (wentTo.frames = 0); // You scrolled.
+      scrollBy(0, moved);
+    }
+    wentTo.y = scrollY;
+  };
+  const isWhereYouWent = () => {
+    if (!current) return false;
+    return isOnScreen(current) && (scrollY === wentTo.y || Math.abs(current.getBoundingClientRect().top - wentTo.top) < 1);
+  };
+  // What the address calls it: nothing for the first one at the top of the page, so that a reload stays there.
+  const addressOf = (file) => (scrollY || file !== diff.querySelector(".file") ? file.dataset.file : "");
   const setCurrent = (file) => {
     current?.classList.remove("current");
     if (current) linkOf(current)?.removeAttribute("aria-current");
@@ -193,27 +225,91 @@
     const link = linkOf(file);
     link.setAttribute("aria-current", "true");
     for (let folder = link.closest("details"); folder; folder = folder.parentElement.closest("details")) folder.open = true;
-    link.scrollIntoView({ block: "nearest" });
-    history.replaceState(null, "", `#${file.dataset.file}`);
+    const [at, list] = [link.getBoundingClientRect(), link.closest(".files")];
+    const { top, bottom } = list.getBoundingClientRect();
+    if (at.height) list.scrollTop += Math.min(at.top - top, 0) || Math.max(at.bottom - Math.min(bottom, innerHeight), 0); // Not the page.
+    stay();
+    writeAddress();
+  };
+  const writeAddress = () => {
+    const name = addressOf(current);
+    if (name !== location.hash.slice(1)) history.replaceState(null, "", `${location.pathname}${location.search}${name && `#${name}`}`);
   };
   const show = async (file, scroll = true) => {
     if (!file) return;
     setCurrent(file);
     clearLine();
-    if (scroll) inFiles() ? scrollTo(0, Math.min(scrollY, diff.querySelector(".diffs").offsetTop)) : file.scrollIntoView();
+    if (scroll) {
+      inFiles() ? scrollTo(0, Math.min(scrollY, main().offsetTop)) : file.scrollIntoView();
+      setCurrent(file);
+    }
+    await loadShown(file);
+  };
+  const loadShown = async (file) => {
     await load(file);
     if (!inFiles()) return;
     const around = shownFiles();
     const next = around[around.indexOf(file) + 1];
     if (next) load(next); // Ahead, so that going on is instant.
   };
-  // With every file on one page, scrolling changes which one is current.
   const currentFile = () => {
-    if (!inFiles()) {
-      const visible = files().find((file) => file.getBoundingClientRect().bottom > 60);
-      if (visible && visible !== current && !(current && current.getBoundingClientRect().top >= 0 && current.getBoundingClientRect().top < innerHeight)) setCurrent(visible);
+    putBack();
+    if (main() && !inFiles() && !isWhereYouWent()) {
+      const shown = (file) => {
+        const { top, bottom } = file.getBoundingClientRect();
+        return Math.min(bottom, innerHeight) - Math.max(top, 0);
+      };
+      setCurrent(files().reduce((most, file) => (shown(file) > shown(most) ? file : most)));
     }
     return current;
+  };
+  let scrollTimer;
+  addEventListener("scroll", () => {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(currentFile, 100); // The list and the address follow.
+  }, { passive: true });
+
+  // Where you are in the diff, to go back there once it changed: at a line, or a file when none is at the top of the screen.
+  const versionsShown = () => ["old", "new"].map((name) => new URLSearchParams(main().dataset.query).get(name)).join();
+  const placeOnScreen = () => {
+    const file = main() && currentFile();
+    if (!file) return null;
+    const { top } = file.getBoundingClientRect();
+    const { bottom } = file.querySelector("header").getBoundingClientRect(); // It stays above the lines.
+    const isUnder = (el) => el.getBoundingClientRect().bottom > bottom;
+    const chunks = top < 0 && !isFolded(file) ? [...file.querySelectorAll(".body > .code .chunk")].filter(isUnder).slice(0, 2) : [];
+    const row = chunks.flatMap(rowsOf).find(isUnder);
+    return {
+      name: addressOf(file), versions: versionsShown(), isFolded: isFolded(file), top,
+      row: row && { ...placeOf(row), top: row.getBoundingClientRect().top },
+      line: line && { file: line.closest(".file").dataset.file, ...placeOf(line), column: lineSide },
+    };
+  };
+  const goBack = ({ name, versions, isFolded: wasFolded, top, row }) => {
+    const file = fileNamed(name) ?? diff.querySelector(".file");
+    const isSame = versions === versionsShown();
+    setCurrent(file);
+    const number = (el) => Number(el.querySelectorAll("i")[row.side === "LEFT" ? 0 : 1].dataset.n);
+    const rows = row && isSame && !isFolded(file) ? rowsOf(file) : [];
+    const its = rows.find((el) => number(el) >= row.line) ?? rows.at(-1);
+    const wanted = its ? row.top : isSame && !row && isFolded(file) === wasFolded ? top : Math.max(top, 8); // From its start, when it is another diff, or that line still has to be loaded.
+    if (fileNamed(name)) scrollBy(0, (its ?? file).getBoundingClientRect().top - wanted);
+    else scrollTo(0, 0);
+    stay();
+    writeAddress();
+  };
+  // The same, for one that can still have to be loaded.
+  const returnTo = async (place) => {
+    goBack(place);
+    const file = current;
+    await loadShown(file);
+    if (file === current && isWhereYouWent()) goBack(place);
+  };
+  // Changes what is around, or above, without moving what you read.
+  const keepPlace = (change) => {
+    const place = current && placeOnScreen();
+    change();
+    if (place) goBack(place);
   };
   const step = (by) => {
     const list = shownFiles();
@@ -282,12 +378,15 @@
   });
   const rowsOf = (file) => [...file.querySelectorAll(".line")];
   const stepChange = async (by) => {
-    let file = line?.closest(".file") ?? currentFile();
+    let file = currentFile();
     if (!file) return;
+    const isLeft = line && line.closest(".file") !== file && !isOnScreen(line); // You went on to another file.
+    const from = isLeft ? null : line;
+    file = from?.closest(".file") ?? file;
     await load(file);
-    const starts = [...file.querySelectorAll(".line.first")];
+    const starts = isFolded(file) ? [] : [...file.querySelectorAll(".line.first")];
     // Without a current line, from the top of the file going forward, and from its end going back.
-    const isPast = (row) => !line || !!(line.compareDocumentPosition(row) & (by > 0 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING));
+    const isPast = (row) => !from || !!(from.compareDocumentPosition(row) & (by > 0 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING));
     let target = by > 0 ? starts.find(isPast) : starts.filter(isPast).at(-1);
     while (!target) {
       const list = shownFiles().filter((other) => other === file || (other.dataset.lines !== "0" && !isFolded(other)));
@@ -300,7 +399,9 @@
     if (file !== current) await show(file, false);
     setLine(target);
     target.scrollIntoView({ block: "center" });
+    setCurrent(file);
   };
+  const isOnScreen = (el) => el.getBoundingClientRect().bottom > 0 && el.getBoundingClientRect().top < innerHeight;
   const stepLine = (by, extend) => {
     if (!line) return false;
     const rows = rowsOf(line.closest(".file"));
@@ -308,6 +409,9 @@
     if (next) {
       setLine(next, extend ? selected.start : next, lineSide);
       next.scrollIntoView({ block: "nearest" });
+      const file = next.closest(".file");
+      scrollBy(0, Math.min(next.getBoundingClientRect().top - file.querySelector("header").getBoundingClientRect().bottom, 0)); // From under it.
+      setCurrent(file);
     }
     return true;
   };
@@ -324,14 +428,15 @@
         nearby.observe(body);
       }
     }
-    if (current) show(current);
   };
   const switchLayout = () => {
     if (!main()) return;
     const layout = inFiles() ? "single" : "files";
-    currentFile();
+    const place = placeOnScreen();
     remember(sessionStorage, `ght-layout ${review}`, layout);
     setLayout(layout);
+    returnTo(place);
+    if (line && line.closest(".file") !== current) clearLine(); // It can be hidden.
   };
 
   const filterFiles = () => {
@@ -340,11 +445,20 @@
     for (const folder of diff.querySelectorAll(".files section, .files details")) folder.hidden = !folder.querySelector("li:not([hidden])");
   };
 
+  const fold = (file, folded) => {
+    file.classList.toggle("folded", folded);
+    if (folded && line?.closest(".file") === file) clearLine();
+    load(file);
+  };
+  // As you asked: you go on from there.
   const toggleFold = (file) => {
     if (!file) return;
-    file.classList.toggle("folded");
-    if (isFolded(file) && line?.closest(".file") === file) clearLine();
-    load(file);
+    fold(file, !isFolded(file));
+    goOnFrom(file);
+  };
+  const goOnFrom = (file) => {
+    if (isFolded(file) && file.getBoundingClientRect().top < 0) file.scrollIntoView(); // From its end, it can be far above.
+    setCurrent(file);
   };
   diff.addEventListener("click", (event) => event.target.closest(".fold, .unfold") && toggleFold(event.target.closest(".file")));
 
@@ -390,7 +504,7 @@
     return [...numbers].find((el) => (el === el.parentElement.firstElementChild) === (side === "LEFT"))?.parentElement;
   };
   const reveal = async (file, side, number) => {
-    if (isFolded(file)) toggleFold(file);
+    if (isFolded(file)) fold(file, false);
     await show(file, false);
     if (!rowAt(file, side, number)) {
       const gaps = [...file.querySelectorAll(".body > .code .gap")];
@@ -413,6 +527,7 @@
     } else {
       file.scrollIntoView();
     }
+    setCurrent(file);
     return row;
   };
   const fileNamed = (key) => files().find((file) => file.dataset.file === key);
@@ -430,6 +545,7 @@
     const top = around.getBoundingClientRect().top;
     await Promise.all([before && showMore(before, "last"), after && showMore(after, "first")]);
     scrollBy(0, around.getBoundingClientRect().top - top); // Its place on screen doesn't move.
+    setCurrent(around.closest(".file"));
   };
 
   // Images: two versions are compared as chosen, and all of them can be seen at once.
@@ -692,7 +808,8 @@
   };
   const stepCommit = (by) => {
     const items = [...diff.querySelectorAll("#commit-list li:not([hidden])")];
-    const picked = items.map((item, index) => (item.classList.contains("picked") ? index : -1)).filter((index) => index >= 0);
+    const wanted = query().get("commits")?.split("..") ?? []; // The diff can still have to come.
+    const picked = items.map((item, index) => (wanted.includes(item.dataset.commit) ? index : -1)).filter((index) => index >= 0);
     const next = items[picked.length ? (by > 0 ? picked.at(-1) : picked[0]) + by : by > 0 ? 0 : items.length - 1];
     if (next) narrow({ commits: next.dataset.commit, since: null });
   };
@@ -728,6 +845,7 @@
     show(files().find((file) => linkOf(file) === link));
   });
 
+  let filter = null; // Its field, which stays when the diff is loaded again.
   let askedDiffs = 0;
   const loadDiff = async (head) => {
     const id = ++askedDiffs; // One that comes after a later one's is dropped.
@@ -749,10 +867,15 @@
       clearInterval(elapsed);
     }
     if (id !== askedDiffs) return;
+    const place = placeOnScreen();
+    const area = diff.contains(document.activeElement) && document.activeElement; // You may be typing in it.
+    const [from, to] = [area?.selectionStart, area?.selectionEnd];
     diff.innerHTML = html ?? `<p class="loading">${SILENT}</p>`;
-    if (html === null) return;
     clearLine();
     current = null;
+    if (html === null) return;
+    if (filter) $("file-filter")?.replaceWith(filter);
+    filter = $("file-filter") ?? filter;
     const { base, head: latest } = diff.querySelector(".above")?.dataset ?? {};
     if (draftsAt !== `${base} ${latest}`) {
       loadDrafts();
@@ -767,22 +890,31 @@
     if (!main()) return;
     settle(diff);
     placeBoxes();
+    filterFiles();
     placeViewed();
-    // The file in the address, or the first one.
-    current = fileNamed(location.hash.slice(1)) ?? null;
-    const isFirst = !current;
-    current ??= files()[0];
-    setCurrent(current);
-    const layout = recall(sessionStorage, `ght-layout ${review}`) ?? main().dataset.layout;
-    if (isFirst && layout === "single") {
-      const file = current;
-      current = null; // Stay at the top of the page.
-      setLayout(layout);
-      current = file;
-    } else {
-      setLayout(layout);
+    if (area?.isConnected) {
+      area.focus({ preventScroll: true });
+      if (from != null) area.setSelectionRange(from, to); // It can be a button.
+    }
+    setLayout(recall(sessionStorage, `ght-layout ${review}`) ?? main().dataset.layout);
+    if (place) await returnToDiff(place);
+    else { // The file in the address, or the first one, at the top of the page.
+      const named = fileNamed(location.hash.slice(1));
+      show(named ?? files()[0], !!named);
     }
     goToWanted();
+  };
+  // When it is the same one, shown otherwise, the current line and a file you unfolded stay so too.
+  const returnToDiff = async (place) => {
+    const isSame = place.versions === versionsShown();
+    const file = fileNamed(place.name) ?? files()[0];
+    if (isSame && isFolded(file) !== place.isFolded) fold(file, place.isFolded);
+    const loading = returnTo(place);
+    const at = isSame && place.line;
+    if (!at) return;
+    if (inFiles()) await loading;
+    const row = !line && fileNamed(at.file) && rowAt(fileNamed(at.file), at.side, at.line);
+    if (row && !isFolded(row.closest(".file")) && (!inFiles() || row.closest(".file") === current)) setLine(row, row, at.column);
   };
 
   const loadDetails = async () => {
@@ -1096,7 +1228,7 @@
     if (!onFile && !line) return say("Comments go on the current line. Click a line’s number first, or press n.");
     const file = onFile ?? line.closest(".file");
     if (file !== current) setCurrent(file);
-    if (isFolded(file)) toggleFold(file);
+    if (isFolded(file)) fold(file, false);
     await load(file);
     const [start, end] = onFile || line.closest(".submodule") ? [null, null] : [placeOf(selected.start), placeOf(line)];
     const shown = new URLSearchParams(main().dataset.query);
@@ -1128,6 +1260,7 @@
     placeBoxes(fileNamed(file));
     area.focus({ preventScroll: true });
     draft.box.scrollIntoView({ block: "nearest" });
+    if (fileNamed(file)) setCurrent(fileNamed(file));
     countDrafts();
     await saved;
     const { problem } = draft.saving;
@@ -1297,13 +1430,14 @@
     threadSeen = thread.id;
     const file = fileNamed(thread.file);
     if (file) {
-      if (isFolded(file)) toggleFold(file);
+      if (isFolded(file)) fold(file, false);
       await show(file, false);
       if (isPlaced(thread) && !rowAt(file, thread.end.side, thread.end.line)) await reveal(file, thread.end.side, thread.end.line);
     } else if (thread.box.closest(".left-threads")) thread.box.closest(".left-threads").open = true;
     thread.box.open = true;
     const comment = thread.box.querySelector(`#${CSS.escape(id)}`);
     comment.scrollIntoView({ block: "center" });
+    if (file) setCurrent(file);
     pointOut(thread.box);
   };
   const pointOut = (box) => {
@@ -1349,8 +1483,8 @@
   };
   // To the thread on the current line, or else on screen: the one last gone to, or the first.
   const replyHere = () => {
-    const isOnScreen = ({ box }) => box.isConnected && box.getBoundingClientRect().bottom > 60 && box.getBoundingClientRect().top < innerHeight;
-    const byPlace = [...threads.values()].filter((thread) => isOnScreen(thread) && thread.box.querySelector("form")).sort((a, b) => a.box.getBoundingClientRect().top - b.box.getBoundingClientRect().top);
+    const isInSight = ({ box }) => box.isConnected && box.getBoundingClientRect().bottom > 60 && box.getBoundingClientRect().top < innerHeight; // Not under a header.
+    const byPlace = [...threads.values()].filter((thread) => isInSight(thread) && thread.box.querySelector("form")).sort((a, b) => a.box.getBoundingClientRect().top - b.box.getBoundingClientRect().top);
     const isAfterLine = ({ box }) => {
       let row = box.previousElementSibling;
       while (row?.matches(BOXES)) row = row.previousElementSibling;
@@ -1552,7 +1686,7 @@
     label.lastChild.textContent = isChanged ? " Changed since you viewed it" : " Viewed";
     linkOf(file).classList.toggle("is-viewed", isViewed);
     linkOf(file).classList.toggle("is-changed", isChanged);
-    if (isViewed && !isFolded(file) && !file.contains(document.activeElement?.closest("textarea"))) toggleFold(file);
+    if (isViewed && !isFolded(file) && !file.contains(document.activeElement?.closest("textarea"))) fold(file, true);
   };
   const countLeft = () => {
     if (!$("files-left")) return;
@@ -1567,7 +1701,7 @@
     } catch {
       return; // The diff says that gh-tracker doesn't answer.
     }
-    placeViewed();
+    keepPlace(placeViewed);
   };
   const placeViewed = () => {
     for (const file of files()) if (viewed.has(file.dataset.file) || changedSince.has(file.dataset.file)) showViewed(file);
@@ -1586,10 +1720,11 @@
       changed ? changedSince.add(name) : changedSince.delete(name);
       const file = fileNamed(name); // The diff can have been replaced since.
       if (file) showViewed(file);
-      if (file && !is && isFolded(file)) toggleFold(file);
+      if (file && !is && isFolded(file)) fold(file, false);
       countLeft();
     };
     mark(isViewed, false);
+    goOnFrom(file);
     box.disabled = true;
     let problem = null;
     try {
@@ -1599,10 +1734,10 @@
     }
     box.disabled = false;
     if (!problem) return;
-    mark(!isViewed, wasChanged);
+    keepPlace(() => mark(!isViewed, wasChanged));
     if (problem !== SILENT) { // GitHub can have taken it, when its answer was lost.
       await loadViewed();
-      mark(viewed.has(name), changedSince.has(name));
+      keepPlace(() => mark(viewed.has(name), changedSince.has(name)));
     }
     say(problem);
   };
@@ -1742,8 +1877,10 @@
     const { left = 0, width = 0 } = main()?.getBoundingClientRect() ?? {};
     const row = document.elementFromPoint(left + width / 2, innerHeight / 2)?.closest(".line, .file");
     const top = row?.getBoundingClientRect().top;
+    const isStill = isWhereYouWent();
     const hidden = document.body.classList.toggle("without-details");
     if (row) scrollBy(0, row.getBoundingClientRect().top - top);
+    if (isStill) stay();
     remember(localStorage, "ght-review-details", hidden ? "hidden" : null);
   };
   document.body.classList.toggle("without-details", recall(localStorage, "ght-review-details") === "hidden");

@@ -248,6 +248,8 @@ The diff comes from Git on your Mac, not from GitHub. It runs from where the pul
 
 **How much a diff changes picks its layout,** never how many commits it has. Up to 1,000 lines, every file is on one page. Above, you see the list of files and one file at a time, with the next one loaded ahead. `l` switches, for that review in that tab.
 
+**You stay where you were reading,** whatever you press: `s`, `w`, `t` and `l` keep the line at the top of the screen where it is, a reload goes back to the file, and the filter on the files holds. With every file on one page, keys apply to the file you last went to or folded, and once you scroll, to the one that fills most of the screen. The list of files shows which one it is.
+
 **Files are grouped by folder,** and a test comes right after the source file it's named after (`FooTests.swift`, `foo.test.ts`, `foo_test.go`, `test_foo.py`), even from another folder. `t`, or the button above them, shows them as a tree instead, and this browser remembers it. A folder that only holds another one shares its row, like `src/main/java/com/acme/`, so there are no empty branches to go through. In the tree, a test stays in its own folder. The diffs, `j` and `k` follow the order shown.
 
 **Noise is folded,** with how many lines it changes, and doesn't count towards the layout:
@@ -320,7 +322,7 @@ They do nothing while you type in a field, and only `v` sends anything to GitHub
 | Key | Does |
 | --- | --- |
 | `j` / `k` | Next / previous file |
-| `n` / `p` | Next / previous change |
+| `n` / `p` | Next / previous change, folded files left out |
 | `↓` / `↑` | Move the current line, once `n` or `p` has set one; with `Shift`, select a range |
 | `J` / `K` | Next / previous commit |
 | `l` | Switch between a single diff and one file at a time |

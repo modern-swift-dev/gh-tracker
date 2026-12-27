@@ -1542,6 +1542,9 @@ class DiffUiCase(ReviewUiCase):
         for number, files in enumerate(after[:-1], 1):
             self.origin.commit(files, f"Commit {number}")
         self.push(after[-1])
+        return self.review_again()
+
+    def review_again(self) -> Page:
         page = self.open("about:blank")
         with page.expect_response(re.compile(r"/viewed$")):
             page.goto("/review/acme/app/7")
@@ -1625,3 +1628,247 @@ class SearchTests(DiffUiCase):
                 self.search(page, words, re.compile(words))
                 page.keyboard.press("Enter")
                 expect(page.locator(f'.file[data-file="{name}"] .line.at code')).to_contain_text(words)
+
+
+def long(name: str, lines: int = 150) -> str:
+    """Taller than the window, by default."""
+    return "".join(f"{name} {number}\n" for number in range(1, lines + 1))
+
+
+LONG: Files = {f"f{number}.txt": long(f"f{number}") for number in range(1, 6)}  # Few enough lines for a single page.
+# From 1 to 60, with 6 changes that are far from each other.
+EDITED, EDITS = long("line", 60), re.sub(r"(line \d*0)\n", r"\1 changed\n", long("line", 60))
+
+
+class ReadingTests(DiffUiCase):
+    """Whatever you press, you stay where you were reading, and keys apply to the file you're looking at."""
+
+    def top(self, page: Page, name: str) -> float:
+        """Where a file starts, from the top of the window."""
+        return float(page.locator(f'.file[data-file="{name}"]').evaluate("file => file.getBoundingClientRect().top"))
+
+    def line(self, page: Page, name: str, number: int) -> Locator:
+        return page.locator(f'.file[data-file="{name}"] .line:has(i:last-of-type[data-n="{number}"])')
+
+    def scroll(self, page: Page, name: str, number: int, to: int = 60) -> None:
+        """As with a trackpad: that line gets that far from the top of the window."""
+        self.line(page, name, number).evaluate("(row, to) => scrollBy(0, row.getBoundingClientRect().top - to)", to)
+        page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+    def current(self, page: Page) -> str:
+        return str(page.locator(".files [aria-current]").get_attribute("title"))
+
+    def reload(self, page: Page, key: str) -> None:
+        """What a key does to the whole diff, or a reload, once it is done."""
+        page.evaluate("document.querySelector('.diffs').id = 'old'")
+        if key == "reload":
+            page.wait_for_timeout(300)  # You look at it for a moment.
+            page.reload()
+        else:
+            page.keyboard.press(key)
+        if key == "l":
+            page.evaluate("document.querySelector('.diffs').id = ''")
+        expect(page.locator(".diffs:not(#old) .file").first).to_be_attached()
+        page.wait_for_timeout(300)
+
+    def assert_on_screen(self, page: Page, name: str) -> None:
+        self.assertTrue(-1 <= self.top(page, name) < 600, self.top(page, name))
+
+    def test_folding_a_file_from_its_end(self) -> None:
+        self.read({}, LONG)
+        for key, onward in (("e", "j"), ("v", "j"), ("e", "n"), ("v", "n")):
+            with self.subTest(key=key, onward=onward):
+                self.github.viewed_files.clear()
+                page = self.review_again()
+                self.scroll(page, "f2.txt", 125)
+                page.keyboard.press(key)
+                expect(page.locator('.file[data-file="f2.txt"]')).to_have_class(re.compile("folded"))
+                self.assert_on_screen(page, "f2.txt")
+                self.assert_on_screen(page, "f3.txt")
+                page.keyboard.press(onward)
+                expect(page.locator(".files [aria-current]")).to_have_attribute("title", "f3.txt")
+                self.assert_on_screen(page, "f3.txt")
+                if onward == "n":
+                    expect(self.line(page, "f3.txt", 1)).to_have_class(re.compile(r"\bat\b"))
+
+    def test_the_line_you_read_stays_where_it_is(self) -> None:
+        page = self.read({}, LONG)
+        for key in ("s", "w", "t", "l", "l", "s"):
+            with self.subTest(key):
+                self.scroll(page, "f4.txt", 100)
+                self.reload(page, key)
+                self.assertAlmostEqual(self.line(page, "f4.txt", 100).evaluate("row => row.getBoundingClientRect().top"), 60, delta=3)
+                self.assertEqual(self.current(page), "f4.txt")
+
+    def test_so_it_does_with_a_button_in_use(self) -> None:
+        page = self.read({}, LONG)
+        for key in ("s", "l"):
+            with self.subTest(key):
+                page.locator(".left-threads > summary").click()
+                self.scroll(page, "f4.txt", 100)
+                self.reload(page, key)
+                self.assertAlmostEqual(self.line(page, "f4.txt", 100).evaluate("row => row.getBoundingClientRect().top"), 60, delta=3)
+                self.assertEqual(self.current(page), "f4.txt")
+
+    def test_so_it_does_in_a_file_that_loads_after_the_page(self) -> None:
+        names = ("f1.txt", "f2.txt", "f3.txt")
+        page = self.read({name: long("old", 300) for name in names}, {name: long("new", 300) for name in names})
+        page.keyboard.press("l")
+        for key in ("s", "w", "s"):  # Side by side, it has half as many rows.
+            with self.subTest(key):
+                expect(self.line(page, "f1.txt", 250)).to_be_attached()
+                self.scroll(page, "f1.txt", 250)
+                self.reload(page, key)
+                self.assertAlmostEqual(self.line(page, "f1.txt", 250).evaluate("row => row.getBoundingClientRect().top"), 60, delta=3)
+                self.assertEqual(self.current(page), "f1.txt")
+
+    def test_a_reload_keeps_the_file_you_scrolled_to(self) -> None:
+        page = self.read({}, LONG)
+        self.scroll(page, "f4.txt", 100)
+        self.reload(page, "reload")
+        self.assertEqual(self.current(page), "f4.txt")
+        self.assert_on_screen(page, "f4.txt")
+
+    def test_a_page_you_did_not_touch_stays_at_its_top(self) -> None:
+        page = self.read({}, LONG)
+        for key in ("s", "w", "t", "reload", "l", "s", "l", "reload"):
+            with self.subTest(key):
+                self.reload(page, key)
+                self.assertEqual(page.evaluate("scrollY"), 0)
+                self.assertEqual(self.current(page), "f1.txt")
+
+    def test_the_file_that_fills_the_screen_is_current(self) -> None:
+        page = self.read({}, LONG | {"z.txt": "short\n"})
+        page.keyboard.press("j")
+        page.keyboard.press("j")
+        self.scroll(page, "f2.txt", 125)
+        page.keyboard.press("C")
+        expect(page.locator('.file[data-file="f2.txt"] .draft')).to_be_visible()
+        page.keyboard.press("Escape")
+        self.scroll(page, "f3.txt", 1, to=690)
+        page.keyboard.press("v")
+        expect(page.locator(".is-viewed")).to_have_text("f2.txt")
+        for _ in range(4):
+            page.keyboard.press("j")
+        page.wait_for_timeout(300)  # Its lines came.
+        page.keyboard.press("v")
+        expect(page.locator(".is-viewed")).to_have_text(["f2.txt", "z.txt"])
+        expect(page.locator(".viewed input:disabled")).to_have_count(0)
+        self.assertEqual([sent["path"] for sent in self.github.sent], ["f2.txt", "z.txt"])
+
+    def test_short_files_are_gone_through_one_by_one(self) -> None:
+        page = self.read({}, {f"s{number}.txt": "short\n" for number in range(1, 7)})
+        seen = [self.current(page)]
+        for key in "jjjjjkk":
+            page.keyboard.press(key)
+            page.wait_for_timeout(150)
+            seen.append(self.current(page))
+        self.assertEqual([name[:2] for name in seen], ["s1", "s2", "s3", "s4", "s5", "s6", "s5", "s4"])
+
+    def test_a_short_file_stays_current_while_those_above_load(self) -> None:
+        files: Files = dict.fromkeys(LONG, long("words " * 60, 250))  # Lines that take several rows.
+        page = self.read({}, files | {"z.txt": "short\n"})
+        held: list[Route] = []
+        page.route("**/file?*", held.append)
+        page.keyboard.press("l")
+        for _ in range(5):
+            page.keyboard.press("j")
+        self.assertEqual(self.current(page), "z.txt")
+        page.unroute("**/file?*")
+        expect(self.line(page, "f5.txt", 250)).to_be_visible()
+        page.wait_for_timeout(300)
+        page.keyboard.press("e")
+        expect(page.locator(".file.folded")).to_have_attribute("data-file", "z.txt")
+
+    def test_the_list_shows_the_file_you_scroll_to(self) -> None:
+        page = self.read({}, LONG)
+        self.scroll(page, "f3.txt", 100)
+        expect(page.locator(".files [aria-current]")).to_have_attribute("title", "f3.txt")
+
+    def test_changes_of_folded_files_are_skipped(self) -> None:
+        page = self.read({name: EDITED for name in ("a.txt", "b.txt", "c.txt")}, {name: EDITS for name in ("a.txt", "b.txt", "c.txt")})
+        for layout in ("single", "files"):
+            with self.subTest(layout):
+                expect(page.locator(f'.diffs[data-layout="{layout}"]')).to_be_attached()
+                page.keyboard.press("n")
+                page.keyboard.press("n")
+                expect(page.locator(".line.at code")).to_have_text("line 20")
+                page.keyboard.press("j")
+                expect(page.locator(".files [aria-current]")).to_have_attribute("title", "b.txt")
+                page.keyboard.press("e")
+                page.keyboard.press("n")
+                expect(page.locator(".line.at")).to_be_visible()
+                self.assertEqual(self.current(page), "c.txt")
+                page.keyboard.press("k")
+                page.keyboard.press("p")
+                expect(page.locator('.file[data-file="a.txt"] .line.at')).to_be_visible()
+                page.keyboard.press("j")
+                page.keyboard.press("e")
+                page.keyboard.press("k")
+                page.keyboard.press("l")
+
+    def test_the_current_line_is_never_under_the_header(self) -> None:
+        name = "/".join(["a_folder_with_a_long_name"] * 12) + "/f.txt"
+        page = self.read({}, {name: long("line"), "short.txt": long("short")})
+        for file in (name.replace("/", "%2F"), "short.txt"):
+            with self.subTest(file):
+                self.scroll(page, file, 100, to=300)
+                self.line(page, file, 100).locator("i").last.click()
+                for _ in range(30):
+                    page.keyboard.press("ArrowUp")
+                    line, header = (page.locator(selector).evaluate("el => [el.getBoundingClientRect().top, el.getBoundingClientRect().bottom]") for selector in (".line.at", f'.file[data-file="{file}"] > header'))
+                    self.assertGreaterEqual(line[0], header[1] - 0.5)
+
+    def test_the_current_line_stays_current(self) -> None:
+        page = self.read({"a.txt": EDITED}, {"a.txt": EDITS})
+        for _ in range(3):
+            page.keyboard.press("n")
+        self.reload(page, "s")
+        page.keyboard.press("n")
+        expect(self.line(page, "a.txt", 40)).to_have_class(re.compile(r"\bat\b"))
+
+    def test_the_filter_holds(self) -> None:
+        page = self.read({}, {"f1.txt": "1\n"}, {"f2.txt": "2\n", "g.txt": "2\n"})
+        page.keyboard.press("f")
+        page.keyboard.type("f")
+        page.keyboard.press("Enter")
+        for key, left in (("s", 2), ("w", 2), ("t", 2), ("K", 1), ("K", 1)):
+            with self.subTest(key):
+                self.reload(page, key)
+                expect(page.locator("#file-filter")).to_have_value("f")
+                expect(page.locator(".files li:not([hidden])")).to_have_count(left)
+
+    def test_you_go_on_typing_in_the_filter_while_the_diff_arrives(self) -> None:
+        page = self.read({}, LONG)
+        page.route("**/diff?*", lambda route: None)
+        page.keyboard.press("s")
+        page.keyboard.press("f")
+        page.keyboard.type("f")
+        page.unroute("**/diff?*")
+        expect(page.locator(".line.pair").first).to_be_attached()
+        page.keyboard.type("4")
+        expect(page.locator("#file-filter")).to_have_value("f4")
+        expect(page.locator(".files li:not([hidden])")).to_have_count(1)
+
+    def test_going_through_commits_quickly(self) -> None:
+        commits: list[Files] = [{"a.txt": f"{number}\n"} for number in range(1, 6)]
+        page = self.read({}, *commits)
+        summary = page.locator(".commits .summary")
+        for key, times, at in (("J", 3, "Commit 3 of 5"), ("K", 2, "Commit 1 of 5"), ("J", 1, "Commit 2 of 5")):
+            page.evaluate(f"for (let at = 0; at < {times}; at++) document.body.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', bubbles: true }}))")
+            expect(summary).to_contain_text(at)
+
+    def test_marks_that_arrive_late_leave_you_where_you_read(self) -> None:
+        self.read({}, LONG)
+        self.github.viewed_files = {name: "VIEWED" for name in ("f1.txt", "f2.txt")}
+        page = self.open("about:blank")
+        page.route("**/viewed", lambda route: None)
+        page.goto("/review/acme/app/7")
+        expect(page.locator(".file").first).to_be_visible()
+        page.evaluate("document.documentElement.style.overflowAnchor = 'none'")  # As in browsers that don't make up for it.
+        self.scroll(page, "f4.txt", 100)
+        page.unroute("**/viewed")
+        expect(page.locator(".file.folded")).to_have_count(2)
+        page.wait_for_timeout(200)
+        self.assertAlmostEqual(self.line(page, "f4.txt", 100).evaluate("row => row.getBoundingClientRect().top"), 60, delta=3)
+        self.assertEqual(self.current(page), "f4.txt")
