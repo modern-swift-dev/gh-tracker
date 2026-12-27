@@ -312,9 +312,9 @@ def _view(value: str) -> View:
 def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     """The page, from the cache. Requires app.store.has_cache()."""
     stamp = app.store.stamp
-    snapshot = app.store.snapshot()
+    snapshot = app.snoozes.apply(app.store.snapshot)
     now = datetime.now(UTC)
-    listed = windowed = within_window(app.snoozes.apply(snapshot.items), query.window, now)
+    listed = windowed = within_window(snapshot.items, query.window, now)
     if query.hide_failing:
         windowed = without_failing_checks(windowed)
     in_view = [item for item in windowed if item.lane.view is query.view]
@@ -368,7 +368,7 @@ def _notifications_problem(app: App) -> str:
 
 def _waiting_for_review(app: App) -> list[TriagedPR]:
     """In the page's order."""
-    return [item for item in app.snoozes.apply(app.store.snapshot().items) if item.lane is Lane.REVIEW_REQUESTED]
+    return [item for item in app.snoozes.apply(app.store.snapshot).items if item.lane is Lane.REVIEW_REQUESTED]
 
 
 def _following(items: Sequence[TriagedPR], url: str) -> list[TriagedPR]:
@@ -681,7 +681,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
 
         def _wake(self, item: TriagedPR, request: dict[str, Any]) -> None:
             with app.watch.acting_on([item.pr.url]):
-                app.snoozes.wake(item.pr.url)
+                app.snoozes.wake(item)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 

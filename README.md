@@ -169,7 +169,7 @@ Rows show the **replies to you**, **unseen commits** and the merge status.
 
 ### Snooze
 
-**Snooze** sets a PR that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you: a push, a comment waiting for you, a review, a new review request, or a reason to be in another section. Bots' comments and labels don't bring it back. **Unsnooze** does it at once. Snoozes are kept in `build/snoozed.json`, so `make clean` forgets them.
+**Snooze** sets a PR that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you: a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. Snoozes are kept in `build/snoozed.json`, so `make clean` forgets them.
 
 ### Notifications
 
@@ -545,6 +545,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/unreadable.py`: why one of your files can't be read
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
 - `ghtracker/snooze.py`: the PRs you snoozed
+- `ghtracker/news.py`: what was said and asked on a PR already, to tell what is new
 - `ghtracker/watch.py`: notices the PRs that newly need you after a fetch
 - `ghtracker/notifier.py` and `ghtracker/notifier/`: the app that shows notifications, and what compiles and starts it
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums

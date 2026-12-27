@@ -323,6 +323,11 @@ class PullRequest:
         """GitHub shows deleted accounts as `ghost`."""
         return self.author.login if self.author else "ghost"
 
+    @property
+    def awaits_mergeability(self) -> bool:
+        """GitHub still works out whether it can be merged. It never says of one in a merge queue."""
+        return self.merge_queue is None and (self.mergeable is Mergeable.UNKNOWN or self.merge_state is MergeState.UNKNOWN)
+
 
 @dataclass(frozen=True)
 class PullRequestDetails:

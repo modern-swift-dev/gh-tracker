@@ -19,7 +19,7 @@ from unittest import mock
 
 from ghtracker.config import Agent, Config, NotCreated, create_action, load_actions, load_config
 from ghtracker.github.command import FetchError, Gh
-from ghtracker.github.store import Store
+from ghtracker.github.store import Snapshot, Store
 from ghtracker.git.clones import resolve_workdir
 from ghtracker.git.command import GitError
 from ghtracker.launch import render_prompt
@@ -775,6 +775,10 @@ class StoreTests(unittest.TestCase):
             self.assertEqual((store.snapshot().items[0].pr.title, path.stat().st_mtime), ("Renamed", 1_000_000))
 
 
+def snapshot_of(*items: TriagedPR) -> Snapshot:
+    return Snapshot(ME, items, None, datetime(2026, 12, 20, tzinfo=UTC), frozenset(Role), frozenset())
+
+
 class SnoozeTests(unittest.TestCase):
     def test_a_snooze_ends_with_something_new_for_you(self) -> None:
         def item(**overrides: Any) -> TriagedPR:
@@ -782,10 +786,11 @@ class SnoozeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             snoozes = Snoozes(Path(tmp) / "snoozed.json")
-            snoozes.snooze(item(), [item()])
 
             def lane(**overrides: Any) -> Lane:
-                return snoozes.apply([item(**overrides)])[0].lane
+                """As snoozed when it was as at first."""
+                snoozes.snooze(item(), [item()])
+                return snoozes.apply(lambda: snapshot_of(item(**overrides))).items[0].lane
 
             self.assertEqual(lane(), Lane.SNOOZED)
             bot = comment("codecov", kind="Bot")
@@ -793,18 +798,18 @@ class SnoozeTests(unittest.TestCase):
             self.assertEqual(lane(comments={"nodes": [comment("alice"), comment("bob")]}), Lane.AWAITING_REPLY)
             self.assertEqual(lane(headRefOid="c4"), Lane.AWAITING_REPLY)
             self.assertEqual(lane(mergeable="CONFLICTING"), Lane.NEEDS_REBASE)
-            self.assertEqual(lane(), Lane.SNOOZED)  # Still, once it's as it was: mergeability comes and goes.
+            self.assertEqual(snoozes.apply(lambda: snapshot_of(item())).items[0].lane, Lane.AWAITING_REPLY)  # Once over it stays so.
 
     def test_closed_pull_requests_are_forgotten_and_a_broken_file_is_empty(self) -> None:
-        one, two = (triage(make_pr(url=f"https://x/{n}", mergeStateStatus="CLEAN", reviewDecision=None), Role.AUTHOR, ME) for n in (1, 2))
+        one, two = (triage(make_pr(id=f"PR_{n}", mergeStateStatus="CLEAN", reviewDecision=None), Role.AUTHOR, ME) for n in (1, 2))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "snoozed.json"
             path.write_text("{oops")
             snoozes = Snoozes(path)
-            self.assertEqual(snoozes.apply([one])[0].lane, Lane.READY_TO_MERGE)
+            self.assertEqual(snoozes.apply(lambda: snapshot_of(one)).items[0].lane, Lane.READY_TO_MERGE)
             snoozes.snooze(one, [one, two])
             snoozes.snooze(two, [two])
-            self.assertEqual(list(json.loads(path.read_text())), ["https://x/2"])
+            self.assertEqual(list(json.loads(path.read_text())), ["PR_2"])
 
 
 class RunTests(unittest.TestCase):

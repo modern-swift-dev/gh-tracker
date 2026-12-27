@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from .github.store import Snapshot, Store
-from .model import Mergeable, MergeState, Review, ReviewDecision, ReviewRequested, ReviewState
+from .model import ReviewDecision
 from .render import review_path
 from .snooze import Snoozes
 from .triage import FollowWindow, Lane, Role, TriagedPR, View, within_window
@@ -63,7 +63,7 @@ class Watch:
         if not self._store.has_cache():
             return
         with self._lock:
-            news = self._news(self._store.snapshot())
+            news = self._news()
         if news:
             self._notify(_notification(news))
 
@@ -71,7 +71,7 @@ class Watch:
     def acting_on(self, urls: Collection[str]) -> Iterator[None]:
         """What you do to those pull requests meanwhile isn't news to you, but what comes of it later is."""
         with self._lock:
-            self._began |= {item.pr.url: item.lane for item, _ in self._shown(self._store.snapshot()) if item.pr.url in urls and not self._acting[item.pr.url]}
+            self._began |= {item.pr.url: item.lane for item, _ in self._shown(self._read()) if item.pr.url in urls and not self._acting[item.pr.url]}
             self._acting.update(urls)
         try:
             yield
@@ -83,8 +83,7 @@ class Watch:
                 self._settle(urls)
 
     def _settle(self, urls: Collection[str]) -> None:
-        snapshot = self._store.snapshot()
-        for item, is_shown in self._shown(snapshot):
+        for item, is_shown in self._shown(self._read()):
             if (url := item.pr.url) not in urls or url not in self._known:
                 continue
             if _is_undecided(item, self._known[url]):
@@ -96,14 +95,17 @@ class Watch:
                 self._known[url] = replace(_known(item, is_shown), said=self._known[url].said)
                 self._unsettled.discard(url)
 
+    def _read(self) -> Snapshot:
+        return self._snoozes.apply(self._store.snapshot)
+
     def _shown(self, snapshot: Snapshot) -> list[tuple[TriagedPR, bool]]:
         """Every pull request, and whether the page shows it with its default period and no filter."""
-        items = self._snoozes.apply(snapshot.items)
-        shown = {item.pr.url for item in within_window(items, FollowWindow.default(), datetime.now(UTC))}
-        return [(item, item.pr.url in shown) for item in items]
+        shown = {item.pr.url for item in within_window(snapshot.items, FollowWindow.default(), datetime.now(UTC))}
+        return [(item, item.pr.url in shown) for item in snapshot.items]
 
-    def _news(self, snapshot: Snapshot) -> list[_News]:
+    def _news(self) -> list[_News]:
         news: list[_News] = []
+        snapshot = self._read()
         # One that is gone was closed or left you alone, unless its download failed.
         known = dict(self._known) if self._store.last_error else {}
         for item, is_shown in self._shown(snapshot):
@@ -125,7 +127,7 @@ class Watch:
                 if not is_silent and now.needs_you:
                     if before is None or not before.needs_you:
                         news.append(_News(item, item.lane.title))
-                    elif new := [said for name, said in _events(item, snapshot).items() if name not in before.said]:
+                    elif new := [event.text for event in item.events if event.is_for_you and event.name not in before.said]:
                         news.append(_News(item, new[-1]))
                     elif item.lane in _OUTCOMES and item.lane is not before.lane and url not in self._unsettled:
                         news.append(_News(item, item.lane.title))
@@ -140,47 +142,18 @@ class Watch:
 
 
 def _known(item: TriagedPR, is_shown: bool) -> _Known:
-    pr = item.pr
-    comments = [thread.last_comment for thread in pr.review_threads] + [pr.last_comment]
-    requests = [event for event in pr.review_timeline if isinstance(event, ReviewRequested)]
-    said = [*(comment.url for comment in comments if comment), *map(_review_name, pr.latest_reviews), *map(_request_name, requests)]
-    return _Known(item.lane, is_shown and item.lane.needs_you, frozenset(said))
-
-
-def _review_name(review: Review) -> str:
-    return f"{review.url} {review.submitted_at}"
-
-
-def _request_name(request: ReviewRequested) -> str:
-    return f"requested {request.user or request.team} {request.at}"
+    return _Known(item.lane, is_shown and item.lane.needs_you, frozenset(event.name for event in item.events))
 
 
 def _is_undecided(item: TriagedPR, before: _Known | None) -> bool:
     """Whether its section may only be one it goes through while GitHub works out if it can be merged."""
     pr = item.pr
-    if pr.merge_queue is not None or (pr.mergeable is not Mergeable.UNKNOWN and pr.merge_state is not MergeState.UNKNOWN):
+    if not pr.awaits_mergeability:
         return False
     if item.lane is Lane.WAITING:  # Is it ready, or does it conflict? One that failed or had a comment has really changed.
         return before is None or before.lane in (Lane.READY_TO_MERGE, Lane.NEEDS_REBASE)
     # They may be optional, or it may still conflict, which comes first and may be what you snoozed.
     return item.lane is Lane.CHECKS_FAILING and (pr.review_decision is ReviewDecision.APPROVED or (before is not None and before.lane in (Lane.NEEDS_REBASE, Lane.SNOOZED)))
-
-
-_VERDICTS = {ReviewState.APPROVED: ": approved", ReviewState.CHANGES_REQUESTED: ": changes requested"}
-
-
-def _events(item: TriagedPR, snapshot: Snapshot) -> dict[str, str]:
-    """The comments waiting for you, the reviews and the requests for yours: what names each one, and what to say of it."""
-    pr, viewer = item.pr, snapshot.viewer
-    events = {comment.url: f"Comment by @{comment.author}" for comment in item.pending_comments}
-    for review in pr.latest_reviews:
-        # GitHub makes a review of an answer in a thread too: the author's are none.
-        if not review.by_bot and review.author not in (viewer, pr.author_login):
-            events[_review_name(review)] = f"Review by @{review.author or 'ghost'}{_VERDICTS.get(review.state, '')}"
-    for event in pr.review_timeline:
-        if isinstance(event, ReviewRequested) and item.role is not Role.AUTHOR and (event.user == viewer or event.team in snapshot.teams):
-            events[_request_name(event)] = "Review requested"
-    return events
 
 
 def _notification(news: list[_News]) -> Notification:

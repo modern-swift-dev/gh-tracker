@@ -3,6 +3,7 @@ runs. How macOS shows them is checked by hand."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -17,11 +18,13 @@ from typing import Any
 from unittest import mock
 
 from ghtracker.config import load_config
+from ghtracker.github.store import Snapshot
 from ghtracker.server import LocalServer, _handler, keep_fetching
+from ghtracker.snooze import Snoozed
 from ghtracker.watch import Notification
 
 from .review_case import ME, ReviewCase, user
-from .test_triage import actions_check, asking, comment, requested, review, rollup
+from .test_triage import actions_check, asking, comment, requested, review, rollup, thread
 
 READY: dict[str, Any] = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
 UNKNOWN: dict[str, Any] = {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
@@ -31,7 +34,7 @@ def red() -> dict[str, Any]:
     return rollup("FAILURE", actions_check("test", 7))
 
 
-class NotificationTests(ReviewCase):
+class NotificationCase(ReviewCase):
     def setUp(self) -> None:
         super().setUp()
         self.commit = self.origin.open_pull(1, self.origin.commit_aside({"a.txt": "a\n"}))
@@ -53,6 +56,8 @@ class NotificationTests(ReviewCase):
     def bodies(self, number: int = 1, **node: Any) -> list[str]:
         return [notification.body for notification in self.fetched(number, **node)]
 
+
+class NotificationTests(NotificationCase):
     def test_one_that_starts_to_need_you_is_notified_once(self) -> None:
         self.mine()
         self.assertEqual(self.fetched(), [])
@@ -285,6 +290,227 @@ class NotificationTests(ReviewCase):
         env.write_text("GHT_NOTIFICATIONS=maybe\n")
         with self.assertRaises(ValueError):
             load_config(env)
+
+
+CONFLICT: dict[str, Any] = {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}
+SETTLED: dict[str, Any] = {"mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED"}
+
+
+def running() -> dict[str, Any]:
+    return rollup("PENDING", actions_check("test", 7, None, running=True))
+
+
+def green() -> dict[str, Any]:
+    return rollup("SUCCESS", actions_check("test", 7, "SUCCESS"))
+
+
+class SnoozedTests(NotificationCase):
+    """What ends a snooze, and what doesn't."""
+
+    def snoozed(self, number: int = 1) -> None:
+        self.fetched()
+        self.assertEqual(self.post("/snooze", {"url": f"https://github.com/acme/app/pull/{number}"}), (200, {}))
+        self.assertTrue(self.is_snoozed())
+
+    def is_snoozed(self) -> bool:
+        return any('id="lane-snoozed"' in page or 'id="lane-review-snoozed"' in page for page in (self.get("/")[1], self.get("/?view=reviews")[1]))
+
+    def assert_silent(self, number: int = 1, **node: Any) -> None:
+        self.assertEqual(self.bodies(number, **node), [])
+        self.assertTrue(self.is_snoozed())
+
+    def assert_back(self, reason: str, number: int = 1, **node: Any) -> None:
+        self.assertEqual(self.bodies(number, **node), [f"{reason}\nacme/app#{number}"])
+        self.assertFalse(self.is_snoozed())
+        self.assertEqual(self.bodies(number), [])
+
+    def test_answers_in_threads_do_not_end_it(self) -> None:
+        self.mine(commits=red(), reviewThreads={"nodes": [thread(comment("alice")), thread(comment("bob"), starter="bob")], "totalCount": 2})
+        self.snoozed()
+        self.assert_silent(reviews={"nodes": [review(ME, "COMMENTED", answers=1)]})
+        self.assert_silent(reviewThreads={"nodes": [thread(comment("alice")), thread(comment(ME), starter="bob")], "totalCount": 2})
+        self.assert_silent(reviewThreads={"nodes": [thread(comment("alice"), resolved=True), thread(comment(ME), starter="bob")], "totalCount": 2})
+
+    def test_the_authors_answers_to_others_do_not_end_it(self) -> None:
+        self.theirs()
+        self.snoozed()
+        self.assert_silent(reviews={"nodes": [review("bob", "COMMENTED", answers=1)]}, reviewThreads={"nodes": [thread(comment("bob"))], "totalCount": 1})
+        self.assert_back("Review requested", reviewThreads={"nodes": [thread(comment("bob"), starter=ME)], "totalCount": 1})
+
+    def test_bots_do_not_end_it(self) -> None:
+        on_a_line = {"nodes": [thread(comment("lint", kind="Bot"), starter="lint")], "totalCount": 1}
+        for search, node in (("author:@me", {"commits": red(), "comments": {"nodes": [comment("alice")]}}), ("author:@me", READY), ("review-requested:@me", {})):
+            with self.subTest(search, **node):
+                self.github.listed = {name: [] for name in self.github.listed}
+                self.mine(**node) if search == "author:@me" else self.theirs()
+                self.snoozed()
+                self.assert_silent(reviewThreads=on_a_line, reviews={"nodes": [review("lint", "COMMENTED", kind="Bot")]})
+                self.assert_silent(comments={"nodes": [comment("codecov", kind="Bot")] * 10})
+                self.post("/wake", {"url": "https://github.com/acme/app/pull/1"})
+
+    def test_mergeability_that_github_works_out_again_does_not_end_it(self) -> None:
+        conflict: dict[str, Any] = {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}
+        self.mine(comments={"nodes": [comment("alice")]}, **conflict)
+        self.snoozed()
+        for _ in range(2):
+            self.assert_silent(**UNKNOWN)
+            self.assert_silent(**conflict)
+        self.assert_silent(**UNKNOWN)
+        self.assert_back("Awaiting your reply", mergeable="MERGEABLE", mergeStateStatus="BLOCKED")
+
+    def test_checks_that_fail_end_it_once_mergeability_is_known(self) -> None:
+        self.mine(comments={"nodes": [comment("alice")]})
+        self.snoozed()
+        self.assert_silent(commits=red(), **UNKNOWN)
+        self.assert_back("Checks failing", mergeable="MERGEABLE", mergeStateStatus="BLOCKED")
+
+    def test_a_conflict_that_was_there_when_you_snoozed_does_not_end_it(self) -> None:
+        """GitHub was working it out then."""
+        talk: dict[str, Any] = {"comments": {"nodes": [comment("alice")]}}
+        for fetched_before in (CONFLICT, UNKNOWN):
+            with self.subTest(**fetched_before):
+                self.github.listed["author:@me"].clear()
+                self.serve()
+                self.mine(**talk | fetched_before)
+                self.fetched()
+                self.fetched(**UNKNOWN)
+                self.snoozed()
+                self.assert_silent(**CONFLICT)
+                self.assert_silent(**UNKNOWN)
+                self.assert_silent(**CONFLICT)
+                self.assert_back("Awaiting your reply", **SETTLED)
+
+    def test_checks_that_pass_before_mergeability_is_known_end_it(self) -> None:
+        """They could have been optional ones when you snoozed. That it is ready is new all the same."""
+        betweens: tuple[dict[str, Any], ...] = ({}, {"commits": running()})
+        for between in betweens:
+            with self.subTest(**between):
+                self.github.listed["author:@me"].clear()
+                self.serve()
+                self.mine(commits=red(), reviewDecision="APPROVED", **UNKNOWN)
+                self.snoozed()
+                if between:
+                    self.assertEqual(self.bodies(**between), [])
+                self.assert_back("Ready to merge", commits=green(), mergeable="MERGEABLE", **READY)
+
+    def test_a_conflict_that_comes_after_ends_it(self) -> None:
+        self.mine(comments={"nodes": [comment("alice")]}, **UNKNOWN)
+        self.snoozed()
+        self.assert_silent(**SETTLED)
+        self.assert_back("Needs rebase", **CONFLICT)
+
+    def test_once_over_it_stays_so(self) -> None:
+        self.mine(commits=red())
+        self.snoozed()
+        self.assert_back("Checks failing", comments={"nodes": [comment("alice")]})
+        self.assertEqual(self.bodies(comments={"nodes": [comment("alice"), comment(ME)]}), [])
+        self.assertFalse(self.is_snoozed())
+        self.snoozed()
+        self.assert_back("Ready to merge", commits=green(), **READY)
+        self.assert_back("Checks failing", commits=red(), mergeStateStatus="BLOCKED")
+
+    def test_a_page_made_from_what_was_there_before_does_not_end_it(self) -> None:
+        self.mine(commits=red())
+        self.fetched()
+        snapshot = self.store.snapshot
+        others: list[threading.Thread] = []
+
+        def pushed_and_snoozed() -> None:
+            self.fetched(headRefOid="c9")
+            shown = json.dumps(Snoozed.of(self.store.snapshot().items[0]).saved())
+            self.post("/snooze", {"url": "https://github.com/acme/app/pull/1", "shown": shown})
+
+        def slow() -> Snapshot:
+            read = snapshot()
+            if not others:
+                others.append(threading.Thread(target=pushed_and_snoozed))
+                others[0].start()
+                others[0].join(0.5)
+            return read
+
+        with mock.patch.object(self.store, "snapshot", slow):
+            self.get("/")
+            others[0].join()
+        self.assertTrue(self.is_snoozed())
+
+    def test_a_request_to_a_team_that_may_be_yours_ends_it(self) -> None:
+        core = {"slug": "core", "organization": {"login": "acme"}}
+        first, again = requested("2026-12-20T10:00:00Z", team="acme/core"), requested("2026-12-22T10:00:00Z", team="acme/core")
+        teams: tuple[list[str] | None, ...] = (None, [], ["ios"])
+        for yours in teams:
+            with self.subTest(teams=yours):
+                self.github.teams = yours
+                self.github.listed["review-requested:@me"].clear()
+                self.serve()
+                self.theirs(reviewRequests=asking(core), timelineItems={"nodes": [first]})
+                self.snoozed()
+                self.assert_back("Review requested", timelineItems={"nodes": [first, again]})
+        self.theirs(2, reviewRequests=asking({"login": ME}, core), timelineItems={"nodes": [first]})  # It's you that GitHub's search found.
+        self.snoozed(2)
+        self.assert_silent(2, timelineItems={"nodes": [first, again]})
+
+    def test_news_ends_it(self) -> None:
+        self.mine(commits=red())
+        for reason, news in (
+            ("Checks failing", {"headRefOid": "c9"}),
+            ("Checks failing", {"comments": {"nodes": [comment("alice")]}}),
+            ("Checks failing", {"reviews": {"nodes": [review("alice", "COMMENTED")]}}),
+            ("Changes requested", {"reviews": {"nodes": [review("alice", "CHANGES_REQUESTED", at="2026-12-03T11:00:00Z")]}}),
+            ("Needs rebase", {"reviews": {"nodes": []}, "mergeable": "CONFLICTING"}),
+        ):
+            with self.subTest(news):
+                self.snoozed()
+                self.assert_back(reason, 1, **news)
+
+    def test_a_thread_that_waits_again_ends_it(self) -> None:
+        self.mine(commits=red(), reviewThreads={"nodes": [thread(comment("alice"), resolved=True)], "totalCount": 1})
+        self.snoozed()
+        self.assert_back("Checks failing", reviewThreads={"nodes": [thread(comment("alice"))], "totalCount": 1})
+
+    def test_a_new_request_for_your_review_ends_it(self) -> None:
+        asked = requested("2026-12-20T10:00:00Z", ME)
+        self.theirs(timelineItems={"nodes": [asked]})
+        self.snoozed()
+        self.assert_silent(timelineItems={"nodes": [asked, requested("2026-12-21T10:00:00Z", "carol")]})
+        self.assert_back("Review requested", timelineItems={"nodes": [asked, requested("2026-12-22T10:00:00Z", ME)]})
+
+    def test_a_comment_that_a_deleted_one_uncovers_does_not_end_it(self) -> None:
+        self.mine(commits=red(), comments={"nodes": [comment("bob", at="2026-12-03T12:00:00Z")]})
+        self.snoozed()
+        self.assert_silent(comments={"nodes": [comment("alice", at="2026-12-02T12:00:00Z")]})
+        self.assert_back("Checks failing", comments={"nodes": [comment("carol", at="2026-12-04T12:00:00Z")]})
+        self.mine(2, comments={"nodes": [comment("alice"), comment(ME, at="2026-12-03T12:00:00Z")]}, **READY)
+        self.fetched(2)
+        self.snoozed(2)
+        self.assert_silent(2, comments={"nodes": [comment("alice")]})  # You deleted your answer.
+
+    def test_a_snooze_from_the_version_before_holds(self) -> None:
+        """It kept a digest of the section, the commit, what waited for you, the reviews and the last request."""
+        self.mine(commits=red(), comments={"nodes": [comment("alice")]})
+        self.fetched()
+        kept = ["checks", self.commit, ["https://example.com/alice"], [], ""]
+        (self.build / "snoozed.json").write_text(json.dumps({"https://github.com/acme/app/pull/1": hashlib.sha256(json.dumps(kept).encode()).hexdigest()}))
+        self.serve()
+        self.assertTrue(self.is_snoozed())
+        self.assert_silent(reviews={"nodes": [review(ME, "COMMENTED", answers=1)]})  # As one from this version.
+        self.assert_back("Checks failing", headRefOid="c9")
+
+    def test_a_snooze_from_the_version_before_is_forgotten_once_it_is_over(self) -> None:
+        cases: tuple[tuple[str, dict[str, Any], dict[str, Any], bool], ...] = (
+            ("rebase", CONFLICT, UNKNOWN | {"commits": red()}, True), ("checks", SETTLED | {"commits": red()}, {"commits": running()}, True),
+            ("checks", SETTLED | {"commits": red()}, {"comments": {"nodes": [comment("alice")]}}, False),
+        )
+        for section, there, then, holds in cases:
+            with self.subTest(section, **then):
+                self.github.listed["author:@me"].clear()
+                self.serve()
+                self.mine(**there | then)
+                digest = hashlib.sha256(json.dumps([section, self.commit, [], [], ""]).encode()).hexdigest()
+                (self.build / "snoozed.json").write_text(json.dumps({"https://github.com/acme/app/pull/1": digest}))
+                self.fetched()
+                self.assertFalse(self.is_snoozed())
+                self.fetched(1, **{"commits": rollup("SUCCESS"), "comments": {"nodes": []}} | there)
+                self.assertEqual(self.is_snoozed(), holds)
 
 
 class ProblemTests(ReviewCase):
