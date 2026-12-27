@@ -16,7 +16,7 @@ from urllib.parse import quote
 from ..commands import run
 from .addresses import github_url, https_address
 from .command import FETCH_TIMEOUT, NO_OBJECT, OWN_KEPT_SECONDS, SUBMODULE, Clone, GitError, call, git
-from .history import commits, has_commit, is_ancestor, merge_base
+from .history import commits, has_commit, merge_base
 
 REFS = "refs/gh-tracker"
 
@@ -135,32 +135,32 @@ class Clones:
         clone = self.find_or_make(repo)
         if clone.is_own:
             os.utime(clone.path / "HEAD")
-        for oid in (old, new):
-            self.fetch_commit(clone, "submodule", oid)
+        self.fetch_commits(clone, "submodule", old, new)
         _fetch_contents(clone, [Tips(head=new, base=old)])
         return clone
 
-    def fetch_commit(self, clone: Clone, name: int | Literal["submodule"], oid: str) -> None:
-        """Makes sure the clone has a commit that no branch may have, like one a pull request had once. `name` is what
-        it is kept under. Raises GitError."""
-        if not has_commit(clone, oid):
+    def fetch_commits(self, clone: Clone, name: int | Literal["submodule"], *oids: str) -> None:
+        """Makes sure the clone has commits that no branch may have, like one a pull request had once. `name` is what
+        they are kept under. Raises GitError, and has none of the missing ones then."""
+        if missing := [oid for oid in oids if not has_commit(clone, oid)]:
             with self.fetching(clone.repo):
                 self._remember(clone.repo)
-                _fetch(clone, [f"+{oid}:{REFS}/{name}/commit/{oid}"])
+                _fetch(clone, [f"+{oid}:{REFS}/{name}/commit/{oid}" for oid in missing])
 
     def prefetch(self, repo: str, pulls: Sequence[PullRef]) -> None:
-        """Fetches, all at once, the pull requests whose head or base branch changed, and forgets every other one.
-        Raises GitError; what was fetched before is kept then."""
+        """Fetches these pull requests and their base branches, all at once, and forgets every other one. Even those
+        with no new commit: their base branch can have got some of theirs. Raises GitError; what was fetched before is
+        kept then."""
         clone = self.find_or_make(repo) if pulls else self.find(repo)
         with self.fetching(repo):
             refs = _refs(clone)
             numbers = {str(pull.number) for pull in pulls}
             _delete_refs(clone, [ref for ref in refs if ref.removeprefix(f"{REFS}/").split("/")[0] not in numbers])
-            new = [pull for pull in pulls if refs.get(pull._head_ref) != pull.head_oid or pull._base_ref not in refs]
-            if not new:
+            if not pulls:
                 return
             self._remember(repo)
-            _fetch_contents(clone, _tips(clone, _fetch_all(clone, new)))
+            before = _tips(clone, pulls)
+            _fetch_contents(clone, [tips for tips in _tips(clone, _fetch_all(clone, pulls)) if tips not in before])
 
     def forget_others(self, repos: Collection[str], now: float) -> None:
         """Deletes what was fetched for repositories other than those, and gh-tracker's own clones of the ones that
@@ -207,12 +207,13 @@ class Clones:
         return _refs(clone, number).get(PullRef(number, "", "", None)._head_ref)
 
     def fetched(self, clone: Clone, pull: PullRef) -> Tips | None:
-        """The pull request's commits if they are in the clone, at the head GitHub last gave or a later one."""
+        """The pull request's commits if they are in the clone, at the head GitHub last gave. Whether a later one replaced
+        it, or was dropped by a force-push since, only a fetch tells."""
         refs = _refs(clone, pull.number)
         head, base = refs.get(pull._head_ref), refs.get(pull._base_ref)
         if head is None or base is None:
             return None
-        return Tips(head, base) if head == pull.head_oid or is_ancestor(clone, pull.head_oid, head) else None
+        return Tips(head, base) if head == pull.head_oid else None
 
     def fetching(self, repo: str) -> threading.Lock:
         with self._lock:

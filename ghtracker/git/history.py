@@ -9,9 +9,10 @@ from functools import lru_cache
 from .command import ALL_SUBMODULES, Clone, GitError, call, git
 
 
-def merge_base(clone: Clone, one: str, other: str) -> str:
+def merge_base(clone: Clone, one: str, *others: str) -> str:
+    """The latest commit that `one` shares with any of the others."""
     try:
-        return git(clone, "merge-base", one, other).decode().split()[0]
+        return git(clone, "merge-base", one, *others).decode().split()[0]
     except (GitError, IndexError) as error:
         raise GitError("The pull request and its base branch have no commit in common.") from error
 

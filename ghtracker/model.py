@@ -335,6 +335,7 @@ class PullRequestDetails:
     head_oid: str
     base_ref: str
     base_oid: str | None  # Once merged or closed, its base branch's commit from before.
+    dropped_bases: tuple[str, ...]  # Those its base branch was at before each force-push.
     pending_review_url: str | None  # The review you started on GitHub and haven't sent.
     threads: tuple[Thread, ...]  # The first 100.
     thread_count: int
@@ -686,6 +687,7 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
         base_oid = node["baseRefOid"]
     return PullRequestDetails(
         id=node["id"], state=state, updated_at=_date(node["updatedAt"]), body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid,
+        dropped_bases=tuple(event["beforeCommit"]["oid"] for event in _nodes(node["timelineItems"]) if event["beforeCommit"]),
         pending_review_url=next((review["url"] for review in _nodes(node["pendingReviews"])), None),
         threads=tuple(thread for n in _nodes(node["reviewThreads"]) if (thread := _thread(n)).comments), thread_count=node["reviewThreads"]["totalCount"],
         conversation=_conversation(node), has_older_remarks=any(node[kind]["totalCount"] > len(_nodes(node[kind])) for kind in ("comments", "reviews")),

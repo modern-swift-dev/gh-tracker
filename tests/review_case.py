@@ -633,7 +633,7 @@ class ReviewCase(RepositoryCase):
         } | node
         self.github.details[number] = {
             "id": f"PR_{number}", "state": "OPEN", "updatedAt": self.github.nodes[number]["updatedAt"], "bodyHTML": "<p>What it does</p>", "headRefOid": head, "baseRefName": base,
-            "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None, "pendingReviews": {"nodes": []}, "reviewThreads": {"totalCount": 0, "nodes": []},
+            "baseRefOid": self.origin.git("rev-parse", "main"), "mergeCommit": None, "timelineItems": {"nodes": []}, "pendingReviews": {"nodes": []}, "reviewThreads": {"totalCount": 0, "nodes": []},
             "comments": {"totalCount": 0, "nodes": []}, "reviews": {"totalCount": 0, "nodes": []},
         } | (details or {})
         if search:
@@ -643,11 +643,11 @@ class ReviewCase(RepositoryCase):
         """Fetches the list, then the code and descriptions of its pull requests."""
         self.store.refresh()
         self.assertIsNone(self.store.last_error)
-        _wait_for("prefetch")
+        wait_for("prefetch")
 
     @property
     def notified(self) -> list[Notification]:
-        _wait_for("notifier")
+        wait_for("notifier")
         return self.mac.shown
 
     def get(self, path: str, headers: dict[str, str] | None = None) -> tuple[int, str]:
@@ -678,7 +678,7 @@ class ReviewCase(RepositoryCase):
         return body
 
 
-def _wait_for(name: str) -> None:
+def wait_for(name: str) -> None:
     """What the threads of that name do in the background."""
     for thread in threading.enumerate():
         if thread.name == name:

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from itertools import accumulate
@@ -15,7 +15,7 @@ from .git.clones import Clones, PullRef, Tips
 from .git.command import Clone, GitError
 from .git.contents import blob, blob_sizes, file_lines, search
 from .git.diffs import ChangeKind, FileChange, Hunk, Line, Whitespace, changes, generated, hunks, without_whitespace
-from .git.history import Commit, commits, count_commits, is_ancestor, merge_base, touched, writers
+from .git.history import Commit, commits, count_commits, has_commit, is_ancestor, merge_base, touched, writers
 from .git.lfs import LfsDownloads, lfs_address, lfs_pointers
 from .git.submodules import submodule_addresses
 from .model import Place, Side
@@ -106,11 +106,20 @@ class Diff:
             raise ReviewError("The commits picked are on two branches merged later, so nothing has the changes of both and no others.")
         return replace(self, shown=replace(self.shown, old=first.parents[0] if first.parents else self.shown.base, new=last.oid))
 
-    def since(self, commit: str | None, called: str, branch: str) -> Diff:
+    def since(self, commit: str | None, called: str, branch: str, dropped: Sequence[str]) -> Diff:
         """Narrowed to what the pull request changed since it was at `commit`, which an error calls `called`.
-        `branch` is its base branch's latest commit."""
+        `branch` is its base branch's latest commit, and `dropped` those it was at before each force-push: the pull
+        request started from one of them then, if not from an earlier one of the branch."""
         fetched = self._fetched(commit, called)
-        return replace(self, shown=replace(self.shown, old=fetched, old_base=merge_base(self._clone, fetched, branch)))
+        # At once, then one by one when GitHub no longer has some. Without them, what only its base branch changed can show too.
+        try:
+            self._clones.fetch_commits(self._clone, self._number, *dropped)
+        except GitError as error:
+            for base in dropped if "not our ref" in str(error) else ():
+                with suppress(GitError):
+                    self._clones.fetch_commits(self._clone, self._number, base)
+        bases = (branch, *(base for base in dropped if has_commit(self._clone, base)))
+        return replace(self, shown=replace(self.shown, old=fetched, old_base=merge_base(self._clone, fetched, *bases)))
 
     def at(self, commit: str | None, called: str, base: str | None = None) -> Diff:
         """The whole diff when the pull request was at `commit`, which an error calls `called`. `base` is where it
@@ -125,7 +134,7 @@ class Diff:
         if commit is None:
             raise CommitGone(gone)
         try:
-            self._clones.fetch_commit(self._clone, self._number, commit)
+            self._clones.fetch_commits(self._clone, self._number, commit)
         except GitError as error:
             raise CommitGone(gone if "not our ref" in str(error) else f"{called[0].upper()}{called[1:]} could not be fetched: {error}") from error
         return commit

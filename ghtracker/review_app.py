@@ -146,17 +146,18 @@ class Reviews:
     def news(self, key: PullKey, shown: str) -> dict[str, str | int | None]:
         """Whether the pull request changed since `shown`, the commit the page shows: its latest commit, and how many
         more it has, if they were fetched. Never waits for GitHub."""
-        listed, cached = self._store.snapshot().find(key.url), self._details.cached(key.repo, key.number)
-        if listed and (cached is None or cached.details.updated_at <= listed.pr.updated_at):
+        listed = self._store.snapshot().find(key.url)
+        later = self._read_since(key, listed)
+        if later:
+            head = later.details.head_oid
+        elif listed:
             head = listed.pr.head_oid
-        elif cached:
-            head = cached.details.head_oid
         else:
             return {"head": shown, "count": 0}
         try:
             clone = self._clones.find(key.repo)
             # The page can show a later commit than the list has, or one that a force-push dropped since.
-            if head == shown or (is_ancestor(clone, head, shown) and self._clones.head(clone, key.number) != head):
+            if head == shown or (later is None and is_ancestor(clone, head, shown) and self._clones.head(clone, key.number) != head):
                 return {"head": shown, "count": 0}
             return {"head": head, "count": count_commits(clone, shown, head)}
         except GitError:
@@ -177,7 +178,7 @@ class Reviews:
                 if since_review:
                     if review is None:
                         raise ReviewError("You haven’t reviewed this pull request.")
-                    diff = whole.since(review.commit_oid, "the commit you last reviewed", tips.base)
+                    diff = whole.since(review.commit_oid, "the commit you last reviewed", tips.base, self._dropped_bases(key, item))
                     strip = replace(strip, is_since_review=True)
                 elif picked:
                     narrowed = strip.pick(*picked)
@@ -457,6 +458,11 @@ class Reviews:
         cached = self._details.cached(key.repo, key.number)
         return cached.item if cached else self._store.snapshot().find(key.url), cached
 
+    def _read_since(self, key: PullKey, listed: TriagedPR | None) -> DetailedPR | None:
+        """What its own page read of it, if that is later than what the list has."""
+        cached = self._details.cached(key.repo, key.number)
+        return cached if cached and (listed is None or cached.details.updated_at > listed.pr.updated_at) else None
+
     def _pull(self, key: PullKey) -> PullRequest:
         """Raises NotSent."""
         item, _ = self._known(key)
@@ -480,6 +486,16 @@ class Reviews:
         cached = self._details.cached(key.repo, key.number)
         return cached if cached and cached.details.state is PullRequestState.MERGED else self._read(key)
 
+    def _dropped_bases(self, key: PullKey, item: TriagedPR) -> tuple[str, ...]:
+        """The commits its base branch was at before each force-push, as last read when GitHub can't say."""
+        detailed = self._details.cached(key.repo, key.number)
+        if detailed is None or detailed.details.updated_at < item.pr.updated_at:
+            try:
+                detailed = self._read(key)
+            except ReviewError:
+                pass
+        return detailed.details.dropped_bases if detailed else ()
+
     def _open(self, key: PullKey, shown: Shown) -> AbstractContextManager[Diff]:
         """Raises ReviewError, also for what fails while it is open."""
         return self._diffs.open(key.repo, key.number, shown)
@@ -491,7 +507,8 @@ class Reviews:
         """Its commits up to `wanted`, or all of them, and where it starts from its base branch. Raises ReviewError."""
         item = self._store.snapshot().find(key.url)
         if item:
-            pull = _pull_ref(item)
+            later = self._read_since(key, item)
+            pull = _detailed_ref(later) if later else _pull_ref(item)
         else:
             unlisted = self._unlisted(key)
             item, pull = unlisted.item, _detailed_ref(unlisted)

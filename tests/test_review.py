@@ -10,13 +10,14 @@ import shutil
 import threading
 import time
 import unittest
+from collections.abc import Sequence
 from html import escape
 from pathlib import Path
 from typing import Any
 from unittest import mock
 from urllib.parse import quote, unquote
 
-from .review_case import ME, Files, ReviewCase, file_part, git, lfs_pointer, lfs_store, repository, shown_query
+from .review_case import ME, Files, ReviewCase, file_part, git, lfs_pointer, lfs_store, repository, shown_query, wait_for
 from .test_triage import commit, review, user
 
 
@@ -967,6 +968,94 @@ class SinceReviewTests(ReviewCase):
         self.assertIn('data-layout="single"', self.diff(1, "?since=review"))
 
 
+class SinceReviewInAStackTests(ReviewCase):
+    """You reviewed #2, which is based on the branch of #1. Both were rewritten since."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.origin.git("switch", "-qc", "parent")
+        self.parents = [self.origin.commit({"parent.txt": "1\n"}, "Parent")]
+        self.origin.git("switch", "-qc", "child")
+        self.reviewed = self.origin.commit({"child.txt": "1\n", "kept.txt": "same\n"}, "Child")
+
+    def amend_parent(self, files: Files) -> None:
+        """And rebases the child on it."""
+        self.origin.git("switch", "-q", "parent")
+        self.origin.git("reset", "-q", "--soft", "HEAD~")
+        self.origin.commit(files, "Parent, amended")
+        self.rebase()
+
+    def rebase(self) -> None:
+        self.origin.git("switch", "-q", "child")
+        self.origin.git("rebase", "-q", "--onto", "parent", self.parents[-1])
+        self.parents.append(self.origin.git("rev-parse", "parent"))
+
+    def files(self, dropped: Sequence[str]) -> list[str]:
+        """What is new since your review, when force-pushes dropped those commits from the parent's branch."""
+        self.add_pull(1, self.origin.open_pull(1, self.parents[-1]))
+        self.add_pull(2, self.origin.open_pull(2, self.origin.git("rev-parse", "child")), base="parent", reviews={"nodes": [review(ME, "COMMENTED", on=self.reviewed)]},
+                      details={"timelineItems": {"nodes": [{"beforeCommit": {"oid": commit}} for commit in dropped]}})
+        self.refresh()
+        html = self.diff(2, "?since=review")
+        self.assertNotIn("This is the whole diff.", html)
+        found = sorted(re.findall(r'<article [^>]*data-file="([^"]+)"', html))
+        self.assertEqual("Nothing changed since your last review." in html, not found)
+        return found
+
+    def test_nothing_is_new_when_only_the_parent_was_amended(self) -> None:
+        self.amend_parent({"parent.txt": "2\n"})
+        self.assertEqual(self.files(dropped=self.parents[:1]), [])
+
+    def test_what_the_child_changed_is_new(self) -> None:
+        self.amend_parent({"parent.txt": "2\n"})
+        self.origin.commit({"child.txt": "2\n"})
+        self.assertEqual(self.files(dropped=self.parents[:1]), ["child.txt"])
+
+    def test_a_file_that_both_change(self) -> None:
+        self.origin.git("switch", "-q", "child")
+        self.origin.commit({"parent.txt": "1\nchild\n"})
+        self.reviewed = self.origin.head
+        self.amend_parent({"parent.txt": "1\n", "other.txt": "x\n"})
+        self.assertEqual(self.files(dropped=self.parents[:1]), [])
+        self.origin.commit({"parent.txt": "1\nchanged\n"})
+        self.github.listed["review-requested:@me"].clear()
+        self.assertEqual(self.files(dropped=self.parents[:1]), ["parent.txt"])
+
+    def test_the_parent_was_amended_before_and_after_the_review(self) -> None:
+        self.amend_parent({"parent.txt": "2\n"})
+        self.reviewed = self.origin.head
+        self.amend_parent({"parent.txt": "3\n"})
+        self.amend_parent({"parent.txt": "4\n", "more.txt": "x\n"})
+        self.assertEqual(self.files(dropped=self.parents[:3]), [])
+
+    def test_the_parent_only_got_more_commits(self) -> None:
+        self.origin.git("switch", "-q", "parent")
+        self.origin.commit({"parent.txt": "2\n"})
+        self.rebase()
+        self.assertEqual(self.files(dropped=[]), [])
+
+    def test_it_got_more_commits_then_was_amended(self) -> None:
+        self.origin.git("switch", "-q", "parent")
+        self.origin.commit({"parent.txt": "2\n"})  # The child you reviewed isn't on this one.
+        later = self.origin.head
+        self.origin.git("reset", "-q", "--hard", "HEAD~")
+        self.amend_parent({"parent.txt": "3\n"})
+        self.assertEqual(self.files(dropped=[later]), [])
+
+    def test_github_no_longer_has_one_of_what_the_parent_was(self) -> None:
+        self.origin.git("switch", "-q", "parent")
+        self.origin.commit({"parent.txt": "2\n"})
+        later = self.origin.head
+        self.origin.git("reset", "-q", "--hard", "HEAD~")
+        self.amend_parent({"parent.txt": "3\n"})
+        self.assertEqual(self.files(dropped=["1" * 40, later, "2" * 40]), [])
+
+    def test_github_no_longer_has_what_the_parent_was(self) -> None:
+        self.amend_parent({"parent.txt": "2\n"})
+        self.origin.commit({"child.txt": "2\n"})
+        self.assertEqual(self.files(dropped=["1" * 40]), ["child.txt", "parent.txt"])
+
+
 class OwnCloneTests(ReviewCase):
     """Reviews of repositories you have no full clone of."""
 
@@ -1247,7 +1336,21 @@ class PrefetchTests(ReviewCase):
         self.assertIn("<p>What it does</p>", self.get("/review/acme/app/1")[1])  # The description was fetched ahead too.
         self.assertIn("new.txt", self.diff(1))
 
-    def test_one_fetch_per_repository_and_only_for_what_changed(self) -> None:
+    def test_commits_that_the_base_branch_got_are_left_out(self) -> None:
+        self.origin.git("switch", "-qc", "one")
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit({"one.txt": "1\n"})))
+        self.origin.git("switch", "-qc", "two")
+        self.add_pull(2, self.origin.open_pull(2, self.origin.commit({"two.txt": "2\n"})))
+        self.refresh()
+        self.assertIn("one.txt", self.diff(2))
+        self.origin.git("switch", "-q", "main")
+        self.origin.git("merge", "-q", "--no-ff", "--no-edit", "one")
+        self.refresh()
+        html = self.diff(2)
+        self.assertIn("two.txt", html)
+        self.assertNotIn("one.txt", html)
+
+    def test_one_fetch_per_repository(self) -> None:
         one, two = (self.origin.open_pull(n, self.origin.commit_aside({f"{n}.txt": "x\n"})) for n in (1, 2))
         self.add_pull(1, one)
         self.add_pull(2, two)
@@ -1256,12 +1359,12 @@ class PrefetchTests(ReviewCase):
             self.refresh()
             self.assertEqual(self._fetches(trace), 1)
             self.refresh()
-            self.assertEqual(self._fetches(trace), 1)
-            self.assertEqual(sorted(self.github.reads), [1, 2])  # Nor descriptions.
+            self.assertEqual(self._fetches(trace), 2)  # For the base branch.
+            self.assertEqual(sorted(self.github.reads), [1, 2])  # Descriptions are only read when they changed.
             self.github.nodes[2] |= {"headRefOid": self.origin.open_pull(2, self.origin.commit_aside({"2.txt": "y\n"})), "updatedAt": "2026-12-03T10:00:00Z"}
             self.github.details[2] |= {"updatedAt": "2026-12-03T10:00:00Z"}
             self.refresh()
-            self.assertEqual(self._fetches(trace), 2)
+            self.assertEqual(self._fetches(trace), 3)
             self.assertEqual(sorted(self.github.reads), [1, 2, 2])
 
     def test_a_repository_that_fails_keeps_what_it_had_and_does_not_stop_others(self) -> None:
@@ -1319,7 +1422,7 @@ class PrefetchTests(ReviewCase):
         self.github.details[1] |= {"headRefOid": second, "updatedAt": "2026-12-09T10:00:00Z"}
         self.get("/review/acme/app/1/details")
         self.assertEqual(self._news(first), {"head": second, "count": None})  # Not fetched yet.
-        self.assertIn("<code>first</code>", self.diff(1))
+        self.assertIn("<code>first</code>", self.diff(1, f"?head={first}"))
         self.assertIn("<code>second</code>", self.diff(1, f"?head={second}"))
         self.assertEqual(self._news(first), {"head": second, "count": 1})
         self.assertEqual(self._news(second), {"head": second, "count": 0})  # Though the list still has the first.
@@ -1341,6 +1444,26 @@ class PrefetchTests(ReviewCase):
         self.assertIn(f'data-head="{second}"', self.diff(1, f"?head={second}&view=split"))
         self.assertIn(f'data-head="{first}"', self.diff(1, f"?head={first}"))
 
+    def test_commits_dropped_by_a_force_push_are_not_shown_as_the_latest(self) -> None:
+        kept = self.origin.commit_aside({"new.txt": "kept\n"})
+        self.origin.git("switch", "-q", "--detach", kept)
+        dropped = self.origin.commit({"dropped.txt": "x\n"})
+        for number, search, is_list_fetched in ((1, "review-requested:@me", True), (2, "review-requested:@me", False), (3, None, False)):
+            with self.subTest(is_listed=search is not None, is_list_fetched=is_list_fetched):
+                self.add_pull(number, self.origin.open_pull(number, dropped), search=search)
+                self.refresh()
+                self.assertIn("dropped.txt", self.diff(number))
+                self.github.nodes[number]["headRefOid"] = self.github.details[number]["headRefOid"] = self.origin.open_pull(number, kept)
+                self.github.details[number]["updatedAt"] = "2026-12-20T10:00:00Z"
+                if is_list_fetched:
+                    self.store.refresh()
+                else:
+                    self.get(f"/review/acme/app/{number}/details")  # The page asks for it, along with the diff.
+                    self.assertEqual(json.loads(self.get(f"/review/acme/app/{number}/news?shown={dropped}")[1]), {"head": kept, "count": 0})
+                html = self.diff(number)
+                self.assertIn(f'data-head="{kept}"', html)
+                self.assertNotIn("dropped.txt", html)
+
     def test_opening_one_does_not_wait_for_others_to_be_fetched(self) -> None:
         self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"new.txt": "x\n"})))
         self.refresh()
@@ -1351,6 +1474,7 @@ class PrefetchTests(ReviewCase):
         hook.chmod(0o755)
         with (self.tmp / "gitconfig").open("a") as config:
             config.write(f'[uploadpack]\n\tpackObjectsHook = "{hook}"\n')
+        self.addCleanup(wait_for, "prefetch")  # Once it goes on: without this folder, it would wait without end.
         self.addCleanup(go_on.touch)
         self.store.refresh()
         until = time.monotonic() + 20
