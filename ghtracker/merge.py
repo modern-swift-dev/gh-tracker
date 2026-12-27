@@ -213,8 +213,10 @@ class Merges:
                     warnings.append(f"You have unsent comments on {it}. They are kept.")
             except Unreadable as error:
                 warnings.append(f"What you wrote on {it} is kept, but {error}")
-            if options.deletable and options.also_from_it:
-                warnings.append(f"{_joined(options.also_from_it)} {_come(options.also_from_it)} from {pr.head_ref} too, which is kept.")
+            if options.also_from_it and (options.deletable or options.is_deleted_by_github):
+                others = _joined(options.also_from_it)
+                after = f"GitHub can delete by itself after the merge. That would close {others}" if options.is_deleted_by_github else "is kept"
+                warnings.append(f"{others} {_come(options.also_from_it)} from {pr.head_ref} too, which {after}.")
             if staying := plan.stays_on(options):
                 after = f"{_is(staying)} based on {pr.head_ref}, which GitHub deletes by itself after the merge. GitHub then moves {'it' if len(staying) == 1 else 'them'} to the branch merged into" if options.is_deleted_by_github else f"will still be based on {pr.head_ref}, which is kept"
                 warnings.append(f"{_numbers(staying)} {_is(staying)} not merged, and {after}.")

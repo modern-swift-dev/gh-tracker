@@ -553,8 +553,9 @@ def parse_merge_options(node: dict[str, Any], branch: str, long_lived_branches: 
     based_on_it = tuple(pull["number"] for pull in _nodes(head["pullRequests"])) if head else ()
     from_it = _nodes(node["headRef"]["associatedPullRequests"]) if node["headRef"] else []
     default_branch = head["defaultBranchRef"] if head else None
-    is_long_lived = branch in long_lived_branches or (default_branch is not None and branch == default_branch["name"])
-    is_deleted_by_github = repository["deleteBranchOnMerge"] and not is_fork
+    is_default = default_branch is not None and branch == default_branch["name"]
+    is_long_lived = branch in long_lived_branches or is_default
+    is_deleted_by_github = repository["deleteBranchOnMerge"] and not is_fork and not is_default
     can_delete = (
         head is not None
         and node["headRef"] is not None

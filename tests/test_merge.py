@@ -181,6 +181,26 @@ class FormTests(MergeCase):
         self.assertEqual(self.merge(), (200, {"problem": "It was merged, but the branch topic-1 was kept: #2 comes from it too."}))
         self.assertEqual((self.merged(), self.deleted()), ([1], []))
 
+    def test_a_branch_that_github_deletes_though_another_one_comes_from_it(self) -> None:
+        self.mine()
+        self.mine(2, headRefName="topic-1", baseRefName="release/1.0")
+        self.refresh()
+        self.github.settings["deleteBranchOnMerge"] = True
+        self.assertIn("#2 comes from topic-1 too, which GitHub can delete by itself after the merge. That would close #2.", self.form())
+        self.assertEqual(self.merge(), (200, {"problem": None}))
+
+    def test_a_branch_that_github_keeps_though_it_deletes_others_needs_no_warning(self) -> None:
+        self.github.settings["deleteBranchOnMerge"] = True
+        self.mine(headRefName="main", baseRefName="release/2.0")
+        self.mine(2, headRefName="main", baseRefName="release/1.0")
+        self.refresh()
+        self.assertNotIn("warnings", self.form())
+        for number in (1, 2):
+            self.github.nodes[number] |= {"headRefName": "topic-1", "isCrossRepository": True}
+        self.github.head_repository["viewerPermission"] = "READ"
+        self.refresh()
+        self.assertNotIn("warnings", self.form())
+
     def test_one_from_the_same_branch_that_is_closed_does_not_count(self) -> None:
         self.mine()
         self.mine(2, headRefName="topic-1", baseRefName="release/1.0", state="CLOSED")
