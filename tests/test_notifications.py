@@ -499,6 +499,12 @@ class NewsWhileYouActTests(NotificationCase):
         self.assertEqual(self.bodies(commits=running()), [])
         self.assert_told("Checks failing", commits=jobs("FAILURE", 75))
 
+    def test_a_job_that_failed_is_told_once_though_the_others_still_run(self) -> None:
+        self.start()
+        for job in (71, 72):  # And once more when it is re-run.
+            self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=job, running=True)))
+            self.assertEqual(self.bodies(commits=rollup("FAILURE", actions_check("test", 7, job=job))), [])
+
     def test_checks_that_fail_again_before_their_rerun_was_seen(self) -> None:
         self.start(commits=red())
         self.github.reads_before_rerun_shows, self.github.shows_old_failures = 100, True
