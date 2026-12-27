@@ -58,6 +58,16 @@
 
   const recall = (storage, key) => { try { return storage.getItem(key); } catch { return null; } };
 
+  // The list you came from, as you left it, also by way of other reviews. Null when you opened this one directly.
+  const listAddress = (() => {
+    const from = document.referrer ? new URL(document.referrer) : null;
+    if (from?.origin !== location.origin) remember(sessionStorage, "ght-list", null);
+    else if (from.pathname === "/") remember(sessionStorage, "ght-list", from.pathname + from.search);
+    return recall(sessionStorage, "ght-list");
+  })();
+  const linkBack = () => ($("header").querySelector(".back").href = listAddress ?? "/");
+  linkBack();
+
   // The diff: every file's place is in the page from the start, and its lines are asked for when it's about to show.
   const diff = $("diff");
   const main = () => diff.querySelector(".diffs");
@@ -757,6 +767,7 @@
     try {
       const parts = await server.read(`${review}/details`);
       $("header").innerHTML = parts.header;
+      linkBack();
       const openChecks = [...$("details").querySelectorAll(".check-log[open]")]; // With the logs they show.
       $("details").innerHTML = parts.details;
       areThreadsRead = true;
@@ -1631,7 +1642,7 @@
     const sent = Object.assign(document.createElement("div"), { className: "sent" });
     const [title, onward] = [document.createElement("h2"), document.createElement("p")];
     title.textContent = "Your review was sent.";
-    onward.append(...(next ? ["Next: ", link(next.address, next.title)] : ["Nothing else waits for your review. ", link("/?view=reviews", "Back to the list")]));
+    onward.append(...(next ? ["Next: ", link(next.address, next.title)] : ["Nothing else waits for your review. ", link(listAddress ?? "/?view=reviews", "Back to the list")]));
     sent.append(title, onward);
     finishing.append(sent);
     onward.querySelector("a").focus();

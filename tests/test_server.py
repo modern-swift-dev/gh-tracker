@@ -237,28 +237,28 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("https://github.com/acme/app/pull/1", body)
         self.assertIn('value="acme/app"><span>acme/app</span>', body)  # Still offered, unticked.
 
-    def test_author_parameters_filter_my_reviews_and_tick_the_menu(self) -> None:
+    def test_hidden_authors_leave_my_reviews_and_are_unticked_in_the_menu(self) -> None:
         def by(login: str, number: int, repo: str = "acme/app") -> dict[str, Any]:
             return _pr_node() | {"number": number, "url": f"https://github.com/{repo}/pull/{number}", "repository": repository(repo),
                                  "author": user(login)}
         (self.cache / "review-requested.json").write_text(json.dumps({"viewer": ME, "pullRequests": [by("bob", 2), by("carol", 3), by("carol", 4, "acme/web")]}))
         host = {"Host": f"localhost:{self.port}"}
 
-        _, mine = self.request("GET", "/?author=bob", host)
+        _, mine = self.request("GET", "/?hide-author=carol", host)
         self.assertNotIn('id="author-menu"', mine)  # My PRs has no author picker...
         self.assertIn("https://github.com/acme/app/pull/1", mine)  # ...nor filters by author.
-        self.assertIn('href="?view=reviews&amp;author=bob"', mine)  # The pick is kept for My Reviews.
+        self.assertIn('href="?view=reviews&amp;hide-author=carol"', mine)  # The pick is kept for My Reviews.
 
         _, everyone = self.request("GET", "/?view=reviews", host)
         self.assertIn('id="author-all" checked><span>All authors</span><span class="n">3</span>', everyone)
         self.assertIn('value="bob" checked><span>@bob</span><span class="n">1</span>', everyone)
         self.assertIn('value="carol" checked><span>@carol</span><span class="n">2</span>', everyone)
 
-        _, bob = self.request("GET", "/?view=reviews&author=bob", host)
+        _, bob = self.request("GET", "/?view=reviews&hide-author=carol", host)
         self.assertIn("https://github.com/acme/app/pull/2", bob)
         self.assertNotIn("https://github.com/acme/app/pull/3", bob)
         self.assertIn('value="carol"><span>@carol</span>', bob)  # Still offered, unticked.
-        self.assertIn("<strong>@bob</strong>", bob)
+        self.assertIn("<strong>All but @carol</strong>", bob)
         self.assertIn('value="acme/app"><span>acme/app</span><span class="n">1</span>', bob)  # Repositories count bob's only...
         self.assertNotIn("<span>acme/web</span>", bob)
 

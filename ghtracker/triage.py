@@ -697,10 +697,9 @@ def in_repositories(items: Sequence[TriagedPR], repos: frozenset[str]) -> list[T
     return [item for item in items if not repos or item.pr.repo in repos]
 
 
-def by_authors(items: Sequence[TriagedPR], authors: frozenset[str]) -> list[TriagedPR]:
-    """Keeps My Reviews' pull requests opened by the picked authors (logins), and all of My PRs;
-    everything when none is picked."""
-    return [item for item in items if not authors or item.lane.view is View.MY_PRS or item.pr.author_login in authors]
+def without_authors(items: Sequence[TriagedPR], hidden: frozenset[str]) -> list[TriagedPR]:
+    """Drops My Reviews' pull requests opened by those (logins). Yours stay."""
+    return [item for item in items if item.lane.view is View.MY_PRS or item.pr.author_login not in hidden]
 
 
 def without_failing_checks(items: Sequence[TriagedPR]) -> list[TriagedPR]:

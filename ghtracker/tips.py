@@ -130,7 +130,7 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.REPOSITORIES: (
         "#repos",
         "Narrow it down",
-        "Show only the repositories you tick (and on My Reviews, only some authors, or none with failing checks). Your picks stay in the address, "
+        "Show only the repositories you tick (and on My Reviews, hide some authors, or pull requests with failing checks). Your picks stay in the address, "
         "so bookmark the view you use most.",
     ),
     Tip.PERIOD: (

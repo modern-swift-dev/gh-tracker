@@ -186,9 +186,11 @@ Without the tools or your permission, everything else works, and the page says w
 
 ### Filters and rows
 
-The **Repositories** dropdown narrows the page to the repositories you tick (all of them by default). It lists every repository in the current view and how many PRs it has, and applies when the menu closes. Your picks stay in the address (`?repo=owner/name`, repeated), so you can bookmark a view.
+The **Repositories** dropdown narrows the page to the repositories you tick (all of them by default). It lists every repository in the current view and how many PRs it has, and applies when the menu closes. Your picks stay in the address (`?repo=owner/name`, repeated), so you can bookmark a view, and come back to it from a review.
 
-On My Reviews, **Hide failing checks** leaves out every PR with a failing check, optional ones included, and the counts follow. It stays in the address too (`?failing=hide`). Your own PRs are never hidden: their checks are yours to fix.
+On My Reviews, the **Authors** dropdown lists everyone with a PR there: untick those to hide. They stay in the address too (`?hide-author=login`, repeated), so whoever asks for your review later still shows.
+
+**Hide failing checks**, also on My Reviews only, leaves out every PR with a failing check, optional ones included, and the counts follow. It stays in the address too (`?failing=hide`). Your own PRs are never hidden: their checks are yours to fix.
 
 Each pull request is three lines:
 
@@ -236,7 +238,7 @@ On your first visit, a tip points at the view switch and explains it. **Next tip
 
 ## Reviewing a pull request
 
-Click a pull request's title, on either view, to open its review: title, checks, merge status, description, the files it changes and its diff. Each review has its own address, `/review/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for pull requests that aren't on the list, and for merged and closed ones, and says so.
+Click a pull request's title, on either view, to open its review: title, checks, merge status, description, the files it changes and its diff. Each review has its own address, `/review/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for pull requests that aren't on the list, and for merged and closed ones, and says so. **← Pull requests** goes back to the list you came from, with its filters.
 
 ### The diff
 

@@ -26,14 +26,14 @@ from ghtracker.launch import LaunchError
 from ghtracker.review_app import NotSent, PullKey
 from ghtracker.runs import findings_path, record_run
 
-from .review_case import Files, ReviewCase
+from .review_case import Files, ReviewCase, user
 from .test_checks import log, step
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
-from .test_merge import MergeCase
-from .test_triage import actions_check, asking, review, rollup
+from .test_merge import MergeCase, based_on
+from .test_triage import actions_check, asking, check_run, review, rollup
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -638,6 +638,156 @@ class OpenListTests(UiCase, FetchCase):
         self.post("/snooze", {"url": "https://github.com/acme/app/pull/7"})
         self.expect_reload()
         expect(self.page.locator(".wake")).to_have_count(1)
+
+
+class PickTests(UiCase, FetchCase):
+    """What you pick on the list: on My Reviews, #7 is by bob, #8 by carol and #9 by noisy, whose checks fail."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_pull(8, self.head, author=user("carol"), title="Theirs 8")
+        self.add_pull(9, self.head, author=user("noisy"), title="Theirs 9", commits=rollup("FAILURE", check_run("build", "FAILURE")))
+        self.refresh()
+
+    def pick(self, page: Page, button: str, *values: str) -> None:
+        """Opens that menu, clicks those and closes it."""
+        page.locator(button).click()
+        for value in values:
+            page.locator(f'.pick-menu:popover-open input[value="{value}"]').click()
+        page.locator(".pick-menu:popover-open .pick-done").click()
+
+    def test_a_review_goes_back_to_the_list_you_came_from(self) -> None:
+        for address in ("/?view=reviews&days=7&repo=acme%2Fapp&hide-author=carol&failing=hide", "/?view=reviews", "/"):
+            with self.subTest(address):
+                page = self.open(address)
+                page.locator("#q").fill("e")
+                title = page.locator(".pr .title").first if address == "/" else page.locator('[data-review$="/7"] .title')
+                if address == "/":
+                    self.mine(1)
+                    self.refresh()
+                    page.reload()
+                title.click()
+                expect(page.locator("#details h2").first).to_be_visible()  # It was read again.
+                page.reload()
+                expect(page.locator("#details h2").first).to_be_visible()
+                page.locator(".back").click()
+                expect(page).to_have_url(re.compile(re.escape(address) + r"[?&]q=e$"))
+
+    def test_so_does_the_next_review(self) -> None:
+        page = self.open("/?view=reviews&days=7")
+        page.locator('[data-review$="/7"] .title').click()
+        expect(page.locator(".file").first).to_be_visible()
+        page.locator("#finish").click()
+        page.locator("#finishing [name=verdict][value=APPROVE]").check()
+        page.locator("#finishing form [type=submit]").click()
+        page.locator("#finishing .sent a").click()
+        expect(page).to_have_url(re.compile("/review/acme/app/[89]$"))
+        page.locator(".back").click()
+        expect(page).to_have_url(re.compile(r"/\?view=reviews&days=7$"))
+
+    def test_a_review_opened_directly_goes_to_the_plain_list(self) -> None:
+        page = self.open("/review/acme/app/7")
+        expect(page.locator("#details h2").first).to_be_visible()
+        page.locator(".back").click()
+        expect(page).to_have_url(re.compile(r":\d+/$"))
+
+    def test_someone_new_shows_though_you_hid_an_author(self) -> None:
+        page = self.open("/?view=reviews")
+        self.pick(page, "#authors", "noisy")
+        expect(page).to_have_url(re.compile(r"\?view=reviews&hide-author=noisy$"))
+        expect(page.locator("#authors strong")).to_have_text("All but @noisy")
+        expect(page.locator(".pr")).to_have_count(2)
+        expect(page.locator(".headline")).to_have_text("2 pull requests need you.")
+        self.add_pull(10, self.head, author=user("dave"), title="Theirs 10")
+        self.refresh()
+        self.come_back(page)
+        expect(page.locator(".pr")).to_have_count(3)
+        expect(page.locator(".headline")).to_have_text("3 pull requests need you.")
+        expect(page.locator(".views [aria-current] .count")).to_have_text("3")
+        self.pick(page, "#authors")
+        expect(page.locator(".pr")).to_have_count(3)
+        self.pick(page, "#authors", "bob", "carol", "dave")
+        expect(page.locator(".pr")).to_have_count(0)
+        expect(page.locator("#authors strong")).to_have_text("All but 4")
+        page.locator("#authors").click()
+        page.locator("#author-all").check()
+        page.locator("#author-done").click()
+        expect(page).to_have_url(re.compile(r"\?view=reviews$"))
+        expect(page.locator(".pr")).to_have_count(4)
+
+    def leave(self, page: Page, name: str) -> None:
+        match name:
+            case "period":
+                page.locator("#days").select_option("90")
+            case "failing":
+                page.locator("#hide-failing").click()
+            case "repositories":
+                self.pick(page, "#repos", "acme/app")
+            case "authors":
+                self.pick(page, "#authors", "noisy")
+
+    def expect_as_opened(self, page: Page) -> None:
+        """The controls of the plain My Reviews."""
+        expect(page.locator("#days")).to_have_value("30")
+        expect(page.locator("#hide-failing")).not_to_be_checked()
+        for menu, boxes, is_ticked in (("repo", 1, False), ("author", 3, True)):
+            expect(page.locator(f"#{menu}-all")).to_be_checked()
+            self.assertFalse(page.locator(f"#{menu}-all").evaluate("(box) => box.indeterminate"))
+            self.assertEqual([box.is_checked() for box in page.locator(f'[name="{menu}"]').all()], [is_ticked] * boxes)
+        self.mark(page)
+        self.pick(page, "#repos")
+        self.pick(page, "#authors")
+        page.wait_for_timeout(300)
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        expect(page).to_have_url(re.compile(r"/\?view=reviews$"))
+
+    def test_after_back_the_controls_show_what_the_page_uses(self) -> None:
+        for name in ("period", "failing", "repositories", "authors"):
+            with self.subTest(name):
+                page = self.open("/?view=reviews")
+                with page.expect_navigation():
+                    self.leave(page, name)
+                page.go_back()
+                self.expect_as_opened(page)
+
+    def test_so_they_do_when_the_browser_had_kept_the_page(self) -> None:
+        """The browser that runs these tests keeps none. One that does shows the page as you left it, and tells it so."""
+        page = self.open("/?view=reviews")
+        page.route("**/?*", lambda route: route.fulfill(status=204))  # It stays, with what was picked.
+        for name in ("period", "failing", "repositories", "authors"):
+            with self.subTest(name):
+                self.leave(page, name)
+                page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
+                self.expect_as_opened(page)
+
+    def test_so_they_do_when_the_browser_puts_the_picks_back_before_the_page_starts(self) -> None:
+        """As Safari does, and the browser that runs these tests doesn't."""
+        page = self.open("/?view=reviews")
+        page.add_init_script("""
+            const restorer = new MutationObserver(() => {
+                for (const box of document.querySelectorAll('[name="repo"], [name="author"]')) box.checked = !box.defaultChecked;
+            });
+            restorer.observe(document, { childList: true, subtree: true });
+            addEventListener("DOMContentLoaded", () => restorer.disconnect());
+        """)
+        page.reload()
+        self.expect_as_opened(page)
+
+    def test_stacks_folded_in_two_tabs_stay_folded(self) -> None:
+        for bottom in (1, 3):
+            self.mine(bottom)
+            self.mine(bottom + 1, **based_on(bottom, f"topic-{bottom}"))
+        self.refresh()
+        one = self.open("/")
+        other = one.context.new_page()
+        other.goto("/")
+        for page, number in ((one, 1), (other, 3)):
+            page.locator(f'.stack:has([data-review$="/{number}"]) .stack-head').click()
+        one.reload()
+        expect(one.locator(".stack details:not([open])")).to_have_count(2)
+        one.locator('.stack:has([data-review$="/3"]) .stack-head').click()
+        other.reload()
+        expect(other.locator(".stack details:not([open])")).to_have_count(1)
 
 
 class ReviewUiCase(UiCase, DraftCase):

@@ -45,8 +45,8 @@
 
   // Stacks you fold stay folded across reloads. Remembered by each of their pull requests, so a stack stays
   // folded as its bottom ones are merged and new ones are put on top. Unfolding it forgets them all.
-  let foldedRefs;
-  try { foldedRefs = new Set(JSON.parse(localStorage.getItem("ght-stacks-folded")) || []); } catch { foldedRefs = new Set(); }
+  const readFolded = () => { try { return new Set(JSON.parse(localStorage.getItem("ght-stacks-folded")) || []); } catch { return new Set(); } };
+  let foldedRefs = readFolded();
   const stackRefs = (stack) => [...stack.querySelectorAll(".pr")].map((row) => row.dataset.ref);
   const isFolded = (stack) => stackRefs(stack).some((ref) => foldedRefs.has(ref));
   for (const stack of document.querySelectorAll(".stack")) {
@@ -54,6 +54,7 @@
     details.open = !isFolded(stack);
     // A click on the header, before it toggles: only your own clicks are remembered, not the filter's unfolding.
     details.querySelector("summary").addEventListener("click", () => {
+      foldedRefs = readFolded(); // Another tab may have folded others since.
       for (const ref of stackRefs(stack)) details.open ? foldedRefs.add(ref) : foldedRefs.delete(ref);
       try { localStorage.setItem("ght-stacks-folded", JSON.stringify([...foldedRefs])); } catch {}
     });
@@ -125,6 +126,12 @@
     location.assign(url);
   });
 
+  // Going back to the list, the browser puts the controls as you left it, not as the page uses them.
+  addEventListener("pageshow", () => {
+    for (const box of document.querySelectorAll('.tools input[type="checkbox"]')) box.checked = box.defaultChecked;
+    for (const option of document.getElementById("days").options) option.selected = option.defaultSelected;
+  });
+
   // The statistics stay folded or unfolded across reloads.
   const stats = document.getElementById("stats");
   try {
@@ -147,7 +154,7 @@
   const repoAll = document.getElementById("repo-all");
   const repoBoxes = [...repoMenu.querySelectorAll('input[name="repo"]')];
   const pickedRepos = () => repoBoxes.filter((box) => box.checked).map((box) => box.value);
-  const initialRepos = pickedRepos().join("\n");
+  const initialRepos = repoBoxes.filter((box) => box.defaultChecked).map((box) => box.value).join("\n"); // Safari may have put your last picks back already.
   repoAll.addEventListener("change", () => {
     if (repoAll.checked) for (const box of repoBoxes) box.checked = false;
     else if (pickedRepos().length === 0) repoAll.checked = true; // "None" isn't a choice.
@@ -166,23 +173,21 @@
   });
 
   // Author filter, on My Reviews only: every author starts ticked; untick the ones to hide. The page
-  // reloads with the ticked ones when the menu closes. All of them, or none, means everyone.
+  // reloads without them when the menu closes. Whoever isn't in the menu yet shows.
   const authorMenu = document.getElementById("author-menu");
   if (authorMenu) {
     const authorButton = document.getElementById("authors");
     const authorAll = document.getElementById("author-all");
     const authorBoxes = [...authorMenu.querySelectorAll('input[name="author"]')];
-    const pickedAuthors = () => {
-      const ticked = authorBoxes.filter((box) => box.checked).map((box) => box.value);
-      return ticked.length === authorBoxes.length ? [] : ticked;
-    };
+    const hiddenAuthors = () => authorBoxes.filter((box) => !box.checked).map((box) => box.value);
     const syncAll = () => {
       const ticked = authorBoxes.filter((box) => box.checked).length;
       authorAll.checked = ticked === authorBoxes.length;
       authorAll.indeterminate = ticked > 0 && ticked < authorBoxes.length;
     };
     syncAll();
-    const initialAuthors = pickedAuthors().join("\n");
+    addEventListener("pageshow", syncAll); // After the boxes are put back, above.
+    const initialAuthors = authorBoxes.filter((box) => !box.defaultChecked).map((box) => box.value).join("\n"); // As above.
     authorAll.addEventListener("change", () => {
       for (const box of authorBoxes) box.checked = authorAll.checked;
       syncAll();
@@ -192,10 +197,10 @@
     authorMenu.addEventListener("toggle", (event) => {
       if (event.newState === "open") {
         placeUnder(authorMenu, authorButton);
-      } else if (pickedAuthors().join("\n") !== initialAuthors) {
+      } else if (hiddenAuthors().join("\n") !== initialAuthors) {
         const url = new URL(location.href);
-        url.searchParams.delete("author");
-        for (const author of pickedAuthors()) url.searchParams.append("author", author);
+        url.searchParams.delete("hide-author");
+        for (const author of hiddenAuthors()) url.searchParams.append("hide-author", author);
         location.assign(url);
       }
     });

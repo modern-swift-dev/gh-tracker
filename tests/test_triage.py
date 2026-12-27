@@ -19,9 +19,9 @@ from ghtracker.triage import (
     TriagedPR,
     UnseenCommits,
     Wait,
-    by_authors,
     group_stacks,
     in_repositories,
+    without_authors,
     without_failing_checks,
     triage,
     triage_all,
@@ -534,14 +534,14 @@ class RepositoryFilterTests(unittest.TestCase):
 
 
 class AuthorFilterTests(unittest.TestCase):
-    def test_keeps_picked_authors_on_my_reviews_and_all_of_my_prs(self) -> None:
+    def test_drops_hidden_authors_from_my_reviews_and_none_of_my_prs(self) -> None:
         bob = make_pr(url="https://x/1", author=user("bob"))
         carol = make_pr(url="https://x/2", author=user("carol"))
         ghost = make_pr(url="https://x/3", author=None)
         mine = make_pr(url="https://x/4")
         items = triage_all([(Role.REVIEWER, [bob, carol, ghost]), (Role.AUTHOR, [mine])], ME)
-        self.assertEqual(len(by_authors(items, frozenset())), 4)
-        self.assertEqual(sorted(i.pr.url for i in by_authors(items, frozenset({"bob", "ghost"}))), ["https://x/1", "https://x/3", "https://x/4"])
+        self.assertEqual(len(without_authors(items, frozenset())), 4)
+        self.assertEqual(sorted(i.pr.url for i in without_authors(items, frozenset({"bob", "ghost", ME}))), ["https://x/2", "https://x/4"])
 
 
 class ReviewerLaneTests(unittest.TestCase):
@@ -612,7 +612,7 @@ class CompletenessTests(unittest.TestCase):
         self.assertEqual(item.unlisted_checks, 138)
         self.assertIn("2 failing checks in the first 2 of 140", item.merge_reasons)
         controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
-                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page([item], ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn("2+ failing checks", page)
         self.assertIn("Only the first 2 of 140 checks were read", page)
@@ -628,7 +628,7 @@ class SizeTests(unittest.TestCase):
 
     def test_each_row_shows_its_size_and_its_lines_on_hover(self) -> None:
         controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
-                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [make_pr(additions=1200, deletions=34)])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn('<span class="size size-H" title="Huge: +1200 −34 lines">H</span>', page)
 
@@ -735,7 +735,7 @@ class ReviewRequestWaitTests(unittest.TestCase):
 
         def page(view: View, role: Role, pr: PullRequest) -> str:
             controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
-                                repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=view, review_target=timedelta(hours=8), now=now, needs_you={})
+                                repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=view, review_target=timedelta(hours=8), now=now, needs_you={})
             return render_page(triage_all([(role, [pr])], ME), ME, now, controls, NO_STATS)
 
         theirs = make_pr(author=user("bob"), reviewRequests=asking({"login": ME}), timelineItems={"nodes": [requested(week_ago, login=ME)]})
@@ -872,7 +872,7 @@ class StackTests(unittest.TestCase):
 
     def test_stack_is_shown_once_with_its_merge_order(self) -> None:
         controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
-                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         items = triage_all([(Role.AUTHOR, [stacked(1, on=None, **CHANGES), stacked(2, on=1, **READY), stacked(5, on=4)])], ME)
         page = render_page(items, ME, datetime.now(UTC), controls, NO_STATS)
         self.assertEqual(page.count('<li class="stack">'), 1)
@@ -889,7 +889,7 @@ class StackTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     def test_escapes_untrusted_text(self) -> None:
         pr = make_pr(title="<script>alert(1)</script>")
-        controls = Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error="<b>boom</b>", refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+        controls = Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error="<b>boom</b>", refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [pr])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertNotIn("<script>alert", page)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
@@ -900,7 +900,7 @@ class RenderTests(unittest.TestCase):
 
         def page_for(selected_repos: frozenset[str]) -> str:
             controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
-                                repositories=(("acme/app", 1),), selected_repos=selected_repos, authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+                                repositories=(("acme/app", 1),), selected_repos=selected_repos, authors=(), hidden_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
             return render_page(items, ME, datetime.now(UTC), controls, NO_STATS)
 
         everything = page_for(frozenset())
@@ -914,7 +914,7 @@ class RenderTests(unittest.TestCase):
         mine = render_page(
             triage_all([(Role.AUTHOR, [make_pr(commits=failing)])], ME), ME, datetime.now(UTC),
             Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
-                     repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={}),
+                     repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={}),
             NO_STATS,
         )
         self.assertIn("1 failing check", mine)
@@ -926,7 +926,7 @@ class RenderTests(unittest.TestCase):
         theirs = render_page(
             triage_all([(Role.REVIEWER, [reviewed])], ME), ME, datetime.now(UTC),
             Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
-                     repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_REVIEWS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={View.MY_PRS: 3}),
+                     repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=View.MY_REVIEWS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={View.MY_PRS: 3}),
             NO_STATS,
         )
         self.assertIn("2 unseen commits", theirs)
@@ -940,7 +940,7 @@ class RenderTests(unittest.TestCase):
             commits=rollup("FAILURE", check_run("build", "FAILURE"), check_run("lint", "TIMED_OUT")),
             reviewThreads={"nodes": [thread(comment("alice", body="<img src=x>"))]},
         )
-        controls = Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+        controls = Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [pr])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn('href="https://ci/build"', page)
         self.assertIn('href="https://ci/lint"', page)
@@ -961,7 +961,7 @@ if __name__ == "__main__":
 class TipTests(unittest.TestCase):
     def test_every_tip_is_on_the_page_in_order(self) -> None:
         controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
-                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+                            follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page([], ME, datetime.now(UTC), controls, NO_STATS)
         places = [page.index(f'data-id="{tip.value}" data-anchor="{escape(tip.anchor)}"') for tip in Tip]
         self.assertEqual(places, sorted(places))

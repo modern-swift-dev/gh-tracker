@@ -49,7 +49,7 @@ from .review_app import NotSent, PullKey, Reviews
 from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
-from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, merges_by_url, within_window, without_failing_checks
+from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, merges_by_url, within_window, without_authors, without_failing_checks
 from .unreadable import Unreadable
 from .watch import Watch
 from .whitespace import WhitespaceView
@@ -191,7 +191,7 @@ class PageQuery:
     view: View
     window: FollowWindow
     repos: frozenset[str]
-    authors: frozenset[str]
+    hidden_authors: frozenset[str]  # On My Reviews.
     hide_failing: bool  # My Reviews' pull requests with failing checks.
 
     @classmethod
@@ -201,7 +201,7 @@ class PageQuery:
             view=_view(values.get("view", [""])[0]),
             window=_follow_window(values.get("days", [""])[0]),
             repos=frozenset(values.get("repo", [])),
-            authors=frozenset(values.get("author", [])),
+            hidden_authors=frozenset(values.get("hide-author", [])),
             hide_failing=values.get("failing") == ["hide"],
         )
 
@@ -318,10 +318,10 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     if query.hide_failing:
         windowed = without_failing_checks(windowed)
     in_view = [item for item in windowed if item.lane.view is query.view]
-    picked = by_authors(in_repositories(windowed, query.repos), query.authors)
+    picked = without_authors(in_repositories(windowed, query.repos), query.hidden_authors)
     # Each menu counts what the other one leaves.
-    repositories = _counts((item.pr.repo for item in by_authors(in_view, query.authors)), query.repos)
-    authors = _counts((item.pr.author_login for item in in_repositories(in_view, query.repos)), query.authors)
+    repositories = _counts((item.pr.repo for item in without_authors(in_view, query.hidden_authors)), query.repos)
+    authors = _counts((item.pr.author_login for item in in_repositories(in_view, query.repos)), query.hidden_authors)
     all_drafts, damaged_drafts = app.drafts.all()
     urls = {item.pr.url.lower(): item.pr.url for item in listed}  # Drafts can be under other capitals.
     drafts: dict[str, PullDrafts] = {}
@@ -344,7 +344,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         repositories=repositories,
         selected_repos=query.repos,
         authors=authors if query.view is View.MY_REVIEWS else (),
-        selected_authors=query.authors,
+        hidden_authors=query.hidden_authors,
         hide_failing=query.hide_failing,
         view=query.view,
         review_target=timedelta(hours=app.config.review_target_hours),

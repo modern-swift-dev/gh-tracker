@@ -38,7 +38,7 @@ class Controls:
     repositories: tuple[tuple[str, int], ...]  # Each `owner/name` and its pull request count, sorted.
     selected_repos: frozenset[str]  # Empty means all repositories.
     authors: tuple[tuple[str, int], ...]  # On My Reviews, each author's login and pull request count, sorted.
-    selected_authors: frozenset[str]  # Empty means all authors.
+    hidden_authors: frozenset[str]
     view: View
     review_target: timedelta  # Working time a review should wait at most: waits past it are coloured.
     now: datetime  # What waits are measured to.
@@ -97,7 +97,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     </div>
     <div class="tools">
     {_repo_picker(controls.repositories, controls.selected_repos)}
-    {_author_picker(controls.authors, controls.selected_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else ""}
+    {_author_picker(controls.authors, controls.hidden_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else ""}
     {_window_picker(controls.follow_window)}
     <button class="button" id="refresh" type="button">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
@@ -143,7 +143,7 @@ def _view_switch(controls: Controls) -> str:
     for view in View:
         params = [] if view is View.default() else [("view", view.value)]
         params += [("repo", repo) for repo in sorted(controls.selected_repos)]
-        params += [("author", author) for author in sorted(controls.selected_authors)]
+        params += [("hide-author", author) for author in sorted(controls.hidden_authors)]
         if controls.hide_failing:
             params.append(("failing", "hide"))
         if controls.follow_window is not FollowWindow.default():
@@ -181,17 +181,17 @@ def _repo_picker(repositories: tuple[tuple[str, int], ...], selected: frozenset[
     </div>"""
 
 
-def _author_picker(authors: tuple[tuple[str, int], ...], selected: frozenset[str]) -> str:
-    """Like the repository picker, but every author is ticked when none is picked: untick the ones to hide (see app.js)."""
-    if not selected:
+def _author_picker(authors: tuple[tuple[str, int], ...], hidden: frozenset[str]) -> str:
+    """Like the repository picker, but those shown are ticked: untick the ones to hide (see app.js)."""
+    if not hidden:
         current = "All"
-    elif len(selected) == 1:
-        current = f"@{next(iter(selected))}"
+    elif len(hidden) == 1:
+        current = f"All but @{next(iter(hidden))}"
     else:
-        current = f"{len(selected)} authors"
+        current = f"All but {len(hidden)}"
     options = "".join(
         f'<label class="pick-option"><input type="checkbox" name="author" value="{escape(login)}"'
-        f'{" checked" if not selected or login in selected else ""}><span>@{escape(login)}</span><span class="n">{count}</span></label>'
+        f'{"" if login in hidden else " checked"}><span>@{escape(login)}</span><span class="n">{count}</span></label>'
         for login, count in authors
     )
     total = sum(count for _, count in authors)
@@ -200,7 +200,7 @@ def _author_picker(authors: tuple[tuple[str, int], ...], selected: frozenset[str
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </button>
     <div class="menu pick-menu" id="author-menu" popover aria-label="Filter by author">
-      <label class="pick-option all"><input type="checkbox" id="author-all"{"" if selected else " checked"}><span>All authors</span><span class="n">{total}</span></label>
+      <label class="pick-option all"><input type="checkbox" id="author-all"{"" if hidden else " checked"}><span>All authors</span><span class="n">{total}</span></label>
       <div class="pick-list">{options}</div>
       <button type="button" class="pick-done" id="author-done">Done</button>
     </div>"""
