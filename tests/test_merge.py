@@ -214,6 +214,9 @@ class FormTests(MergeCase):
         form = self.form()
         self.assertIn("Fix it, by claude, is still running on it", form)
         self.assertIn("You have unsent comments on it. They are kept", form)
+        drafts = self.tmp / "drafts" / "acme" / "app" / "1.json"
+        drafts.write_text("{")
+        self.assertIn(f"What you wrote on it is kept, but {drafts} can’t be read", self.form())
         self.assertEqual(self.merge()[0], 200)
 
     def test_nothing_to_warn_about(self) -> None:

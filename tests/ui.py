@@ -305,6 +305,22 @@ class ReviewTests(UiCase, DraftCase):
         expect(page.locator("#general .saved")).to_have_text(SAVED)
         self.assertEqual(self.texts(), {"comment": "Nice"})
 
+    def test_a_damaged_drafts_file_is_left_as_it_is(self) -> None:
+        file = self.tmp / "drafts" / "acme" / "app" / "7.json"
+        file.parent.mkdir(parents=True)
+        file.write_text("{")
+        page = self.review()
+        expect(page.locator(".error")).to_contain_text(f"{file} can’t be read.")
+        page.locator("#general textarea").fill("Nice")
+        expect(page.locator("#general .saved")).to_contain_text(f"Not saved. {file} can’t be read.")
+        self.assertEqual(file.read_text(), "{")
+
+        file.unlink()
+        page.reload()
+        expect(page.locator(".error")).to_have_count(0)
+        page.locator("#general textarea").fill("Nice")
+        expect(page.locator("#general .saved")).to_have_text(SAVED)
+
     def test_what_you_type_is_saved_when_you_leave_the_page(self) -> None:
         page = self.review()
         page.clock.install()

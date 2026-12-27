@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from typing import Any
+from unittest import mock
 from urllib.parse import quote
 
 from ghtracker.config import ROOT
@@ -284,6 +285,75 @@ class LostAnswerTests(DraftCase):
             with self.subTest(lost):
                 self.lose("Submit", arrives=False, answer=lost)
                 self.assertEqual(self.send()[1]["error"], UNANSWERED)
+
+
+class DamagedFileTests(DraftCase):
+    """Never taken for an empty one: what is left of it would be overwritten."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("x")
+        self.saved = self.tmp / "drafts" / "acme" / "app" / "7.json"
+
+    def test_the_list_names_it_and_shows_the_others(self) -> None:
+        good = json.loads(self.saved.read_text())
+        other = self.saved.with_name("8.json")
+        other.write_text(json.dumps(good | {"title": "Merged since"}))
+        copy = self.saved.with_name("7 2.json")
+        for file, content, reason in (
+            (self.saved, '{"title": "Add', "It isn’t JSON: "), (self.saved, "", "It isn’t JSON: "), (self.saved, "[]", "It isn’t what gh-tracker saves."),
+            (self.saved, json.dumps(good | {"texts": []}), "It isn’t what gh-tracker saves."), (self.saved, json.dumps(good | {"comments": [{"id": "1"}]}), "It isn’t what gh-tracker saves."),
+            (self.saved, "[" * 100_000, "It isn’t JSON"), (copy, json.dumps(good), "Its name isn’t the number of a pull request."),
+        ):
+            self.saved.write_text(json.dumps(good))
+            file.write_text(content)
+            status, page = self.get("/?view=reviews")
+            self.assertEqual(status, 200, content[:40])
+            self.assertIn(f"{file} can’t be read. {reason}", page, content[:40])
+            self.assertIn("https://github.com/acme/app/pull/7", page)
+            self.assertIn("Merged since", page)
+            self.assertEqual("1 unsent comment</a>" in page[: page.index("left this page")], file is copy)
+        self.saved.write_text(json.dumps(good))
+        copy.unlink()
+        page = self.get("/?view=reviews")[1]
+        self.assertNotIn("can’t be read", page)
+        self.assertEqual(self.bodies(), ["x"])
+
+    def test_its_review_says_so_and_leaves_it_as_it_is(self) -> None:
+        left = self.saved.read_text()[:-20]
+        self.saved.write_text(left)
+        why = f"{self.saved} can’t be read. It isn’t JSON: "
+        status, page = self.get("/review/acme/app/7")
+        self.assertEqual(status, 200)
+        self.assertIn(why, page)
+        self.assertIn("nothing you write here is saved", page)
+        self.assertIn(why, json.loads(self.get("/review/acme/app/7/drafts")[1])["error"])
+        whole = {"base": self.base, "commit": self.head}
+        for status, answer in (
+            self.write("y"), self.write(""), self.save("summary", "Hm"), self.save("summary", ""),
+            self.post("/review/acme/app/7/comment", {"body": "Nice"}), self.post("/review/acme/app/7/reply", {"thread": "PRRT_100", "comment": 100, "body": "Why"}),
+            self.post("/review/acme/app/7/send", {"verdict": "APPROVE", "summary": "", "comments": {}} | whole),
+        ):
+            self.assertEqual(status, 409)
+            self.assertIn(why, answer["error"])
+        self.assertEqual((self.saved.read_text(), self.github.sent), (left, []))
+        self.saved.unlink()
+        self.assertNotIn("can’t be read", self.get("/review/acme/app/7")[1])
+        self.assertEqual(self.write("y")[0], 200)
+
+    def test_damaged_while_it_is_sent(self) -> None:
+        run = self.github.run
+
+        def damaging(command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+            if "--method" in command:
+                self.saved.write_text("{")
+            return run(command, stdin)
+
+        for path, body in (("comment", {"body": "Nice"}), ("send", {"verdict": "COMMENT", "summary": "Hm", "comments": {}, "base": self.base, "commit": self.head})):
+            self.saved.unlink()
+            with mock.patch.object(self.github, "run", damaging):
+                status, answer = self.post(f"/review/acme/app/7/{path}", body)
+            self.assertEqual((status, self.saved.read_text()), (200, "{"), answer)
 
 
 class NewCommitsTests(DraftCase):

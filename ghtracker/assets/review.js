@@ -971,6 +971,7 @@
       answer = await (await server.get(`${review}/drafts${head ? `?base=${base}&old=${base}&new=${head}` : ""}`)).json();
       if (id !== askedDrafts) return;
     } while (edits !== before); // You wrote meanwhile: it can lack that.
+    if (answer.error) return say(answer.error);
     const { texts, comments } = answer;
     const area = document.activeElement;
     const [from, to] = [area?.selectionStart, area?.selectionEnd];

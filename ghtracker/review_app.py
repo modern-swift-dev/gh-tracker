@@ -6,7 +6,7 @@ import threading
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -34,6 +34,7 @@ from .render_review import Notice, file_key, render_became, render_details, rend
 from .review import Arrangement, CommitStrip, Layout, Shown, became
 from .runs import recent_runs, runs_on
 from .triage import Merge, Role, TriagedPR, merges_by_url, rerun_obstacle
+from .unreadable import Unreadable
 from .whitespace import WhitespaceView
 
 
@@ -127,7 +128,12 @@ class Reviews:
     def page(self, key: PullKey, token: str) -> str:
         """The page without its diff, which it asks for next: it shows at once. Its description is as last read."""
         item, cached = self._known(key)
-        return render_review_page(key.repo, key.number, item, cached, token, is_cloning=self._clones.is_new(key.repo), merge=self._merge(key))
+        try:
+            self._drafts.of(key.repo, key.number)
+            drafts_problem = ""
+        except Unreadable as error:
+            drafts_problem = str(error)
+        return render_review_page(key.repo, key.number, item, cached, token, is_cloning=self._clones.is_new(key.repo), merge=self._merge(key), drafts_problem=drafts_problem)
 
     def details(self, key: PullKey) -> dict[str, str]:
         """The header, and the description, checks and merge status, as HTML. Raises ReviewError."""
@@ -282,7 +288,8 @@ class Reviews:
             raise _not_done(error) from error
 
     def drafts(self, key: PullKey, shown: Shown | None) -> dict[str, Any]:
-        """What you wrote and haven't sent: with the whole diff the page shows, on its lines, or lost when they changed."""
+        """What you wrote and haven't sent: with the whole diff the page shows, on its lines, or lost when they changed.
+        Raises Unreadable, as does everything here that saves or sends what you write."""
         with self._saving:
             drafts = self._drafts.of(key.repo, key.number)
         comments = []
@@ -319,7 +326,7 @@ class Reviews:
             try:
                 findings = read_findings(run.findings)
             except FindingsError as error:
-                problems.append({"agent": run.agent, "path": str(run.findings), "reason": str(error)})
+                problems.append({"agent": run.agent, "path": str(error.path or run.findings), "reason": str(error)})
                 continue
             with ThreadPoolExecutor(max_workers=_AT_ONCE) as pool:
                 drafts = pool.map(self._placing(key, shown).found, findings)
@@ -334,7 +341,8 @@ class Reviews:
         with self._handling:
             for run in runs_on(self._runs_dir, key.url):
                 if run.findings.exists():
-                    mark_handled(run.findings, id)
+                    with suppress(FindingsError):  # The page shows none of that run's, and says why.
+                        mark_handled(run.findings, id)
 
     def save_text(self, key: PullKey, about: str, text: str, was: Collection[str]) -> None:
         """Keeps the summary of your review, a general comment, or a reply, in the place of one of `was`. Raises
@@ -359,7 +367,8 @@ class Reviews:
             send(body)
         except NotDone as error:
             raise _not_sent(error, _NOT_FOUND.format("what you wrote")) from error
-        self._drafts.save_text(key.repo, key.number, "", about, "", was=(body,))
+        with suppress(Unreadable):  # It was sent: only what is saved got damaged meanwhile, and the page says so.
+            self._drafts.save_text(key.repo, key.number, "", about, "", was=(body,))
 
     def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
         """Raises NotSent."""
@@ -436,7 +445,8 @@ class Reviews:
             self._writes.review(detailed.item.pr, verdict, summary, shown.new, placed)
         except NotDone as error:
             raise _not_sent(error, _NOT_FOUND.format("your review")) from error
-        self._drafts.forget_sent(key.repo, key.number, summary, comments)
+        with suppress(Unreadable):  # It was sent, as above.
+            self._drafts.forget_sent(key.repo, key.number, summary, comments)
 
     def problem(self, key: PullKey, error: ReviewError) -> str:
         """In place of the diff."""

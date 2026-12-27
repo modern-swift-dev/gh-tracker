@@ -9,6 +9,7 @@ import secrets
 import socketserver
 import sys
 import threading
+import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ from .runs import recent_runs
 from .snooze import Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, by_authors, in_repositories, merges_by_url, within_window, without_failing_checks
+from .unreadable import Unreadable
 from .watch import Watch
 from .whitespace import WhitespaceView
 
@@ -117,7 +119,10 @@ def keep_fetching(store: Store, every: float) -> threading.Event:
 
     def run() -> None:
         while not stop.is_set():
-            store.refresh_in_background_if_stale()
+            try:
+                store.refresh_in_background_if_stale()
+            except Exception:  # Too many open files, say. Without this thread, notifications would end without a word.
+                traceback.print_exc()
             stop.wait(every)
 
     threading.Thread(target=run, daemon=True).start()
@@ -281,13 +286,16 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     # Each menu counts what the other one leaves.
     repositories = _counts((item.pr.repo for item in by_authors(in_view, query.authors)), query.repos)
     authors = _counts((item.pr.author_login for item in in_repositories(in_view, query.repos)), query.authors)
-    drafts = {PullKey(drafts.repo, drafts.number).url: drafts for drafts in app.drafts.all()}
+    all_drafts, damaged_drafts = app.drafts.all()
+    drafts = {PullKey(drafts.repo, drafts.number).url: drafts for drafts in all_drafts}
+    actions, unreadable_prompts = load_actions(app.prompts_dir)
     controls = Controls(
         token=app.token,
-        actions=load_actions(app.prompts_dir),
+        actions=actions,
         agents=tuple(a.name for a in app.config.agents),
         default_agent=app.config.default_agent,
         error=app.store.last_error,
+        unreadable=(*unreadable_prompts, *damaged_drafts),
         notifications_problem=_notifications_problem(app),
         refreshing=refreshing,
         cache_ttl_seconds=app.config.cache_ttl_seconds,
@@ -415,7 +423,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "viewed":
                     self._answer(partial(app.reviews.viewed, key))
                 case "drafts":
-                    self._json(HTTPStatus.OK, app.reviews.drafts(key, _shown(query)))
+                    self._answer(partial(app.reviews.drafts, key, _shown(query)))
                 case "news" if commit := _commit(query, "shown"):
                     app.store.refresh_in_background_if_stale()  # An open review keeps the list up to date too.
                     self._json(HTTPStatus.OK, app.reviews.news(key, commit))
@@ -439,7 +447,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _answer(self, read: Callable[[], dict[str, Any]]) -> None:
             try:
                 self._json(HTTPStatus.OK, read())
-            except ReviewError as error:
+            except (ReviewError, Unreadable) as error:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
 
         def _found(self, key: PullKey, read: Callable[[], str | None]) -> None:
@@ -496,7 +504,10 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 except (ValueError, KeyError, TypeError):
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 else:
-                    act()
+                    try:
+                        act()
+                    except Unreadable as error:  # Your drafts, which are read before anything is sent.
+                        self._json(HTTPStatus.CONFLICT, {"error": str(error)})
                 return
             handle = {"/launch": self._launch, "/snooze": self._snooze, "/wake": self._wake, "/ask-again": self._ask_again}.get(self.path)
             if handle is None:
@@ -602,7 +613,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._json(HTTPStatus.OK, {"id": action.id, "label": action.label, "message": message})
 
         def _launch(self, item: TriagedPR, request: dict[str, Any]) -> None:
-            action = next((a for a in load_actions(app.prompts_dir) if a.id == request.get("action")), None)
+            action = next((a for a in load_actions(app.prompts_dir)[0] if a.id == request.get("action")), None)
             agent = app.config.agent(str(request.get("agent")))
             if action is None or agent is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {'action' if action is None else 'agent'}: reload the page."})

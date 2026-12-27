@@ -9,18 +9,20 @@ import threading
 import time
 import unittest
 from collections.abc import Callable
+from dataclasses import replace
 from http.client import HTTPConnection
 from pathlib import Path
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
-from ghtracker.config import Config, NotCreated, create_action, load_actions, load_config
+from ghtracker.config import Agent, Config, NotCreated, create_action, load_actions, load_config
 from ghtracker.github.command import FetchError, Gh
 from ghtracker.github.store import Store
 from ghtracker.git.clones import resolve_workdir
 from ghtracker.git.command import GitError
 from ghtracker.launch import render_prompt
+from ghtracker.review_app import Reviews
 from ghtracker.runs import prune_runs, recent_runs, record_run
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.snooze import Snoozes
@@ -67,7 +69,7 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "b-fix.md").write_text("Intro\n# Fix it\nbody")
             (Path(tmp) / "a-plain.md").write_text("no heading")
-            actions = load_actions(Path(tmp))
+            actions, _ = load_actions(Path(tmp))
         self.assertEqual([(a.id, a.label) for a in actions], [("a-plain", "a-plain"), ("b-fix", "Fix it")])
 
     def test_front_matter_names_an_action_and_is_not_in_its_prompt(self) -> None:
@@ -75,7 +77,7 @@ class ConfigTests(unittest.TestCase):
             (Path(tmp) / "a.md").write_text('---\n# A comment\nname: "Fix: it"\ndescription: Until it <works>\n---\n\n# Heading\n---\nbody')
             (Path(tmp) / "b.md").write_text("---\nother: x\n---\n# Heading")
             (Path(tmp) / "c.md").write_text("---\nname: Never closed\n")
-            actions = load_actions(Path(tmp))
+            actions, _ = load_actions(Path(tmp))
         self.assertEqual([(a.label, a.description, a.prompt) for a in actions],
                          [("Fix: it", "Until it <works>", "# Heading\n---\nbody"), ("Heading", "", "# Heading"), ("c", "", "---\nname: Never closed\n")])
 
@@ -86,7 +88,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual((action.id, action.label, action.path), ("fix-the-ci-now", "Fix: the CI {now}!", prompts / "fix-the-ci-now.md"))
             self.assertTrue(action.path.read_text().startswith("---\nname: Fix: the CI {now}!\ndescription:\n"))
             self.assertEqual(action.description, "")
-            self.assertEqual(load_actions(prompts), (action,))
+            self.assertEqual(load_actions(prompts), ((action,), ()))
             # What the header says is filled in is.
             item = triage(make_pr(), Role.AUTHOR, ME)
             self.assertNotIn("{{", render_prompt(action.path.read_text(), item, Path("/w"), Path("/f")))
@@ -102,7 +104,7 @@ class ConfigTests(unittest.TestCase):
     def test_nothing_needs_to_be_configured(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(load_config(Path(tmp) / "none" / "config.env").default_agent, "claude")
-            self.assertEqual(load_actions(Path(tmp) / "none" / "prompts"), ())
+            self.assertEqual(load_actions(Path(tmp) / "none" / "prompts"), ((), ()))
 
 
 class LaunchTests(unittest.TestCase):
@@ -368,6 +370,36 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("No app", text)
 
+    def test_a_prompt_that_cannot_be_read_is_named_and_hides_nothing_else(self) -> None:
+        prompts = self.cache / "prompts"
+        prompts.mkdir()
+        (prompts / "good.md").write_text("# Good one")
+        host = {"Host": f"localhost:{self.port}"}
+        self.assertNotIn("can’t be read", self.request("GET", "/", host)[1])
+        (prompts / ".#good.md").symlink_to("me@mac.123:1")  # As Emacs makes beside a prompt with unsaved changes.
+        self.assertNotIn("can’t be read", self.request("GET", "/", host)[1])
+
+        (prompts / "latin.md").write_bytes(b"Caf\xe9")
+        (prompts / "folder.md").mkdir()
+        (prompts / "link.md").symlink_to("nowhere")
+        status, body = self.request("GET", "/", host)
+        self.assertEqual(status, 200)
+        self.assertIn("https://github.com/acme/app/pull/1", body)
+        self.assertIn('data-action="good">Good one</button>', body)
+        for name, reason in (("latin.md", "It isn’t UTF-8."), ("folder.md", "Is a directory."), ("link.md", "No such file or directory.")):
+            self.assertIn(f"{prompts / name} can’t be read. {reason}", body)
+
+        self.serve(self.app.store, replace(self.app.config, agents=(Agent("claude", "true"),)))
+        with mock.patch.object(Reviews, "workdir", return_value=self.cache), mock.patch("ghtracker.launch.subprocess.run", return_value=mock.Mock(returncode=0)):
+            status, body = self.post("/launch", {"url": "https://github.com/acme/app/pull/1", "action": "good", "agent": "claude"})
+        self.assertEqual(status, 200, body)
+
+        (prompts / "latin.md").write_text("Café")
+        (prompts / "folder.md").rmdir()
+        (prompts / "link.md").unlink()
+        body = self.request("GET", "/", host)[1]
+        self.assertNotIn("can’t be read", body)
+        self.assertIn('data-action="latin"', body)
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, str]:
         return self.request("POST", path, {"Host": f"127.0.0.1:{self.port}", TOKEN_HEADER: "secret"}, body)

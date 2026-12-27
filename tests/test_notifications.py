@@ -7,9 +7,11 @@ import json
 import re
 import threading
 import time
+from contextlib import redirect_stderr
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from html import unescape
+from io import StringIO
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -253,6 +255,26 @@ class NotificationTests(ReviewCase):
             while not self.store.has_cache() and time.monotonic() < deadline:
                 time.sleep(0.01)
         self.assertIn("Mine 1", self.get("/")[1])
+
+    def test_the_server_goes_on_fetching_after_an_error(self) -> None:
+        check, errors = self.store.refresh_in_background_if_stale, iter([OSError("Too many open files")])
+
+        def failing_once() -> bool:
+            for error in errors:
+                raise error
+            return check()
+
+        self.mine(**READY)
+        printed = StringIO()
+        with mock.patch.object(self.store, "refresh_in_background_if_stale", failing_once), redirect_stderr(printed):
+            stop = keep_fetching(self.store, every=0.01)
+            self.addCleanup(stop.set)
+            deadline = time.monotonic() + 10
+            while not self.store.has_cache() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            stop.set()
+        self.assertTrue(self.store.has_cache())
+        self.assertIn("Too many open files", printed.getvalue())
 
     def test_it_can_be_turned_off(self) -> None:
         env = Path(self.tmp / "config.env")

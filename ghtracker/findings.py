@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from .unreadable import reason_of
+
 _MOST_BYTES = 1_000_000
 _MOST_FINDINGS = 500
 
@@ -30,7 +32,11 @@ class Finding:
 
 
 class FindingsError(Exception):
-    """Why the file can't be read."""
+    """Why the file can't be read, or the one beside it at `path`."""
+
+    def __init__(self, reason: str, path: Path | None = None) -> None:
+        super().__init__(reason)
+        self.path = path
 
 
 def read_findings(path: Path) -> tuple[Finding, ...]:
@@ -41,10 +47,8 @@ def read_findings(path: Path) -> tuple[Finding, ...]:
         if path.stat().st_size > _MOST_BYTES:
             raise FindingsError("It is over 1 MB.")
         content = json.loads(path.read_bytes())
-    except OSError as error:
-        raise FindingsError(f"{error.strerror}.") from error
-    except (ValueError, RecursionError) as error:
-        raise FindingsError(f"It isn’t JSON: {error}") from error
+    except (OSError, ValueError, RecursionError) as error:
+        raise FindingsError(reason_of(error)) from error
     if not isinstance(content, dict) or not isinstance(content.get("findings"), list):
         raise FindingsError("It has no list of findings.")
     commit = content.get("commit")
@@ -63,7 +67,7 @@ def stamp(path: Path) -> str:
 
 
 def mark_handled(path: Path, finding: str) -> None:
-    """It isn't shown again: you kept or discarded it."""
+    """It isn't shown again: you kept or discarded it. Raises FindingsError."""
     file = path.with_suffix(".handled")
     tmp = path.with_suffix(".handled-tmp")
     tmp.write_text(json.dumps(sorted(_handled(path) | {finding})))
@@ -71,10 +75,16 @@ def mark_handled(path: Path, finding: str) -> None:
 
 
 def _handled(path: Path) -> frozenset[str]:
+    file = path.with_suffix(".handled")
     try:
-        return frozenset(json.loads(path.with_suffix(".handled").read_text()))
+        ids = json.loads(file.read_text())
+        if not isinstance(ids, list):
+            raise TypeError(ids)
+        return frozenset(ids)
     except FileNotFoundError:
         return frozenset()
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        raise FindingsError(f"The list of those you kept or discarded is damaged. {reason_of(error)}", file) from error
 
 
 def _is_path(path: str) -> bool:

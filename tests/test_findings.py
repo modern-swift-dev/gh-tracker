@@ -71,6 +71,25 @@ class FindingsTests(DraftCase):
         findings_path(self.script).chmod(0)
         self.assertIn("Permission denied", self.read()["problems"][0]["reason"])
 
+    def test_a_damaged_list_of_those_handled_is_reported(self) -> None:
+        self.report({"file": "app.py", "line": 11, "severity": "high", "text": "Here"})
+        other = self.script.with_name("20261226-review-pr-acme-app-7.command")
+        record_run(other, "https://github.com/acme/app/pull/7", "Review PR", "codex", datetime.now(UTC), Path("/w"))
+        findings_path(other).write_text(findings_path(self.script).read_text())
+        handled = self.script.with_suffix(".handled")
+        for content in ("[", "3", '{"a": 1}', "[[]]"):
+            handled.write_text(content)
+            answer = self.read()
+            self.assertEqual([finding["agent"] for finding in answer["findings"]], ["codex"], content)
+            (problem,) = answer["problems"]
+            self.assertEqual((problem["agent"], problem["path"]), ("claude", str(handled)))
+            self.assertIn("kept or discarded", problem["reason"])
+        self.assertEqual(self.post("/review/acme/app/7/finding", {"handled": answer["findings"][0]["id"]}), (200, {}))
+        self.assertEqual(handled.read_text(), "[[]]")
+        self.assertEqual(self.read()["findings"], [])
+        handled.unlink()
+        self.assertEqual([finding["agent"] for finding in self.read()["findings"]], ["claude"])
+
     def test_several_are_handled_at_once(self) -> None:
         self.report(*({"file": "app.py", "line": 11, "severity": "low", "text": f"{number}"} for number in range(16)))
         ids = [finding["id"] for finding in self.read()["findings"]]

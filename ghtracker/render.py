@@ -17,6 +17,7 @@ from .runs import Run
 from .tips import Tip
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
 from .triage import Badge, FollowWindow, Lane, Merge, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle
+from .unreadable import Unreadable
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -46,6 +47,7 @@ class Controls:
     drafts: Mapping[str, PullDrafts] = field(default_factory=dict)  # What you haven't sent yet, by the pull request's URL.
     left_with_drafts: tuple[PullDrafts, ...] = ()  # Those on pull requests that aren't on the page anymore.
     merges: Mapping[str, Merge] = field(default_factory=dict)  # What merging each pull request takes along, by its URL.
+    unreadable: tuple[Unreadable, ...] = ()  # Prompts and drafts left out.
     notifications_problem: str = ""  # Why notifications can't be shown; empty when nothing is to be said.
 
 
@@ -71,6 +73,8 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         if controls.error
         else ""
     )
+    if controls.unreadable:
+        error += f'<p class="error" role="alert"><strong>Some files are left out.</strong> {escape(" ".join(map(str, controls.unreadable)))}</p>'
     if controls.notifications_problem:
         error += f'<p class="error" role="alert"><strong>Notifications can&#x27;t be shown.</strong> {escape(controls.notifications_problem)}</p>'
 

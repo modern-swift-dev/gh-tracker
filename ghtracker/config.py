@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .unreadable import Unreadable, reason_of
+
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = Path.home() / ".config" / "ghtracker"  # Yours: gh-tracker only adds the actions you create from the page.
 CONFIG_FILE = CONFIG_DIR / "config.env"
@@ -92,9 +94,19 @@ def load_config(env_file: Path = CONFIG_FILE) -> Config:
     )
 
 
-def load_actions(prompts_dir: Path) -> tuple[Action, ...]:
-    """None without the folder. Read on every request, so new or renamed prompt files show up without a restart."""
-    return tuple(_read_action(path) for path in sorted(prompts_dir.glob("*.md")))
+def load_actions(prompts_dir: Path) -> tuple[tuple[Action, ...], tuple[Unreadable, ...]]:
+    """The actions, and the files that can't be read. None without the folder. Read on every request, so new or renamed
+    prompt files show up without a restart."""
+    actions: list[Action] = []
+    problems: list[Unreadable] = []
+    for path in sorted(prompts_dir.glob("*.md")):
+        if path.name.startswith("."):
+            continue  # An editor's: Emacs makes a broken link beside a file with unsaved changes.
+        try:
+            actions.append(_read_action(path))
+        except (OSError, UnicodeDecodeError) as error:
+            problems.append(Unreadable(path, reason_of(error)))
+    return tuple(actions), tuple(problems)
 
 
 # The comment is in the front matter so that agents don't get it.

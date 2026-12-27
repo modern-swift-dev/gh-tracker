@@ -27,7 +27,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 
 - **Data from…** under the title is the age of the oldest data on the page, kept current every minute. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
 - **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't.
-- **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well.
+- **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well. An error there is printed in its terminal, and the next minute it checks again.
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own.
 - **What could be read is kept:** when GitHub refuses only some PRs of a download, such as one organization's, or a part of a PR, such as its reviews, the others are updated, and those stay as last fetched, on the list and in the statistics. One that was never fetched before is missing until it can be read whole. GitHub doesn't always say which ones it refused: until a search is complete again, PRs it no longer finds stay too, unless they were closed or merged. An answer that can't be read never replaces what's cached.
 - **What you do stays:** when you review or answer a PR while a fetch runs, the fetch doesn't put back what it had read of it before.
@@ -350,6 +350,7 @@ GitHub only takes comments on the lines its own diff shows: the changed ones and
 **Your comments are drafts until you send your review.** Only you see them.
 
 - They are saved as you type, with the commit they were written on, in `drafts/`. A reload or a restart loses nothing, `make clean` leaves them alone, and Git ignores them. The summary of your review is saved the same way.
+- When a file there is damaged, the page names it and says why. Its review saves and sends nothing, and leaves the file as it is, until you repair or delete it and reload the page.
 - `d` lists them all, with the code they are on, to edit or delete before sending.
 - The pull request's row says how many there are. When a pull request leaves the page, because it was merged or closed for example, your drafts are kept until you delete or send them, and the page lists it at the bottom.
 - Comments go on the pull request's latest commit. When the diff doesn't end there, because you narrowed it to some commits or new ones arrived, `c` offers to go there instead. Comments on removed lines need the whole diff: in a part of it, `c` offers to show it.
@@ -387,7 +388,7 @@ An [action](#actions) can ask its agent to write what it finds to a file, and th
 **Findings are only yours to see.** **Keep** makes one a comment of yours, to edit and send with your review; **Discard** deletes it for good. Nothing you didn't keep is sent.
 
 - Those on code that isn't in the diff are listed above it, to place on a line, move to the summary or discard. So are those whose lines changed in later commits; the others move with their lines, and say which commit they were made on.
-- What the agent wrote is shown as plain text. When its file isn't in the form asked for, the page says why and where it is, and shows none of it.
+- What the agent wrote is shown as plain text. When its file isn't in the form asked for, the page says why and where it is, and shows none of it. The same goes when the list of those you kept or discarded, beside it, is damaged.
 - They are deleted with the files of their run, two weeks after it.
 
 For this, have your prompt ask for JSON in the file `{{findings}}`, in this form:
@@ -449,7 +450,7 @@ Other sites can't show gh-tracker's pages in a frame, where they could lead your
 
 ## Actions
 
-Every Markdown file in `~/.config/ghtracker/prompts/` is an action in a pull request's **Run** menu. gh-tracker comes with none: **New action…**, in that menu, asks for a name, creates the file and opens it in your default app for Markdown, for you to write the prompt. Files are re-read on every request, so no restart is needed. For example, `babysit-pr.md`:
+Every Markdown file in `~/.config/ghtracker/prompts/` is an action in a pull request's **Run** menu. gh-tracker comes with none: **New action…**, in that menu, asks for a name, creates the file and opens it in your default app for Markdown, for you to write the prompt. Files are re-read on every request, so no restart is needed. When one can't be read, because it isn't UTF-8 for example, the page names it and shows the others; those whose name starts with a dot are ignored. For example, `babysit-pr.md`:
 
 ```markdown
 ---
@@ -527,6 +528,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/placing.py`: says where your comments and agents' findings are on the diff on screen, whichever version they were made on
 - `ghtracker/drafts.py`: the comments you wrote and haven't sent
 - `ghtracker/findings.py`: reads what review agents found
+- `ghtracker/unreadable.py`: why one of your files can't be read
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
 - `ghtracker/snooze.py`: the PRs you snoozed
 - `ghtracker/watch.py`: notices the PRs that newly need you after a fetch

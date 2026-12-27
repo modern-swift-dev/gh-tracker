@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .model import Place, Side, Span
+from .unreadable import Unreadable, reason_of
 
 
 GENERAL_COMMENT = "comment"
@@ -47,7 +49,8 @@ class PullDrafts:
 
 
 class Drafts:
-    """Kept in a JSON file for each pull request, until you delete or send them."""
+    """Kept in a JSON file for each pull request, until you delete or send them. Everything but `all` raises Unreadable when
+    that file is damaged, and leaves it as it is."""
 
     def __init__(self, folder: Path) -> None:
         self._folder = folder
@@ -57,9 +60,19 @@ class Drafts:
         with self._lock:
             return self._read(repo, number)
 
-    def all(self) -> list[PullDrafts]:
+    def all(self) -> tuple[list[PullDrafts], list[Unreadable]]:
+        """And the files that can't be read."""
+        found: list[PullDrafts] = []
+        problems: list[Unreadable] = []
         with self._lock:
-            return [self._read(f"{path.parts[-3]}/{path.parts[-2]}", int(path.stem)) for path in sorted(self._folder.glob("*/*/*.json"))]
+            for path in sorted(self._folder.glob("*/*/*.json")):
+                try:
+                    if not re.fullmatch(r"[1-9][0-9]*", path.stem):
+                        raise Unreadable(path, "Its name isn’t the number of a pull request.")
+                    found.append(self._read(f"{path.parts[-3]}/{path.parts[-2]}", int(path.stem)))
+                except Unreadable as problem:
+                    problems.append(problem)
+        return found, problems
 
     def save(self, repo: str, number: int, title: str, draft: Draft) -> None:
         """In the place of the one with the same id, if there is one."""
@@ -93,11 +106,16 @@ class Drafts:
         return self._folder / repo / f"{number}.json"
 
     def _read(self, repo: str, number: int) -> PullDrafts:
+        """Raises Unreadable for a damaged file: taken for an empty one, the next save would overwrite what is left of it."""
+        path = self._path(repo, number)
         try:
-            content = json.loads(self._path(repo, number).read_text())
+            content = json.loads(path.read_text())
+            texts = {about: _text(text) for about, text in content["texts"].items()}
+            return PullDrafts(repo, number, _text(content["title"]), tuple(_draft(comment) for comment in content["comments"]), texts)
         except FileNotFoundError:
             return PullDrafts(repo, number)
-        return PullDrafts(repo, number, content["title"], tuple(_draft(comment) for comment in content["comments"]), content["texts"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+            raise Unreadable(path, reason_of(error)) from error
 
     def _write(self, drafts: PullDrafts) -> None:
         path = self._path(drafts.repo, drafts.number)
@@ -116,7 +134,14 @@ def _json(draft: Draft) -> dict[str, Any]:
 
 
 def _draft(content: dict[str, Any]) -> Draft:
-    return Draft(content["id"], content["path"], span_from(content["lines"]), content["body"], content["base"], content["commit"], tuple(content["code"]))
+    id, path, body, base, commit = (_text(content[name]) for name in ("id", "path", "body", "base", "commit"))
+    return Draft(id, path, span_from(content["lines"]), body, base, commit, tuple(map(_text, content["code"])))
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError(value)
+    return value
 
 
 def place_json(place: Place) -> dict[str, str | int]:

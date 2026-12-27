@@ -19,6 +19,7 @@ from .render_merge import ToMerge, render_merge_form
 from .review_app import NotSent, PullKey, sentence
 from .runs import recent_runs
 from .triage import Merge, MergeStatus, Role, TriagedPR, merges_by_url
+from .unreadable import Unreadable
 
 _STACK_CHANGED = "Its stack changed since this page was made. Nothing was merged: reload the page."
 
@@ -207,8 +208,11 @@ class Merges:
                 names = ", ".join(check.name for check in pull.failed_checks)
                 warnings.append(f"Optional checks fail on {it}{f': {names}' if names else ''}.")
             warnings += [f"{run.action}, by {run.agent}, is still running on {it}." for run in running if run.url == pr.url]
-            if not self._drafts.of(key.repo, pr.number).is_empty:
-                warnings.append(f"You have unsent comments on {it}. They are kept.")
+            try:
+                if not self._drafts.of(key.repo, pr.number).is_empty:
+                    warnings.append(f"You have unsent comments on {it}. They are kept.")
+            except Unreadable as error:
+                warnings.append(f"What you wrote on {it} is kept, but {error}")
             if options.deletable and options.also_from_it:
                 warnings.append(f"{_joined(options.also_from_it)} {_come(options.also_from_it)} from {pr.head_ref} too, which is kept.")
             if staying := plan.stays_on(options):
