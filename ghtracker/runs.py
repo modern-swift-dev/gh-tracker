@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -28,6 +29,13 @@ class Run:
 def record_run(script: Path, url: str, action: str, agent: str, started_at: datetime, workdir: Path) -> None:
     record = {"url": url, "action": action, "agent": agent, "started_at": started_at.isoformat(), "workdir": str(workdir)}
     script.with_suffix(".json").write_text(json.dumps(record))
+
+
+def delete_run(script: Path) -> None:
+    """Its files, as far as they can be deleted."""
+    for extension in (".command", ".md", ".json"):
+        with suppress(OSError):
+            script.with_suffix(extension).unlink()
 
 
 def recent_runs(runs_dir: Path, now: datetime) -> tuple[Run, ...]:
@@ -75,8 +83,8 @@ def _all_runs(runs_dir: Path) -> list[Run]:
                     findings=findings_path(path),
                 )
             )
-        except (ValueError, KeyError, TypeError):
-            continue  # Not a record.
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # Not a record, or one just deleted.
     return runs
 
 

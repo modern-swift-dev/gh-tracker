@@ -55,6 +55,16 @@ class Worktrees:
             raise
         return path
 
+    def discard(self, workdir: Path) -> None:
+        """Deletes a worktree that no agent started in. Your clones are left alone."""
+        if workdir.parent != self._dir:
+            return
+        try:
+            call(Clone("", common_dir(Clone("", workdir)), is_own=True), "worktree", "remove", "--force", str(workdir))
+        except GitError:
+            pass  # What Git knows of it goes when it cleans up.
+        shutil.rmtree(workdir, ignore_errors=True)
+
     def _check_out(self, tree: Clone, commit: str, base: str, url: str) -> None:
         """Fills a new worktree, or a submodule in one, with a commit's files, those in Git LFS and its submodules'
         included. Their addresses are the ones in `base`, never the commit's. Raises GitError."""

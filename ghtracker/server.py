@@ -609,7 +609,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             try:
                 workdir = app.reviews.workdir(item)
-                launch(action, agent, item, workdir, app.runs_dir)
+                try:
+                    launch(action, agent, item, workdir, app.runs_dir)
+                except Exception:
+                    app.reviews.discard_workdir(workdir)
+                    raise
             except (LaunchError, GitError) as e:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
                 return

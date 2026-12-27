@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import unittest
 from dataclasses import replace
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from ghtracker.config import Agent
+from ghtracker.config import ROOT, Agent
 
 from .review_case import Files, ReviewCase, git, lfs_pointer, lfs_store
 
@@ -28,13 +29,14 @@ class WorktreeCase(ReviewCase):
         self.serve()
         self.own = self.build / "clones" / "acme" / "app.git"
         self.scripts: list[Path] = []
+        self.opened = OPENED  # What comes of opening a terminal.
         run = subprocess.run
 
         def without_terminal(command: Any, *arguments: Any, **more: Any) -> Any:
             if command[0] != "open":
                 return run(command, *arguments, **more)
             self.scripts.append(Path(command[1]))
-            return OPENED
+            return self.opened
 
         opening = mock.patch("subprocess.run", without_terminal)
         opening.start()
@@ -96,6 +98,26 @@ class LaunchTests(WorktreeCase):
         self.assertTrue(answer["message"].endswith(f"in {self.clone}"), answer)
         self.assertEqual(self.folders, [])
         self.assertEqual(len(git(self.clone, "worktree", "list").splitlines()), 1)
+
+    def test_nothing_is_left_when_the_terminal_cannot_be_opened(self) -> None:
+        kept = self.folder()
+        for file in (self.build / "runs").iterdir():
+            file.unlink()
+        self.opened = subprocess.CompletedProcess([], 1, "", "No app for it")
+        self.assertEqual(self.launch(), (400, {"error": "Could not open a terminal: No app for it"}))
+        self.assertEqual(self.folders, [kept])
+        self.assertEqual(list((self.build / "runs").iterdir()), [])
+        self.assertEqual(len(git(self.own, "worktree", "list").splitlines()), 2)
+
+        (self.tmp / "elsewhere").rename(self.clone)
+        self.assertEqual(self.launch()[0], 400)
+        self.assertEqual((self.clone / "README.md").read_text(), "Hello\n")
+
+    def test_nothing_is_left_when_the_runs_files_cannot_be_written(self) -> None:
+        (self.build / "runs").write_text("In the way")
+        status, answer = self.launch()
+        self.assertEqual((status, self.folders, self.scripts), (400, [], []))
+        self.assertIn("File exists", answer["error"])
 
     def test_it_works_like_any_clone(self) -> None:
         folder = self.folder()
@@ -184,6 +206,41 @@ class LaunchTests(WorktreeCase):
         shutil.rmtree(folder)  # By hand.
         self.refresh()
         self.assertFalse(self.own.exists())
+
+
+class MakeCleanTests(unittest.TestCase):
+    """On a copy: it deletes what is in the folder it runs in."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        shutil.copy(ROOT / "Makefile", self.folder)
+        (self.folder / "build" / "clones").mkdir(parents=True)
+
+    def clean(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["make", "-C", str(self.folder), "clean"], capture_output=True, text=True)
+
+    def test_it_stops_while_there_is_any_agents_folder(self) -> None:
+        for names in ([".github-12-abcd"], ["app-1-abcd"], [".github-12-abcd", "app-1-abcd"]):
+            shutil.rmtree(self.folder / "build" / "worktrees", ignore_errors=True)
+            for name in names:
+                work = self.folder / "build" / "worktrees" / name / "unpushed.txt"
+                work.parent.mkdir(parents=True)
+                work.touch()
+            result = self.clean()
+            self.assertNotEqual(result.returncode, 0, names)
+            self.assertEqual({line for line in result.stdout.splitlines() if line.startswith("build/")}, {f"build/worktrees/{name}" for name in names})
+            self.assertTrue(work.exists() and (self.folder / "build" / "clones").exists(), names)
+
+    def test_it_cleans_when_there_is_none(self) -> None:
+        self.assertEqual(self.clean().returncode, 0)
+        self.assertFalse((self.folder / "build").exists())
+        (self.folder / "build" / "worktrees").mkdir(parents=True)
+        (self.folder / "build" / "worktrees" / ".DS_Store").touch()  # The Finder's: nobody worked there.
+        self.assertEqual(self.clean().returncode, 0)
+        self.assertFalse((self.folder / "build").exists())
+        self.assertEqual(self.clean().returncode, 0)
 
 
 class SubmoduleTests(WorktreeCase):

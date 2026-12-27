@@ -476,8 +476,9 @@ A badge on the PR says which agents are **running** on it and since when, so you
 Without a clone of yours, each run gets its own folder in `build/worktrees/`: a Git worktree of [gh-tracker's clone](#clones), on the pull request's latest commit, with its submodules and Git LFS files. The agent can commit, fetch and push there as in any clone.
 
 - **Submodules and Git LFS files** come over HTTPS, only from the addresses that the base branch gives. When one can't be fetched, or when the pull request adds the submodule, a message names it and the agent isn't started. Clone the repository yourself to go on.
+- **When the agent can't be started,** its folder is deleted at once.
 - **Folders are deleted after two weeks.** One stays as long as its agent runs, or if it has changes that aren't committed or commits that aren't pushed, in a submodule too. Files that Git ignores don't count. Commits left on a branch or stashed keep every folder of that repository, as they share them.
-- To delete one yourself, delete the folder. `make clean` stops while there are any.
+- To delete one yourself, delete the folder. `make clean` stops while there are any, and lists them.
 
 ## Commands
 
