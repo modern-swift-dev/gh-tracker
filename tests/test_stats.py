@@ -351,7 +351,7 @@ class LoadTests(unittest.TestCase):
 
 class RenderTests(unittest.TestCase):
     def page(self, result: ReviewStats) -> str:
-        controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.WEEK,
+        controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.WEEK,
                             repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=NOW, needs_you={})
         return render_page([], ME, NOW, controls, result)
 

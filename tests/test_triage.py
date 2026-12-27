@@ -611,7 +611,7 @@ class CompletenessTests(unittest.TestCase):
         item = triage(make_pr(commits=commits), Role.AUTHOR, ME)
         self.assertEqual(item.unlisted_checks, 138)
         self.assertIn("2 failing checks in the first 2 of 140", item.merge_reasons)
-        controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
+        controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
                             follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page([item], ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn("2+ failing checks", page)
@@ -627,7 +627,7 @@ class SizeTests(unittest.TestCase):
                          [Size.SMALL, Size.MEDIUM, Size.MEDIUM, Size.LARGE, Size.LARGE, Size.HUGE])
 
     def test_each_row_shows_its_size_and_its_lines_on_hover(self) -> None:
-        controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
+        controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
                             follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [make_pr(additions=1200, deletions=34)])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn('<span class="size size-H" title="Huge: +1200 −34 lines">H</span>', page)
@@ -734,7 +734,7 @@ class ReviewRequestWaitTests(unittest.TestCase):
         week_ago = (now - timedelta(days=7)).isoformat()  # Five working days in any time zone, give or take a daylight saving hour.
 
         def page(view: View, role: Role, pr: PullRequest) -> str:
-            controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
+            controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
                                 repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=view, review_target=timedelta(hours=8), now=now, needs_you={})
             return render_page(triage_all([(role, [pr])], ME), ME, now, controls, NO_STATS)
 
@@ -871,7 +871,7 @@ class StackTests(unittest.TestCase):
         self.assertIsNone(stack.stacked_on)  # Not on one that isn't in the list.
 
     def test_stack_is_shown_once_with_its_merge_order(self) -> None:
-        controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
+        controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
                             follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         items = triage_all([(Role.AUTHOR, [stacked(1, on=None, **CHANGES), stacked(2, on=1, **READY), stacked(5, on=4)])], ME)
         page = render_page(items, ME, datetime.now(UTC), controls, NO_STATS)
@@ -889,7 +889,7 @@ class StackTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     def test_escapes_untrusted_text(self) -> None:
         pr = make_pr(title="<script>alert(1)</script>")
-        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error="<b>boom</b>", refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+        controls = Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error="<b>boom</b>", refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [pr])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertNotIn("<script>alert", page)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
@@ -899,7 +899,7 @@ class RenderTests(unittest.TestCase):
         items = triage_all([(Role.AUTHOR, [make_pr()])], ME)
 
         def page_for(selected_repos: frozenset[str]) -> str:
-            controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
+            controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
                                 repositories=(("acme/app", 1),), selected_repos=selected_repos, authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
             return render_page(items, ME, datetime.now(UTC), controls, NO_STATS)
 
@@ -913,7 +913,7 @@ class RenderTests(unittest.TestCase):
         failing = rollup("FAILURE", check_run("build", "FAILURE"))
         mine = render_page(
             triage_all([(Role.AUTHOR, [make_pr(commits=failing)])], ME), ME, datetime.now(UTC),
-            Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
+            Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
                      repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={}),
             NO_STATS,
         )
@@ -925,7 +925,7 @@ class RenderTests(unittest.TestCase):
         reviewed = make_pr(author=user("bob"), commits=failing, reviews={"nodes": [review(ME, "COMMENTED", on="c1")]})
         theirs = render_page(
             triage_all([(Role.REVIEWER, [reviewed])], ME), ME, datetime.now(UTC),
-            Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
+            Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
                      repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_REVIEWS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={View.MY_PRS: 3}),
             NO_STATS,
         )
@@ -940,7 +940,7 @@ class RenderTests(unittest.TestCase):
             commits=rollup("FAILURE", check_run("build", "FAILURE"), check_run("lint", "TIMED_OUT")),
             reviewThreads={"nodes": [thread(comment("alice", body="<img src=x>"))]},
         )
-        controls = Controls(token="t", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+        controls = Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page(triage_all([(Role.AUTHOR, [pr])], ME), ME, datetime.now(UTC), controls, NO_STATS)
         self.assertIn('href="https://ci/build"', page)
         self.assertIn('href="https://ci/lint"', page)
@@ -960,7 +960,7 @@ if __name__ == "__main__":
 
 class TipTests(unittest.TestCase):
     def test_every_tip_is_on_the_page_in_order(self) -> None:
-        controls = Controls(token="t", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
+        controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900,
                             follow_window=FollowWindow.MONTH, repositories=(), selected_repos=frozenset(), authors=(), selected_authors=frozenset(), view=View.MY_PRS, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
         page = render_page([], ME, datetime.now(UTC), controls, NO_STATS)
         places = [page.index(f'data-id="{tip.value}" data-anchor="{escape(tip.anchor)}"') for tip in Tip]

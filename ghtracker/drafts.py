@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -55,6 +55,7 @@ class Drafts:
     def __init__(self, folder: Path) -> None:
         self._folder = folder
         self._lock = threading.Lock()
+        self.on_changed: Callable[[], None] = lambda: None  # Called when what the list says of them changed.
 
     def of(self, repo: str, number: int) -> PullDrafts:
         with self._lock:
@@ -119,6 +120,12 @@ class Drafts:
             raise Unreadable(path, reason_of(error)) from error
 
     def _write(self, drafts: PullDrafts) -> None:
+        before = self._read(drafts.repo, drafts.number)
+        self._write_file(drafts)
+        if (before.is_empty, before.unsent_comments) != (drafts.is_empty, drafts.unsent_comments):
+            self.on_changed()
+
+    def _write_file(self, drafts: PullDrafts) -> None:
         path = self._path(drafts.repo, drafts.number)
         if drafts.is_empty:
             path.unlink(missing_ok=True)

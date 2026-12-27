@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import threading
@@ -46,6 +45,12 @@ class FetchCase(DraftCase, MergeCase):
         rows = [row for row in self.get("/")[1].split("<li ") if f'data-review="/review/acme/app/{number}"' in row]
         self.assertEqual(len(rows), 1)
         return rows[0]
+
+    def fetched_at(self) -> str:
+        """The age of the data, as the list says it."""
+        match = re.search(r'datetime="([^"]+)" data-generated', self.get("/")[1])
+        assert match is not None
+        return match[1]
 
     def refused(self) -> str:
         """Fetches the list. Returns the banner."""
@@ -132,9 +137,9 @@ class RunningFetchTests(FetchCase):
         with self.running_fetch():
             self.approve()
             self.assertEqual(self.lanes(8), [])
-            self.assertEqual(json.loads(self.get("/status")[1])["fetched_at"], "1970-01-12T13:46:40+00:00")
+            self.assertEqual(self.fetched_at(), "1970-01-12T13:46:40+00:00")
         self.assertEqual(self.lanes(8), ["review"])
-        age = datetime.now(UTC) - datetime.fromisoformat(json.loads(self.get("/status")[1])["fetched_at"])
+        age = datetime.now(UTC) - datetime.fromisoformat(self.fetched_at())
         self.assertLess(age.total_seconds(), 60)
 
     def test_the_next_fetch_has_the_last_word(self) -> None:

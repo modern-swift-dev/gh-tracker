@@ -292,7 +292,7 @@
   };
   // Asking for the status also makes the server fetch again once the data is older than the refresh
   // interval. Asked every minute while the page is visible, and when you come back to it.
-  let waiting = "refreshing" in document.body.dataset; // A fetch is running: it ends with new data or an error.
+  const isIncomplete = "refreshing" in document.body.dataset; // A fetch is running, and the page says so.
   let checking = false;
   const check = async () => {
     if (checking) return;
@@ -301,12 +301,12 @@
       for (;;) {
         const status = await (await server.get("/status")).json();
         if (newData || !status.refreshing) {
-          // Newer data, an agent that started or ended since the page was made, or notifications that work again or stopped to.
-          const { running, problem } = document.body.dataset;
-          if (newData || waiting || status.fetched_at !== generated.dateTime || status.running !== running || status.problem !== problem) showNewData();
+          // Something changed what the list shows, an agent started or ended since the page was made, or notifications work again or stopped to.
+          const { stamp, running, problem } = document.body.dataset;
+          if (newData || isIncomplete || status.stamp !== stamp || status.running !== running || status.problem !== problem) showNewData();
+          else busy(false);
           return;
         }
-        waiting = true;
         busy(true);
         await new Promise((resolve) => setTimeout(resolve, 2000));
       }
@@ -316,8 +316,8 @@
       checking = false;
     }
   };
-  if (waiting) busy(true);
-  if (waiting || document.body.dataset.problem) check(); // You may have solved the problem since the server met it.
+  if (isIncomplete) busy(true);
+  if (isIncomplete || document.body.dataset.problem) check(); // You may have solved the problem since the server met it.
   setInterval(() => document.visibilityState === "visible" && check(), 60 * 1000);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && check());
 

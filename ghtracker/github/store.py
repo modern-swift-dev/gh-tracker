@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import traceback
@@ -14,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from ..model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, may_be_left_behind, parse_history, parse_pull_request, parse_search, parse_teams, repo_of
 from ..stats import goal_weeks
@@ -136,6 +138,8 @@ class Store:
         self._parse_search = partial(parse_search, long_lived_branches=long_lived_branches)
         self._files_lock = threading.Lock()  # Readers never see a half-written set of the page's or the statistics' files.
         self._merged: set[str] = set()  # The ids of those merged here: a fetch that started before still finds them open.
+        self._stamp = ""
+        self.mark_changed()
         self._state_lock = threading.Lock()  # Guards the fields below.
         self._running: _Fetch | None = None  # One fetch at a time.
         self._failed_at = float("-inf")
@@ -147,6 +151,16 @@ class Store:
     def last_error(self) -> str | None:
         """Which downloads failed in the last fetch, and why; None when all of them succeeded."""
         return self._last_error
+
+    @property
+    def stamp(self) -> str:
+        """Another one after each change to what the list shows, and after a restart. Read it before what it is about: at
+        worst, a page then takes what it has for outdated."""
+        return self._stamp
+
+    def mark_changed(self) -> None:
+        """Pages left open are then behind."""
+        self._stamp = uuid4().hex
 
     @property
     def is_refreshing(self) -> bool:
@@ -190,9 +204,12 @@ class Store:
         return fetch
 
     def _run(self, fetch: _Fetch) -> None:
+        is_same = False
         try:
+            before = self._brought()
             self._last_error = self._fetch(fetch.page_saved)
             self.on_fetched()
+            is_same = self._brought() == before
         except Exception as error:  # A bug, or a full disk: shown in the page rather than lost with this thread.
             traceback.print_exc()
             self._last_error = f"The fetch stopped unexpectedly ({type(error).__name__}: {error})."
@@ -200,9 +217,17 @@ class Store:
             if self._last_error:
                 self._failed_at = time.time()
             with self._state_lock:
+                if not is_same:
+                    self.mark_changed()  # First: once no fetch runs, a page that is behind can tell.
                 self._running = None
             fetch.page_saved.set()
             fetch.done.set()
+
+    def _brought(self) -> tuple[str, datetime | None, list[bytes]]:
+        """What the last fetches did. The same again after one that failed the way the one before it did, and found nothing new:
+        what has digits in it, such as a request's ID or a port, is another one each time."""
+        with self._files_lock:
+            return re.sub(r"\S*\d\S*", "", self._last_error or ""), self._fetched_at(), [path.read_bytes() for path in self._all_paths() if self._usable(path)]
 
     def snapshot(self) -> Snapshot:
         """The cached data, as of each download's last success; a download that never succeeded counts as empty.
@@ -220,14 +245,14 @@ class Store:
                 if self._ready(self._history_paths())
                 else None
             )
-            fetched_at = self.fetched_at()
+            fetched_at = self._fetched_at()
         assert fetched_at is not None, "snapshot() requires has_cache()"
         viewer = next(result.viewer for result in results if result is not None)
         searches = [(role, [pr for pr in result.pull_requests if pr.id not in self._merged] if result else []) for (_, _, role), result in zip(_SEARCHES, results, strict=True)]
         searched = frozenset(role for (_, _, role), result in zip(_SEARCHES, results, strict=True) if result)
         return Snapshot(viewer=viewer, items=tuple(triage_all(searches, viewer, teams)), history=history, fetched_at=fetched_at, searched=searched, teams=teams)
 
-    def fetched_at(self) -> datetime | None:
+    def _fetched_at(self) -> datetime | None:
         """When the oldest data shown was fetched, to the second; None before any fetch succeeded."""
         times = [path.stat().st_mtime for path in self._all_paths() if self._usable(path)]
         return datetime.fromtimestamp(int(min(times)), UTC) if times else None
@@ -396,9 +421,9 @@ class Store:
     def _teams(self) -> _Fetched:
         return _Fetched(self.gh.run(("gh", "api", "user/teams", "--paginate", "--slurp")))
 
-    def reread(self, ids: Sequence[str]) -> None:
+    def reread(self, ids: Sequence[str], in_fetch: bool = False) -> None:
         """Reads those pull requests again and puts them in place of their cached copies. The cache's age stays that
-        of its last fetch. Raises FetchError, also when only some could be read."""
+        of its last fetch. Raises FetchError, also when only some could be read. A fetch marks what it changed itself."""
         fetch, asked_at = self._running, time.monotonic()
         try:
             nodes, problems = self.read(ids, self._viewer())
@@ -407,7 +432,8 @@ class Store:
         except UNREADABLE as error:
             raise unreadable(error) from error
         with self._files_lock:
-            self._put(self._latest(fetch, nodes, asked_at))
+            if self._put(self._latest(fetch, nodes, asked_at)) and not in_fetch:
+                self.mark_changed()
         if not nodes.keys() >= set(ids):
             raise FetchError(joined(problems) or "it left some of them out")
 
@@ -418,7 +444,7 @@ class Store:
 
     def _reread_unknown_mergeability(self, among: Collection[str] | None = None) -> None:
         """GitHub starts working out whether a pull request can be merged when asked, and answers UNKNOWN meanwhile.
-        `among` is the ids of those that matter; None for all."""
+        `among` is the ids of those that matter; None for all, in a fetch."""
         nodes = [node for path in self._paths for node in self._cached_nodes(path).values() if among is None or node["id"] in among]
         open_nodes = [n for n in nodes if n["state"] == PullRequestState.OPEN and not n["mergeQueueEntry"]]  # Queued ones stay UNKNOWN.
         ids = {n["id"] for n in open_nodes if n["mergeable"] == Mergeable.UNKNOWN}
@@ -426,7 +452,7 @@ class Store:
             return
         self.gh.wait(_MERGEABILITY_WAIT_SECONDS)
         try:
-            self.reread(sorted(ids))
+            self.reread(sorted(ids), in_fetch=among is None)
         except FetchError:
             pass  # Their merge status says it isn't known yet; the next fetch asks again.
 
@@ -440,7 +466,8 @@ class Store:
         with self._files_lock:
             if fetch:
                 fetch.reviewed.add(pr_id)
-            self._put(self._latest(fetch, nodes, asked_at), {pr_id})
+            if self._put(self._latest(fetch, nodes, asked_at), {pr_id}):
+                self.mark_changed()
 
     def _latest(self, fetch: _Fetch | None, nodes: dict[str, dict[str, Any]], asked_at: float) -> dict[str, dict[str, Any]]:
         """What was asked for last about those pull requests. It is kept for the end of `fetch`, the one that ran at
@@ -452,9 +479,10 @@ class Store:
                 fetch.reread[pr_id] = _Reread(node, asked_at)
         return {pr_id: fetch.reread[pr_id].node for pr_id in nodes}
 
-    def _put(self, nodes: Mapping[str, dict[str, Any]], reviewed: Collection[str] = ()) -> None:
+    def _put(self, nodes: Mapping[str, dict[str, Any]], reviewed: Collection[str] = ()) -> bool:
         """Puts those in place of their cached copies, and those you just reviewed among the ones you take part in. The
-        cache's age stays the same. Requires _files_lock."""
+        cache's age stays the same. Returns whether anything changed. Requires _files_lock."""
+        is_changed = False
         moved = {pr_id: nodes[pr_id] for pr_id in reviewed}
         for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
             if not self._usable(path):
@@ -469,10 +497,13 @@ class Store:
                 found |= moved
             if (pulls := list(found.values())) != data["pullRequests"]:
                 write(path, json.dumps(data | {"pullRequests": pulls}).encode(), modified_at=path.stat().st_mtime)
+                is_changed = True
+        return is_changed
 
     def forget(self, merged: Iterable[PullRequest]) -> None:
         """Takes those that were merged off the list for good."""
         self._merged |= {pr.id for pr in merged}
+        self.mark_changed()
 
     def _cached_nodes(self, path: Path) -> dict[str, dict[str, Any]]:
         """A page's search's pull requests as last fetched, by id."""

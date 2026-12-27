@@ -27,6 +27,7 @@ class Controls:
     """What the page needs to talk back to the server."""
 
     token: str
+    stamp: str  # Of what the page shows: another one means that it is behind.
     actions: tuple[Action, ...]
     agents: tuple[str, ...]
     default_agent: str
@@ -87,7 +88,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
 <title>PR tracker</title>
 <style>{(ASSETS / "style.css").read_text()}</style>
 </head>
-<body{" data-refreshing" if controls.refreshing else ""} data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}" data-problem="{escape(controls.notifications_problem)}">
+<body{" data-refreshing" if controls.refreshing else ""} data-stamp="{controls.stamp}" data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}" data-problem="{escape(controls.notifications_problem)}">
 <div class="wrap">
   <header class="top">
     <div>

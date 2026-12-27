@@ -102,6 +102,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
     reviews = Reviews(store, details, writes, checks, clones, worktrees, lfs, drafts, build_dir / "runs")
     store.on_page_saved = reviews.prefetch_in_background
     store.on_fetched = watch.fetched
+    drafts.on_changed = store.mark_changed
     return App(
         config=config,
         store=store,
@@ -310,6 +311,7 @@ def _view(value: str) -> View:
 
 def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     """The page, from the cache. Requires app.store.has_cache()."""
+    stamp = app.store.stamp
     snapshot = app.store.snapshot()
     now = datetime.now(UTC)
     listed = windowed = within_window(app.snoozes.apply(snapshot.items), query.window, now)
@@ -329,6 +331,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     actions, unreadable_prompts = load_actions(app.prompts_dir)
     controls = Controls(
         token=app.token,
+        stamp=stamp,
         actions=actions,
         agents=tuple(a.name for a in app.config.agents),
         default_agent=app.config.default_agent,
@@ -412,13 +415,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _status(self) -> None:
             # Open pages ask every minute: this is also what keeps a page left open up to date.
             refreshing = app.store.refresh_in_background_if_stale()
-            fetched_at = app.store.fetched_at()
+            stamp = app.store.stamp  # After that: once no fetch runs, what the last one changed counts.
             if app.notifier and app.notifier.problem:
                 app.notifier.check(wait_seconds=2)  # You may have solved it since.
             running = [run.id for run in recent_runs(app.runs_dir, datetime.now(UTC)) if run.is_running]
             self._json(
                 HTTPStatus.OK,
-                {"refreshing": refreshing, "fetched_at": fetched_at.isoformat() if fetched_at else None, "running": " ".join(running), "problem": _notifications_problem(app)},
+                {"refreshing": refreshing, "stamp": stamp, "running": " ".join(running), "problem": _notifications_problem(app)},
             )
 
         def _cache_ready(self) -> bool:
@@ -643,6 +646,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except NotCreated as e:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
                 return
+            app.store.mark_changed()  # Its menus are on every row.
             message = f"Created {action.path}. Write its prompt there."
             try:
                 open_in_editor(action.path)
@@ -672,11 +676,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _snooze(self, item: TriagedPR, request: dict[str, Any]) -> None:
             with app.watch.acting_on([item.pr.url]):
                 app.snoozes.snooze(item, app.store.snapshot().items)
+            app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 
         def _wake(self, item: TriagedPR, request: dict[str, Any]) -> None:
             with app.watch.acting_on([item.pr.url]):
                 app.snoozes.wake(item.pr.url)
+            app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 
         def _ask_again(self, item: TriagedPR, request: dict[str, Any]) -> None:

@@ -9,7 +9,8 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,7 @@ from uuid import uuid4
 from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
 
 from ghtracker.config import Agent
+from ghtracker.github.store import Store
 from ghtracker.launch import LaunchError
 from ghtracker.review_app import NotSent, PullKey
 from ghtracker.runs import findings_path, record_run
@@ -29,6 +31,7 @@ from .test_checks import log, step
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
+from .test_fetching import FetchCase
 from .test_merge import MergeCase
 from .test_triage import actions_check, asking, review, rollup
 from .test_writes import UNANSWERED, UNREAD
@@ -63,6 +66,15 @@ class UiCase(ReviewCase):
         """As when you start gh-tracker again: the pages that are open have the old token."""
         self.token = uuid4().hex
         self.serve()
+
+    def mark(self, page: Page) -> None:
+        """A reload takes the mark away."""
+        page.evaluate("document.body.dataset.isSame = ''")
+
+    def come_back(self, page: Page) -> None:
+        """The page then checks, as it does every minute."""
+        with page.expect_response("**/status"):
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
 
 
 class ListTests(UiCase, MergeCase):
@@ -240,7 +252,7 @@ class ListTests(UiCase, MergeCase):
                     self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/1"})[0], 200)
                 page = self.open("/")
                 page.locator("#q").fill("Mine")
-                page.evaluate("document.body.dataset.isSame = ''")
+                self.mark(page)
                 self.github.listed["author:@me"].clear()  # It is closed meanwhile.
                 self.refresh()
                 page.locator(button).click()
@@ -264,7 +276,7 @@ class ListTests(UiCase, MergeCase):
         expect(page.locator("#toast")).to_have_text(UNREAD)
 
     def to_read(self) -> Page:
-        """The list, fetched a while ago: #1 is ready to merge, and #2 has a comment and a failing check to read."""
+        """The list, where #1 is ready to merge and #2 has a comment and a failing check to read."""
         self.config = replace(self.config, agents=(Agent("claude", "true"),))
         self.serve()
         self.mine(1)
@@ -272,13 +284,14 @@ class ListTests(UiCase, MergeCase):
         self.github.discuss(2, 100, "alice", "Why?")
         self.github.jobs[70], self.github.logs[70] = {"steps": [step("Test", "01", "05", "failure")]}, log(("02", "It failed"))
         self.refresh()
-        return self.open_old()
+        return self.open_marked()
 
-    def open_old(self) -> Page:
-        for path in self.build.glob("*.json"):
-            os.utime(path, (time.time() - 100, time.time() - 100))
+    def open_marked(self) -> Page:
         page = self.open("/")
-        page.evaluate("document.body.dataset.isSame = ''")
+        page.set_viewport_size({"width": 1280, "height": 2000})  # Nothing to scroll to: that closes the Run menu.
+        page.evaluate("localStorage.setItem('ght-tips-off', '1')")  # They can cover what is clicked.
+        page.reload()
+        self.mark(page)
         return page
 
     def fetch_another(self) -> None:
@@ -286,11 +299,6 @@ class ListTests(UiCase, MergeCase):
         number = max(self.heads) + 1
         self.mine(number)
         self.refresh()
-
-    def come_back(self, page: Page) -> None:
-        """The page then checks, as it does every minute."""
-        with page.expect_response("**/status"):
-            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
 
     def expect_offer(self, page: Page) -> None:
         expect(page.locator("#refresh")).to_have_text("Show new data")
@@ -327,7 +335,7 @@ class ListTests(UiCase, MergeCase):
         page = self.to_read()
         for name, (begin, end) in doing.items():
             with self.subTest(name):
-                page = self.open_old()
+                page = self.open_marked()
                 begin(page)
                 self.fetch_another()
                 self.come_back(page)
@@ -367,7 +375,7 @@ class ListTests(UiCase, MergeCase):
         for button in (".snooze", ".wake"):
             expect(page.locator("#q")).to_have_value("mine 1")
             expect(page.locator(".pr:visible")).to_have_count(1)
-            page.evaluate("document.body.dataset.isSame = ''")
+            self.mark(page)
             page.locator(f'[data-review$="/1"] {button}').click()
             self.expect_reload(page)
         page.locator("#q").focus()
@@ -479,6 +487,157 @@ class ListTests(UiCase, MergeCase):
             expect(page.locator("#toast")).to_contain_text("Review PR: started claude on #1")
         page.clock.run_for(7_000)
         expect(page.locator('[data-review$="/1"] .agent-run')).to_contain_text("Fix it running")
+
+
+class OpenListTests(UiCase, FetchCase):
+    """My Reviews left open, with #7, while the server or another tab changes what it shows."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.page = self.open("/?view=reviews")
+        self.mark(self.page)
+
+    def expect_reload(self) -> None:
+        """Once, however often it checks."""
+        self.come_back(self.page)
+        expect(self.page.locator("body:not([data-is-same])")).to_have_count(1)
+        self.expect_none()
+
+    def expect_none(self) -> None:
+        self.mark(self.page)
+        for _ in range(2):
+            self.come_back(self.page)
+            self.page.wait_for_timeout(200)
+        expect(self.page.locator("body[data-is-same]")).to_have_count(1)
+        expect(self.page.locator("#refresh")).to_have_text("Refresh")
+
+    def test_a_fetch_that_failed_in_part(self) -> None:
+        for number in (8, 9):  # The same download fails both times.
+            self.add_pull(number, self.head, title="New")
+            self.github.teams = None
+            self.store.refresh()
+            self.expect_reload()
+            expect(self.page.locator(f'[data-review$="/{number}"]')).to_have_count(1)
+            expect(self.page.locator(".error")).to_contain_text("Could not fetch your teams")
+        self.store.refresh()
+        self.expect_none()  # Nothing else changed.
+        self.github.teams = []
+        self.store.refresh()
+        self.expect_reload()
+        expect(self.page.locator(".error")).to_have_count(0)
+
+    def test_a_fetch_that_failed(self) -> None:
+        self.github.down = "no network"
+        self.store.refresh()
+        self.expect_reload()
+        expect(self.page.locator(".error")).to_contain_text("no network")
+        self.store.refresh()
+        self.expect_none()
+
+    def test_the_same_failure_in_other_words(self) -> None:
+        for reference in ("C0DE:1A2B", "C0DE:3C4D"):  # GitHub gives each request its own.
+            self.github.down = f"Something went wrong. Please include `{reference}` when reporting this issue."
+            self.store.refresh()
+        self.expect_reload()
+        self.github.down = "Something went wrong. Please include `C0DE:5E6F` when reporting this issue."
+        self.store.refresh()
+        self.expect_none()
+        self.github.down = "no network"
+        self.store.refresh()
+        self.expect_reload()
+
+    def test_a_mergeability_that_github_worked_out_again(self) -> None:
+        def works_it_out(seconds: float) -> None:
+            self.github.nodes[7]["mergeable"] = "MERGEABLE"
+
+        self.github.nodes[7]["mergeable"] = "UNKNOWN"
+        with mock.patch.object(self.github, "wait", works_it_out):
+            self.store.refresh()
+        self.assertEqual(self.github.nodes[7]["mergeable"], "MERGEABLE")
+        self.expect_none()
+
+    def test_a_new_action(self) -> None:
+        with mock.patch("ghtracker.server.open_in_editor"):
+            self.assertEqual(self.post("/new-action", {"name": "Tidy up"})[0], 200)
+        self.expect_reload()
+        expect(self.page.locator("#run-menu [data-action]", has_text="Tidy up")).to_have_count(1)
+
+    def test_a_fetch_that_changes_nothing_while_the_page_watches(self) -> None:
+        self.github.down = "no network"
+        self.store.refresh()
+        self.expect_reload()
+        with self.running_fetch_that_fails():
+            self.come_back(self.page)
+            expect(self.page.locator("#refresh")).to_have_text("Refreshing…")
+        expect(self.page.locator("#refresh")).to_have_text("Refresh")
+        expect(self.page.locator("#refresh")).to_be_enabled()
+        self.expect_none()
+
+    @contextmanager
+    def running_fetch_that_fails(self) -> Iterator[None]:
+        ends, run = threading.Event(), self.github.run
+        with mock.patch.object(self.github, "run", lambda *command: ends.wait(20) and run(*command)):
+            fetch = threading.Thread(target=self.store.refresh)
+            fetch.start()
+            try:
+                yield
+            finally:
+                ends.set()
+                fetch.join(20)
+
+    def test_what_you_do_in_another_tab(self) -> None:
+        url = {"url": "https://github.com/acme/app/pull/7"}
+        done: dict[str, Callable[[], object]] = {
+            "snooze": lambda: self.post("/snooze", url),
+            "wake": lambda: self.post("/wake", url),
+            "write": lambda: self.write("Why?"),
+            "delete": lambda: self.write(""),
+            "send": lambda: self.send("APPROVE"),
+        }
+        shown = {"snooze": ".wake", "wake": ".snooze", "write": ".pr :text('1 unsent comment')", "delete": ".pr:not(:has-text('unsent'))", "send": '[data-lane="following"] .pr'}
+        for name, act in done.items():
+            with self.subTest(name):
+                self.mark(self.page)
+                act()
+                self.expect_reload()
+                expect(self.page.locator(shown[name])).to_have_count(1)
+
+    def test_what_the_list_does_not_show_leaves_it_alone(self) -> None:
+        self.write("Why?")
+        self.expect_reload()
+        self.write("Why not?")
+        self.get("/review/acme/app/7/details")
+        self.expect_none()
+
+    def test_the_tab_where_you_did_something_reloads_once(self) -> None:
+        self.page.locator(".snooze").click()
+        expect(self.page.locator(".wake")).to_have_count(1)
+        self.expect_none()
+        self.page.locator(".lane:has(.wake) > summary").click()
+        self.page.locator(".wake").click()
+        expect(self.page.locator(".snooze")).to_have_count(1)
+        self.expect_none()
+
+        self.mine(1)
+        self.refresh()
+        self.page = self.open("/")
+        self.page.locator(".merge-button").click()
+        self.page.get_by_role("button", name="Merge on GitHub").click()
+        expect(self.page.locator(".merge-button")).to_have_count(0)
+        self.expect_none()
+
+    def test_after_a_restart(self) -> None:
+        self.github.down = "no network"
+        self.store.refresh()
+        self.store = Store(self.github, self.build, self.config.cache_ttl_seconds)
+        self.restart()
+        self.expect_reload()
+        self.store.refresh()
+        self.expect_reload()
+        expect(self.page.locator(".error")).to_contain_text("no network")
+        self.post("/snooze", {"url": "https://github.com/acme/app/pull/7"})
+        self.expect_reload()
+        expect(self.page.locator(".wake")).to_have_count(1)
 
 
 class ReviewUiCase(UiCase, DraftCase):

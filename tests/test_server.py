@@ -326,7 +326,7 @@ class ServerTests(unittest.TestCase):
         for path in self.cache.iterdir():
             os.utime(path, (0, 0))  # The page stayed open: its data got older than the TTL.
         status = json.loads(self.request("GET", "/status", host)[1])
-        self.assertEqual(status, {"refreshing": True, "fetched_at": "1970-01-01T00:00:00+00:00", "running": "", "problem": ""})
+        self.assertEqual(status, {"refreshing": True, "stamp": store.stamp, "running": "", "problem": ""})
         store.done.wait(5)
         self.assertEqual(store.fetches, 1)
 
@@ -523,7 +523,7 @@ class StoreTests(unittest.TestCase):
             os.utime(cache / "involved.json", (1_000_000, 1_000_000))
             store = Store(_FakeGitHub(Path("unused")), cache, ttl_seconds=60)
             store.refresh()
-            self.assertEqual(store.fetched_at(), datetime.fromtimestamp(1_000_000, UTC))  # The oldest data shown.
+            self.assertEqual(store.snapshot().fetched_at, datetime.fromtimestamp(1_000_000, UTC))  # The oldest data shown.
             self.assertEqual(
                 store.last_error,
                 "Could not fetch pull requests you're involved in: Resource protected by organization SAML enforcement."
