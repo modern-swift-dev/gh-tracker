@@ -552,6 +552,9 @@ class OpenListTests(UiCase, FetchCase):
         def works_it_out(seconds: float) -> None:
             self.github.nodes[7]["mergeable"] = "MERGEABLE"
 
+        self.github.teams = None  # So that the age of the data stays too.
+        self.store.refresh()
+        self.expect_reload()
         self.github.nodes[7]["mergeable"] = "UNKNOWN"
         with mock.patch.object(self.github, "wait", works_it_out):
             self.store.refresh()
@@ -684,7 +687,7 @@ class PickTests(UiCase, FetchCase):
         page.locator("#finishing form [type=submit]").click()
         page.locator("#finishing .sent a").click()
         expect(page).to_have_url(re.compile("/review/acme/app/[89]$"))
-        expect(page.locator("#details h2").first).to_be_visible()
+        expect(page.locator(".back")).to_have_attribute("href", "/?view=reviews&days=7")  # Once the page's script has run.
         page.locator(".back").click()
         expect(page).to_have_url(re.compile(r"/\?view=reviews&days=7$"))
 
@@ -1904,8 +1907,9 @@ class FilesTests(DiffUiCase):
                 with page.expect_request("**/viewed"):
                     page.goto("/review/acme/app/7")
                 expect(self.of(page, "f1.txt")).to_be_visible()
-                with page.expect_request(lambda request: request.method == "POST"):
-                    page.keyboard.press("v")
+                page.keyboard.press("v")
+                while "POST" not in held:
+                    page.wait_for_timeout(10)
                 if not is_answer_late:
                     held["POST"].continue_()
                     expect(self.of(page, "f1.txt").locator(".viewed input")).to_be_enabled()
