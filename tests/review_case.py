@@ -33,6 +33,7 @@ from .test_server import _answer, _free_port, _pr_node, _search_data
 from .test_triage import ME, commit, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
+SAML = "Resource protected by organization SAML enforcement."
 
 
 def not_answered(status: int, message: str) -> FetchError:
@@ -94,6 +95,10 @@ class GitHub(Gh):
         self.failing_search: str | None = None  # The one it refuses, among those of `listed`.
         self.teams: list[str] | None = []  # Yours, in acme; None when it refuses to say.
         self.hidden: str | None = None  # Why pull requests that are listed can't be read, if they can't.
+        self.unfound: set[int] = set()  # Those a search finds, but can't be named: GitHub refuses them there already.
+        self.unread: dict[int, tuple[str | int, ...]] = {}  # The part it refuses of each pull request, on the list and in the statistics; an empty one for the whole.
+        self.history: dict[str, list[dict[str, Any]]] = {}  # What the statistics' searches find, by qualifier: "reviewed-by:@me", "author:@me" and "repo:<name>".
+        self.failing_repository: str | None = None  # Whose pull requests it can't search.
         self.sent: list[dict[str, Any]] = []  # What was posted, in order.
         self.down: str | None = None  # Why GitHub can't be reached, if it can't.
         self.reads: list[int] = []  # Pull requests whose details were read.
@@ -183,12 +188,17 @@ class GitHub(Gh):
             ]})
             for id in ids:
                 self.nodes[int(id)] |= self.settles.pop(int(id), {})
-            return answer
+            return _without(json.loads(answer)["data"], ("nodes",), [self.unread.get(int(number)) for number in ids])
         search = variables["q"]
         if self.failing_search and f" {self.failing_search}" in search:
             raise FetchError("gh: Bad Gateway (HTTP 502)")
-        found = next((numbers for who, numbers in self.listed.items() if f" {who}" in search), []) if "is:open" in search else []
-        return _answer(_search_data([{"id": f"PR_{number}"} for number in found]))
+        if self.failing_repository and f"repo:{self.failing_repository} " in search:
+            raise FetchError("gh: Bad Gateway (HTTP 502)")
+        if "is:open" not in search:
+            nodes = deepcopy(next((nodes for who, nodes in self.history.items() if f" {who} " in search), []))
+            return _without(_search_data([*nodes]), ("search", "nodes"), [self.unread.get(int(node["url"].split("/")[-1])) for node in nodes])
+        found = next((numbers for who, numbers in self.listed.items() if f" {who}" in search), [])
+        return _without(_search_data([{"id": f"PR_{number}"} for number in found]), ("search", "nodes"), [() if number in self.unfound else None for number in found])
 
     def wait(self, seconds: float) -> None:
         pass
@@ -482,6 +492,24 @@ def _refused(reason: str) -> FetchError:
     return FetchError("gh: " + reason, json.dumps({"data": None, "errors": [{"message": reason}]}).encode())
 
 
+def _without(data: dict[str, Any], where: tuple[str | int, ...], refused: Sequence[tuple[str | int, ...] | None]) -> bytes:
+    """The answer with null in place of what is refused of each item of the list that is there, and an error that says
+    where, as GitHub does."""
+    errors = []
+    for index, part in enumerate(refused):
+        if part is not None:
+            path = (*where, index, *part)
+            parent: Any = data
+            for step in path[:-1]:
+                parent = parent[step]
+            parent[path[-1]] = None
+            errors.append({"type": "FORBIDDEN", "path": path, "message": SAML})
+    answer = json.dumps({"data": data} | ({"errors": errors} if errors else {})).encode()
+    if errors:
+        raise FetchError(f"gh: {SAML}", answer)
+    return answer
+
+
 def _first_checks(node: dict[str, Any], are_missing: bool) -> dict[str, Any]:
     """Only the first 100 come with a pull request, and none right after they are re-run."""
     node = deepcopy(node)
@@ -691,4 +719,4 @@ def _run(*command: str, stdin: bytes | None = None) -> str:
     return result.stdout.decode().strip()
 
 
-__all__ = ["ME", "Files", "GitHub", "Repo", "RepositoryCase", "ReviewCase", "file_part", "git", "lfs_pointer", "lfs_store", "not_answered", "shown_query", "repository", "user"]
+__all__ = ["ME", "SAML", "Files", "GitHub", "Repo", "RepositoryCase", "ReviewCase", "file_part", "git", "lfs_pointer", "lfs_store", "not_answered", "shown_query", "repository", "user"]

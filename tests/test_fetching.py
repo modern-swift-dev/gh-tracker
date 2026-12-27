@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest import mock
 
-from .review_case import ME
+from .review_case import ME, user
 from .test_drafts import DraftCase
 from .test_merge import MergeCase
 from .test_triage import actions_check, asking, review, rollup
@@ -41,6 +44,12 @@ class FetchCase(DraftCase, MergeCase):
         rows = [row for row in self.get("/")[1].split("<li ") if f'data-review="/review/acme/app/{number}"' in row]
         self.assertEqual(len(rows), 1)
         return rows[0]
+
+    def refused(self) -> str:
+        """Fetches the list. Returns the banner."""
+        self.store.refresh()
+        page = self.get("/")[1]
+        return page.split('<p class="error" role="alert">')[1].split("</p>")[0]
 
     @contextmanager
     def running_fetch(self, skipping: int = 0) -> Iterator[None]:
@@ -146,6 +155,114 @@ class RunningFetchTests(FetchCase):
             self.assertEqual(self.lanes(1), ["waiting"])
         self.assertEqual(self.lanes(1), ["waiting"])
 
+
+def reviewed(number: int, day: datetime, author: str = "bob", by: str = ME, repo: str = "acme/app") -> dict[str, Any]:
+    """In the statistics: opened that day, and reviewed right away."""
+    at = f"{day:%Y-%m-%dT%H:%M:%SZ}"
+    event = {"__typename": "PullRequestReview", "submittedAt": at, "state": "COMMENTED", "author": user(by)}
+    return {"url": f"https://github.com/{repo}/pull/{number}", "createdAt": at, "mergedAt": None, "author": user(author), "timelineItems": {"pageInfo": {"hasNextPage": False}, "nodes": [event]}}
+
+
+class RefusedTests(FetchCase):
+    """What GitHub refuses, as when an organization requires single sign-on."""
+
+    def test_one_that_the_search_cannot_name_stays_until_a_whole_search_does_not_find_it(self) -> None:
+        self.github.unfound, self.github.unread = {7}, {7: ()}
+        self.add_pull(8, self.head)
+        self.assertIn("Could not fetch all your review requests", self.refused())
+        self.assertEqual((self.lanes(7), self.lanes(8)), (["review"], ["review"]))
+        self.github.unfound, self.github.unread = set(), {}
+        self.github.listed["review-requested:@me"].remove(7)
+        self.refresh()
+        self.assertEqual((self.lanes(7), self.lanes(8)), ([], ["review"]))
+
+    def test_one_that_was_closed_is_not_brought_back(self) -> None:
+        self.add_pull(8, self.head)
+        self.refresh()
+        self.github.unfound = {7}
+        self.github.listed["review-requested:@me"].remove(8)
+        self.github.nodes[8]["state"] = "MERGED"
+        self.refused()
+        self.assertEqual((self.lanes(7), self.lanes(8)), (["review"], []))
+
+    def test_one_refused_in_part_stays_as_last_fetched(self) -> None:
+        self.mine(1, commits=rollup("FAILURE", actions_check("test", 7)), mergeStateStatus="UNSTABLE", reviewDecision=None)
+        self.mine(2)
+        self.refresh()
+        self.assertEqual((self.lanes(1), self.lanes(2)), (["checks"], ["ready"]))
+        self.github.unread = {1: ("commits", "nodes", 0, "commit", "statusCheckRollup")}
+        self.github.nodes[2]["title"] = "Renamed"
+        self.assertIn("Could not fetch all your pull requests", self.refused())
+        self.assertEqual(self.lanes(1), ["checks"])
+        self.assertIn("Renamed", self.row(2))
+
+    def test_one_refused_in_part_after_it_moved_to_another_search_stays_too(self) -> None:
+        self.github.listed |= {"review-requested:@me": [], "involves:@me": [7]}
+        self.github.unread = {7: ("reviews",)}
+        self.refused()
+        self.assertEqual(len(self.lanes(7)), 1)
+
+    def test_one_refused_at_first_does_not_stop_the_rest(self) -> None:
+        for part in ((), ("reviews",)):
+            with self.subTest(part):
+                self.add_pull(8, self.head)
+                self.add_pull(9, self.head)
+                self.github.unread = {8: part}
+                self.refused()
+                self.assertEqual((self.lanes(8), self.lanes(9)), ([], ["review"]))
+
+
+class RefusedStatisticsTests(FetchCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.config = replace(self.config, daily_review_goal=None, weekly_review_goal=None)
+        self.serve()
+
+    def figures(self) -> tuple[int, int, int]:
+        """The reviews you gave and received, and the weekly goal."""
+        page = self.get("/")[1]
+        counts = re.search(r"<strong>(\d+)</strong><span>given</span><strong>(\d+)</strong><span>received</span>", page)
+        goal = re.search(r"<h3>Reviewed this week</h3>.*?<span>/ (\d+)</span>", page, re.DOTALL)
+        assert counts
+        return int(counts[1]), int(counts[2]), int(goal[1]) if goal else 0
+
+    def test_the_figures_and_the_goals_do_not_drop(self) -> None:
+        day = datetime.now(UTC) - timedelta(days=7)
+        self.github.history = {
+            "reviewed-by:@me": [reviewed(1, day), reviewed(2, day, repo="acme/web")],
+            "author:@me": [reviewed(3, day, ME, "alice"), reviewed(4, day, ME, "alice")],
+            "repo:acme/app": [reviewed(number, day) for number in range(10, 30)],  # 5 a week, for you alone.
+            "repo:acme/web": [reviewed(number, day, repo="acme/web") for number in range(30, 50)],
+        }
+        self.refresh()
+        self.assertEqual(self.figures(), (2, 2, 10))
+        for part in ((), ("timelineItems",)):
+            with self.subTest(part):
+                self.github.unread = {number: part for number in (1, 3, *range(10, 30))}
+                self.github.history["reviewed-by:@me"].append(reviewed(100 + len(part), day))
+                before = self.figures()
+                refused = self.refused()
+                for name in ("your reviews (for the statistics)", "your pull requests&#x27; reviews (for the statistics)", "the pull requests opened in the repositories you review (for the goals)"):
+                    self.assertIn(f"Could not fetch all {name}", refused)
+                self.assertEqual(self.figures(), (before[0] + 1, 2, 10))
+        self.github.unread = {}
+        self.github.history["reviewed-by:@me"] = self.github.history["reviewed-by:@me"][:1]
+        self.github.history["repo:acme/app"] = []
+        self.refresh()
+        self.assertEqual(self.figures(), (1, 2, 0))
+
+    def test_a_repository_that_cannot_be_searched_keeps_its_part_of_the_goal(self) -> None:
+        day = datetime.now(UTC) - timedelta(days=7)
+        self.github.history = {
+            "reviewed-by:@me": [reviewed(1, day), reviewed(2, day, repo="acme/web")],
+            "repo:acme/app": [reviewed(number, day) for number in range(10, 30)],
+            "repo:acme/web": [reviewed(number, day, repo="acme/web") for number in range(30, 50)],
+        }
+        self.refresh()
+        self.assertEqual(self.figures()[2], 10)
+        self.github.failing_repository = "acme/app"
+        self.refused()
+        self.assertEqual(self.figures()[2], 10)
 
 if __name__ == "__main__":
     unittest.main()

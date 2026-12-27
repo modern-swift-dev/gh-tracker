@@ -16,10 +16,10 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from ..model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, may_be_left_behind, parse_history, parse_pull_request, parse_search, parse_teams
+from ..model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, may_be_left_behind, parse_history, parse_pull_request, parse_search, parse_teams, repo_of
 from ..stats import GOAL_WEEKS
 from ..triage import FollowWindow, Role, TriagedPR, triage_all
-from .command import UNREADABLE, FetchError, Gh, joined, unreadable
+from .command import UNREADABLE, FetchError, Gh, Problem, incomplete, joined, unreadable
 
 _SEARCH = "is:open is:pr archived:false"
 
@@ -291,8 +291,8 @@ class Store:
             for path, (_, qualifiers, role) in zip(self._paths, _SEARCHES, strict=True)
         ]
         downloads += [
-            _Download(self._reviewed_path, partial(self._history, f"{_REVIEWED[1]} updated:>={since}"), parse_history, history),
-            _Download(self._authored_path, partial(self._history, f"{_AUTHORED_HISTORY[1]} updated:>={since}"), parse_history, history),
+            _Download(self._reviewed_path, partial(self._history, self._reviewed_path, f"{_REVIEWED[1]} updated:>={since}"), parse_history, history),
+            _Download(self._authored_path, partial(self._history, self._authored_path, f"{_AUTHORED_HISTORY[1]} updated:>={since}"), parse_history, history),
             _Download(self._teams_path, self._teams, parse_teams, None),
         ]
         page = len(self._paths)
@@ -342,32 +342,45 @@ class Store:
     def _pulls(self, path: Path, search: str) -> _Fetched:
         """Finds the pull requests, then reads them by id, as JSON for parse_search. GitHub charges a search for all
         it could return for each of its results, found or not; reading by id is charged only for those found.
-        One that is found but can't be read is kept as last fetched."""
+        One that is found but can't be read is kept as last fetched. So is one that an incomplete search didn't find:
+        it may be among those GitHub refused, which it doesn't name."""
         pages, problems = self._search("search.graphql", search)
         ids = [node["id"] for page in pages for node in page["search"]["nodes"] if node]  # Non-PR hits are empty.
         viewer = pages[0]["viewer"]["login"]
+        if problems:
+            ids += [pr_id for pr_id in self._cached_nodes(path) if pr_id not in ids]  # Read too: they may be closed.
         nodes, more_problems = self.read(ids, viewer)
-        if len(nodes) < len(ids):
-            nodes = self._cached_nodes(path) | nodes
+        if len(nodes) < len(ids):  # One that another search found the last time is cached there.
+            nodes = {pr_id: node for cached in (*self._paths, path) for pr_id, node in self._cached_nodes(cached).items()} | nodes
         content = {"viewer": viewer, "pullRequests": [nodes[pr_id] for pr_id in ids if pr_id in nodes]}
         return _Fetched(json.dumps(content).encode(), joined(problems + more_problems))
 
-    def _history(self, search: str) -> _Fetched:
+    def _history(self, path: Path, search: str) -> _Fetched:
         pages, problems = self._search("history.graphql", search)
+        if problems:
+            pages.append(_not_found(self._cached_histories(path), pages))
         return _Fetched(json.dumps(pages).encode(), joined(problems))
+
+    def _cached_histories(self, path: Path) -> list[dict[str, Any]]:
+        """A statistics' search's pull requests as last fetched."""
+        return [node for page in json.loads(path.read_bytes()) for node in page["search"]["nodes"] if node] if self._usable(path) else []
 
     def _opened(self) -> _Fetched:
         """The pull requests opened in the repositories you reviewed in, or are asked to, since the first of the goals'
-        weeks. One search per repository: GitHub finds at most 1,000 pull requests per search."""
+        weeks. One search per repository: GitHub finds at most 1,000 pull requests per search. What an incomplete
+        one didn't find is kept as last fetched."""
         repos = {pr.repo for pr in parse_history(self._reviewed_path.read_bytes())}
         for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
             if role is Role.REVIEWER:
                 repos |= {node["repository"]["nameWithOwner"] for node in self._cached_nodes(path).values()}
         since = (datetime.now(UTC) - timedelta(weeks=GOAL_WEEKS + 1)).date().isoformat()  # This week began up to a week ago.
+        cached = self._cached_histories(self._opened_path)
         pages: list[dict[str, Any]] = []
         problems: list[str] = []
         for repo in sorted(repos):
             repo_pages, repo_problems = self._search("history.graphql", f"is:pr repo:{repo} created:>={since}")
+            if repo_problems:
+                repo_pages.append(_not_found([node for node in cached if repo_of(node["url"]) == repo], repo_pages))
             pages += repo_pages
             problems += repo_problems
         return _Fetched(json.dumps(pages).encode(), joined(problems))
@@ -468,37 +481,47 @@ class Store:
         for start in range(0, len(ids), _BATCH):
             batch = ids[start : start + _BATCH]
             data, batch_problems = self.gh.graphql("pulls.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")), "-f", f"viewer={viewer}")
-            nodes |= {pr_id: node for pr_id, node in zip(batch, data["nodes"], strict=True) if node}
-            problems += batch_problems
+            lacking = incomplete(batch_problems, "nodes")
+            nodes |= {pr_id: node for index, (pr_id, node) in enumerate(zip(batch, data["nodes"], strict=True)) if node and index not in lacking}
+            problems += [problem.message for problem in batch_problems]
         left = [pr_id for pr_id, node in nodes.items() if may_be_left_behind(node, self._long_lived_branches)]
         for start in range(0, len(left), _BATCH):
             batch = left[start : start + _BATCH]
             try:
                 data, batch_problems = self.gh.graphql("merged-base.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")))
-                bases = [node and node["baseRef"] for node in data["nodes"]]
+                lacking = incomplete(batch_problems, "nodes")
+                bases = [node and node["baseRef"] if index not in lacking else None for index, node in enumerate(data["nodes"])]
             except FetchError as error:
-                bases, batch_problems = [None] * len(batch), [str(error)]
+                bases, batch_problems = [None] * len(batch), [Problem(str(error), ())]
             for pr_id, base in zip(batch, bases, strict=True):
                 if batch_problems and not (base and base["target"] and base["associatedPullRequests"]):
                     del nodes[pr_id]  # Without it, it would be offered to be merged, maybe into a merged branch.
                 else:
                     nodes[pr_id]["mergedBase"] = base
-            problems += batch_problems
+            problems += [problem.message for problem in batch_problems]
         return nodes, problems
 
     def _search(self, query: str, search: str) -> tuple[list[dict[str, Any]], list[str]]:
-        """Every page of the search's results, and why some are missing."""
+        """Every page of the search's results, with None for those that weren't read whole, and why some are missing."""
         pages: list[dict[str, Any]] = []
         problems: list[str] = []
         cursor: tuple[str, ...] = ()
         while True:
             data, page_problems = self.gh.graphql(query, "-f", f"q={search}", *cursor)
+            for index in incomplete(page_problems, "search", "nodes"):
+                data["search"]["nodes"][index] = None
             pages.append(data)
-            problems += page_problems
+            problems += [problem.message for problem in page_problems]
             page_info = data["search"]["pageInfo"]
             if not page_info["hasNextPage"]:
                 return pages, problems
             cursor = ("-f", f"endCursor={page_info['endCursor']}")
+
+
+def _not_found(cached: Iterable[dict[str, Any]], pages: list[dict[str, Any]]) -> dict[str, Any]:
+    """Those of the cached pull requests that a search's pages don't have, as another page."""
+    found = {node["url"] for page in pages for node in page["search"]["nodes"] if node}
+    return {"search": {"nodes": [node for node in cached if node["url"] not in found]}}
 
 
 def write(path: Path, content: bytes, modified_at: float | None = None) -> None:

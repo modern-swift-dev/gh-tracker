@@ -6,6 +6,8 @@ import json
 import re
 import subprocess
 import time
+from collections.abc import Collection
+from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,14 @@ class FetchError(Exception):
         return bool(reasons) and not is_done and not any(reason.startswith(_TIMED_OUT) for reason in reasons)
 
 
+@dataclass(frozen=True)
+class Problem:
+    """Why GitHub left something out of an answer."""
+
+    message: str
+    path: tuple[str | int, ...]  # From the answer's data to what is missing; empty when GitHub doesn't say.
+
+
 class Gh:
     def __init__(self, queries_dir: Path) -> None:
         self._queries_dir = queries_dir
@@ -45,7 +55,7 @@ class Gh:
     def query(self, name: str) -> Path:
         return self._queries_dir / name
 
-    def graphql(self, query: str, *variables: str) -> tuple[dict[str, Any], list[str]]:
+    def graphql(self, query: str, *variables: str) -> tuple[dict[str, Any], list[Problem]]:
         """The data of one of queries/, and GitHub's errors about what it left out: one organization requiring single sign-on
         doesn't hide the others' pull requests. Raises FetchError when there is nothing to use."""
         try:
@@ -53,7 +63,7 @@ class Gh:
         except FetchError as error:
             try:
                 answer = json.loads(error.output)
-                data, problems = answer["data"], [str(e["message"]) for e in answer["errors"]]
+                data, problems = answer["data"], [Problem(str(e["message"]), tuple(e.get("path") or ())) for e in answer["errors"]]
             except UNREADABLE:
                 raise error from None
             if not data or None in data.values():
@@ -101,6 +111,11 @@ def refusal(error: FetchError) -> str:
 
 def unreadable(error: Exception) -> FetchError:
     return FetchError(f"GitHub's answer could not be read ({type(error).__name__}: {error})")
+
+
+def incomplete(problems: Collection[Problem], *where: str) -> set[int]:
+    """The positions, in the answer's list that is there, of the items that lack something."""
+    return {at for problem in problems if problem.path[: len(where)] == where and len(problem.path) > len(where) and isinstance(at := problem.path[len(where)], int)}
 
 
 def joined(problems: list[str]) -> str | None:

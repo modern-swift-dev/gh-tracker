@@ -465,11 +465,16 @@ class PullRequestHistory:
 
     @property
     def repo(self) -> str:
-        return "/".join(self.url.split("/")[3:5])
+        return repo_of(self.url)
 
     @property
     def is_by_bot(self) -> bool:
         return self.author is not None and self.author.is_bot
+
+
+def repo_of(url: str) -> str:
+    """The repository of the pull request at that address."""
+    return "/".join(url.split("/")[3:5])
 
 
 def parse_history(content: bytes) -> tuple[PullRequestHistory, ...]:
