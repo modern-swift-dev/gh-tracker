@@ -712,6 +712,16 @@ class SearchTests(ReviewCase):
         self.assertEqual([match[2:4] for match in self.search("École")], [("1", "<mark>École</mark>")])
         self.assertEqual([match[2:4] for match in self.search("café")], [("3", "<mark>CAFÉ</mark>")])
 
+    def test_a_text_with_accents_in_a_file_that_is_not_utf_8(self) -> None:
+        self.open_with({"l.txt": "x\n", "u.txt": "x\n"}, {"l.txt": "un caf\xe9\nCAF\xe9\nCAF\xc9\nna\xefve\n".encode("latin-1"), "u.txt": "café\n\u9a6c\n"})
+        self.assertEqual([match[0:4:3] for match in self.search("café")], [("l.txt", "un <mark>café</mark>"), ("l.txt", "<mark>CAFé</mark>"), ("u.txt", "<mark>café</mark>")])
+        self.assertEqual([match[0:4:3] for match in self.search("CAFÉ")], [("l.txt", "<mark>CAFÉ</mark>")])
+        self.assertEqual("\u9a6c".encode(), "é©¬".encode("latin-1"))
+        self.assertEqual([match[0:3:2] for match in self.search("é")], [("l.txt", "1"), ("l.txt", "2"), ("u.txt", "1")])
+        self.assertEqual(self.search("é©¬"), [])
+        self.assertEqual([match[3] for match in self.search("\u9a6c")], ["<mark>\u9a6c</mark>"])
+        self.assertEqual(self.get(f"/review/acme/app/1/search?{self.shown}&q=%E9")[0], 502)  # Git refuses what isn't UTF-8 itself, and the page says why.
+
     def test_what_is_marked_is_what_was_found(self) -> None:
         self.open_with({"u.txt": "x\n"}, {"u.txt": "İİİİ Needle tail\nİ İstanbul, istanbul\n"})
         self.assertEqual([match[3] for match in self.search("needle")], ["İİİİ <mark>Needle</mark> tail"])
