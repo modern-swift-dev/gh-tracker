@@ -30,7 +30,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
 
 from .test_server import _answer, _free_port, _pr_node, _search_data
-from .test_triage import ME, repository, review, user
+from .test_triage import ME, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
 
@@ -178,7 +178,9 @@ class GitHub(Gh):
         if ids and self.hidden:
             raise FetchError(self.hidden, json.dumps({"data": {"nodes": [None] * len(ids)}, "errors": [{"message": self.hidden}]}).encode())
         if ids:
-            answer = _answer({"nodes": [_first_checks(self.nodes[int(number)], are_missing=bool(self._to_show) and not self.shows_old_failures) for number in ids]})
+            answer = _answer({"nodes": [
+                _first_checks(self.nodes[int(number)], are_missing=bool(self._to_show) and not self.shows_old_failures) | {"yourReviews": reviews_by(variables["viewer"], self.nodes[int(number)])} for number in ids
+            ]})
             for id in ids:
                 self.nodes[int(id)] |= self.settles.pop(int(id), {})
             return answer
@@ -472,7 +474,7 @@ class GitHub(Gh):
         self.converse(number, ME, body, state, on_lines=on_lines)
         if id:
             self.details[number]["reviews"]["nodes"][-1]["id"] = id
-        node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=commit)]}
+        node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=commit, summary=body, starts=len(on_lines))]}
         node["reviewRequests"] = {"nodes": [request for request in node["reviewRequests"]["nodes"] if request["requestedReviewer"].get("login") != ME]}
 
 

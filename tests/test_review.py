@@ -930,6 +930,18 @@ class SinceReviewTests(ReviewCase):
         self.assertNotIn('id="since-review"', self.diff(1))
         self.assertIn("You haven’t reviewed this pull request.", self.diff(1, "?since=review"))
 
+    def test_an_answer_in_a_thread_is_no_review(self) -> None:
+        second = self.origin.commit({"one.txt": "1\n2\n"}, "Second")
+        head = self.origin.commit({"kept.txt": "changed\n"}, "Third")
+        mine = [review(ME, "COMMENTED", on=self.reviewed, starts=1), review(ME, "COMMENTED", on=head, answers=1)]
+        commits = {"totalCount": 3, "nodes": [{"commit": {"oid": oid}} for oid in (self.reviewed, second, head)]}
+        self.add_pull(1, self.origin.open_pull(1), "involves:@me", reviews={"nodes": mine}, allCommits=commits)
+        self.refresh()
+        page = self.get("/?view=reviews")[1]
+        self.assertIn('id="lane-commits"', page)
+        self.assertIn("2 unseen commits", page)
+        self.assertEqual(self.files(self.diff(1, "?since=review")), ["kept.txt", "one.txt"])
+
     def test_the_layout_follows_what_is_shown(self) -> None:
         self.origin.commit({"big.txt": "x\n" * 2000})
         self.reviewed = self.origin.head

@@ -334,10 +334,11 @@ class Store:
         One that is found but can't be read is kept as last fetched."""
         pages, problems = self._search("search.graphql", search)
         ids = [node["id"] for page in pages for node in page["search"]["nodes"] if node]  # Non-PR hits are empty.
-        nodes, more_problems = self.read(ids)
+        viewer = pages[0]["viewer"]["login"]
+        nodes, more_problems = self.read(ids, viewer)
         if len(nodes) < len(ids):
             nodes = self._cached_nodes(path) | nodes
-        content = {"viewer": pages[0]["viewer"]["login"], "pullRequests": [nodes[pr_id] for pr_id in ids if pr_id in nodes]}
+        content = {"viewer": viewer, "pullRequests": [nodes[pr_id] for pr_id in ids if pr_id in nodes]}
         return _Fetched(json.dumps(content).encode(), joined(problems + more_problems))
 
     def _history(self, search: str) -> _Fetched:
@@ -367,7 +368,7 @@ class Store:
         """Reads those pull requests again and puts them in place of their cached copies. The cache's age stays that
         of its last fetch. Raises FetchError, also when only some could be read."""
         try:
-            nodes, problems = self.read(ids)
+            nodes, problems = self.read(ids, self._viewer())
             for node in nodes.values():
                 parse_pull_request(node)
         except UNREADABLE as error:
@@ -405,7 +406,7 @@ class Store:
     def took_part(self, pr_id: str) -> None:
         """Reads a pull request you just reviewed again, and moves it from those that ask for your review to those you
         take part in, as GitHub does. Raises FetchError."""
-        nodes, problems = self.read([pr_id])
+        nodes, problems = self.read([pr_id], self._viewer())
         if not nodes:
             raise FetchError(joined(problems) or "it left it out")
         with self._files_lock:
@@ -432,13 +433,17 @@ class Store:
         """A page's search's pull requests as last fetched, by id."""
         return {node["id"]: node for node in json.loads(path.read_bytes())["pullRequests"]} if self._usable(path) else {}
 
-    def read(self, ids: Sequence[str]) -> tuple[dict[str, dict[str, Any]], list[str]]:
-        """The pull requests that could be read, by id, and why others couldn't."""
+    def _viewer(self) -> str:
+        """Requires has_cache()."""
+        return next(str(json.loads(path.read_bytes())["viewer"]) for path in self._paths if self._usable(path))
+
+    def read(self, ids: Sequence[str], viewer: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        """The pull requests that could be read, by id, and why others couldn't. `viewer` is your login."""
         nodes: dict[str, dict[str, Any]] = {}
         problems: list[str] = []
         for start in range(0, len(ids), _BATCH):
             batch = ids[start : start + _BATCH]
-            data, batch_problems = self.gh.graphql("pulls.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")))
+            data, batch_problems = self.gh.graphql("pulls.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")), "-f", f"viewer={viewer}")
             nodes |= {pr_id: node for pr_id, node in zip(batch, data["nodes"], strict=True) if node}
             problems += batch_problems
         left = [pr_id for pr_id, node in nodes.items() if may_be_left_behind(node, self._long_lived_branches)]

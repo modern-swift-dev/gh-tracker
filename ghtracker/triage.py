@@ -311,7 +311,7 @@ def _findings(pr: PullRequest, role: Role, viewer: str) -> _Findings:
         and (pr.merge_state in (MergeState.CLEAN, MergeState.HAS_HOOKS) or checks_optional)
         and (approved or not pr.review_requests),
         pending_comments=tuple(_pending_comments(pr, role, viewer)),
-        unseen_commits=None if role is Role.AUTHOR else _unseen_commits(pr, role, viewer),
+        unseen_commits=None if role is Role.AUTHOR else _unseen_commits(pr, role),
     )
 
 
@@ -529,11 +529,11 @@ def group_stacks(items: Sequence[TriagedPR]) -> list[TriagedPR | Stack]:
     return result
 
 
-def _unseen_commits(pr: PullRequest, role: Role, viewer: str) -> UnseenCommits | None:
+def _unseen_commits(pr: PullRequest, role: Role) -> UnseenCommits | None:
     """Since your last review of someone else's pull request. Not counted on one you only commented on or were
     mentioned in, until you review it."""
     since = "your last review"
-    latest = next((r for r in pr.latest_reviews if r.author == viewer), None)
+    latest = pr.your_last_review
     if latest is None:
         return None if role is Role.PARTICIPANT else UnseenCommits(pr.commit_count, None, "You haven't reviewed it yet")
     if latest.commit_oid not in pr.commit_oids:
@@ -748,7 +748,7 @@ def _review_request_badges(pr: PullRequest, viewer: str) -> list[Badge]:
     teams = [r.team for r in pr.review_requests if r.team]
     if any(r.user == viewer for r in pr.review_requests):
         # A first request needs no badge: its section already says so.
-        if any(r.author == viewer for r in pr.latest_reviews):
+        if pr.your_last_review:
             badges.append(Badge("Re-review requested", Tone.INFO, files_url))
     elif teams:
         badges.append(Badge(f"Via team @{teams[0]}", Tone.INFO, files_url))

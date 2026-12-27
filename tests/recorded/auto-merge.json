@@ -224,6 +224,76 @@
    }
   ]
  },
+ "yourReviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person1"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-12-04T19:07:46Z",
+    "url": "https://github.com/grafana/grafana/pull/139749#pullrequestreview-6195119567",
+    "commit": {
+     "oid": "061604400348af3feb998ba12917b73a7e9247d9"
+    },
+    "bodyText": "",
+    "comments": {
+     "nodes": [
+      {
+       "replyTo": {
+        "id": "PRRC_kwDOAOaWjc8AAAABHlRFiw"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person1"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-12-04T19:07:52Z",
+    "url": "https://github.com/grafana/grafana/pull/139749#pullrequestreview-6195120992",
+    "commit": {
+     "oid": "061604400348af3feb998ba12917b73a7e9247d9"
+    },
+    "bodyText": "",
+    "comments": {
+     "nodes": [
+      {
+       "replyTo": {
+        "id": "PRRC_kwDOAOaWjc8AAAABHlRGBg"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person1"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-12-08T17:13:24Z",
+    "url": "https://github.com/grafana/grafana/pull/139749#pullrequestreview-6245644414",
+    "commit": {
+     "oid": "92fcdb1442ae7d9d08f1d9b3d4cb5d65bbce513e"
+    },
+    "bodyText": "",
+    "comments": {
+     "nodes": [
+      {
+       "replyTo": {
+        "id": "PRRC_kwDOAOaWjc8AAAABH_ILnw"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
  "reviewThreads": {
   "totalCount": 3,
   "nodes": [

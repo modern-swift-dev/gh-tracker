@@ -34,12 +34,12 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 - **Closed or merged PRs are left out:** GitHub's search can still find a PR for a while after it's closed or merged; each PR's own state is checked.
 - **Cut lists say so:**
   - **Review threads:** only the first 50 of a PR are checked, and a badge says when there are more.
-  - **Reviews and comments:** the last 100 reviews and the last 10 comments of a PR are read.
+  - **Reviews and comments:** the last 100 reviews, the last 30 of yours and the last 10 comments of a PR are read.
   - **Commits:** only the last 100 are read, so the count shows `100+` when your last review is older than those.
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once, then one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 15 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 70 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it.
+Each fetch makes 3 searches for the page, 2 for the statistics and one call for your teams, all at once, then one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it.
 
 ## What you see
 
@@ -203,7 +203,7 @@ Two badges in **Review requested** say when your review unblocks more than itsel
 
 Click a comment count to read them; click one to open the review at its [thread](#threads), or in the [conversation](#conversation). Click the failing-checks count to list every failing check, to [read why it failed](#why-a-check-failed) or go to its page.
 
-**Unseen commits** are the commits pushed since your last review. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
+**Unseen commits** are the commits pushed since your last review. GitHub makes a review of an answer in a thread too, but that alone doesn't count as one: a review has a verdict, a summary or a new comment on the code. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
 
 The icon in front of each pull request is its merge status. Hover it to see why.
 
@@ -537,4 +537,4 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/render.py`, `ghtracker/render_review.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list, of a review and of what to confirm before a merge. `requests.js` sends the requests of both pages. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs only Python and Git
-- `tests/recorded/`: GitHub's real answers about public PRs, with people's names replaced. `python3 -m tests.record <name> <PR URL>` adds one; record them again when `queries/pulls.graphql` reads more fields
+- `tests/recorded/`: GitHub's real answers about public PRs, with people's names replaced. `python3 -m tests.record <name> <PR URL> <login>` adds one, as GitHub answers the person with that login; record them again when `queries/pulls.graphql` reads more fields

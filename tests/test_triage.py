@@ -70,6 +70,7 @@ def make_pr(**overrides: Any) -> PullRequest:
     }
     node.update(overrides)
     node["reviewThreads"].setdefault("totalCount", len(node["reviewThreads"]["nodes"]))
+    node.setdefault("yourReviews", reviews_by(ME, node))
     return parse_pull_request(node)
 
 
@@ -95,8 +96,16 @@ def thread(*comments: dict[str, Any], resolved: bool = False, line: int | None =
     }
 
 
-def review(login: str, state: str, on: str = "c3", at: str = "2026-12-02T11:00:00Z", kind: str = "User") -> dict[str, Any]:
-    return {"author": user(login, kind), "state": state, "submittedAt": at, "url": "https://example.com/r", "commit": {"oid": on}}
+def review(login: str, state: str, on: str = "c3", at: str = "2026-12-02T11:00:00Z", kind: str = "User", *, summary: str = "", starts: int = 0, answers: int = 0) -> dict[str, Any]:
+    """`starts` and `answers` are how many threads it starts, and answers in."""
+    comments = [{"replyTo": {"id": "PRRC_1"}}] * answers + [{"replyTo": None}] * starts
+    return {"author": user(login, kind), "state": state, "submittedAt": at, "url": "https://example.com/r", "commit": {"oid": on},
+            "bodyText": summary, "comments": {"totalCount": len(comments), "nodes": comments}}
+
+
+def reviews_by(login: str, node: dict[str, Any]) -> dict[str, Any]:
+    """The yourReviews connection of a pull request, for that login."""
+    return {"nodes": [one for one in node["reviews"]["nodes"] if one["author"] == user(login)]}
 
 
 def requested(at: str, login: str | None = None, team: str | None = None) -> dict[str, Any]:
@@ -329,6 +338,16 @@ class UnseenCommitsTests(unittest.TestCase):
         pr = make_pr(reviews={"nodes": [review(ME, "APPROVED", on="gone")]})
         unseen = unseen_of(pr, Role.REVIEWER)
         self.assertEqual(unseen.count, 3)
+
+    def test_answers_in_threads_are_no_review(self) -> None:
+        def unseen(*last: dict[str, Any]) -> UnseenCommits | None:
+            return triage(make_pr(author=user("bob"), reviews={"nodes": list(last)}), Role.PARTICIPANT, ME).unseen_commits
+
+        first, answer = review(ME, "COMMENTED", on="c1", starts=1), review(ME, "COMMENTED", answers=2)
+        self.assertEqual(getattr(unseen(first, answer), "count"), 2)
+        self.assertIsNone(unseen(answer))  # As if you hadn't reviewed it.
+        for real in (review(ME, "COMMENTED", starts=1, answers=1), review(ME, "COMMENTED", answers=1, summary="All good"), review(ME, "APPROVED", answers=1)):
+            self.assertEqual(getattr(unseen(first, real), "count"), 0)
 
 
 class ReviewerCommentsTests(unittest.TestCase):

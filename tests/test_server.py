@@ -839,6 +839,7 @@ def _pr_node() -> dict[str, Any]:
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},
         "reviews": {"nodes": []},
+        "yourReviews": {"nodes": []},
         "reviewThreads": {"totalCount": 0, "nodes": []},
         "comments": {"nodes": []},
         "allCommits": {"totalCount": 1, "nodes": [{"commit": {"oid": "c1"}}]},

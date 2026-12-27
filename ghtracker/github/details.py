@@ -40,8 +40,9 @@ class Details:
         try:
             node = data["repository"]["pullRequest"]
             content: dict[str, Any] = {"queries": self._digest(), "details": node, "unlisted": None}
-            if self._store.snapshot().find(pull_url(repo, number)) is None:
-                nodes, problems = self._store.read([node["id"]])
+            snapshot = self._store.snapshot()
+            if snapshot.find(pull_url(repo, number)) is None:
+                nodes, problems = self._store.read([node["id"]], snapshot.viewer)
                 if not nodes:
                     raise FetchError(joined(problems) or "GitHub did not say anything about it")
                 content["unlisted"] = nodes[node["id"]]

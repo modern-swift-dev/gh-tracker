@@ -282,6 +282,32 @@
    }
   ]
  },
+ "yourReviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person1"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-11-13T11:18:20Z",
+    "url": "https://github.com/home-assistant/core/pull/188683#pullrequestreview-5890020600",
+    "commit": {
+     "oid": "376429a2c6a712be49b19c1afdd6eddb0fbb3cb8"
+    },
+    "bodyText": "",
+    "comments": {
+     "nodes": [
+      {
+       "replyTo": {
+        "id": "PRRC_kwDOAMSroc8AAAABD-71Jg"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
  "reviewThreads": {
   "totalCount": 1,
   "nodes": [

@@ -298,6 +298,7 @@ class PullRequest:
     labels: tuple[Label, ...]
     review_requests: tuple[ReviewRequest, ...]  # Of people and teams. Bots' are left out: nobody waits on them.
     latest_reviews: tuple[Review, ...]  # Each reviewer's last review, replies to threads included.
+    your_last_review: Review | None  # Among your last 30, without those that only answer in threads.
     verdicts: tuple[Review, ...]  # Each reviewer's last review that wasn't only comments: those don't change a verdict.
     review_threads: tuple[ReviewThread, ...]  # The first 50.
     review_thread_count: int  # All of them.
@@ -611,6 +612,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
             if (n["requestedReviewer"] or {}).get("__typename") != ActorKind.BOT
         ),
         latest_reviews=_last_by_author(reviews),
+        your_last_review=next((_review(n) for n in reversed(_nodes(node["yourReviews"])) if n["submittedAt"] and not _only_answers(n)), None),
         verdicts=_last_by_author(r for r in reviews if r.state is not ReviewState.COMMENTED),
         review_threads=tuple(
             ReviewThread(
@@ -747,6 +749,12 @@ def _review(node: dict[str, Any]) -> Review:
         submitted_at=_date(node["submittedAt"]),
         commit_oid=node["commit"]["oid"] if node["commit"] else None,
     )
+
+
+def _only_answers(review: dict[str, Any]) -> bool:
+    """Whether it only holds answers in threads: GitHub makes a review of those too, on the latest commit."""
+    comments = _nodes(review["comments"])
+    return ReviewState(review["state"]) is ReviewState.COMMENTED and not review["bodyText"].strip() and bool(comments) and all(comment["replyTo"] for comment in comments)
 
 
 def _last_by_author(reviews: Iterable[Review]) -> tuple[Review, ...]:

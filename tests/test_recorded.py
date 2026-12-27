@@ -46,6 +46,11 @@ class RecordedTests(unittest.TestCase):
         self.assertEqual(item.lane, Lane.CHANGES_REQUESTED)
         self.assertIn("Changes requested by @person4", item.merge_reasons)
 
+    def test_answers_in_threads_are_no_review(self) -> None:
+        pr = parse_pull_request(recorded("auto-merge"))
+        self.assertIn("person1", [review.author for review in pr.latest_reviews])  # Three answers.
+        self.assertIsNone(pr.your_last_review)
+
     def test_a_person_s_comment_is_found_before_a_bot_s(self) -> None:
         node = recorded("bot-comments-last")
         last = parse_pull_request(node).last_comment

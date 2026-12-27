@@ -322,6 +322,98 @@
    }
   ]
  },
+ "yourReviews": {
+  "nodes": [
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person1"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-09-14T18:16:59Z",
+    "url": "https://github.com/home-assistant/core/pull/182179#pullrequestreview-5201269479",
+    "commit": {
+     "oid": "1daf07bd4c43e31f7bac980a4445a83710b28ddc"
+    },
+    "bodyText": "",
+    "comments": {
+     "nodes": [
+      {
+       "replyTo": {
+        "id": "PRRC_kwDOAMSroc7u57M1"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person1"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-09-25T19:41:04Z",
+    "url": "https://github.com/home-assistant/core/pull/182179#pullrequestreview-5321958148",
+    "commit": {
+     "oid": "203785704d957b10758207acc6ca71aa81201ddf"
+    },
+    "bodyText": "",
+    "comments": {
+     "nodes": [
+      {
+       "replyTo": {
+        "id": "PRRC_kwDOAMSroc702wzb"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person1"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-09-26T00:08:41Z",
+    "url": "https://github.com/home-assistant/core/pull/182179#pullrequestreview-5323702188",
+    "commit": {
+     "oid": "203785704d957b10758207acc6ca71aa81201ddf"
+    },
+    "bodyText": "",
+    "comments": {
+     "nodes": [
+      {
+       "replyTo": {
+        "id": "PRRC_kwDOAMSroc702wzb"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "author": {
+     "__typename": "User",
+     "login": "person1"
+    },
+    "state": "COMMENTED",
+    "submittedAt": "2026-09-26T00:52:11Z",
+    "url": "https://github.com/home-assistant/core/pull/182179#pullrequestreview-5323876661",
+    "commit": {
+     "oid": "203785704d957b10758207acc6ca71aa81201ddf"
+    },
+    "bodyText": "",
+    "comments": {
+     "nodes": [
+      {
+       "replyTo": {
+        "id": "PRRC_kwDOAMSroc702wzb"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
  "reviewThreads": {
   "totalCount": 9,
   "nodes": [

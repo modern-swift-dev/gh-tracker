@@ -1,5 +1,5 @@
-# Reads the pull requests queries/search.graphql found, by id: charged only for those asked for.
-query($ids: [ID!]!) {
+# Reads the pull requests queries/search.graphql found, by id: charged only for those asked for. $viewer is your login.
+query($ids: [ID!]!, $viewer: String!) {
   nodes(ids: $ids) {
     ... on PullRequest {
       id
@@ -48,6 +48,14 @@ query($ids: [ID!]!) {
       # verdict hides the verdict.
       reviews(last: 100) {
         nodes { author { __typename login } state submittedAt url commit { oid } }
+      }
+      # Yours again, with what tells an answer in a thread from a review: GitHub makes a review of both. Only yours, as
+      # asking it of every review would more than double the cost.
+      yourReviews: reviews(last: 30, author: $viewer) {
+        nodes {
+          author { __typename login } state submittedAt url commit { oid } bodyText
+          comments(first: 100) { nodes { replyTo { id } } }
+        }
       }
       # GitHub charges for the most nodes a query could return: these threads are most of its cost.
       reviewThreads(first: 50) {
