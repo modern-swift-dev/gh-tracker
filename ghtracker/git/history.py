@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
 
-from .command import Clone, GitError, call, git
+from .command import ALL_SUBMODULES, Clone, GitError, call, git
 
 
 def merge_base(clone: Clone, one: str, other: str) -> str:
@@ -65,7 +65,7 @@ def _date(seconds: str) -> datetime:
 def touched(clone: Clone, commits: tuple[str, ...]) -> dict[str, frozenset[str]]:
     """The files each of these commits changed, by its hash. A merge only changes those that differ from all its
     parents, like where it settled a conflict. A file renamed is there under both names."""
-    output = git(clone, "diff-tree", "--stdin", "-r", "-c", "--root", "--name-only", "--no-renames", "-z", stdin="".join(f"{commit}\n" for commit in commits).encode())
+    output = git(clone, "diff-tree", "--stdin", "-r", "-c", "--root", ALL_SUBMODULES, "--name-only", "--no-renames", "-z", stdin="".join(f"{commit}\n" for commit in commits).encode())
     result: dict[str, set[str]] = {}
     left = dict.fromkeys(commits)  # A file can be named like a commit, but not like one that comes after it.
     current: set[str] = set()

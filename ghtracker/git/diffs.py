@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from enum import Enum, Flag, auto
 from functools import lru_cache
 
-from .command import MAX_PATHS, NO_OBJECT, SUBMODULE, Clone, decoded, git
+from .command import ALL_SUBMODULES, MAX_PATHS, NO_OBJECT, SUBMODULE, Clone, decoded, git
 
 _SYMLINK = "120000"
 
@@ -106,7 +106,7 @@ def changes(clone: Clone, old: str, new: str, attributes: str, among: frozenset[
     paths = [path.encode("utf-8", "surrogateescape") for path in sorted(among or ())]
     if len(paths) > MAX_PATHS:  # Too many for a command line.
         return tuple(file for file in changes(clone, old, new, attributes) if among and (file.path in among or file.old_path in among))
-    output = git(clone, "--literal-pathspecs", f"--attr-source={attributes}", "diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv", "--no-abbrev", "-z", "--raw", "--numstat", old, new, "--", *paths)
+    output = git(clone, "--literal-pathspecs", f"--attr-source={attributes}", "diff-tree", "-r", "-M", ALL_SUBMODULES, "--no-ext-diff", "--no-textconv", "--no-abbrev", "-z", "--raw", "--numstat", old, new, "--", *paths)
     fields = [field.decode("utf-8", "surrogateescape") for field in output.split(b"\0")]
     position = 0
 

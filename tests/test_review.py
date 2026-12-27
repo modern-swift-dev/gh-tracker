@@ -630,6 +630,23 @@ class SubmoduleTests(ReviewCase):
         self.modules = self.modules.replace("../library.git", "https://example.com/library.git")
         self.assertIn("It isn’t on GitHub, but at https://example.com/library.git.", self.file(1, self.update(), "libs/library"))
 
+    def test_an_update_shows_whatever_your_clone_ignores(self) -> None:
+        self.commit(self.old, {".gitmodules": self.modules})
+        self.origin.git("switch", "-qc", "feature")
+        for number, ignored in enumerate(("all", "dirty", "untracked", "none"), 1):
+            with self.subTest(ignored):
+                (self.clone / ".gitmodules").write_text(f"{self.modules}\tignore = {ignored}\n")
+                self.origin.git("reset", "-q", "--hard", "main")
+                updated = self.commit(self.new, {"other.txt": f"{number}\n"})
+                self.add_pull(number, self.origin.open_pull(number, self.commit(None, {"other.txt": "more\n"})))
+                self.refresh()
+                html = self.diff(number)
+                self.assertIn("2 files<", html)
+                for shown in (html, self.diff(number, f"?commits={updated}")):
+                    self.assertIn('data-file="libs%2Flibrary"', shown)
+                touching = self.get(f"/review/acme/app/{number}/commits?{shown_query(html)}&path=libs/library")[1]
+                self.assertEqual(json.loads(touching), {"commits": [updated]})
+
 
 class SearchTests(ReviewCase):
     def setUp(self) -> None:
@@ -1040,6 +1057,42 @@ class OwnCloneTests(ReviewCase):
         self.assertFalse(self.own.exists())
         self.assertEqual("\n".join(line for line in git(self.clone, "for-each-ref").splitlines() if "gh-tracker" not in line), before[0])
         self.assertEqual(git(self.clone, "config", "--list", "--local"), before[1])
+
+
+class AccentTests(ReviewCase):
+    """Files whose names have accents: Git keeps the bytes it was given, and on macOS some tools decompose them."""
+
+    COMPOSED, DECOMPOSED = "Caf\u00e9.txt", "Re\u0301sume\u0301.txt"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.origin.git("config", "core.precomposeUnicode", "false")
+        self.origin.commit({self.COMPOSED: "1\n", self.DECOMPOSED: "2\n"})
+        self.head = self.origin.commit_aside({self.COMPOSED: "1\ntwo\n", self.DECOMPOSED: "2\ntwo\n"})
+        self.add_pull(1, self.origin.open_pull(1, self.head))
+
+    def check(self) -> None:
+        self.refresh()
+        html = self.diff(1)
+        for name in (self.COMPOSED, self.DECOMPOSED):
+            with self.subTest(ascii(name)):
+                self.assertIn("<code>two</code>", file_part(html, name))
+                self.assertIn("<code>two</code>", self.file(1, html, name))
+                asked = f"{shown_query(html)}&path={quote(name)}"
+                self.assertIn(quote(name), self.get(f"/review/acme/app/1/search?{shown_query(html)}&q=two")[1])
+                self.assertEqual(json.loads(self.get(f"/review/acme/app/1/commits?{asked}")[1]), {"commits": [self.head]})
+                self.assertEqual(json.loads(self.get(f"/review/acme/app/1/writer?{asked}&side=RIGHT&line=2")[1])["commit"], self.head)
+
+    def test_they_show_their_lines_from_your_clone(self) -> None:
+        git(self.clone, "config", "core.precomposeUnicode", "true")  # As Git does on macOS.
+        settings = git(self.clone, "config", "--list", "--local")
+        self.check()
+        self.assertEqual(git(self.clone, "config", "--list", "--local"), settings)
+        self.assertFalse((self.build / "clones").exists())
+
+    def test_they_show_their_lines_from_gh_trackers_own(self) -> None:
+        self.clone.rename(self.tmp / "elsewhere")
+        self.check()
 
 
 class SendReviewTests(ReviewCase):

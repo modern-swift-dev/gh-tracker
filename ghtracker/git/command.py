@@ -15,6 +15,7 @@ MAX_PATHS = 200  # In one command.
 OWN_KEPT_SECONDS = 14 * 24 * 60 * 60  # What gh-tracker makes on your disk, once it isn't used.
 NO_OBJECT = "0" * 40  # In place of a hash.
 SUBMODULE = "160000"  # The mode of one.
+ALL_SUBMODULES = "--ignore-submodules=none"  # For diff-tree: your clone's .gitmodules can leave some out.
 
 # Command-line settings win over the repository's. Hooks can come from its config too, whatever core.hooksPath says.
 _SETTINGS = (
@@ -33,6 +34,7 @@ _SETTINGS = (
     "http.lowSpeedTime=60",
     "diff.suppressBlankEmpty=false",
     "core.quotePath=false",
+    "core.precomposeUnicode=false",  # On macOS, git would change the names it is given, and not find those files.
 )
 # Variables that would point git elsewhere than the clone it is given, or run a program.
 _DROPPED = ("GIT_LFS_SKIP_SMUDGE", "GIT_LFS_SKIP_DOWNLOAD_ERRORS", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_EXTERNAL_DIFF", "GIT_SSH", "GIT_SSH_COMMAND")
