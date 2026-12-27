@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable
 from typing import Any
 from unittest import mock
 from urllib.parse import quote
@@ -354,6 +355,76 @@ class DamagedFileTests(DraftCase):
             with mock.patch.object(self.github, "run", damaging):
                 status, answer = self.post(f"/review/acme/app/7/{path}", body)
             self.assertEqual((status, self.saved.read_text()), (200, "{"), answer)
+
+
+BEING_SENT = "It is being sent already, maybe from another tab. Wait until that ends."
+
+
+class OverlapTests(DraftCase):
+    """Something is sent again while GitHub hasn't answered yet: it takes up to two minutes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.discuss(7, 100, "bob", "Why?")
+        self.github.discuss(7, 200, "bob", "And this?", line=12)
+
+    def meanwhile(self, send: Callable[[], tuple[int, dict[str, Any]]]) -> list[tuple[int, dict[str, Any]]]:
+        """Sends that once GitHub has what is sent next, and before it answers. Returns what it is answered, once it is."""
+        answers: list[tuple[int, dict[str, Any]]] = []
+
+        def once() -> None:
+            self.github.on_write = lambda: None
+            answers.append(send())
+
+        self.github.on_write = once
+        return answers
+
+    def reply(self, thread: int = 100, body: str = "Because") -> tuple[int, dict[str, Any]]:
+        return self.post("/review/acme/app/7/reply", {"thread": f"PRRT_{thread}", "comment": thread, "body": body})
+
+    def comment(self) -> tuple[int, dict[str, Any]]:
+        return self.post("/review/acme/app/7/comment", {"body": "Nice"})
+
+    def test_only_one_reaches_github(self) -> None:
+        def with_a_comment() -> tuple[int, dict[str, Any]]:
+            return self.send(comments={f"{1:032x}": "Why?"})
+
+        for name, send in (("reply", self.reply), ("comment", self.comment), ("summary", lambda: self.send(summary="Hm")), ("verdict", lambda: self.send("APPROVE")), ("comments", with_a_comment)):
+            with self.subTest(name):
+                self.github.sent.clear()
+                if name == "comments":
+                    self.write("Why?")
+                second = self.meanwhile(send)
+                self.assertEqual(send()[0], 200)
+                self.assertEqual([(status, answer["error"]) for status, answer in second], [(409, BEING_SENT)])
+                self.assertEqual(len(self.github.sent), 1)
+
+    def test_what_you_wrote_since_is_kept(self) -> None:
+        self.save("PRRT_100", "Because")
+        second = self.meanwhile(lambda: (self.save("PRRT_100", "Because of this", "Because"), self.reply(body="Because of this"))[1])
+        self.assertEqual(self.reply()[0], 200)
+        self.assertEqual(second, [(409, {"error": BEING_SENT})])
+        self.assertEqual(self.drafts()["texts"], {"PRRT_100": "Because of this"})
+
+    def test_it_can_be_sent_again_once_the_first_one_ended(self) -> None:
+        for name, send in (("reply", self.reply), ("comment", self.comment), ("review", lambda: self.send(summary="Hm"))):
+            with self.subTest(name):
+                self.github.sent.clear()
+                self.assertEqual(send()[0], 200)
+                self.github.refusal = "No"
+                self.assertEqual(send()[1]["error"], "GitHub refused it: No")
+                self.github.refusal = None
+                self.lose("replies", "comments", "reviews", arrives=False)
+                self.assertIn("GitHub didn’t answer", send()[1]["error"])
+                self.github.lost_answer = None
+                self.assertEqual(send()[0], 200)
+                self.assertEqual(len(self.github.sent), 2)
+
+    def test_replies_in_two_threads_are_sent_at_the_same_time(self) -> None:
+        second = self.meanwhile(lambda: self.reply(200, "That too"))
+        self.assertEqual(self.reply()[0], 200)
+        self.assertEqual(second, [(200, {})])
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["Because", "That too"])
 
 
 class NewCommitsTests(DraftCase):

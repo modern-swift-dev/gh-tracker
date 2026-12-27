@@ -414,6 +414,7 @@ For this, have your prompt ask for JSON in the file `{{findings}}`, in this form
 - **When you have a review pending on GitHub,** it takes no other: the form says so and links to it.
 - **When GitHub refuses,** the form says why, and everything you wrote is kept. GitHub only takes comments on whole files one by one, in a pending review that nobody else sees. If one of them fails, that review is deleted, so nothing is half sent.
 - **When GitHub's answer is lost,** on a timeout for example, gh-tracker looks for your review there. If it is there, it counts as sent. If it can't be found, the form says that GitHub didn't answer, and everything you wrote is kept: GitHub can be slow to show it, so look there before you send it again.
+- **While it is being sent,** which can take GitHub up to two minutes, sending it again, after a reload or from another tab, is refused: the form says so. That goes for each reply and general comment too.
 
 Once sent, the pull request is read again, so it moves to its new section on the list, and the form offers the next one in **Review requested**.
 

@@ -842,6 +842,17 @@
     const text = start.side !== end.side ? `${name(start)} to ${name(end)}` : start.line === end.line ? name(end) : `lines ${start.line} to ${name(end).slice(5)}`;
     return `On ${text}`;
   };
+  // A finding or a lost comment becomes something else once, however many times you click. Its box stays until that is saved.
+  const becoming = new Set(); // Their ids.
+  const once = async ({ id }, act) => {
+    if (becoming.has(id)) return;
+    becoming.add(id);
+    try {
+      await act();
+    } finally {
+      becoming.delete(id);
+    }
+  };
   const addDraft = (draft) => {
     const status = make("span", { className: "saved" });
     const [where, area] = [make("span"), make("textarea", { value: draft.body, placeholder: "Comment, in Markdown" })];
@@ -905,7 +916,7 @@
     commentHere.textContent = draft ? "Place it here" : "Comment";
   };
   const fenceFor = (code) => "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
-  const moveToSummary = async (draft) => (await addToSummary(`\`${draft.name}\``, draft.code.join("\n"), draft.body)) && dropDraft(draft);
+  const moveToSummary = (draft) => once(draft, async () => (await addToSummary(`\`${draft.name}\``, draft.code.join("\n"), draft.body)) && dropDraft(draft));
   const addToSummary = async (about, code, body) => {
     const fence = fenceFor(code);
     const quoted = code && `${fence}\n${code}\n${fence}\n`;
@@ -1023,9 +1034,11 @@
     const where = { file: file.dataset.file, name: file.querySelector(".name").textContent, start, end };
     const replaced = placing;
     if (!replaced) return writeComment(where, "");
-    if (!(await writeComment(where, replaced.body))) return;
-    place(null);
-    findings.has(replaced.id) ? handled(replaced) : dropDraft(replaced);
+    await once(replaced, async () => {
+      if (!(await writeComment(where, replaced.body))) return;
+      place(null);
+      await (findings.has(replaced.id) ? handled(replaced) : dropDraft(replaced));
+    });
   };
   const versionShown = () => {
     const { base, head: commit } = diff.querySelector(".above").dataset;
@@ -1246,13 +1259,10 @@
     const form = thread.box.querySelector("form");
     const [area, submit] = [form.querySelector("textarea"), form.querySelector("[type=submit]")];
     if (submit.disabled) return;
+    submit.disabled = area.readOnly = true;
     await thread.saving.now();
-    if (thread.saving.problem) return;
-    const body = area.value;
-    area.readOnly = true;
-    submit.disabled = true;
-    const isSent = await change(thread, submit, "reply", { comment: Number(thread.box.dataset.first), body });
-    area.readOnly = false;
+    const isSent = !thread.saving.problem && (await change(thread, submit, "reply", { comment: Number(thread.box.dataset.first), body: area.value }));
+    submit.disabled = area.readOnly = false;
     if (!isSent) return;
     area.value = "";
     thread.saving.startFrom("");
@@ -1347,6 +1357,7 @@
 
   // What agents found: only you see it, until you keep one, which makes it a comment of yours.
   const findings = new Map(); // By id.
+  const handledHere = new Set(); // Their ids: an answer asked for before can still have them.
   let findingsAt = ""; // What was last read, for the version of the pull request it was placed on.
   const loadFindings = async () => {
     const { base, head } = diff.querySelector(".above")?.dataset ?? {};
@@ -1357,7 +1368,7 @@
     findingsAt = `${base} ${head}|${answer.stamp}`;
     for (const { box } of findings.values()) box.remove();
     findings.clear();
-    for (const finding of answer.findings) findings.set(finding.id, Object.assign(finding, { box: findingBox(finding, head) }));
+    for (const finding of answer.findings) if (!handledHere.has(finding.id)) findings.set(finding.id, Object.assign(finding, { box: findingBox(finding, head) }));
     problems = answer.problems;
     placeBoxes();
   };
@@ -1367,8 +1378,8 @@
     const where = isLost ? (number === null ? "" : `Line ${number}`) : whereText(finding);
     const stale = madeOn === head ? [] : [make("span", { className: "tag", textContent: `Made on ${madeOn.slice(0, 7)}, there are new commits since` })];
     const keep = isLost
-      ? [button("Place it", () => pickPlace(finding)), button("Move it to the summary", async () => (await addToSummary(`\`${finding.name}\`${number === null ? "" : `, line ${number}`}`, "", finding.body)) && handled(finding))]
-      : [button("Keep", async () => (await writeComment(finding, body)) && handled(finding), { title: "Makes it a comment of yours, to edit and send with your review" })];
+      ? [button("Place it", () => pickPlace(finding)), button("Move it to the summary", () => once(finding, async () => (await addToSummary(`\`${finding.name}\`${number === null ? "" : `, line ${number}`}`, "", finding.body)) && handled(finding)))]
+      : [button("Keep", () => once(finding, async () => (await writeComment(finding, body)) && handled(finding)), { title: "Makes it a comment of yours, to edit and send with your review" })];
     return make("section", { className: "finding" },
       make("p", { className: "where" }, make("span", { className: `severity severity-${severity}`, textContent: severity }), `Found by ${agent}`, make("span", { className: "by", textContent: where }), ...stale),
       make("p", { className: "text", textContent: body }),
@@ -1381,7 +1392,8 @@
     } catch {
       return say(SILENT);
     }
-    finding.box.remove();
+    handledHere.add(finding.id);
+    findings.get(finding.id)?.box.remove(); // It can have been read again since.
     findings.delete(finding.id);
     listLostFindings();
   };

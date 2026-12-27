@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .diff import CommitGone, Diff, Diffs, ReviewError
-from .drafts import GENERAL_COMMENT, Draft, Drafts, place_json
+from .drafts import GENERAL_COMMENT, SUMMARY, Draft, Drafts, place_json
 from .findings import FindingsError, mark_handled, read_findings, stamp
 from .git.clones import Clones, PullRef, Tips
 from .git.command import GitError, shown_path
@@ -78,6 +78,8 @@ class Reviews:
         self._runs_dir = runs_dir
         self._saving = threading.Lock()  # A page asks for what you wrote right after the last one saved it.
         self._handling = threading.Lock()
+        self._sending = threading.Lock()  # Guards the next one.
+        self._being_sent: set[tuple[PullKey, str]] = set()  # What it is, as for the drafts: a review is its summary.
         self._prefetching = threading.Lock()
         self._rerunning = threading.Lock()  # Guards the next one.
         self._reran: set[tuple[int, int]] = set()  # Each workflow run re-run, and its attempt then.
@@ -363,13 +365,28 @@ class Reviews:
         """Keeps it until it is sent."""
         if not body.strip():
             raise NotSent("Write something first.")
-        self._drafts.save_text(key.repo, key.number, self._title(key), about, body)
+        with self._once_at_a_time(key, about):
+            self._drafts.save_text(key.repo, key.number, self._title(key), about, body)
+            try:
+                send(body)
+            except NotDone as error:
+                raise _not_sent(error, _NOT_FOUND.format("what you wrote")) from error
+            with suppress(Unreadable):  # It was sent: only what is saved got damaged meanwhile, and the page says so.
+                self._drafts.save_text(key.repo, key.number, "", about, "", was=(body,))
+
+    @contextmanager
+    def _once_at_a_time(self, key: PullKey, about: str) -> Iterator[None]:
+        """While that is being sent. GitHub can take minutes to answer, and the page has it all meanwhile. Raises NotSent
+        when it is already."""
+        with self._sending:
+            if (key, about) in self._being_sent:
+                raise NotSent("It is being sent already, maybe from another tab. Wait until that ends.")
+            self._being_sent.add((key, about))
         try:
-            send(body)
-        except NotDone as error:
-            raise _not_sent(error, _NOT_FOUND.format("what you wrote")) from error
-        with suppress(Unreadable):  # It was sent: only what is saved got damaged meanwhile, and the page says so.
-            self._drafts.save_text(key.repo, key.number, "", about, "", was=(body,))
+            yield
+        finally:
+            with self._sending:
+                self._being_sent.remove((key, about))
 
     def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
         """Raises NotSent."""
@@ -423,6 +440,10 @@ class Reviews:
     def send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], shown: Shown, despite_new_commits: bool) -> None:
         """Sends your review to GitHub, with the comments you wrote, on the commit that `shown`, the whole diff, ends at.
         `seen` is the text of those the page shows, by id. Raises NotSent, and keeps everything you wrote."""
+        with self._once_at_a_time(key, SUMMARY):
+            self._send(key, verdict, summary, seen, shown, despite_new_commits)
+
+    def _send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], shown: Shown, despite_new_commits: bool) -> None:
         try:
             detailed = self._details.read(key.repo, key.number)
         except FetchError as error:

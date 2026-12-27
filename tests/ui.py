@@ -4,10 +4,12 @@ Playwright and its browser."""
 from __future__ import annotations
 
 import itertools
+import json
 import threading
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from unittest import mock
 from uuid import uuid4
@@ -15,11 +17,12 @@ from uuid import uuid4
 from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 
 from ghtracker.review_app import NotSent, PullKey
+from ghtracker.runs import findings_path, record_run
 
-from .review_case import ReviewCase
+from .review_case import Files, ReviewCase
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
-from .test_drafts import DraftCase
+from .test_drafts import BEING_SENT, NEW, DraftCase
 from .test_merge import MergeCase
 from .test_triage import asking, review
 from .test_writes import UNANSWERED, UNREAD
@@ -255,7 +258,7 @@ class ListTests(UiCase, MergeCase):
         expect(page.locator("#toast")).to_have_text(UNREAD)
 
 
-class ReviewTests(UiCase, DraftCase):
+class ReviewUiCase(UiCase, DraftCase):
     """On #7, by bob, where bob asked something on a line."""
 
     def setUp(self) -> None:
@@ -278,6 +281,10 @@ class ReviewTests(UiCase, DraftCase):
         expect(thread.locator(".saved")).to_have_text(SAVED)
         return thread, thread.locator("textarea")
 
+    def number(self, page: Page, line: int) -> Locator:
+        """Of a line of the new app.py. Clicking it makes that the current one."""
+        return page.locator(f'.file[data-file="app.py"] .line i:nth-child(2)[data-n="{line}"]')
+
     def finish(self, page: Page, summary: str) -> Locator:
         page.locator("#finish").click()
         form = page.locator("#finishing form")
@@ -285,6 +292,8 @@ class ReviewTests(UiCase, DraftCase):
         form.locator("[name=verdict][value=COMMENT]").check()
         return form
 
+
+class ReviewTests(ReviewUiCase):
     def test_what_you_type_is_saved_after_a_restart(self) -> None:
         page = self.review()
         self.restart()
@@ -393,3 +402,107 @@ class ReviewTests(UiCase, DraftCase):
         expect(thread.locator(".refusal")).to_have_text(UNREAD)
         page.locator(".viewed input").first.click()
         expect(page.locator("#said")).to_have_text(UNREAD)
+
+
+class OnceTests(ReviewUiCase):
+    """However many times you click."""
+
+    def found(self, *findings: tuple[int, str]) -> None:
+        """An agent found that, on those lines of app.py."""
+        script = self.build / "runs" / "20261225-review-pr-acme-app-7.command"
+        script.parent.mkdir(exist_ok=True)
+        record_run(script, "https://github.com/acme/app/pull/7", "Review PR", "claude", datetime.now(UTC), Path("/w"))
+        findings_path(script).write_text(json.dumps({"commit": self.head, "findings": [{"file": "app.py", "line": line, "severity": "low", "text": text} for line, text in findings]}))
+
+    def push(self, files: Files) -> None:
+        """Forced: the new commit doesn't have the last one."""
+        self.head = self.origin.open_pull(7, self.origin.commit_aside(files))
+        self.github.nodes[7]["headRefOid"] = self.github.details[7]["headRefOid"] = self.head
+        self.refresh()
+
+    def test_a_reply_right_after_typing(self) -> None:
+        page = self.review()
+        asked: list[str] = []  # gh-tracker refuses a second one, but the page shouldn't even ask.
+        page.on("request", lambda request: asked.append(request.post_data or "") if request.url.endswith("/reply") else None)
+        thread = page.locator(".thread")
+        area = thread.locator("textarea")
+
+        def press_twice() -> None:
+            area.press("Meta+Enter")
+            area.press("Meta+Enter")
+
+        for send in (thread.locator("form [type=submit]").dblclick, press_twice):
+            self.github.sent.clear()
+            asked.clear()
+            thread.locator(".reply").click()
+            area.fill("Because")
+            send()
+            expect(area).to_be_hidden()
+            self.assertEqual(([sent["body"] for sent in self.github.sent], len(asked)), (["Because"], 1))
+
+    def test_a_reply_that_was_not_saved_can_be_sent_later(self) -> None:
+        page = self.review()
+        thread = page.locator(".thread")
+        thread.locator(".reply").click()
+        self.stop()
+        thread.locator("textarea").fill("Because")
+        thread.locator("form [type=submit]").click()
+        expect(thread.locator(".saved")).to_have_text(f"Not saved. {SILENT}")
+        self.restart()
+        thread.locator("textarea").fill("Because of that")
+        thread.locator("form [type=submit]").click()
+        expect(thread.locator("textarea")).to_be_hidden()
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["Because of that"])
+
+    def test_what_another_tab_is_sending(self) -> None:
+        page = self.review()
+        thread, area = self.reply(page, "Because")
+
+        arrived, answered = threading.Event(), threading.Event()
+
+        def wait() -> None:
+            arrived.set()
+            answered.wait(30)
+
+        self.github.on_write = wait
+        other = threading.Thread(target=self.post, args=("/review/acme/app/7/reply", {"thread": "PRRT_100", "comment": 100, "body": "Because"}))
+        other.start()
+        try:
+            self.assertTrue(arrived.wait(30))
+            thread.locator("form [type=submit]").click()
+            expect(thread.locator(".refusal")).to_have_text(BEING_SENT)
+            expect(area).to_have_value("Because")
+        finally:
+            answered.set()
+            other.join()
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["Because"])
+
+    def test_keeping_a_finding(self) -> None:
+        self.found((11, "Off by one"))
+        page = self.review()
+        page.get_by_role("button", name="Keep").dblclick()
+        expect(page.locator(".finding")).to_have_count(0)
+        expect(page.locator(".draft")).to_have_count(1)
+        self.assertEqual(self.bodies(), ["Off by one"])
+
+    def test_moving_a_finding_to_the_summary(self) -> None:
+        self.found((20, "Far away"))
+        page = self.review()
+        page.get_by_role("button", name="Move it to the summary").dblclick()
+        expect(page.locator(".finding")).to_have_count(0)
+        self.assertEqual(self.texts(), {"summary": "`app.py`, line 20:\nFar away"})
+
+    def test_placing_and_moving_a_lost_comment(self) -> None:
+        self.write("Hm")
+        self.write("Well", id=2)
+        self.push({"app.py": NEW.replace("new\n", "newer\n")})
+        page = self.review()
+        expect(page.locator(".draft.lost")).to_have_count(2)
+        page.locator(".draft.lost").first.get_by_role("button", name="Place it again").click()
+        self.number(page, 12).click()
+        page.get_by_role("button", name="Place it here").dblclick()
+        expect(page.locator(".draft.lost")).to_have_count(1)
+        self.assertEqual(sorted(self.bodies()), ["Hm", "Well"])
+        page.locator(".draft.lost").get_by_role("button", name="Move it to the summary").dblclick()
+        expect(page.locator(".draft.lost")).to_have_count(0)
+        self.assertEqual((self.bodies(), self.texts()["summary"].count("Well")), (["Hm"], 1))
