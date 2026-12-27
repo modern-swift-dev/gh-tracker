@@ -265,6 +265,7 @@ class MergeOptions:
     preferred: MergeMethod  # The one you last used there, if it's still allowed.
     deletable: Branch | None  # Its branch, when you can delete it, GitHub doesn't by itself, and it isn't a long-lived one.
     stacked_on_it: tuple[int, ...]  # Open pull requests, whoever opened them. Deleting its branch would close them.
+    also_from_it: tuple[str, ...]  # The other open ones that come from its branch, which would close too: `#2`, or `owner/name#2` in another repository.
     is_deleted_by_github: bool  # Its branch, once it is merged.
 
 
@@ -544,6 +545,7 @@ def parse_merge_options(node: dict[str, Any], branch: str, long_lived_branches: 
     last_used = MergeMethod(repository["viewerDefaultMergeMethod"])
     is_fork = node["isCrossRepository"]
     based_on_it = tuple(pull["number"] for pull in _nodes(head["pullRequests"])) if head else ()
+    from_it = _nodes(node["headRef"]["associatedPullRequests"]) if node["headRef"] else []
     default_branch = head["defaultBranchRef"] if head else None
     is_long_lived = branch in long_lived_branches or (default_branch is not None and branch == default_branch["name"])
     is_deleted_by_github = repository["deleteBranchOnMerge"] and not is_fork
@@ -560,8 +562,15 @@ def parse_merge_options(node: dict[str, Any], branch: str, long_lived_branches: 
         preferred=last_used if last_used in methods else methods[0],
         deletable=Branch(head["id"], branch) if can_delete and not is_long_lived and not (is_fork and based_on_it) else None,
         stacked_on_it=() if is_fork or is_long_lived else based_on_it,
+        also_from_it=tuple(_name_from(repository["nameWithOwner"], pull) for pull in from_it if pull["id"] != node["id"]),
         is_deleted_by_github=is_deleted_by_github,
     )
+
+
+def _name_from(repo: str, pull: dict[str, Any]) -> str:
+    """How GitHub writes that pull request in one of `repo`."""
+    name = pull["repository"]["nameWithOwner"]
+    return f"{'' if name == repo else name}#{pull['number']}"
 
 
 def parse_merge_request(content: bytes) -> MergeRequest:

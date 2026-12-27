@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 from datetime import UTC, datetime
+from functools import partial
 from html import unescape
 from typing import Any
 from unittest import mock
@@ -14,7 +15,7 @@ from ghtracker.github.command import FetchError
 from ghtracker.runs import record_run
 
 from .review_case import ME, ReviewCase, user
-from .test_triage import actions_check, asking, review, rollup
+from .test_triage import actions_check, asking, repository, review, rollup
 
 READY: dict[str, Any] = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
 MERGE = "/review/acme/app/1/merge"
@@ -167,6 +168,40 @@ class FormTests(MergeCase):
         self.refresh()
         self.assertNotIn("deleteBranches", self.form())
 
+    def test_a_branch_that_another_one_comes_from_is_not_deleted(self) -> None:
+        self.mine()
+        self.mine(2, headRefName="topic-1", baseRefName="release/1.0")
+        self.refresh()
+        form = self.form()
+        self.assertNotIn("deleteBranches", form)
+        self.assertIn("#2 comes from topic-1 too, which is kept", form)
+        self.assertEqual(self.merge(), (200, {"problem": "It was merged, but the branch topic-1 was kept: #2 comes from it too."}))
+        self.assertEqual((self.merged(), self.deleted()), ([1], []))
+
+    def test_one_from_the_same_branch_that_is_closed_does_not_count(self) -> None:
+        self.mine()
+        self.mine(2, headRefName="topic-1", baseRefName="release/1.0", state="CLOSED")
+        self.refresh()
+        self.assertIn("Delete the branch <code>topic-1</code>", self.form())
+        self.assertNotIn("warnings", self.form())
+        self.assertEqual(self.merge(), (200, {"problem": None}))
+        self.assertEqual(self.deleted(), ["topic-1"])
+
+    def test_one_from_the_same_branch_in_another_repository_counts_too(self) -> None:
+        self.mine()
+        self.add_pull(2, self.heads[1], None, headRefName="topic-1", repository=repository("upstream/app"))
+        self.refresh()
+        self.assertNotIn("deleteBranches", self.form())
+        self.assertIn("upstream/app#2 comes from topic-1 too, which is kept", self.form())
+
+    def test_a_branch_that_would_be_kept_anyway_needs_no_warning(self) -> None:
+        self.mine(headRefName="develop")
+        self.mine(2, headRefName="develop", baseRefName="release/1.0")
+        self.refresh()
+        self.assertNotIn("warnings", self.form())
+        self.assertEqual(self.merge(), (200, {"problem": None}))
+        self.assertEqual(self.deleted(), [])
+
     def test_it_warns_without_stopping_you(self) -> None:
         self.mine(mergeStateStatus="UNSTABLE", commits=rollup("FAILURE", actions_check("lint", 7)))
         self.refresh()
@@ -201,6 +236,20 @@ class MergeTests(MergeCase):
         self.github.nodes[1]["state"] = "OPEN"  # As a fetch that started before says.
         self.store.refresh()
         self.assertEqual((self.on_the_list(1), self.on_the_list(2)), (False, True))
+
+    def test_a_branch_that_another_one_comes_from_since_is_kept(self) -> None:
+        for number, is_opened_during_the_merge in ((1, False), (3, True)):
+            with self.subTest(is_opened_during_the_merge=is_opened_during_the_merge):
+                self.mine(number)
+                self.refresh()
+                self.assertIn("deleteBranches", self.form(number))
+                opened = partial(self.add_pull, number + 1, self.heads[number], None, headRefName=f"topic-{number}", baseRefName="release/1.0")
+                if is_opened_during_the_merge:
+                    self.github.on_write = opened
+                else:
+                    opened()
+                self.assertEqual(self.merge(number), (200, {"problem": f"It was merged, but the branch topic-{number} was kept: #{number + 1} comes from it too."}))
+        self.assertEqual((self.merged(), self.deleted()), ([1, 3], []))
 
     def test_the_branch_is_kept_when_asked(self) -> None:
         self.mine()
@@ -430,6 +479,15 @@ class StackTests(MergeCase):
         self.assertEqual(self.github.sent[0], {"operation": "stacks", "pull_requests": [1, 3]})
         self.assertEqual((self.merged(), self.deleted()), ([1, 3], ["topic-3"]))
         self.assertTrue(self.on_the_list(2))
+
+    def test_the_branches_of_a_stack_that_others_come_from_are_kept(self) -> None:
+        self.stack(2)
+        self.add_pull(3, self.heads[1], None, headRefName="topic-1", baseRefName="release/1.0")
+        form = self.form(2, 1)
+        self.assertIn("Delete the branch <code>topic-2</code>", form)
+        self.assertIn("#3 comes from topic-1 too, which is kept", form)
+        self.assertEqual(self.merge(2, 1), (200, {"problem": "They were merged, but the branch topic-1 was kept: #3 comes from it too."}))
+        self.assertEqual((self.merged(), self.deleted()), ([1, 2], ["topic-2"]))
 
     def test_one_that_stays_based_on_a_merged_branch_is_not_news(self) -> None:
         self.mine(1)

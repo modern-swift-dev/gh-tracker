@@ -14,7 +14,7 @@ from .github.command import FetchError
 from .github.merging import Merging
 from .github.store import Store
 from .github.writes import Refused, Unanswered, Writes
-from .model import MergeMethod, MergeOptions, RegisteredStack
+from .model import Branch, MergeMethod, MergeOptions, RegisteredStack
 from .render_merge import ToMerge, render_merge_form
 from .review_app import NotSent, PullKey, sentence
 from .runs import recent_runs
@@ -41,6 +41,10 @@ class _Plan:
         moved = {*(pull.pr.number for pull in self.pulls), *self.above}
         return [number for number in options.stacked_on_it if number not in moved]
 
+    def deletable(self, options: MergeOptions) -> Branch | None:
+        """That branch, when nothing else needs it."""
+        return None if self.stays_on(options) or options.also_from_it else options.deletable
+
 
 class Merges:
     def __init__(self, store: Store, merging: Merging, writes: Writes, drafts: Drafts, runs_dir: Path) -> None:
@@ -54,7 +58,7 @@ class Merges:
         """What to confirm, as HTML. `heads` is the latest commit of each pull request to merge, bottom first, as the page
         shows them. Raises NotSent when they can't be merged."""
         plan = self._read(key, heads)
-        steps = [ToMerge(pull, options.deletable.name if options.deletable and not plan.stays_on(options) else None) for pull, options in zip(plan.pulls, plan.options, strict=True)]
+        steps = [ToMerge(pull, branch.name if (branch := plan.deletable(options)) else None) for pull, options in zip(plan.pulls, plan.options, strict=True)]
         titles = {item.pr.number: item.pr.title for item in self._store.snapshot().items if item.pr.repo == key.repo}
         return render_merge_form(steps, plan.methods, plan.options[0].preferred, [(number, titles.get(number, "")) for number in plan.above], self._warnings(key, plan))
 
@@ -164,13 +168,15 @@ class Merges:
         problems = []
         for pull, before in zip(plan.pulls, plan.options, strict=True):
             if before.deletable is None or plan.stays_on(before):
-                continue  # It wasn't offered.
+                continue  # It wasn't offered. One that another comes from since you ticked it is said below.
             try:
                 now = self._merging.merge_options(pull.pr)
                 if now.deletable is None:
                     continue  # GitHub did it.
                 if now.stacked_on_it:
                     problems.append(f"the branch {pull.pr.head_ref} was kept: {_numbers(now.stacked_on_it)} {_is(now.stacked_on_it)} based on it.")
+                elif now.also_from_it:
+                    problems.append(f"the branch {pull.pr.head_ref} was kept: {_joined(now.also_from_it)} {_come(now.also_from_it)} from it too.")
                 else:
                     self._writes.delete_branch(pull.pr, now.deletable)
             except Unanswered:
@@ -191,6 +197,8 @@ class Merges:
             warnings += [f"{run.action}, by {run.agent}, is still running on {it}." for run in running if run.url == pr.url]
             if not self._drafts.of(key.repo, pr.number).is_empty:
                 warnings.append(f"You have unsent comments on {it}. They are kept.")
+            if options.deletable and options.also_from_it:
+                warnings.append(f"{_joined(options.also_from_it)} {_come(options.also_from_it)} from {pr.head_ref} too, which is kept.")
             if staying := plan.stays_on(options):
                 after = f"{_is(staying)} based on {pr.head_ref}, which GitHub deletes by itself after the merge. GitHub then moves {'it' if len(staying) == 1 else 'them'} to the branch merged into" if options.is_deleted_by_github else f"will still be based on {pr.head_ref}, which is kept"
                 warnings.append(f"{_numbers(staying)} {_is(staying)} not merged, and {after}.")
@@ -216,9 +224,16 @@ def _those(plan: _Plan) -> str:
 
 
 def _numbers(numbers: Sequence[int]) -> str:
-    names = [f"#{number}" for number in numbers]
+    return _joined([f"#{number}" for number in numbers])
+
+
+def _joined(names: Sequence[str]) -> str:
     return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
 
 
 def _is(numbers: Sequence[int]) -> str:
     return "is" if len(numbers) == 1 else "are"
+
+
+def _come(names: Sequence[str]) -> str:
+    return "comes" if len(names) == 1 else "come"

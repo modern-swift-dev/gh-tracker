@@ -2,12 +2,15 @@
 query($id: ID!, $branch: String!) {
   node(id: $id) {
     ... on PullRequest {
+      id
       isCrossRepository
-      repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod deleteBranchOnMerge }
+      repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod deleteBranchOnMerge }
       # Not viewerCanDeleteHeadRef: it says no while the pull request is open.
       headRef {
         refUpdateRule { allowsDeletions }
         rules(first: 100) { nodes { type } }
+        # Those that come from it, this one among them, in whichever repository they are.
+        associatedPullRequests(states: OPEN, first: 10) { nodes { id number repository { nameWithOwner } } }
       }
       headRepository {
         id

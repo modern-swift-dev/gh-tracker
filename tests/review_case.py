@@ -264,9 +264,10 @@ class GitHub(Gh):
     def _merge_options(self, node: dict[str, Any], branch: str) -> bytes:
         self._rebase()
         based_on_it = [{"number": other["number"]} for other in self.nodes.values() if other["baseRefName"] == branch and other["state"] == "OPEN"]
+        from_it = [{name: other[name] for name in ("id", "number", "repository")} for other in self.nodes.values() if other["headRefName"] == branch and other["state"] == "OPEN"]
         return _answer({"node": {
-            "isCrossRepository": node["isCrossRepository"], "repository": self.settings,
-            "headRef": None if any(sent.get("operation") == "DeleteBranch" and sent["branch"] == f"refs/heads/{branch}" for sent in self.sent) else self.head_branch,
+            "id": node["id"], "isCrossRepository": node["isCrossRepository"], "repository": self.settings | {"nameWithOwner": node["repository"]["nameWithOwner"]},
+            "headRef": None if any(sent.get("operation") == "DeleteBranch" and sent["branch"] == f"refs/heads/{branch}" for sent in self.sent) else self.head_branch | {"associatedPullRequests": {"nodes": from_it}},
             "headRepository": self.head_repository | {"pullRequests": {"nodes": based_on_it}},
         }})
 
