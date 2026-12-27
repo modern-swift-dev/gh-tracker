@@ -191,7 +191,7 @@ class AnswerTests(ThreadCase):
         self.refresh()
 
     def reply(self, body: str = "I see", **more: Any) -> tuple[int, dict[str, Any]]:
-        return self.post("/review/acme/app/7/reply", {"thread": "PRRT_100", "comment": 100, "body": body} | more)
+        return self.say(body, 100, **more)
 
     def resolve(self, resolved: bool = True) -> tuple[int, dict[str, Any]]:
         return self.post("/review/acme/app/7/resolve", {"thread": "PRRT_100", "resolved": resolved})

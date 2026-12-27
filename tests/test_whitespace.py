@@ -241,7 +241,7 @@ class CombinedTests(WhitespaceCase):
         base, (new_line,) = diff.split('data-base="')[1][:40], re.findall(r'<i data-n=""></i><i data-n="(\d+)"></i><code>(?:<mark>)?new', self.file(1, diff, "a.swift"))
         for id, line, text in ((1, int(new_line), "new"), (2, 11, "")):  # The second one is on the blank line added, which is hidden.
             place = {"side": "RIGHT", "line": line}
-            answer = self.post("/review/acme/app/1/draft", {"id": f"{id:032x}", "file": "a.swift", "lines": {"start": place, "end": place}, "body": "Why?", "base": base, "commit": self.last})
+            answer = self.post("/review/acme/app/1/draft", {"id": f"{id:032x}", "file": "a.swift", "lines": {"start": place, "end": place}, "body": "Why?", "was": [""], "base": base, "commit": self.last})
             self.assertEqual((answer[0], answer[1]["end"], answer[1]["code"]), (200, place, [text]))
 
 

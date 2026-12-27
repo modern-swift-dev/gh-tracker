@@ -170,14 +170,14 @@ class SilentTests(MergeCase):
 
     def test_every_write(self) -> None:
         shown = {"base": self.origin.head, "commit": self.heads[1]}
-        review_of_mine = shown | {"verdict": "COMMENT", "summary": "Hm", "comments": {}}
+        review_of_mine = shown | {"verdict": "COMMENT", "summary": "Hm", "comments": {}, "was": [""]}
         self.write("send", review_of_mine)
-        self.assertEqual(self.post("/review/acme/app/1/draft", shown | {"id": "1" * 32, "file": "1.txt", "lines": None, "body": "Why?"})[0], 200)
+        self.assertEqual(self.post("/review/acme/app/1/draft", shown | {"id": "1" * 32, "file": "1.txt", "lines": None, "body": "Why?", "was": [""]})[0], 200)
         with mock.patch.multiple(self.github, refusal="No", refused="Submit"):
             self.write("send", review_of_mine | {"comments": {"1" * 32: "Why?"}}, status=409)
         self.write("send", review_of_mine | {"comments": {"1" * 32: "Why?"}})
-        self.write("comment", {"body": "Hello"})
-        self.write("reply", {"thread": "PRRT_100", "comment": 100, "body": "Because"})
+        self.write("comment", {"body": "Hello", "was": [""]})
+        self.write("reply", {"thread": "PRRT_100", "comment": 100, "body": "Because", "was": [""]})
         self.write("resolve", {"thread": "PRRT_100", "resolved": False})
         self.write("resolve", {"thread": "PRRT_100", "resolved": True})
         self.notified.clear()

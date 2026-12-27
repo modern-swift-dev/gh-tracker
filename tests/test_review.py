@@ -1194,7 +1194,7 @@ class SendReviewTests(ReviewCase):
         self.refresh()
 
     def send(self, number: int = 2, verdict: str = "APPROVE", summary: str = "", **more: Any) -> tuple[int, dict[str, Any]]:
-        return self.post(f"/review/acme/app/{number}/send", {"verdict": verdict, "summary": summary, "comments": {}, "base": self.origin.head, "commit": self.heads[number]} | more)
+        return self.post(f"/review/acme/app/{number}/send", {"verdict": verdict, "summary": summary, "comments": {}, "was": [""], "base": self.origin.head, "commit": self.heads[number]} | more)
 
     def test_it_is_sent_with_the_commit_on_screen(self) -> None:
         status, answer = self.send(summary="Fine & <b>good</b>")

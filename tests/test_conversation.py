@@ -85,7 +85,7 @@ class AnswerTests(ConversationCase):
         self.assertIn("Because", self.get("/?view=reviews")[1])
         self.assertEqual(self.save("comment", "Than")[0], 200)
         self.assertEqual((self.saved(), self.github.sent), ("Than", []))
-        self.assertEqual(self.post("/review/acme/app/7/comment", {"body": "Thanks"}), (200, {}))
+        self.assertEqual(self.say("Thanks"), (200, {}))
         self.assertEqual(self.github.sent, [{"path": "repos/acme/app/issues/7/comments", "body": "Thanks"}])
         self.assertIn(f"@{ME}", self.text())
         self.assertEqual(self.saved(), "")
@@ -93,21 +93,21 @@ class AnswerTests(ConversationCase):
 
     def test_it_is_kept_until_it_is_sent(self) -> None:
         self.github.refusal = "This conversation is locked"
-        status, answer = self.post("/review/acme/app/7/comment", {"body": "Thanks"})
+        status, answer = self.say("Thanks")
         self.assertEqual(status, 409)
         self.assertIn("This conversation is locked", answer["error"])
         self.serve()
         self.assertEqual(self.saved(), "Thanks")
 
     def test_nothing_is_sent_without_a_text_or_the_token(self) -> None:
-        self.assertEqual(self.post("/review/acme/app/7/comment", {"body": " \n"})[0], 409)
+        self.assertEqual(self.say(" \n")[0], 409)
         self.assertEqual(self.fetch("POST", "/review/acme/app/7/comment", {}, {"body": "x"})[0], 403)
         self.assertEqual(self.github.sent, [])
 
     def test_one_that_is_there_when_githubs_answer_is_lost_counts_as_sent(self) -> None:
         self.lose("comments")
         self.github.reads_before_sent_shows = 1
-        self.assertEqual(self.post("/review/acme/app/7/comment", {"body": "Thanks\n"}), (200, {}))
+        self.assertEqual(self.say("Thanks\n"), (200, {}))
         self.assertEqual((len(self.github.sent), self.saved()), (1, ""))
 
     def test_one_that_cannot_be_found_is_kept_and_can_be_sent_again(self) -> None:
@@ -115,9 +115,9 @@ class AnswerTests(ConversationCase):
         self.github.converse(7, ME, "Thanks")  # The same words, from GitHub's page.
         self.lose("comments", arrives=False)
         self.github.meanwhile = lambda: (self.github.converse(7, "bob", "Thanks"), self.github.converse(7, ME, "Anyone?"))
-        self.assertEqual(self.post("/review/acme/app/7/comment", {"body": "Thanks"}), (409, {"error": UNANSWERED}))
+        self.assertEqual(self.say("Thanks"), (409, {"error": UNANSWERED}))
         self.assertEqual((self.github.sent, self.saved()), ([], "Thanks"))
         self.assertIn("Anyone?", str(self.store.snapshot().items))  # It was read again.
         self.github.lost_answer = None
-        self.assertEqual(self.post("/review/acme/app/7/comment", {"body": "Thanks"}), (200, {}))
+        self.assertEqual(self.say("Thanks"), (200, {}))
         self.assertEqual((len(self.github.sent), self.saved()), (1, ""))

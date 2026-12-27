@@ -81,11 +81,11 @@ class Drafts:
             comments = drafts.comments if any(kept.id == draft.id for kept in drafts.comments) else (*drafts.comments, draft)
             self._write(replace(drafts, title=title or drafts.title, comments=tuple(draft if kept.id == draft.id else kept for kept in comments)))
 
-    def save_text(self, repo: str, number: int, title: str, about: str, text: str, was: Collection[str] | None = None) -> bool:
-        """An empty one is deleted. With `was`, only when what is there is one of these, or that text. Returns whether it is there now."""
+    def save_text(self, repo: str, number: int, title: str, about: str, text: str, was: Collection[str]) -> bool:
+        """An empty one is deleted. Only when what is there is one of `was`, or that text. Returns whether it is there now."""
         with self._lock:
             drafts = self._read(repo, number)
-            if was is not None and drafts.texts.get(about, "") not in {known if known.strip() else "" for known in (*was, text)}:
+            if not is_known_text(drafts.texts.get(about, ""), was, text):
                 return False
             texts = {kept: other for kept, other in drafts.texts.items() if kept != about} | ({about: text} if text.strip() else {})
             self._write(replace(drafts, title=title or drafts.title, texts=texts))
@@ -126,6 +126,12 @@ class Drafts:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments]}, indent=1))
         tmp.replace(path)
+
+
+def is_known_text(saved: str, was: Collection[str], text: str) -> bool:
+    """Whether what is saved is one of the texts a page can have saved, or the one it saves now. All empty ones are alike:
+    there is none."""
+    return saved in {known if known.strip() else "" for known in (*was, text)}
 
 
 def _json(draft: Draft) -> dict[str, Any]:

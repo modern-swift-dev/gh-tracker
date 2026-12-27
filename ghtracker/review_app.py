@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .diff import CommitGone, Diff, Diffs, ReviewError
-from .drafts import GENERAL_COMMENT, SUMMARY, Draft, Drafts, place_json
+from .drafts import GENERAL_COMMENT, SUMMARY, Draft, Drafts, is_known_text, place_json
 from .findings import FindingsError, mark_handled, read_findings, stamp
 from .git.clones import Clones, PullRef, Tips
 from .git.command import GitError, shown_path
@@ -41,6 +41,7 @@ from .whitespace import WhitespaceView
 _UNANSWERED = "GitHub didn’t answer. What you see now is what it has: try again if that isn’t what you asked for."
 _UNREAD = "GitHub didn’t answer, and the pull request couldn’t be read again. Look there before you try again."
 _NOT_FOUND = "GitHub didn’t answer, and {} can’t be found there. It may still show: look there before you send it again."
+_OTHER_TAB = "You changed or sent this text in another tab. Copy what you need from here, then reload the page."
 _AT_ONCE = 4  # Repositories and descriptions fetched ahead at the same time.
 
 
@@ -76,7 +77,7 @@ class Reviews:
         self._lfs = lfs
         self._drafts = drafts
         self._runs_dir = runs_dir
-        self._saving = threading.Lock()  # A page asks for what you wrote right after the last one saved it.
+        self._saving = threading.Lock()  # A page asks for what you wrote right after the last one saved it, and one sent meanwhile must not be saved again.
         self._handling = threading.Lock()
         self._sending = threading.Lock()  # Guards the next one.
         self._being_sent: set[tuple[PullKey, str]] = set()  # What it is, as for the drafts: a review is its summary.
@@ -302,13 +303,15 @@ class Reviews:
             comments.append({"id": at.id, "file": file_key(at.path), "name": shown_path(at.path), "body": at.body, "isLost": carried is None} | _place_json(at))
         return {"texts": dict(drafts.texts), "comments": comments}
 
-    def save_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str) -> dict[str, Any]:
-        """Keeps a comment, written on the whole diff `shown`, or deletes it when its text is empty. Returns where it is.
-        Once it is there, it only moves with its lines, to `shown`. Raises ReviewError when GitHub wouldn't take one
-        there."""
+    def save_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str, was: Collection[str]) -> dict[str, Any]:
+        """Keeps a comment, written on the whole diff `shown`, or deletes it when its text is empty, in the place of one
+        of `was`. Returns where it is. Once it is there, it only moves with its lines, to `shown`. Raises ReviewError when
+        there is another text, or when GitHub wouldn't take one there."""
         with self._saving:
             placing = self._placing(key, shown)
             draft = next((draft for draft in self._drafts.of(key.repo, key.number).comments if draft.id == id), None)
+            if not is_known_text(draft.body if draft else "", was, body):
+                raise ReviewError(_OTHER_TAB)
             draft = replace(placing.now(draft) or draft, body=body) if draft else placing.written(id, path, span, body)
             if body.strip():
                 self._drafts.save(key.repo, key.number, self._title(key), draft)
@@ -351,22 +354,24 @@ class Reviews:
         """Keeps the summary of your review, a general comment, or a reply, in the place of one of `was`. Raises
         ReviewError when there is another."""
         if not self._drafts.save_text(key.repo, key.number, self._title(key), about, text, was):
-            raise ReviewError("You changed this text in another tab. Copy what you need from here, then reload the page.")
+            raise ReviewError(_OTHER_TAB)
 
-    def reply(self, key: PullKey, thread: str, comment: int, body: str) -> None:
-        """Sends a reply to the thread that comment started. Raises NotSent, and keeps it."""
-        self._say(key, thread, body, partial(self._writes.reply, self._pull(key), thread, comment))
+    def reply(self, key: PullKey, thread: str, comment: int, body: str, was: Collection[str]) -> None:
+        """Sends a reply to the thread that comment started, saved in the place of one of `was`. Raises NotSent, and keeps
+        it."""
+        self._say(key, thread, body, was, partial(self._writes.reply, self._pull(key), thread, comment))
 
-    def comment(self, key: PullKey, body: str) -> None:
-        """Sends a general comment. Raises NotSent, and keeps it."""
-        self._say(key, GENERAL_COMMENT, body, partial(self._writes.comment, self._pull(key)))
+    def comment(self, key: PullKey, body: str, was: Collection[str]) -> None:
+        """Sends a general comment, likewise."""
+        self._say(key, GENERAL_COMMENT, body, was, partial(self._writes.comment, self._pull(key)))
 
-    def _say(self, key: PullKey, about: str, body: str, send: Callable[[str], None]) -> None:
-        """Keeps it until it is sent."""
+    def _say(self, key: PullKey, about: str, body: str, was: Collection[str], send: Callable[[str], None]) -> None:
+        """Keeps it until it is sent. When another text is there, or none since it was sent, nothing is."""
         if not body.strip():
             raise NotSent("Write something first.")
         with self._once_at_a_time(key, about):
-            self._drafts.save_text(key.repo, key.number, self._title(key), about, body)
+            if not self._drafts.save_text(key.repo, key.number, self._title(key), about, body, was):
+                raise NotSent(_OTHER_TAB)
             try:
                 send(body)
             except NotDone as error:
@@ -437,13 +442,14 @@ class Reviews:
             raise NotSent(text)
         return text or None
 
-    def send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], shown: Shown, despite_new_commits: bool) -> None:
+    def send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], was: Collection[str], shown: Shown, despite_new_commits: bool) -> None:
         """Sends your review to GitHub, with the comments you wrote, on the commit that `shown`, the whole diff, ends at.
-        `seen` is the text of those the page shows, by id. Raises NotSent, and keeps everything you wrote."""
+        `seen` is the text of those the page shows, by id, and `was` the summaries it can have saved. Raises NotSent, and
+        keeps everything you wrote."""
         with self._once_at_a_time(key, SUMMARY):
-            self._send(key, verdict, summary, seen, shown, despite_new_commits)
+            self._send(key, verdict, summary, seen, was, shown, despite_new_commits)
 
-    def _send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], shown: Shown, despite_new_commits: bool) -> None:
+    def _send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], was: Collection[str], shown: Shown, despite_new_commits: bool) -> None:
         try:
             detailed = self._details.read(key.repo, key.number)
         except FetchError as error:
@@ -453,9 +459,10 @@ class Reviews:
             raise NotSent("You have a review that isn’t finished on GitHub, which only takes one at a time. Finish or discard it there first.", pending_url=details.pending_review_url)
         if detailed.item.role is Role.AUTHOR and verdict is not Verdict.COMMENT:
             raise NotSent("GitHub doesn’t let you approve your own pull request, or request changes on it.")
-        comments = self._drafts.of(key.repo, key.number).comments
-        if {draft.id: draft.body for draft in comments} != seen:
-            raise NotSent("Your comments changed, maybe in another tab. They are all here now: read them over, then send again.", is_stale=True)
+        drafts = self._drafts.of(key.repo, key.number)
+        comments = drafts.comments
+        if {draft.id: draft.body for draft in comments} != seen or not is_known_text(drafts.texts.get(SUMMARY, ""), was, summary):
+            raise NotSent("What you wrote changed or was sent, maybe in another tab. It is all here now: read it over, then send again.", is_stale=True)
         if not summary.strip() and not comments and verdict is not Verdict.APPROVE:
             raise NotSent("Write a summary or a comment first: only an approval can go without.")
         if details.head_oid != shown.new and not despite_new_commits:
@@ -467,7 +474,7 @@ class Reviews:
             self._writes.review(detailed.item.pr, verdict, summary, shown.new, placed)
         except NotDone as error:
             raise _not_sent(error, _NOT_FOUND.format("your review")) from error
-        with suppress(Unreadable):  # It was sent, as above.
+        with self._saving, suppress(Unreadable):  # It was sent, as above.
             self._drafts.forget_sent(key.repo, key.number, summary, comments)
 
     def problem(self, key: PullKey, error: ReviewError) -> str:

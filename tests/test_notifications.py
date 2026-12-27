@@ -161,7 +161,7 @@ class NotificationTests(ReviewCase):
         """It is on the page already, while the statistics are still being fetched."""
         for part, body, told in (
             ("viewed", {"file": "a.txt", "viewed": True}, ["Checks failing\nacme/app#1"]),  # Nothing on the list changes.
-            ("comment", {"body": "Hello"}, []),
+            ("comment", {"body": "Hello", "was": [""]}, []),
         ):
             with self.subTest(part):
                 self.github.nodes.clear()

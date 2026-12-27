@@ -788,7 +788,7 @@
         status.classList.toggle("failed", problem !== null);
         if (problem) {
           status.textContent = `Not saved. ${problem}`;
-          if (!sent.trim()) unsaved.delete(saving);
+          if (!sent.trim() && !again) unsaved.delete(saving);
           if (again) timer = setTimeout(saving.now, 5000);
           return;
         }
@@ -814,21 +814,44 @@
     };
     return saving;
   };
-  const textSaver = (about, status) => {
+  // Every save says what it replaces: gh-tracker refuses it when another tab changed that. `save` answers as `post` does.
+  const knowingSaver = (save, status) => {
     let known = [""]; // What gh-tracker can have, unless another tab changed it: the last text read or saved, and those sent since.
     const saving = saver(async (body, isLeaving) => {
       const was = known;
       known = [...new Set([was[0], ...was.slice(-2), body])];
       try {
-        const answer = await post("text", { about, body, was }, isLeaving);
+        const answer = await save({ body, was }, isLeaving);
         known = answer.ok ? [body] : was;
         return answer.ok ? {} : { problem: answer.error };
       } catch {
         return { problem: SILENT, again: true };
       }
     }, status);
-    return Object.assign(saving, { startFrom: (text) => { known = [text]; } });
+    // Deletes what is saved. Returns whether nothing is anymore.
+    const drop = async () => {
+      saving.change("");
+      await saving.now();
+      const isGone = !saving.problem || !known.some((text) => text.trim());
+      if (!isGone) status.textContent = `Not deleted. ${saving.problem}`;
+      saving.problem = null; // Its text is shown again, as gh-tracker has it.
+      unsaved.delete(saving);
+      return isGone;
+    };
+    const startFrom = (text) => {
+      known = [text];
+      if (!saving.problem) return;
+      saving.problem = null;
+      status.textContent = "";
+      status.classList.remove("failed");
+    };
+    const wasSent = () => {
+      edits++; // What is being read again can still have it.
+      startFrom("");
+    };
+    return Object.assign(saving, { startFrom, wasSent, was: () => known, drop });
   };
+  const textSaver = (about, status) => knowingSaver((text, isLeaving) => post("text", { about, ...text }, isLeaving), status);
   addEventListener("pagehide", () => { for (const saving of unsaved) saving.leave(); });
   addEventListener("beforeunload", (event) => [...unsaved].some((saving) => saving.problem) && event.preventDefault());
 
@@ -873,17 +896,14 @@
       suggest.hidden = draft.isLost || !draft.code.length || draft.start.side === "LEFT" || draft.end.side === "LEFT";
       for (const action of forLost) action.hidden = !draft.isLost;
     };
-    draft.saving = saver(async (body, isLeaving) => {
-      try {
-        const { id, file, start, end, base, commit } = draft;
-        const { ok, error, ...place } = await post("draft", { id, file, lines: end && { start, end }, body, base, commit }, isLeaving);
-        if (!ok) return { problem: fileNamed(file)?.querySelector(".hides") ? `${error} Whitespace changes are hidden here: press w to see the lines as GitHub has them.` : error };
-        Object.assign(draft, place);
-        draft.describe();
-        return {};
-      } catch {
-        return { problem: SILENT, again: true };
-      }
+    draft.saving = knowingSaver(async (text, isLeaving) => {
+      const { id, file, start, end, base, commit } = draft;
+      const { ok, error, ...place } = await post("draft", { id, file, lines: end && { start, end }, ...text, base, commit }, isLeaving);
+      const isNew = !text.was.some((body) => body.trim()); // GitHub's lines only matter then.
+      if (!ok) return { ok, error: isNew && fileNamed(file)?.querySelector(".hides") ? `${error} Whitespace changes are hidden here: press w to see the lines as GitHub has them.` : error };
+      Object.assign(draft, place);
+      draft.describe();
+      return { ok };
     }, status);
     const remove = button("Delete", () => (!area.value.trim() || confirm("Delete this comment?")) && dropDraft(draft));
     draft.box = make("section", { className: draft.isLost ? "draft lost" : "draft" }, make("p", { className: "where" }, where, status), code, area, make("p", {}, suggest, ...forLost, remove));
@@ -897,9 +917,15 @@
     drafts.set(draft.id, draft);
     return area;
   };
-  const dropDraft = (draft) => {
-    draft.saving.change("");
-    draft.saving.now();
+  // It stays, and says why, when it can't be deleted.
+  const dropDraft = async (draft) => {
+    const area = draft.box.querySelector("textarea");
+    area.readOnly = true;
+    const isGone = await draft.saving.drop();
+    area.readOnly = false;
+    if (isGone) removeDraft(draft);
+  };
+  const removeDraft = (draft) => {
     (draft.box.closest("li") ?? draft.box).remove();
     drafts.delete(draft.id);
     countDrafts();
@@ -918,6 +944,7 @@
   const fenceFor = (code) => "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
   const moveToSummary = (draft) => once(draft, async () => (await addToSummary(`\`${draft.name}\``, draft.code.join("\n"), draft.body)) && dropDraft(draft));
   const addToSummary = async (about, code, body) => {
+    if (!areDraftsRead) return say("What you wrote before isn’t read yet."), false;
     const fence = fenceFor(code);
     const quoted = code && `${fence}\n${code}\n${fence}\n`;
     const { summary } = finishForm.elements;
@@ -970,6 +997,7 @@
     }));
   };
   let draftsAt = null; // The version of the pull request they are placed on.
+  let areDraftsRead = false; // Until then, you can't write where something can be saved already.
   let askedDrafts = 0;
   const loadDrafts = async () => {
     const id = ++askedDrafts; // An answer that comes after a later one's is dropped.
@@ -988,17 +1016,27 @@
     const [from, to] = [area?.selectionStart, area?.selectionEnd];
     const writing = [...drafts.values()].find(({ box }) => box.contains(area));
     for (const draft of drafts.values()) {
-      if (draft.saving.problem || (!draft.body.trim() && draft.commit === head)) continue; // Only this page has it.
+      const isNew = !draft.body.trim() && draft.commit === head && !comments.some(({ id }) => id === draft.id);
+      if (isNew || unsaved.has(draft.saving)) continue; // Only this page has it.
       draft.box.remove();
       drafts.delete(draft.id);
     }
-    for (const comment of comments) if (!drafts.has(comment.id)) addDraft(comment);
+    for (const comment of comments) {
+      if (drafts.has(comment.id)) continue;
+      addDraft(comment);
+      comment.saving.startFrom(comment.body);
+    }
     for (const [area, saving, text = ""] of [[finishForm.elements.summary, summarySaving, texts.summary], [general.querySelector("textarea"), generalSaving, texts.comment]]) {
       if (unsaved.has(saving)) continue;
       area.value = text;
       saving.startFrom(text);
     }
     replies = texts;
+    if (!areDraftsRead) {
+      const forms = [finishForm, general, ...[...threads.values()].map(({ box }) => box)]; // Threads wait for the diff to be in the page.
+      for (const form of forms) for (const area of form.querySelectorAll("textarea")) area.readOnly = false;
+      areDraftsRead = true;
+    }
     for (const thread of threads.values()) resumeReply(thread);
     if (placing && !findings.has(placing.id)) place(null);
     placeBoxes();
@@ -1057,7 +1095,8 @@
     await saved;
     const { problem } = draft.saving;
     if (problem && body) {
-      dropDraft(draft);
+      draft.saving.drop();
+      removeDraft(draft);
       say(problem);
     }
     return !problem;
@@ -1214,6 +1253,7 @@
     if (!form) return;
     const area = form.querySelector("textarea");
     thread.saving ??= textSaver(thread.id, form.querySelector(".saved"));
+    if (!areDraftsRead) area.readOnly = true;
     thread.box.open = true;
     form.hidden = false;
     return area;
@@ -1258,14 +1298,14 @@
   const sendReply = async (thread) => {
     const form = thread.box.querySelector("form");
     const [area, submit] = [form.querySelector("textarea"), form.querySelector("[type=submit]")];
-    if (submit.disabled) return;
+    if (submit.disabled || area.readOnly) return;
     submit.disabled = area.readOnly = true;
     await thread.saving.now();
-    const isSent = !thread.saving.problem && (await change(thread, submit, "reply", { comment: Number(thread.box.dataset.first), body: area.value }));
+    const isSent = !thread.saving.problem && (await change(thread, submit, "reply", { comment: Number(thread.box.dataset.first), body: area.value, was: thread.saving.was() }));
     submit.disabled = area.readOnly = false;
     if (!isSent) return;
     area.value = "";
-    thread.saving.startFrom("");
+    thread.saving.wasSent();
     form.hidden = true;
     delete replies[thread.id];
   };
@@ -1276,16 +1316,21 @@
     const thread = threadOf(at);
     if (at.matches(".reply")) openReply(thread).focus();
     else if (at.matches(".resolve")) change(thread, at, "resolve", { resolved: at.dataset.resolved === "true" });
-    else if (at.matches(".cancel")) {
-      const area = thread.box.querySelector("textarea");
-      if (area.value.trim() && !confirm("Delete this reply?")) return;
-      area.value = "";
-      thread.saving.change("");
-      thread.saving.now();
-      thread.box.querySelector("form").hidden = true;
-      delete replies[thread.id];
-    }
+    else if (at.matches(".cancel")) dropReply(thread);
   });
+  // It stays, and says why, when it can't be deleted.
+  const dropReply = async (thread) => {
+    const form = thread.box.querySelector("form");
+    const area = form.querySelector("textarea");
+    if (area.readOnly || (area.value.trim() && !confirm("Delete this reply?"))) return;
+    area.readOnly = true;
+    const isGone = await thread.saving.drop();
+    area.readOnly = false;
+    if (!isGone) return;
+    area.value = "";
+    form.hidden = true;
+    delete replies[thread.id];
+  };
   document.addEventListener("input", (event) => event.target.matches(".thread textarea") && threadOf(event.target).saving.change(event.target.value));
   document.addEventListener("submit", (event) => {
     if (!event.target.matches(".thread form")) return;
@@ -1318,17 +1363,17 @@
   const generalSaving = textSaver("comment", general.querySelector(".saved"));
   const sendGeneral = async () => {
     const [area, submit, refusal] = [general.querySelector("textarea"), general.querySelector("[type=submit]"), general.querySelector(".refusal")];
-    if (submit.disabled) return;
+    if (submit.disabled || area.readOnly) return;
     submit.disabled = area.readOnly = true;
     refusal.hidden = true;
     await generalSaving.now();
     let problem = generalSaving.problem;
     if (!problem) {
       try {
-        const answer = await post("comment", { body: area.value });
+        const answer = await post("comment", { body: area.value, was: generalSaving.was() });
         if (answer.ok) {
           area.value = general.querySelector(".saved").textContent = "";
-          generalSaving.startFrom("");
+          generalSaving.wasSent();
         } else problem = answer.error;
       } catch {
         problem = SILENT;
@@ -1506,7 +1551,7 @@
       if (unsaved.size) return refuse("Some of what you wrote isn’t saved, so nothing was sent. Close this to see why.");
       const { verdict, summary } = finishForm.elements;
       const comments = Object.fromEntries(written().map(({ id, body }) => [id, body]));
-      const answer = await post("send", { verdict: verdict.value, summary: summary.value, comments, ...versionShown(), despiteNewCommits });
+      const answer = await post("send", { verdict: verdict.value, summary: summary.value, was: summarySaving.was(), comments, ...versionShown(), despiteNewCommits });
       if (answer.ok) return showSent(answer.next);
       if (answer.isStale) await loadDrafts();
       const more = [];
@@ -1657,5 +1702,7 @@
 
   takeThreads(); // As last read.
   updateTimes();
+  for (const area of [general.querySelector("textarea"), finishForm.elements.summary]) area.readOnly = true;
+  loadDrafts(); // The diff can take a while. They are read again then, for their place on it.
   Promise.all([loadDiff(), loadDetails()]).then(checkNews);
 })();

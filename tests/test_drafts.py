@@ -31,9 +31,12 @@ class DraftCase(ReviewCase):
         self.base = shown_query(self.diff(7)).split("base=")[1][:40]
 
     def write(self, body: str, start: Place | None = ("RIGHT", 11), end: Place | None = None, id: int = 1, path: str = "app.py", number: int = 7, **more: Any) -> tuple[int, dict[str, Any]]:
-        """Writes a comment on a line, a range, or the whole file without a start."""
+        """Writes a comment on a line, a range, or the whole file without a start. As a page that shows what is saved,
+        unless `was` says otherwise."""
         lines = {"start": dict(zip(("side", "line"), start)), "end": dict(zip(("side", "line"), end or start))} if start else None
         request = {"id": f"{id:032x}", "file": quote(path, safe=""), "lines": lines, "body": body, "base": self.base, "commit": self.head}
+        if "was" not in more:
+            more["was"] = [next((comment["body"] for comment in self.drafts(number)["comments"] if comment["id"] == request["id"]), "")]
         return self.post(f"/review/acme/app/{number}/draft", request | more)
 
     def drafts(self, number: int = 7, query: str = "") -> dict[str, Any]:
@@ -46,11 +49,24 @@ class DraftCase(ReviewCase):
 
     def send(self, verdict: str = "COMMENT", summary: str = "", **more: Any) -> tuple[int, dict[str, Any]]:
         seen = {comment["id"]: comment["body"] for comment in self.drafts()["comments"]}
-        return self.post("/review/acme/app/7/send", {"verdict": verdict, "summary": summary, "comments": seen, "base": self.base, "commit": self.head} | more)
+        return self.post("/review/acme/app/7/send", {"verdict": verdict, "summary": summary, "comments": seen, "was": [self.drafts()["texts"].get("summary", "")], "base": self.base, "commit": self.head} | more)
+
+    def say(self, body: str, thread: int | None = None, **more: Any) -> tuple[int, dict[str, Any]]:
+        """Sends a general comment, or a reply to that thread. As a page that has read what is saved."""
+        about = f"PRRT_{thread}" if thread else "comment"
+        request = {"body": body, "was": [self.drafts()["texts"].get(about, "")]} | ({"thread": about, "comment": thread} if thread else {})
+        return self.post(f"/review/acme/app/7/{'reply' if thread else 'comment'}", request | more)
 
     def save(self, about: str, body: str, *was: str) -> tuple[int, dict[str, Any]]:
         """Saves a text as a page that has read `was`, or nothing."""
         return self.post("/review/acme/app/7/text", {"about": about, "body": body, "was": was or [""]})
+
+    def push(self, files: Files) -> None:
+        """Forced: the new commit doesn't have the last one."""
+        self.head = self.origin.open_pull(7, self.origin.commit_aside(files))
+        self.github.nodes[7]["headRefOid"] = self.github.details[7]["headRefOid"] = self.head
+        self.refresh()
+        self.base = shown_query(self.diff(7)).split("base=")[1][:40]
 
     def lose(self, *writes: str, arrives: bool = True, answer: str | FetchError = LOST) -> None:
         """Loses GitHub's answer to those, which it took all the same if they arrived."""
@@ -331,9 +347,9 @@ class DamagedFileTests(DraftCase):
         self.assertIn(why, json.loads(self.get("/review/acme/app/7/drafts")[1])["error"])
         whole = {"base": self.base, "commit": self.head}
         for status, answer in (
-            self.write("y"), self.write(""), self.save("summary", "Hm"), self.save("summary", ""),
-            self.post("/review/acme/app/7/comment", {"body": "Nice"}), self.post("/review/acme/app/7/reply", {"thread": "PRRT_100", "comment": 100, "body": "Why"}),
-            self.post("/review/acme/app/7/send", {"verdict": "APPROVE", "summary": "", "comments": {}} | whole),
+            self.write("y", was=["x"]), self.write("", was=["x"]), self.save("summary", "Hm"), self.save("summary", ""),
+            self.post("/review/acme/app/7/comment", {"body": "Nice", "was": [""]}), self.post("/review/acme/app/7/reply", {"thread": "PRRT_100", "comment": 100, "body": "Why", "was": [""]}),
+            self.post("/review/acme/app/7/send", {"verdict": "APPROVE", "summary": "", "was": [""], "comments": {}} | whole),
         ):
             self.assertEqual(status, 409)
             self.assertIn(why, answer["error"])
@@ -350,7 +366,7 @@ class DamagedFileTests(DraftCase):
                 self.saved.write_text("{")
             return run(command, stdin)
 
-        for path, body in (("comment", {"body": "Nice"}), ("send", {"verdict": "COMMENT", "summary": "Hm", "comments": {}, "base": self.base, "commit": self.head})):
+        for path, body in (("comment", {"body": "Nice", "was": [""]}), ("send", {"verdict": "COMMENT", "summary": "Hm", "was": [""], "comments": {}, "base": self.base, "commit": self.head})):
             self.saved.unlink()
             with mock.patch.object(self.github, "run", damaging):
                 status, answer = self.post(f"/review/acme/app/7/{path}", body)
@@ -380,10 +396,10 @@ class OverlapTests(DraftCase):
         return answers
 
     def reply(self, thread: int = 100, body: str = "Because") -> tuple[int, dict[str, Any]]:
-        return self.post("/review/acme/app/7/reply", {"thread": f"PRRT_{thread}", "comment": thread, "body": body})
+        return self.say(body, thread)
 
     def comment(self) -> tuple[int, dict[str, Any]]:
-        return self.post("/review/acme/app/7/comment", {"body": "Nice"})
+        return self.say("Nice")
 
     def test_only_one_reaches_github(self) -> None:
         def with_a_comment() -> tuple[int, dict[str, Any]]:
@@ -427,15 +443,76 @@ class OverlapTests(DraftCase):
         self.assertEqual([sent["body"] for sent in self.github.sent], ["Because", "That too"])
 
 
+OTHER_TAB = "You changed or sent this text in another tab. Copy what you need from here, then reload the page."
+
+
+class OtherTabTests(DraftCase):
+    """A page that shows an older text than the one another tab saved."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.discuss(7, 100, "bob", "Why?")
+
+    def refused(self, answer: tuple[int, dict[str, Any]]) -> None:
+        self.assertEqual(answer[0], 409, answer)
+        self.assertIn("another tab", answer[1]["error"])
+
+    def test_a_comment_is_neither_replaced_nor_deleted(self) -> None:
+        for start, path in (("RIGHT", 11), "app.py"), (None, "logo.png"):
+            with self.subTest(path):
+                self.write("One", start, path=path)
+                self.assertEqual(self.write("Long, from the other", start, path=path)[0], 200)
+                for body in ("One!", ""):
+                    self.refused(self.write(body, start, path=path, was=["One"]))
+                self.assertEqual(self.bodies(), ["Long, from the other"])
+                self.assertEqual(self.write("", start, path=path)[0], 200)
+
+    def test_a_comment_deleted_or_sent_there_does_not_come_back(self) -> None:
+        self.write("One")
+        self.write("")
+        self.refused(self.write("One!", was=["One"]))
+        self.write("Two")
+        self.assertEqual(self.send()[0], 200)
+        self.refused(self.write("Two!", was=["Two"]))
+        self.assertEqual(self.write("", was=["Two"])[0], 200)
+        self.assertEqual(self.bodies(), [])
+
+    def test_a_page_knows_what_it_sent_itself(self) -> None:
+        self.write("One")
+        self.assertEqual(self.write("One, two, three", was=["", "One", "One, two"])[0], 200)
+        self.assertEqual(self.write("One, two, three", was=["One"])[0], 200)  # Its answer was lost.
+        self.assertEqual(self.bodies(), ["One, two, three"])
+
+    def test_a_general_comment_and_a_reply_are_not_sent(self) -> None:
+        for about, thread in (("comment", None), ("PRRT_100", 100)):
+            with self.subTest(about):
+                self.save(about, "Much longer")
+                self.refused(self.say("Short", thread, was=["Short"]))
+                self.assertEqual((self.github.sent, self.drafts()["texts"]), ([], {about: "Much longer"}))
+                self.save(about, "", "Much longer")
+
+    def test_what_was_sent_is_not_sent_again(self) -> None:
+        for thread in (None, 100):
+            with self.subTest(thread):
+                self.github.sent.clear()
+                self.assertEqual(self.say("Short", thread)[0], 200)
+                self.refused(self.say("Short", thread, was=["Short"]))
+                self.assertEqual((len(self.github.sent), self.drafts()["texts"]), (1, {}))
+
+    def test_a_review_is_not_sent_with_an_older_summary(self) -> None:
+        self.save("summary", "Longer")
+        for summary in ("Short", ""):
+            status, answer = self.send("APPROVE", summary, was=[summary])
+            self.refused((status, answer))
+            self.assertTrue(answer["isStale"])
+        self.assertEqual((self.github.sent, self.drafts()["texts"]), ([], {"summary": "Longer"}))
+        self.assertEqual(self.send(summary="Longer")[0], 200)
+        self.refused(self.send(summary="Longer", was=["Longer"]))
+        self.assertEqual(len(self.github.sent), 1)
+
+
 class NewCommitsTests(DraftCase):
     """Comments written before a push, once the page shows its commits."""
-
-    def push(self, files: Files) -> None:
-        """Forced: the new commit doesn't have the last one."""
-        self.head = self.origin.open_pull(7, self.origin.commit_aside(files))
-        self.github.nodes[7]["headRefOid"] = self.github.details[7]["headRefOid"] = self.head
-        self.refresh()
-        self.base = shown_query(self.diff(7)).split("base=")[1][:40]
 
     def shown(self) -> list[tuple[str, str, int | None, bool]]:
         """Each comment's text, file, last line, and whether it is to be placed again."""

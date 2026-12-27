@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -14,7 +15,7 @@ from typing import Any
 from unittest import mock
 from uuid import uuid4
 
-from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
+from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
 
 from ghtracker.review_app import NotSent, PullKey
 from ghtracker.runs import findings_path, record_run
@@ -22,7 +23,7 @@ from ghtracker.runs import findings_path, record_run
 from .review_case import Files, ReviewCase
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
-from .test_drafts import BEING_SENT, NEW, DraftCase
+from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_merge import MergeCase
 from .test_triage import asking, review
 from .test_writes import UNANSWERED, UNREAD
@@ -292,6 +293,13 @@ class ReviewUiCase(UiCase, DraftCase):
         form.locator("[name=verdict][value=COMMENT]").check()
         return form
 
+    def found(self, *findings: tuple[int, str]) -> None:
+        """An agent found that, on those lines of app.py."""
+        script = self.build / "runs" / "20261225-review-pr-acme-app-7.command"
+        script.parent.mkdir(exist_ok=True)
+        record_run(script, "https://github.com/acme/app/pull/7", "Review PR", "claude", datetime.now(UTC), Path("/w"))
+        findings_path(script).write_text(json.dumps({"commit": self.head, "findings": [{"file": "app.py", "line": line, "severity": "low", "text": text} for line, text in findings]}))
+
 
 class ReviewTests(ReviewUiCase):
     def test_what_you_type_is_saved_after_a_restart(self) -> None:
@@ -320,8 +328,8 @@ class ReviewTests(ReviewUiCase):
         file.write_text("{")
         page = self.review()
         expect(page.locator(".error")).to_contain_text(f"{file} can’t be read.")
-        page.locator("#general textarea").fill("Nice")
-        expect(page.locator("#general .saved")).to_contain_text(f"Not saved. {file} can’t be read.")
+        expect(page.locator("#said")).to_contain_text(f"{file} can’t be read.")
+        expect(page.locator("#general textarea")).not_to_be_editable()
         self.assertEqual(file.read_text(), "{")
 
         file.unlink()
@@ -329,6 +337,10 @@ class ReviewTests(ReviewUiCase):
         expect(page.locator(".error")).to_have_count(0)
         page.locator("#general textarea").fill("Nice")
         expect(page.locator("#general .saved")).to_have_text(SAVED)
+        file.write_text("{")
+        page.locator("#general textarea").fill("Nice one")
+        expect(page.locator("#general .saved")).to_contain_text(f"Not saved. {file} can’t be read.")
+        self.assertEqual(file.read_text(), "{")
 
     def test_what_you_type_is_saved_when_you_leave_the_page(self) -> None:
         page = self.review()
@@ -407,13 +419,6 @@ class ReviewTests(ReviewUiCase):
 class OnceTests(ReviewUiCase):
     """However many times you click."""
 
-    def found(self, *findings: tuple[int, str]) -> None:
-        """An agent found that, on those lines of app.py."""
-        script = self.build / "runs" / "20261225-review-pr-acme-app-7.command"
-        script.parent.mkdir(exist_ok=True)
-        record_run(script, "https://github.com/acme/app/pull/7", "Review PR", "claude", datetime.now(UTC), Path("/w"))
-        findings_path(script).write_text(json.dumps({"commit": self.head, "findings": [{"file": "app.py", "line": line, "severity": "low", "text": text} for line, text in findings]}))
-
     def push(self, files: Files) -> None:
         """Forced: the new commit doesn't have the last one."""
         self.head = self.origin.open_pull(7, self.origin.commit_aside(files))
@@ -465,7 +470,7 @@ class OnceTests(ReviewUiCase):
             answered.wait(30)
 
         self.github.on_write = wait
-        other = threading.Thread(target=self.post, args=("/review/acme/app/7/reply", {"thread": "PRRT_100", "comment": 100, "body": "Because"}))
+        other = threading.Thread(target=self.say, args=("Because", 100))
         other.start()
         try:
             self.assertTrue(arrived.wait(30))
@@ -506,3 +511,178 @@ class OnceTests(ReviewUiCase):
         page.locator(".draft.lost").get_by_role("button", name="Move it to the summary").dblclick()
         expect(page.locator(".draft.lost")).to_have_count(0)
         self.assertEqual((self.bodies(), self.texts()["summary"].count("Well")), (["Hm"], 1))
+
+
+class SavingTests(ReviewUiCase):
+    """What you write, with the review open in two tabs, on a slow or a stopped gh-tracker."""
+
+    def test_a_comment_changed_in_another_tab(self) -> None:
+        self.write("One")
+        one, other = self.review(), self.review()
+        one.locator(".draft textarea").fill("Long, from the first tab")
+        expect(one.locator(".draft .saved")).to_have_text(SAVED)
+        other.locator(".draft textarea").fill("One!")
+        expect(other.locator(".draft .saved")).to_have_text(f"Not saved. {OTHER_TAB}")
+        other.locator(".draft").get_by_role("button", name="Delete").click()
+        expect(other.locator(".draft .saved")).to_have_text(f"Not deleted. {OTHER_TAB}")
+        expect(other.locator(".draft textarea")).to_have_value("One!")
+        self.assertEqual(self.bodies(), ["Long, from the first tab"])
+        one.locator(".draft").get_by_role("button", name="Delete").click()
+        expect(one.locator(".draft")).to_have_count(0)
+        self.assertEqual(self.bodies(), [])
+
+    def test_a_general_comment_and_a_reply_changed_in_another_tab(self) -> None:
+        self.save("comment", "Short")
+        self.save("PRRT_100", "Short")
+        one, other = self.review(), self.review()
+        for name in ("#general", ".thread"):
+            expect(other.locator(name).locator("textarea")).to_have_value("Short")
+            one.locator(name).locator("textarea").fill("Much longer")
+            expect(one.locator(name).locator(".saved")).to_have_text(SAVED)
+            other.locator(name).locator("[type=submit]").click()
+            expect(other.locator(name).locator(".refusal")).to_have_text(OTHER_TAB)
+            expect(other.locator(name).locator("textarea")).to_have_value("Short")
+        self.assertEqual((self.github.sent, self.texts()), ([], {"comment": "Much longer", "PRRT_100": "Much longer"}))
+        for name in ("#general", ".thread"):
+            one.locator(name).locator("[type=submit]").click()
+            expect(one.locator(name).locator("textarea")).to_have_value("")
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["Much longer", "Much longer"])
+        other.locator(".thread .cancel").click()
+        expect(other.locator(".thread textarea")).to_be_hidden()  # There is nothing left to delete.
+
+    def test_a_review_sent_from_another_tab(self) -> None:
+        self.save("summary", "Good")
+        pages = [self.review(), self.review()]
+        for page in pages:
+            page.locator("#finish").click()
+            expect(page.locator("#finishing [name=summary]")).to_have_value("Good")
+        pages[0].locator("#finishing [type=submit]").click()
+        expect(pages[0].locator("#finishing .sent")).to_be_visible()
+        pages[1].locator("#finishing [type=submit]").click()
+        expect(pages[1].locator("#finishing .refusal")).to_contain_text("in another tab")
+        expect(pages[1].locator("#finishing [name=summary]")).to_have_value("")
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["Good"])
+
+    def test_clearing_what_another_tab_changed(self) -> None:
+        self.write("One")
+        self.save("comment", "Short")
+        page = self.review()
+        self.write("One, longer")
+        self.save("comment", "Longer", "Short")
+        for area in (page.locator(".draft textarea"), page.locator("#general textarea")):
+            area.fill("")
+        expect(page.locator(".draft .saved")).to_have_text(f"Not saved. {OTHER_TAB}")
+        expect(page.locator("#general .saved")).to_have_text(f"Not saved. {OTHER_TAB}")
+        form = self.finish(page, "")
+        form.locator("[type=submit]").click()
+        expect(form.locator(".refusal")).to_contain_text("in another tab")
+        expect(page.locator(".draft textarea")).to_have_value("One, longer")
+        expect(page.locator("#general textarea")).to_have_value("Longer")
+        self.assertEqual(self.github.sent, [])
+        form.locator("[type=submit]").click()
+        expect(page.locator("#finishing .sent")).to_be_visible()
+        page.keyboard.press("Escape")
+        page.locator("#general [type=submit]").click()
+        expect(page.locator("#general textarea")).to_have_value("")
+        self.assertEqual(len(self.github.sent), 2)
+
+    def test_what_was_sent_does_not_come_back(self) -> None:
+        self.save("comment", "Nice")
+        page = self.open("about:blank")
+        held: list[Route] = []  # The first of them: it reads your drafts again once it has the diff.
+        page.route(re.compile(r"/drafts\?"), lambda route: route.continue_() if held else held.append(route))
+        page.goto("/review/acme/app/7")
+        expect(page.locator(".file .thread")).to_be_visible()
+        expect(page.locator("#general textarea")).to_have_value("Nice")
+        self.write("From another tab")
+        old = self.drafts()
+        page.locator("#general [type=submit]").click()
+        expect(page.locator("#general textarea")).to_have_value("")
+        held[0].fulfill(json=old)
+        expect(page.locator(".draft")).to_be_visible()
+        expect(page.locator("#general textarea")).to_have_value("")
+        self.assertEqual(len(self.github.sent), 1)
+
+    def test_the_summary_waits_for_what_was_saved(self) -> None:
+        self.save("summary", "Good")
+        self.found((20, "Far away"))
+        page, _ = self.held("**/drafts*")
+        page.get_by_role("button", name="Move it to the summary").click()
+        expect(page.locator("#said")).to_have_text("What you wrote before isn’t read yet.")
+        page.unroute("**/drafts*")
+        expect(page.locator("#general textarea")).to_be_editable()
+        page.get_by_role("button", name="Move it to the summary").click()
+        expect(page.locator(".finding")).to_have_count(0)
+        self.assertEqual(self.texts(), {"summary": "Good\n\n`app.py`, line 20:\nFar away"})
+
+    def test_typing_faster_than_it_saves(self) -> None:
+        page = self.review()
+        self.number(page, 11).click()
+        page.keyboard.press("c")
+        page.locator(".draft textarea").press_sequentially("One comment, typed slowly", delay=60)
+        expect(page.locator(".draft .saved")).to_have_text(SAVED)
+        page.locator("#general textarea").press_sequentially("Another one", delay=60)
+        expect(page.locator("#general .saved")).to_have_text(SAVED)
+        self.assertEqual((self.bodies(), self.texts()), (["One comment, typed slowly"], {"comment": "Another one"}))
+
+    def test_deleting_without_gh_tracker(self) -> None:
+        self.write("Delete me")
+        self.save("PRRT_100", "Me too")
+        page = self.review()
+        self.stop()
+        for box, name in ((page.locator(".draft"), "Delete"), (page.locator(".thread"), "Cancel")):
+            box.get_by_role("button", name=name).click()
+            expect(box.locator(".saved")).to_have_text(f"Not deleted. {SILENT}")
+        expect(page.locator(".draft textarea")).to_have_value("Delete me")
+        expect(page.locator(".thread textarea")).to_have_value("Me too")
+        self.restart()
+        self.assertEqual((self.bodies(), self.texts()), (["Delete me"], {"PRRT_100": "Me too"}))
+        page.locator(".draft").get_by_role("button", name="Delete").click()
+        expect(page.locator(".draft")).to_have_count(0)
+        page.locator(".thread .cancel").click()
+        expect(page.locator(".thread textarea")).to_be_hidden()
+        self.assertEqual((self.bodies(), self.texts()), ([], {}))
+
+    def test_a_comment_github_would_not_take_can_be_closed(self) -> None:
+        page = self.review()
+        page.locator(".gap [data-show=all]").first.click()
+        self.number(page, 1).click()
+        page.keyboard.press("c")
+        expect(page.locator(".draft .saved")).to_contain_text("Not saved. GitHub only")
+        page.locator(".draft").get_by_role("button", name="Delete").click()
+        expect(page.locator(".draft")).to_have_count(0)
+
+    def held(self, address: str) -> tuple[Page, list[Route]]:
+        """A review that gets no answer from there yet."""
+        page = self.open("about:blank")
+        routes: list[Route] = []
+        page.route(address, routes.append)
+        page.goto("/review/acme/app/7")
+        return page, routes
+
+    def test_a_general_comment_while_the_diff_is_slow(self) -> None:
+        self.save("comment", "Yesterday’s text")
+        page, routes = self.held("**/diff?*")
+        area = page.locator("#general textarea")
+        expect(area).to_have_value("Yesterday’s text")
+        area.press("End")
+        area.press_sequentially(", and today’s")
+        expect(page.locator("#general .saved")).to_have_text(SAVED)
+        for route in routes:
+            route.continue_()
+        expect(page.locator(".file .thread")).to_be_visible()
+        expect(area).to_have_value("Yesterday’s text, and today’s")
+        self.assertEqual(self.texts(), {"comment": "Yesterday’s text, and today’s"})
+
+    def test_nothing_can_be_typed_before_what_was_saved_is_known(self) -> None:
+        self.save("comment", "Yesterday’s text")
+        page, _ = self.held("**/drafts*")
+        expect(page.locator(".file .thread")).to_be_visible()
+        page.locator(".thread .reply").click()
+        areas = [page.locator("#general textarea"), page.locator(".thread textarea")]
+        for area in areas:
+            expect(area).not_to_be_editable()
+        page.unroute("**/drafts*")  # They go on.
+        for area in areas:
+            expect(area).to_be_editable()
+        expect(areas[0]).to_have_value("Yesterday’s text")

@@ -113,9 +113,9 @@ class RunningFetchTests(FetchCase):
             (2, "/review/acme/app/2/resolve", {"thread": "PRRT_100", "resolved": True}),
             (2, "/review/acme/app/2/base", {"from": "topic-1", "to": "main"}),
             (3, "/review/acme/app/3/rerun", {}),
-            (4, "/review/acme/app/4/reply", {"thread": "PRRT_200", "comment": 200, "body": "Because"}),
+            (4, "/review/acme/app/4/reply", {"thread": "PRRT_200", "comment": 200, "body": "Because", "was": [""]}),
             (4, "/ask-again", {"url": "https://github.com/acme/app/pull/4"}),
-            (5, "/review/acme/app/5/comment", {"body": "Because"}),
+            (5, "/review/acme/app/5/comment", {"body": "Because", "was": [""]}),
         ):
             with self.subTest(path):
                 before = self.row(number)

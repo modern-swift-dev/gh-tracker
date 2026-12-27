@@ -240,6 +240,11 @@ def _file(request: dict[str, Any]) -> str:
     return unquote(request["file"], errors="surrogateescape")
 
 
+def _was(request: dict[str, Any]) -> list[str]:
+    """What the page can have saved before, which this replaces. Raises KeyError or TypeError."""
+    return [str(text) for text in request["was"]]
+
+
 def _texts(value: object) -> dict[str, str]:
     """Raises TypeError when it isn't texts by name."""
     if not isinstance(value, dict) or not all(isinstance(text, str) for text in value.values()):
@@ -558,15 +563,15 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             """What a review page asks to do. Raises ValueError, KeyError or TypeError when the request is malformed."""
             match part:
                 case "draft":
-                    return partial(self._save_draft, key, _hex(request["id"], 32), _whole(request), _file(request), span_from(request["lines"]), str(request["body"]))
+                    return partial(self._save_draft, key, _hex(request["id"], 32), _whole(request), _file(request), span_from(request["lines"]), str(request["body"]), _was(request))
                 case "text":
-                    return partial(self._save_text, key, _id(request["about"]), str(request["body"]), [str(text) for text in request["was"]])
+                    return partial(self._save_text, key, _id(request["about"]), str(request["body"]), _was(request))
                 case "finding":
                     return partial(self._change, partial(app.reviews.handle_finding, key, _hex(request["handled"], 32)))
                 case "reply":
-                    return partial(self._change, partial(app.reviews.reply, key, _id(request["thread"]), int(request["comment"]), str(request["body"])))
+                    return partial(self._change, partial(app.reviews.reply, key, _id(request["thread"]), int(request["comment"]), str(request["body"]), _was(request)))
                 case "comment":
-                    return partial(self._change, partial(app.reviews.comment, key, str(request["body"])))
+                    return partial(self._change, partial(app.reviews.comment, key, str(request["body"]), _was(request)))
                 case "viewed":
                     return partial(self._change, partial(app.reviews.mark_viewed, key, _file(request), request["viewed"] is True))
                 case "resolve":
@@ -578,13 +583,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "base":
                     return partial(self._change, partial(app.merges.change_base, key, str(request["from"]), str(request["to"])))
                 case "send":
-                    return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _texts(request["comments"]), _whole(request), request.get("despiteNewCommits") is True)
+                    return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _texts(request["comments"]), _was(request), _whole(request), request.get("despiteNewCommits") is True)
                 case _:
                     return partial(self._json, HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
-        def _save_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str) -> None:
+        def _save_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str, was: list[str]) -> None:
             try:
-                self._json(HTTPStatus.OK, app.reviews.save_draft(key, id, shown, path, span, body))
+                self._json(HTTPStatus.OK, app.reviews.save_draft(key, id, shown, path, span, body, was))
             except ReviewError as error:
                 self._json(HTTPStatus.CONFLICT, {"error": str(error)})
 
@@ -611,11 +616,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except NotSent as error:
                 self._json(HTTPStatus.CONFLICT, {"error": error.reason})
 
-        def _send_review(self, key: PullKey, verdict: Verdict, summary: str, seen: dict[str, str], shown: Shown, despite_new_commits: bool) -> None:
+        def _send_review(self, key: PullKey, verdict: Verdict, summary: str, seen: dict[str, str], was: list[str], shown: Shown, despite_new_commits: bool) -> None:
             """Sends a review to GitHub, and answers with the next pull request that waits for yours."""
             order = _waiting_for_review(app)  # Before this one leaves it.
             try:
-                app.reviews.send(key, verdict, summary, seen, shown, despite_new_commits)
+                app.reviews.send(key, verdict, summary, seen, was, shown, despite_new_commits)
             except NotSent as error:
                 self._json(HTTPStatus.CONFLICT, {"error": error.reason, "pending": error.pending_url, "head": error.new_head, "isStale": error.is_stale})
                 return
