@@ -377,7 +377,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .line1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .ref { flex: none; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 a.ref:hover { color: var(--focus); text-decoration: underline; text-underline-offset: 2px; }
-.title { font-weight: 600; font-size: 14.5px; min-width: 0; }
+.title { font-weight: 600; font-size: 14.5px; min-width: 0; overflow-wrap: anywhere; }
 .title:hover { color: var(--focus); text-decoration: underline; text-underline-offset: 2px; }
 /* Size chip after the id: S, M, L, H(uge) */
 .size {
@@ -397,8 +397,8 @@ a.ref:hover { color: var(--focus); text-decoration: underline; text-underline-of
 .stat, .toggle { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; white-space: nowrap; }
 .stat svg, .toggle svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .stat.zero { color: var(--faint); font-weight: 500; }
-a.stat.unseen { color: var(--info); }
-a.stat.unseen:hover { text-decoration: underline; text-underline-offset: 2px; }
+a.stat { color: var(--info); }
+a.stat:hover { text-decoration: underline; text-underline-offset: 2px; }
 .toggle {
   padding: 2px 6px 2px 2px; margin: -2px 0 -2px -2px;
   background: none; border: 0; border-radius: 6px;

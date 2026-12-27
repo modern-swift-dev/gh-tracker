@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -572,8 +571,8 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
     pr = item.pr
     ref = f"{pr.repo}#{pr.number}" if rows.show_repo else f"#{pr.number}"
     author = pr.author_login
-    search_text = " ".join([pr.title, pr.repo, f"#{pr.number}", author, pr.head_ref, *(lbl.name for lbl in pr.labels)])
-    panel_id = "pr-" + re.sub(r"[^A-Za-z0-9]+", "-", f"{pr.repo}-{pr.number}")
+    search_text = " ".join([pr.title, f"{pr.repo}#{pr.number}", f"@{author}", pr.head_ref, *(lbl.name for lbl in pr.labels)])
+    panel_id = escape(f"pr-{pr.repo}-{pr.number}")
     labels = "".join(
         f'<span class="label" style="--c:#{escape(lbl.color)}">{escape(lbl.name)}</span>' for lbl in pr.labels
     )
@@ -709,7 +708,7 @@ def _commits_stat(item: TriagedPR) -> str:
 
 def _unsent_link(drafts: PullDrafts) -> str:
     text = plural(drafts.unsent_comments, "unsent comment") if drafts.unsent_comments else "Unsent summary"
-    return f'<a class="stat unseen" href="{escape(review_path(drafts.repo, drafts.number))}" title="Only you see what you wrote until you send your review">{_ICON_COMMENT}{text}</a>'
+    return f'<a class="stat" href="{escape(review_path(drafts.repo, drafts.number))}" title="Only you see what you wrote until you send your review">{_ICON_COMMENT}{text}</a>'
 
 
 def _left_with_drafts(left: Sequence[PullDrafts]) -> str:

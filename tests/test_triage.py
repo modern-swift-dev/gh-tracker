@@ -948,8 +948,8 @@ class RenderTests(unittest.TestCase):
         self.assertIn("&lt;img src=x&gt;", page)
         self.assertIn("2 failing checks", page)
         self.assertIn("1 unanswered comment<", page)
-        self.assertIn('aria-controls="pr-acme-app-1-checks"', page)
-        self.assertIn('id="pr-acme-app-1-checks" hidden', page)
+        self.assertIn('aria-controls="pr-acme/app-1-checks"', page)
+        self.assertIn('id="pr-acme/app-1-checks" hidden', page)
         self.assertNotIn("unseen commit", page)  # Not shown on your own pull requests.
         self.assertIn('id="repo-all" checked', page)
 

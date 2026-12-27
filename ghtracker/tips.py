@@ -85,10 +85,10 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.COMMENTS: (
         ".pr .comments-toggle",
         "Read comments here",
-        "Click to read the comments still waiting for you, without leaving the page. Click one to answer it on GitHub.",
+        "Click to read the comments still waiting for you, without leaving the page. Click one to answer it in its review.",
     ),
     Tip.UNSEEN_COMMITS: (
-        ".pr .unseen",
+        '.pr .unseen[href*="since=review"]',
         "Only what's new",
         "Commits pushed since your last review. The link shows just their changes, so you re-review only what's new.",
     ),

@@ -62,19 +62,26 @@
 
   const apply = () => {
     const term = input.value.trim().toLowerCase();
+    // A pull request's address on GitHub, whichever of its pages it is, finds that one only.
+    const [, repo, number] = term.match(/^(?:https?:\/\/)?[^/\s]+\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/) ?? [];
+    const matches = (row) => (repo ? row.dataset.ref.toLowerCase() === `${repo}#${number}` : row.dataset.search.includes(term));
     let anyVisible = false;
     for (const lane of lanes) {
       const laneMatches = !focusedLane || lane.dataset.lane === focusedLane;
-      let visible = 0;
+      let found = 0; // How many rows the text shows, once the section is.
       // Each item of a lane is a row or a stack of rows; a stack is shown whole when any of its rows matches.
       for (const group of lane.querySelectorAll(":scope > ul > li")) {
         const rows = group.matches(".stack") ? [...group.querySelectorAll(".pr")] : [group];
-        const show = laneMatches && (!term || rows.some((row) => row.dataset.search.includes(term)));
+        const isFound = !term || rows.some(matches);
+        const show = laneMatches && isFound;
         group.hidden = !show;
         // A folded stack unfolds while the filter's text matches it, and folds again once it's cleared.
         if (group.matches(".stack")) group.querySelector("details").open = (show && !!term) || !isFolded(group);
-        if (show) visible += rows.length;
+        if (isFound) found += rows.length;
       }
+      const visible = laneMatches ? found : 0;
+      lane.querySelector(".pill").textContent = found;
+      tiles.find((tile) => tile.dataset.lane === lane.dataset.lane).querySelector(".count").textContent = found;
       lane.hidden = visible === 0;
       if (visible && (term || focusedLane)) lane.open = true;
       anyVisible ||= visible > 0;
@@ -103,7 +110,7 @@
     if (event.key === "/" && document.activeElement !== input) {
       event.preventDefault();
       input.focus();
-    } else if (event.key === "Escape" && !document.querySelector(":popover-open:not(#tip)")) { // Else it closes that menu.
+    } else if (event.key === "Escape" && !document.querySelector(":popover-open:not(#tip), dialog[open]")) { // Else it closes that.
       input.value = "";
       focusedLane = null;
       input.blur();

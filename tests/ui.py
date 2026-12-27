@@ -26,14 +26,14 @@ from ghtracker.launch import LaunchError
 from ghtracker.review_app import NotSent, PullKey
 from ghtracker.runs import findings_path, record_run
 
-from .review_case import Files, ReviewCase, user
+from .review_case import ME, Files, ReviewCase, user
 from .test_checks import log, step
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
-from .test_triage import actions_check, asking, check_run, review, rollup
+from .test_triage import actions_check, asking, check_run, repository, review, rollup
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -682,6 +682,7 @@ class PickTests(UiCase, FetchCase):
         page.locator("#finishing form [type=submit]").click()
         page.locator("#finishing .sent a").click()
         expect(page).to_have_url(re.compile("/review/acme/app/[89]$"))
+        expect(page.locator("#details h2").first).to_be_visible()
         page.locator(".back").click()
         expect(page).to_have_url(re.compile(r"/\?view=reviews&days=7$"))
 
@@ -788,6 +789,149 @@ class PickTests(UiCase, FetchCase):
         one.locator('.stack:has([data-review$="/3"]) .stack-head').click()
         other.reload()
         expect(other.locator(".stack details:not([open])")).to_have_count(1)
+
+
+class FilterTests(UiCase, MergeCase):
+    def numbers(self, page: Page) -> list[str]:
+        return [str(ref).rpartition("#")[2] for ref in page.locator(".pr:visible").evaluate_all("(rows) => rows.map((row) => row.dataset.ref)")]
+
+    def open_list(self, address: str = "/", has_tips: bool = False) -> Page:
+        page = self.open(address)
+        if not has_tips:
+            page.evaluate("localStorage.setItem('ght-tips-off', '1')")
+            page.reload()
+        return page
+
+    def test_it_finds_a_row_by_what_it_shows_and_by_its_address(self) -> None:
+        self.mine(1)
+        self.mine(12)
+        self.add_pull(13, self.heads[1], author=user("alice"), title="Pull the plug", headRefName="topic-13")
+        self.refresh()
+        page = self.open_list()
+        for text, found in {
+            "acme/app#12": ["12"], "#12": ["12"], "@me": ["1", "12"], "me": ["1", "12"], "topic-12": ["12"], "ACME/app": ["1", "12"], "pull": [], "github": [],
+            "https://github.com/acme/app/pull/1": ["1"], "https://github.com/acme/app/pull/12/files#diff-1": ["12"], " github.com/acme/app/pull/12?w=1 ": ["12"],
+            "https://github.com/acme/other/pull/1": [],
+        }.items():
+            with self.subTest(text):
+                page.locator("#q").fill(text)
+                self.assertCountEqual(self.numbers(page), found)
+        page = self.open_list("/?view=reviews")
+        for text in ("@alice", "alice", "acme/app#13", "pull the"):
+            with self.subTest(text):
+                page.locator("#q").fill(text)
+                self.assertEqual(self.numbers(page), ["13"])
+
+    def counts(self, page: Page) -> dict[str, tuple[str, str, int]]:
+        """What the tile and the section say, and the rows shown, by section."""
+        said = {}
+        for lane in page.locator(".lane:visible").all():
+            name = str(lane.get_attribute("data-lane"))
+            said[name] = (page.locator(f'.tile[data-lane="{name}"] .count').inner_text(), lane.locator(".pill").inner_text(), lane.locator(".pr:visible").count())
+        return said
+
+    def test_the_counts_follow_the_text(self) -> None:
+        self.mine(1)
+        self.mine(2)
+        self.mine(3, **based_on(2, "topic-2"))
+        self.mine(4, title="Mine 1 too", mergeStateStatus="DIRTY", mergeable="CONFLICTING")
+        self.refresh()
+        page = self.open_list()
+        everything = {"rebase": ("1", "1", 1), "ready": ("3", "3", 3)}
+        self.assertEqual(self.counts(page), everything)
+        for text, counts in {
+            "mine 1": {"rebase": ("1", "1", 1), "ready": ("1", "1", 1)},
+            "topic-3": {"ready": ("2", "2", 2)},  # Its stack is shown whole.
+            "": everything,
+        }.items():
+            with self.subTest(text):
+                page.locator("#q").fill(text)
+                self.assertEqual(self.counts(page), counts)
+                shown = {name: count for name, (count, _, _) in counts.items()}
+                for tile in page.locator(".tile").all():
+                    expect(tile.locator(".count")).to_have_text(shown.get(str(tile.get_attribute("data-lane")), "0"))
+                expect(page.locator(".headline")).to_have_text("3 pull requests need you.")
+        page.locator("#q").fill("mine 1")
+        page.locator('.tile[data-lane="rebase"]').click()
+        expect(page.locator('.tile[data-lane="ready"] .count')).to_have_text("1")  # What a click on it shows.
+
+    def test_escape_closes_only_the_dialog(self) -> None:
+        self.mine(1)
+        self.mine(2)
+        self.refresh()
+        page = self.open_list()
+        page.locator("#q").fill("mine 1")
+        page.locator(".merge-button:visible").click()
+        expect(page.get_by_role("button", name="Merge on GitHub")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("dialog[open]")).to_have_count(0)
+        expect(page.locator("#q")).to_have_value("mine 1")
+        self.assertEqual(self.numbers(page), ["1"])
+        page.keyboard.press("Escape")
+        expect(page.locator("#q")).to_have_value("")
+
+    def test_a_tip_points_at_what_it_explains(self) -> None:
+        self.mine(1)
+        self.github.discuss(1, 100, "alice", "Why?")
+        self.refresh()
+        self.post("/review/acme/app/1/text", {"about": "comment", "body": "Nice", "was": [""]})
+        page = self.open_list(has_tips=True)
+        expect(page.locator(".pr")).to_contain_text("1 unsent comment")
+        said = {}
+        while page.locator("#tip-next").is_visible():
+            said[page.locator("#tip-title").inner_text()] = page.locator("#tip-body").inner_text()
+            page.locator("#tip-next").click()
+        self.assertNotIn("Only what's new", said)  # Nobody pushed since a review of yours.
+        self.assertIn("Click one to answer it in its review.", said["Read comments here"])
+        page.locator(".comments-toggle").click()
+        page.locator(".comment").click()
+        expect(page).to_have_url(re.compile("/review/acme/app/1#"))
+
+    def test_the_tip_on_what_is_new_waits_for_a_review_of_yours(self) -> None:
+        self.mine(1, author=user("bob"), reviewRequests=asking({"login": ME}))
+        self.github.listed = {"review-requested:@me": self.github.listed.pop("author:@me")}
+        self.refresh()
+        page = self.open_list("/?view=reviews", has_tips=True)
+        expect(page.locator(".pr .unseen")).to_have_count(1)  # All its commits.
+        said = []
+        while page.locator("#tip-next").is_visible():
+            said.append(page.locator("#tip-title").inner_text())
+            page.locator("#tip-next").click()
+        self.assertNotEqual(said, [])
+        self.assertNotIn("Only what's new", said)
+
+    def test_a_button_opens_the_panel_of_its_own_row(self) -> None:
+        self.github_repo("acme/app-js")
+        for number, name in ((1, "acme/app.js"), (2, "acme/app-js")):
+            self.mine(number, title=name)
+            self.github.discuss(number, number * 100, "alice", f"Why, {name}?")
+            self.github.nodes[number] |= {"number": 1, "url": f"https://github.com/{name}/pull/1", "repository": repository(name)}
+        self.store.refresh()
+        page = self.open_list()
+        for name in ("acme/app-js", "acme/app.js"):
+            row = page.locator(f'[data-ref="{name}#1"]')
+            row.locator(".comments-toggle").click()
+            expect(row.locator(".panel")).to_be_visible()
+            expect(row.locator(".panel")).to_contain_text(f"Why, {name}?")
+
+    def test_a_long_word_in_a_title_stays_in_its_place(self) -> None:
+        self.mine(1, title="W" * 200)
+        self.mine(2, title="V" * 200, **based_on(1, "topic-1"))
+        self.refresh()
+        self.post("/review/acme/app/2/text", {"about": "comment", "body": "Nice", "was": [""]})
+        page = self.open_list()
+        for width in (1200, 360):
+            for number in (1, 2):
+                with self.subTest(width=width, number=number):
+                    page.set_viewport_size({"width": width, "height": 800})
+                    row = page.locator(f'[data-ref="acme/app#{number}"]')
+                    title, main, actions = (row.locator(part).bounding_box() for part in (".title", ".main", ".actions"))
+                    assert title and main and actions
+                    self.assertLessEqual(title["x"] + title["width"], main["x"] + main["width"])
+                    is_beside = actions["y"] < title["y"] + title["height"]
+                    self.assertLessEqual(title["x"] + title["width"], actions["x"] if is_beside else width)
+                    self.assertFalse(row.locator(".title").evaluate("(title) => title.scrollWidth > title.parentElement.clientWidth"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 360)
 
 
 class ReviewUiCase(UiCase, DraftCase):

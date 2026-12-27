@@ -207,6 +207,8 @@ Two badges in **Review requested** say when your review unblocks more than itsel
 - **Your approval unblocks it**: others approved and nobody requested changes, checks are green, there are no conflicts, and GitHub still blocks it for want of a review. It's a guess: GitHub doesn't tell how many approvals a branch needs without admin access.
 - **Unblocks N stacked**: N of the open PRs found by the page's searches (yours, review requests, and ones you're involved in) are [stacked](#stacks) on it, directly or not, so they can only merge after it. Others' PRs you're not involved in aren't known.
 
+**The filter** (`/`) looks for its text in what a row shows: title, `owner/repo#number`, `@author` and labels, and in the branch's name. A pull request's address on GitHub finds that one. The counts of sections and tiles follow the text, and the headline doesn't: it says how many need you.
+
 Click a comment count to read them; click one to open the review at its [thread](#threads), or in the [conversation](#conversation). Click the failing-checks count to list every failing check, to [read why it failed](#why-a-check-failed) or go to its page.
 
 **Unseen commits** are the commits pushed since your last review. GitHub makes a review of an answer in a thread too, but that alone doesn't count as one: a review has a verdict, a summary or a new comment on the code. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
