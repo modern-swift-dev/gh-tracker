@@ -62,17 +62,17 @@ A collapsible block at the top of both views, over the **Period** picked in the 
 
 Times count working hours only, 9:00 to 17:00 Monday to Friday in your local time zone (public holidays are not known), and show `1d` for 8 working hours. P95 uses the nearest rank: with fewer than 20 samples it is the slowest one. Only the first 100 review requests and reviews of each PR are read. The statistics ignore the Repositories filter.
 
-Four more downloads feed them: PRs you reviewed and PRs you authored, open or closed, updated in the last 90 days (`queries/history.graphql`), your teams (`gh api user/teams`) and, once those are in, every PR opened in the last 5 weeks in the repositories you review, for the goals (at most the latest 1,000 per repository).
+Four more downloads feed them: PRs you reviewed and PRs you authored, open or closed, updated in the last 90 days (`queries/history.graphql`), your teams (`gh api user/teams`) and, once those are in, every PR opened in the repositories you review during the 5 weeks before this one, for the goals (at most the latest 1,000 per repository).
 
 #### Review goals
 
 The weekly goal is your fair share of the reviews your repositories need:
 
 - **Repositories:** those of the PRs you reviewed (updated in the last 90 days), and of the open PRs you're asked to review.
-- **PRs:** those other people opened there over the last 4 full weeks. The current week isn't counted, so the goal holds still all week, and the Period doesn't change it. Bots' PRs don't count.
-- **Your share:** each PR needs 2 reviews (`GHT_REVIEWS_PER_PR`), split evenly between the people who reviewed in its repository since those 4 weeks began, you included and its author aside. You're never expected to review a PR more than once. For example, with 30 PRs a week and 5 people to review each, your goal is 30 × 2 ÷ 5 = 12 a week.
+- **PRs:** those other people opened there over the last 4 full weeks. The current week isn't counted, so the goal holds still from Monday to Sunday, and the Period doesn't change it. Only a repository that joins or leaves the list above can change it meanwhile. Bots' PRs don't count.
+- **Your share:** each PR needs 2 reviews (`GHT_REVIEWS_PER_PR`), split evenly between the people who reviewed others' PRs in its repository during those 4 weeks, its author aside. You always count. Answering on one's own PR isn't reviewing, and who reviews this week only counts from next week on. You're never expected to review a PR more than once. For example, with 30 PRs a week and 5 people to review each, your goal is 30 × 2 ÷ 5 = 12 a week.
 
-The daily goal is a fifth of the weekly one, rounded up. Under 5 a week there is no daily goal, and no streak; when others open next to nothing, there is no weekly goal either.
+The daily goal is a fifth of the weekly one, rounded up. Under 5 a week there is no daily goal, and no streak; when others open next to nothing, there is no weekly goal either. Until the goals are fetched, the page says so.
 
 To pick the goals yourself, set `GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL` or both (0 for no goal). With only one set, the other follows from it, at 5 workdays a week. An even split can ask too much where you only review a small part of a large repository: set the goals there.
 

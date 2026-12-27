@@ -62,7 +62,7 @@ class Turnaround:
 
 @dataclass(frozen=True)
 class ReviewStats:
-    goals: Goals
+    goals: Goals | None  # None when they aren't known.
     days: int  # The period the rest covers, ending today.
     today: int  # Pull requests you reviewed today.
     this_week: int  # Pull requests you reviewed each day this week, summed.
@@ -81,38 +81,51 @@ class ReviewStats:
         return sum(count for _, count in self.per_day)
 
 
-def review_goals(daily: int | None, weekly: int | None, share: int) -> Goals:
+def review_goals(daily: int | None, weekly: int | None, share: int | None) -> Goals | None:
     """The goals set in config.env, and for those that aren't (None), ones that match: a week is 5 workdays, and with no
-    goal set at all, it's your weekly share. Under 5 a week there is no daily goal: one a day would overstate it."""
+    goal set at all, it's your weekly share. None when that isn't known. Under 5 a week there is no daily goal: one a day
+    would overstate it."""
     workdays = len(WORKDAYS)
     is_share = daily is None and weekly is None
     if weekly is None:
         weekly = share if daily is None else daily * workdays
+    if weekly is None:
+        return None
     if daily is None:
         daily = math.ceil(weekly / workdays) if weekly >= workdays else 0
     return Goals(per_workday=daily, per_workweek=weekly, is_share=is_share)
+
+
+def goal_weeks(now: datetime, tz: tzinfo | None = None) -> tuple[date, date]:
+    """The Mondays that the last GOAL_WEEKS full weeks start on, and end before."""
+    today = _day(now, tz)
+    monday = today - timedelta(days=today.weekday())
+    return monday - timedelta(weeks=GOAL_WEEKS), monday
 
 
 def weekly_share(
     opened: Sequence[PullRequestHistory], viewer: str, reviews_per_pr: int, now: datetime, tz: tzinfo | None = None
 ) -> int:
     """Your fair share of a week's reviews: what the pull requests other people opened over the last GOAL_WEEKS full
-    weeks need, split evenly between the people who review in each one's repository, its author aside.
+    weeks need, split evenly between you and those who reviewed others' in each one's repository in those weeks, its
+    author aside.
 
-    `opened` is every pull request recently opened in the repositories you review, yours included: they tell who
-    reviews there. Bots' pull requests don't count."""
+    `opened` is every pull request opened in the repositories you review since a week before those, yours included: they
+    tell who reviews there. Bots' pull requests don't count."""
+    start, end = goal_weeks(now, tz)
     reviewers: dict[str, set[str]] = {}
     for pr in opened:
         if not pr.is_by_bot:
             reviewers.setdefault(pr.repo, {viewer.lower()}).update(
-                e.author.login.lower() for e in pr.events if isinstance(e, SubmittedReview) and e.author and not e.author.is_bot
+                e.author.login.lower()
+                for e in pr.events
+                if isinstance(e, SubmittedReview) and e.author and not e.author.is_bot and start <= _day(e.at, tz) < end
+                and not (pr.author and _is(e.author.login, pr.author.login))  # GitHub makes a review of an author's answer too.
             )
-    today = _day(now, tz)
-    monday = today - timedelta(days=today.weekday())
     share = 0.0
     for pr in opened:
         author = pr.author.login.lower() if pr.author else None
-        if pr.is_by_bot or author == viewer.lower() or not monday - timedelta(weeks=GOAL_WEEKS) <= _day(pr.created_at, tz) < monday:
+        if pr.is_by_bot or author == viewer.lower() or not start <= _day(pr.created_at, tz) < end:
             continue
         share += min(reviews_per_pr / len(reviewers[pr.repo] - {author}), 1)  # You review each one once.
     return round(share / GOAL_WEEKS)
@@ -123,7 +136,7 @@ def review_stats(
     authored: Sequence[PullRequestHistory],
     viewer: str,
     teams: frozenset[str],
-    goals: Goals,
+    goals: Goals | None,
     days: int,
     now: datetime,
     tz: tzinfo | None = None,
@@ -152,10 +165,11 @@ def review_stats(
     monday = today - timedelta(days=today.weekday())
     days_shown = [day for day in _dates(first_day, today) if day.weekday() in WORKDAYS or per_date[day]]
     in_period = Counter(outcome for (_, day), outcome in outcomes.items() if first_day <= day <= today)
-    workdays = [day for day in reversed(_dates(first_day, today)) if day.weekday() in WORKDAYS and goals.per_workday > 0]
-    if workdays and workdays[0] == today and per_date[today] < goals.per_workday:
+    daily_goal = goals.per_workday if goals else 0
+    workdays = [day for day in reversed(_dates(first_day, today)) if day.weekday() in WORKDAYS and daily_goal > 0]
+    if workdays and workdays[0] == today and per_date[today] < daily_goal:
         workdays = workdays[1:]  # Today isn't over.
-    streak = next((n for n, day in enumerate(workdays) if per_date[day] < goals.per_workday), len(workdays))
+    streak = next((n for n, day in enumerate(workdays) if per_date[day] < daily_goal), len(workdays))
 
     return ReviewStats(
         goals=goals,

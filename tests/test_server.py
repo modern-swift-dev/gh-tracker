@@ -544,7 +544,7 @@ class StoreTests(unittest.TestCase):
             self.assertIsNone(store.last_error)
             history = store.snapshot().history
         self.assertEqual(searched, ["acme/app", "acme/web"])
-        assert history is not None
+        assert history is not None and history.opened is not None
         self.assertEqual([pr.repo for pr in history.opened], ["acme/app", "acme/web"])
 
     def test_an_answer_that_is_not_json_is_an_error_and_is_not_retried_at_once(self) -> None:

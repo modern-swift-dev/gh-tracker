@@ -251,6 +251,60 @@ class RefusedStatisticsTests(FetchCase):
         self.refresh()
         self.assertEqual(self.figures(), (1, 2, 0))
 
+    def test_the_goals_only_need_pull_requests_opened_before_this_week(self) -> None:
+        """Whatever the day, so that they hold still."""
+        self.github.history = {"reviewed-by:@me": [reviewed(1, datetime.now(UTC))]}
+        with mock.patch.object(self.github, "run", wraps=self.github.run) as run:
+            for day in range(14, 21):
+                with mock.patch("ghtracker.github.store.datetime", wraps=datetime) as clock:
+                    clock.now.side_effect = lambda tz, day=day: datetime(2026, 12, day, 12, tzinfo=UTC).astimezone(tz)
+                    self.store.refresh()
+        searched = [part for call in run.call_args_list for part in call.args[0] if "repo:" in part]
+        self.assertEqual(searched, ["q=is:pr repo:acme/app created:2026-11-08..2026-12-14"] * 7)
+
+    def test_goals_that_are_not_known_yet_are_not_missing(self) -> None:
+        day = datetime.now(UTC) - timedelta(days=7)
+        self.github.history = {"reviewed-by:@me": [reviewed(1, day)], "repo:acme/app": [reviewed(number, day) for number in range(10, 30)]}
+        (self.build / "opened.json").unlink()
+        self.github.failing_repository = "acme/app"
+        self.refused()
+        page = self.get("/")[1]
+        self.assertEqual(page.count("Your goals could not be fetched"), 2)
+        self.assertNotRegex(page, "No (daily|weekly) goal")
+        with self.searching_repositories():
+            page = self.get("/")[1]
+            self.assertEqual(page.count("Fetching your goals…"), 2)
+            self.assertNotRegex(page, "No (daily|weekly) goal")
+        self.assertEqual(self.figures()[2], 5)
+
+    def test_goals_you_set_are_always_known(self) -> None:
+        self.config = replace(self.config, weekly_review_goal=10)
+        self.serve()
+        (self.build / "opened.json").unlink()
+        self.assertEqual(self.figures()[2], 10)
+
+    @contextmanager
+    def searching_repositories(self) -> Iterator[None]:
+        """While a fetch, which ends after that, searches for what is opened in them."""
+        self.github.failing_repository = None
+        run, is_searching, release = self.github.run, threading.Event(), threading.Event()
+
+        def held_back(command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+            if any(part.startswith("q=") and " repo:" in part for part in command):
+                is_searching.set()
+                release.wait(30)
+            return run(command, stdin)
+
+        with mock.patch.object(self.github, "run", held_back):
+            fetch = threading.Thread(target=self.store.refresh)
+            fetch.start()
+            try:
+                self.assertTrue(is_searching.wait(30))
+                yield
+            finally:
+                release.set()
+                fetch.join(30)
+
     def test_a_repository_that_cannot_be_searched_keeps_its_part_of_the_goal(self) -> None:
         day = datetime.now(UTC) - timedelta(days=7)
         self.github.history = {
@@ -263,6 +317,17 @@ class RefusedStatisticsTests(FetchCase):
         self.github.failing_repository = "acme/app"
         self.refused()
         self.assertEqual(self.figures()[2], 10)
+
+    def test_a_repository_that_cannot_be_searched_at_first_does_not_stop_the_others(self) -> None:
+        day = datetime.now(UTC) - timedelta(days=7)
+        self.github.history = {
+            "reviewed-by:@me": [reviewed(1, day), reviewed(2, day, repo="acme/web")],
+            "repo:acme/web": [reviewed(number, day, repo="acme/web") for number in range(30, 50)],
+        }
+        self.github.failing_repository = "acme/app"
+        self.assertIn("Bad Gateway", self.refused())
+        self.assertEqual(self.figures()[2], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

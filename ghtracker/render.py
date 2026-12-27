@@ -105,7 +105,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     </label>
     </div>
   </header>{error}
-  {_stats(stats) if stats else _stats_missing(controls.refreshing)}
+  {_stats(stats, controls.refreshing) if stats else _stats_missing(controls.refreshing)}
   {_view_switch(controls)}
   <p class="headline">{headline}.</p>
   <nav class="tiles" aria-label="Lanes">{tiles}</nav>
@@ -222,8 +222,10 @@ def _window_picker(selected: FollowWindow) -> str:
 _HOURS = f"{WORKDAY_START.hour}:{WORKDAY_START:%M}–{WORKDAY_END.hour}:{WORKDAY_END:%M}"
 
 
-def _stats(stats: ReviewStats) -> str:
+def _stats(stats: ReviewStats, refreshing: bool) -> str:
     """Your review goals and times, then reviews per day and their outcomes. Collapsible; app.js remembers the choice."""
+    daily, weekly = (stats.goals.per_workday, stats.goals.per_workweek) if stats.goals else (None, None)
+    is_share = stats.goals is None or stats.goals.is_share
     return f"""<details class="stats" id="stats" open>
     <summary>
       <h2>Your reviews</h2>
@@ -231,8 +233,8 @@ def _stats(stats: ReviewStats) -> str:
       <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </summary>
     <div class="kpis">
-      {_goal("Reviewed today", stats.today, stats.goals.per_workday, "today", "daily", stats.goals.is_share, _streak(stats))}
-      {_goal("Reviewed this week", stats.this_week, stats.goals.per_workweek, "this week", "weekly", stats.goals.is_share)}
+      {_goal("Reviewed today", stats.today, daily, "today", "daily", is_share, refreshing, _streak(stats))}
+      {_goal("Reviewed this week", stats.this_week, weekly, "this week", "weekly", is_share, refreshing)}
       {_turnaround("Your PRs wait for a first review", stats.my_prs, "pull request")}
       {_turnaround("You take to review, once asked", stats.my_reviews, "review")}
       {_given_and_received(stats)}
@@ -279,17 +281,19 @@ def _streak(stats: ReviewStats) -> str:
 
 _SHARE_TIP = (
     f"Your goals are your share of the reviews needed by the pull requests other people opened in the repositories you review, "
-    f"over the last {GOAL_WEEKS} full weeks. Under {len(WORKDAYS)} a week, there is no daily goal."
+    f"over the last {GOAL_WEEKS} full weeks, split with those who reviewed others' there in those weeks. Under {len(WORKDAYS)} a week, there is no daily goal."
 )
 
 
-def _goal(title: str, done: int, goal: int, when: str, kind: str, is_share: bool, extra: str = "") -> str:
+def _goal(title: str, done: int, goal: int | None, when: str, kind: str, is_share: bool, refreshing: bool, extra: str = "") -> str:
+    """`goal` is 0 when there is none, and None when it isn't known."""
     tip = f' title="{escape(_SHARE_TIP)}"' if is_share else ""
-    if goal <= 0:
+    if goal is None or goal <= 0:
+        missing = f"No {kind} goal" if goal is not None else "Fetching your goals…" if refreshing else "Your goals could not be fetched"
         return f"""<section class="kpi"{tip}>
         <h3>{escape(title)}</h3>
         <p class="kpi-value"><strong>{done}</strong></p>
-        <p class="kpi-note">No {kind} goal</p>
+        <p class="kpi-note">{missing}</p>
       </section>"""
     share = min(done / goal, 1)
     note = (
@@ -371,7 +375,7 @@ def _duration(value: timedelta) -> str:
 
 def _per_day_chart(stats: ReviewStats) -> str:
     """One column per day, with the daily goal as a line across."""
-    goal = stats.goals.per_workday
+    goal = stats.goals.per_workday if stats.goals else 0
     top = max([goal, *(count for _, count in stats.per_day)]) or 1
     columns = "".join(
         f'<div class="col{" weekend" if day.weekday() >= 5 else ""}" tabindex="0" '

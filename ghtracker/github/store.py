@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, may_be_left_behind, parse_history, parse_pull_request, parse_search, parse_teams, repo_of
-from ..stats import GOAL_WEEKS
+from ..stats import goal_weeks
 from ..triage import FollowWindow, Role, TriagedPR, triage_all
 from .command import UNREADABLE, FetchError, Gh, Problem, incomplete, joined, unreadable
 
@@ -46,7 +46,7 @@ _MERGEABILITY_WAIT_SECONDS = 3.0  # GitHub works out whether a pull request can 
 class History:
     reviewed: tuple[PullRequestHistory, ...]  # Others' pull requests you reviewed.
     authored: tuple[PullRequestHistory, ...]  # Yours.
-    opened: tuple[PullRequestHistory, ...]  # Everyone's, recently opened in the repositories you review.
+    opened: tuple[PullRequestHistory, ...] | None  # Everyone's, recently opened in the repositories you review. None until fetched.
     teams: frozenset[str]  # Your teams, as `org/slug`.
 
 
@@ -215,7 +215,7 @@ class Store:
                 History(
                     reviewed=parse_history(self._reviewed_path.read_bytes()) if self._usable(self._reviewed_path) else (),
                     authored=parse_history(self._authored_path.read_bytes()) if self._usable(self._authored_path) else (),
-                    opened=parse_history(self._opened_path.read_bytes()) if self._usable(self._opened_path) else (),
+                    opened=parse_history(self._opened_path.read_bytes()) if self._usable(self._opened_path) else None,
                     teams=teams,
                 )
                 if self._ready(self._history_paths())
@@ -366,23 +366,32 @@ class Store:
         return [node for page in json.loads(path.read_bytes()) for node in page["search"]["nodes"] if node] if self._usable(path) else []
 
     def _opened(self) -> _Fetched:
-        """The pull requests opened in the repositories you reviewed in, or are asked to, since the first of the goals'
-        weeks. One search per repository: GitHub finds at most 1,000 pull requests per search. What an incomplete
-        one didn't find is kept as last fetched."""
+        """The pull requests opened in the repositories you reviewed in, or are asked to, before this week and since a
+        week before the goals' weeks, when some of those reviewed in them were opened: the same ones all week. One search
+        per repository: GitHub finds at most 1,000 pull requests per search. What one that failed, or was incomplete,
+        didn't find is kept as last fetched. Raises FetchError when all failed."""
         repos = {pr.repo for pr in parse_history(self._reviewed_path.read_bytes())}
         for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
             if role is Role.REVIEWER:
                 repos |= {node["repository"]["nameWithOwner"] for node in self._cached_nodes(path).values()}
-        since = (datetime.now(UTC) - timedelta(weeks=GOAL_WEEKS + 1)).date().isoformat()  # This week began up to a week ago.
+        start, end = goal_weeks(datetime.now(UTC))
+        opened = f"{start - timedelta(weeks=1, days=1)}..{end}"  # A day more on both sides: GitHub's days are in UTC.
         cached = self._cached_histories(self._opened_path)
         pages: list[dict[str, Any]] = []
         problems: list[str] = []
+        failed = 0
         for repo in sorted(repos):
-            repo_pages, repo_problems = self._search("history.graphql", f"is:pr repo:{repo} created:>={since}")
+            try:
+                repo_pages, repo_problems = self._search("history.graphql", f"is:pr repo:{repo} created:{opened}")
+            except FetchError as error:
+                repo_pages, repo_problems = [], [str(error)]
+                failed += 1
             if repo_problems:
                 repo_pages.append(_not_found([node for node in cached if repo_of(node["url"]) == repo], repo_pages))
             pages += repo_pages
             problems += repo_problems
+        if repos and failed == len(repos):
+            raise FetchError(joined(problems) or "")
         return _Fetched(json.dumps(pages).encode(), joined(problems))
 
     def _teams(self) -> _Fetched:

@@ -125,8 +125,8 @@ class GoalTests(unittest.TestCase):
 class WeeklyShareTests(unittest.TestCase):
     """The 4 full weeks before NOW's are from Monday, November 16th to Sunday, December 13th."""
 
-    def share(self, opened: list[PullRequestHistory], reviews_per_pr: int = 2) -> int:
-        return weekly_share(opened, ME, reviews_per_pr, NOW, UTC)
+    def share(self, opened: list[PullRequestHistory], reviews_per_pr: int = 2, now: datetime = NOW) -> int:
+        return weekly_share(opened, ME, reviews_per_pr, now, UTC)
 
     def opened(self, count: int, *reviewers: str, repo: str = "acme/app", created: datetime = at(8), author: Actor = Actor("bob", ActorKind.USER)) -> list[PullRequestHistory]:
         events = [reviewed_by(login, created) for login in reviewers]
@@ -140,6 +140,24 @@ class WeeklyShareTests(unittest.TestCase):
 
     def test_you_review_a_pull_request_only_once(self) -> None:
         self.assertEqual(self.share(self.opened(40)), 10)  # Nobody else reviews: not 20.
+
+    def test_answering_on_your_own_pull_requests_is_not_reviewing(self) -> None:
+        authors = [person(f"author{n}") for n in range(6)]  # 60 pull requests in 4 weeks, which only you and alice review.
+        prs = [pr for author in authors for pr in self.opened(10, "alice", author.login.upper(), author=author)]
+        self.assertEqual(self.share(prs), 15)
+
+    def test_holds_still_from_monday_to_sunday(self) -> None:
+        before = datetime(2026, 11, 11, 10, tzinfo=UTC)  # The week before those 4.
+        prs = [
+            *self.opened(40, "alice"),
+            *self.opened(1, "carol", "dave", created=before),  # They haven't reviewed since.
+            history(reviewed_by("erin", at(8)), created=before, url="https://github.com/acme/app/pull/100"),  # She has.
+        ]
+        week = [self.share(prs, now=at(day)) for day in range(14, 21)]
+        self.assertEqual(week, [7] * 7)  # 10 a week, 2 reviews each, between 3.
+        this_week = history(reviewed_by("frank", at(14)), created=at(8), url="https://github.com/acme/app/pull/101")
+        self.assertEqual(self.share([*prs, this_week], now=at(14, 23)), self.share([*prs, history(created=at(8))], now=at(14, 23)))
+        self.assertLess(self.share([*prs, this_week], now=at(21)), 7)
 
     def test_each_repository_has_its_own_reviewers(self) -> None:
         self.assertEqual(self.share(self.opened(40, "alice", "carol", "dave") + self.opened(8, "alice", repo="acme/web")), 7)

@@ -333,7 +333,7 @@ def _stats(config: Config, snapshot: Snapshot, window: FollowWindow, now: dateti
     history = snapshot.history
     if history is None:
         return None
-    share = weekly_share(history.opened, snapshot.viewer, config.reviews_per_pr, now)
+    share = weekly_share(history.opened, snapshot.viewer, config.reviews_per_pr, now) if history.opened is not None else None
     goals = review_goals(config.daily_review_goal, config.weekly_review_goal, share)
     return review_stats(history.reviewed, history.authored, snapshot.viewer, history.teams, goals, days=window.value, now=now)
 
