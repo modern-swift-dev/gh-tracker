@@ -3,12 +3,18 @@ Playwright and its browser."""
 
 from __future__ import annotations
 
+import itertools
+import threading
 import time
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
+from unittest import mock
 from uuid import uuid4
 
 from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
+
+from ghtracker.review_app import NotSent, PullKey
 
 from .review_case import ReviewCase
 from .test_conversation import UNANSWERED as NOT_FOUND
@@ -125,6 +131,95 @@ class ListTests(UiCase, MergeCase):
         submit.click()
         expect(page.locator(".merge-button")).to_have_count(0)
         self.assertEqual([sent["number"] for sent in self.github.sent if sent["operation"] == "merge"], [1])
+
+    def late(self, answer: str | NotSent, number: int = 1) -> tuple[Page, Callable[[], None]]:
+        """The list, where you cancelled a merge while it was read again. Also what makes that answer come: what to
+        confirm, or an error."""
+        form, comes, is_first = self.app.merges.form, threading.Event(), itertools.count()
+
+        def read(key: PullKey, heads: Sequence[str]) -> str:
+            if next(is_first):
+                return form(key, heads)
+            comes.wait(20)
+            if isinstance(answer, NotSent):
+                raise answer
+            return answer
+
+        patched = mock.patch.object(self.app.merges, "form", read)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.addCleanup(comes.set)
+        page = self.open("/")
+        page.route("**/merge?*", lambda route: route.continue_())  # Without its cache: Chrome would hold back the next one until this one is answered.
+        page.locator(f'[data-review$="/{number}"] .merge-button').click()
+        page.get_by_role("button", name="Cancel").click()
+
+        def arrive() -> None:
+            with page.expect_response(lambda response: f"/{number}/merge?" in response.url):
+                comes.set()
+            page.wait_for_timeout(300)  # For the page to use it, if it does.
+
+        return page, arrive
+
+    def test_a_late_answer_does_not_replace_what_to_confirm(self) -> None:
+        answers: tuple[str | NotSent, ...] = ("<form>Late</form>", NotSent("Late"))
+        for number, answer in enumerate(answers, 1):
+            with self.subTest(type(answer).__name__):
+                self.github.sent.clear()
+                self.mine(number)
+                self.refresh()
+                page, arrive = self.late(answer, number)
+                page.locator(".merge-button").click()
+                page.get_by_label("Rebase and merge").check()
+                page.get_by_label("Delete the branch").uncheck()
+                arrive()
+                expect(page.get_by_label("Rebase and merge")).to_be_checked()
+                expect(page.get_by_label("Delete the branch")).not_to_be_checked()
+                page.get_by_role("button", name="Merge on GitHub").click()
+                expect(page.locator(".merge-button")).to_have_count(0)
+                self.assertEqual([(sent["operation"], sent["merge_method"]) for sent in self.github.sent], [("merge", "rebase")])
+
+    def test_an_answer_that_was_cancelled_is_not_shown_in_place_of_the_next(self) -> None:
+        self.mine()
+        self.refresh()
+        page, arrive = self.late("<form>Late</form>")
+        waits = threading.Event()
+        self.addCleanup(waits.set)
+        form = self.app.merges.form
+        with mock.patch.object(self.app.merges, "form", lambda key, heads: waits.wait(20) and form(key, heads)):
+            page.locator(".merge-button").click()
+            arrive()
+            expect(page.locator("dialog.merging")).to_contain_text("Reading it again on GitHub…")
+            waits.set()
+            expect(page.get_by_label("Squash and merge")).to_be_checked()
+
+    def test_a_late_answer_does_not_replace_what_a_merge_or_a_move_shows(self) -> None:
+        for answer in ("<form>Late</form>", NotSent("Late")):
+            with self.subTest(type(answer).__name__):
+                self.github.listed["author:@me"].clear()
+                self.left()
+                self.mine(3)
+                self.refresh()
+                self.github.failed_merge = "It has a merge conflict."
+                waits = threading.Event()
+                self.addCleanup(waits.set)
+                merge, change_base = self.app.merges.merge, self.app.merges.change_base
+                page, arrive = self.late(answer, 3)
+                with mock.patch.object(self.app.merges, "merge", lambda *sent: waits.wait(20) and merge(*sent)):
+                    page.locator('[data-review$="/3"] .merge-button').click()
+                    page.get_by_role("button", name="Merge on GitHub").click()
+                    arrive()
+                    expect(page.get_by_role("button", name="Merging…")).to_be_disabled()
+                    waits.set()
+                    expect(page.locator("dialog.merging form .refusal")).to_have_text("GitHub refused to merge it: It has a merge conflict.")
+                waits.clear()
+                page, arrive = self.late(answer, 3)
+                with mock.patch.object(self.app.merges, "change_base", lambda *sent: waits.wait(20) and change_base(*sent)):
+                    page.locator(".move-button").click()
+                    arrive()
+                    expect(page.locator("dialog.merging")).to_contain_text("Changing its base branch on GitHub…")
+                    waits.set()
+                    expect(page.locator(".move-button")).to_have_count(0)
 
     def test_a_refused_snooze_or_wake_leaves_the_list_as_it_is(self) -> None:
         for button in (".snooze", ".wake"):

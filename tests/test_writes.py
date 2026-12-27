@@ -195,7 +195,7 @@ class SilentTests(MergeCase):
 
         self.mine(2, **based_on(1, "topic-1") | {"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED"})
         self.nodes[2] = deepcopy(self.github.nodes[2])
-        merge = {"heads": self.heads[1], "base": "main", "method": "SQUASH", "deleteBranches": True}
+        merge = {"heads": self.heads[1], "above": "2", "base": "main", "method": "SQUASH", "deleteBranches": True}
         with mock.patch.object(self.github, "failed_merge", "It has a merge conflict."):
             self.write("merge", merge, status=409, **READY)
         self.github.stacks[7] = [1]

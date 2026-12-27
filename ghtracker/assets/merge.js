@@ -6,6 +6,7 @@
   dialog.setAttribute("aria-label", "Merge");
   document.body.append(dialog);
   let address; // Of the pull request to merge.
+  let opened = 0; // How many times it was. An answer that comes once it was opened again is left out.
   let isSending = false; // A merge or a move, which nothing here can stop.
 
   const show = (text, isProblem) => {
@@ -20,6 +21,7 @@
     if (event.target.closest(".merging .cancel")) return dialog.close();
     const opener = event.target.closest(".merge-button");
     if (!opener) return;
+    const id = ++opened;
     const asked = address = opener.closest("[data-review]").dataset.review;
     const heads = opener.dataset.heads.split(","); // The latest commits you see, bottom first.
     heads[heads.length - 1] = document.querySelector("#diff .above")?.dataset.head ?? heads.at(-1);
@@ -27,11 +29,11 @@
     dialog.showModal();
     try {
       const { form } = await server.read(`${asked}/merge?heads=${heads}`);
-      if (!dialog.open || address !== asked) return;
+      if (!dialog.open || id !== opened) return;
       dialog.innerHTML = form; // Written by render_merge.py.
       dialog.querySelector("[type=submit]").focus();
     } catch (error) {
-      if (address === asked) show(error.message, true);
+      if (id === opened) show(error.message, true);
     }
   });
 
@@ -41,6 +43,7 @@
     address = mover.closest("[data-review]").dataset.review;
     const { from, to } = mover.dataset;
     if (!confirm(`Change the base branch of #${address.split("/").at(-1)} from ${from} to ${to}, on GitHub?\n\nCommits that were already merged may show in it again, and conflict, until you rebase it.`)) return;
+    opened++;
     show("Changing its base branch on GitHub…");
     dialog.querySelector(".cancel").disabled = isSending = true;
     dialog.showModal();
@@ -59,7 +62,7 @@
     if (isSending) return;
     const form = event.target;
     const [submit, refusal] = [form.querySelector("[type=submit]"), form.querySelector(".refusal")];
-    const body = { heads: form.dataset.heads, base: form.dataset.base, method: form.elements.method.value, deleteBranches: form.elements.deleteBranches?.checked ?? false };
+    const body = { heads: form.dataset.heads, above: form.dataset.above, base: form.dataset.base, method: form.elements.method.value, deleteBranches: form.elements.deleteBranches?.checked ?? false };
     isSending = submit.disabled = form.querySelector(".cancel").disabled = true;
     submit.textContent = "Merging…";
     refusal.hidden = true;

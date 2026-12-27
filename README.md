@@ -138,7 +138,7 @@ The button of a PR in a stack merges it and everything under it, in one operatio
 
 What to confirm also lists the PRs that will merge, bottom first, and:
 
-- **What is left above:** GitHub rebases your PRs that are stacked on the ones merged, whichever way you merge. That rewrites their branches there, so your local copies will be out of date, and starts their checks again.
+- **What is left above:** GitHub rebases your PRs that are stacked on the ones merged, whichever way you merge. That rewrites their branches there, so your local copies will be out of date, and starts their checks again. When what is above changed since you were asked, nothing is merged, and the page says so.
 - **What stays as it is:** when several PRs are stacked on the same one, only one of them can be in GitHub's stack. The others, and those of other people, stay based on the merged branch. It isn't deleted, as GitHub would close them. Where GitHub deletes merged branches itself, it moves them to the branch merged into, and the page says so.
 
 It goes through GitHub's own [stacks](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests): gh-tracker registers yours when you merge, where others can see it, or adds what is missing from it. When GitHub refuses the merge, the page says why, and gh-tracker removes the stack it registered. A common reason is that a PR lacks commits pushed to the one under it since: rebase it first. After a merge, GitHub keeps what is left registered.

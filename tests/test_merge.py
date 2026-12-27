@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from functools import partial
 from html import unescape
@@ -19,6 +20,7 @@ from .test_triage import actions_check, asking, repository, review, rollup
 
 READY: dict[str, Any] = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
 MERGE = "/review/acme/app/1/merge"
+STACK_CHANGED = "Its stack changed since this page was made. Nothing was merged: reload the page."
 
 
 def based_on(number: int, branch: str) -> dict[str, Any]:
@@ -68,8 +70,9 @@ class MergeCase(ReviewCase):
         status, body = self.get(f"/review/acme/app/{number}/merge?heads={self.commits(*under, number)}")
         return status, json.loads(body)
 
-    def merge(self, number: int = 1, *under: int, method: str = "SQUASH", delete_branches: bool = True, base: str = "main") -> tuple[int, dict[str, Any]]:
-        return self.post(f"/review/acme/app/{number}/merge", {"heads": self.commits(*under, number), "base": base, "method": method, "deleteBranches": delete_branches})
+    def merge(self, number: int = 1, *under: int, method: str = "SQUASH", delete_branches: bool = True, base: str = "main", above: Sequence[int] = ()) -> tuple[int, dict[str, Any]]:
+        """`above` are those that what to confirm lists as left above, bottom first."""
+        return self.post(f"/review/acme/app/{number}/merge", {"heads": self.commits(*under, number), "above": ",".join(map(str, above)), "base": base, "method": method, "deleteBranches": delete_branches})
 
     def commits(self, *numbers: int) -> str:
         return ",".join(self.heads[number] for number in numbers)
@@ -373,7 +376,7 @@ class MergeTests(MergeCase):
     def test_a_request_without_commits_is_malformed(self) -> None:
         self.mine()
         self.refresh()
-        self.assertEqual(self.post(MERGE, {"heads": "c9", "base": "main", "method": "SQUASH", "deleteBranches": True})[0], 400)
+        self.assertEqual(self.post(MERGE, {"heads": "c9", "above": "", "base": "main", "method": "SQUASH", "deleteBranches": True})[0], 400)
 
 
 class StackTests(MergeCase):
@@ -445,7 +448,7 @@ class StackTests(MergeCase):
         self.stack(4)
         self.assertIn("Left above: #3 Mine 3, #4 Mine 4. GitHub rebases them, which rewrites their branches there: your local copies will be out of date", self.form(2, 1))
         self.github.reads_before_rebased = 2
-        self.assertEqual(self.merge(2, 1), (200, {"problem": None}))
+        self.assertEqual(self.merge(2, 1, above=(3, 4)), (200, {"problem": None}))
         self.assertEqual(self.github.sent[0], {"operation": "stacks", "pull_requests": [1, 2, 3, 4]})
         self.assertEqual((self.merged(), self.deleted()), ([1, 2], ["topic-1", "topic-2"]))
         self.assertEqual(self.button(3), "Merge…")
@@ -453,7 +456,7 @@ class StackTests(MergeCase):
     def test_the_bottom_one_alone(self) -> None:
         self.stack(2)
         self.assertIn("Left above: #2 Mine 2. GitHub rebases it, which rewrites its branch there: your local copy will be out of date", self.form(1))
-        self.assertEqual(self.merge(1), (200, {"problem": None}))
+        self.assertEqual(self.merge(1, above=(2,)), (200, {"problem": None}))
         self.assertEqual((self.operations(), self.merged()), (["stacks", "merge", "DeleteBranch"], [1]))
         # GitHub still knows the other one as a stack.
         self.heads[2] = str(self.github.nodes[2]["headRefOid"])
@@ -463,7 +466,7 @@ class StackTests(MergeCase):
     def test_a_branch_that_is_still_needed_is_kept(self) -> None:
         self.stack(2)
         self.github.reads_before_rebased = 10**9
-        status, answer = self.merge(1)
+        status, answer = self.merge(1, above=(2,))
         self.assertEqual((status, answer["problem"]), (200, "It was merged, but the branch topic-1 was kept: #2 is based on it."))
         self.assertEqual(self.deleted(), [])
 
@@ -518,7 +521,7 @@ class StackTests(MergeCase):
         self.stack()
         self.github.stacks[7] = [1, 2, 3]
         self.assertIn("Left above: #3", self.form(2, 1))
-        self.assertEqual(self.merge(2, 1)[0], 200)
+        self.assertEqual(self.merge(2, 1, above=(3,))[0], 200)
         self.assertEqual((self.operations()[0], self.merged()), ("merge", [1, 2]))
 
     def test_one_that_is_not_in_the_registered_stack_yet_is_added(self) -> None:
@@ -532,8 +535,49 @@ class StackTests(MergeCase):
         self.stack()
         self.github.stacks[7] = [1, 2]
         self.assertIn("Left above: #2 Mine 2, #3 Mine 3. GitHub rebases them", self.form(1))
-        self.assertEqual(self.merge(1)[0], 200)
+        self.assertEqual(self.merge(1, above=(2, 3))[0], 200)
         self.assertEqual(self.github.sent[0], {"operation": "stacks/7/add", "pull_requests": [3]})
+
+    def test_one_put_on_top_since_you_were_asked_stops_it(self) -> None:
+        self.mine(1)
+        self.refresh()
+        self.assertIn('data-above=""', self.form(1))
+        self.mine(2, **based_on(1, "topic-1"))
+        self.refresh()
+        self.assertEqual(self.merge(1), (409, {"error": STACK_CHANGED}))
+        self.assertEqual((self.github.sent, self.github.stacks), ([], {}))
+        self.assertIn('data-above="2"', self.form(1))
+        self.assertEqual(self.merge(1, above=(2,))[0], 200)
+
+    def test_one_on_top_that_left_since_you_were_asked_stops_it(self) -> None:
+        self.stack()
+        self.assertIn('data-above="2,3"', self.form(1))
+        self.github.nodes[3]["state"] = "CLOSED"
+        self.assertEqual(self.merge(1, above=(2, 3)), (409, {"error": STACK_CHANGED}))
+        self.assertEqual((self.github.sent, self.github.stacks), ([], {}))
+
+    def test_one_on_top_that_was_closed_or_moved_since_the_last_fetch_does_not_count(self) -> None:
+        for number, change in ((1, {"state": "CLOSED"}), (4, {"baseRefName": "main", "baseRef": None})):
+            with self.subTest(change):
+                self.github.sent.clear()
+                self.mine(number)
+                self.mine(number + 1, **based_on(number, f"topic-{number}"))
+                self.mine(number + 2, **based_on(number + 1, f"topic-{number + 1}"))
+                self.refresh()
+                self.github.nodes[number + 1] |= change
+                self.assertNotIn("Left above", self.form(number))
+                self.assertEqual(self.merge(number), (200, {"problem": None}))
+                self.assertEqual(self.operations(), ["merge", "DeleteBranch"])
+
+    def test_the_next_one_on_top_is_read_again_too(self) -> None:
+        self.mine(1)
+        for number in (2, 3, 4):
+            self.mine(number, **based_on(1, "topic-1"))
+        self.refresh()
+        self.github.nodes[2]["state"] = self.github.nodes[3]["state"] = "CLOSED"
+        self.assertIn("Left above: #4 Mine 4", self.form(1))
+        self.assertEqual(self.merge(1, above=(4,)), (200, {"problem": None}))
+        self.assertEqual(self.github.sent[0], {"operation": "stacks", "pull_requests": [1, 4]})
 
     def test_a_registered_stack_with_others_is_not_merged(self) -> None:
         self.mine(1)
@@ -620,7 +664,7 @@ class StackTests(MergeCase):
     def test_what_it_changes_is_not_news(self) -> None:
         self.stack(2)
         self.notified.clear()
-        self.merge(1)
+        self.assertEqual(self.merge(1, above=(2,))[0], 200)
         self.store.refresh()
         self.assertEqual(self.notified, [])
         self.assertIn('id="lane-ready"', self.get("/")[1])

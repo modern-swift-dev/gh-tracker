@@ -189,6 +189,11 @@ def _heads(value: str) -> list[str]:
     return [_hex(head, 40) for head in value.split(",")]
 
 
+def _pulls(value: str) -> list[int]:
+    """Pull requests' numbers, separated by commas, if any. Raises ValueError for anything else."""
+    return [int(number) for number in value.split(",")] if value else []
+
+
 def _id(value: str) -> str:
     """One of GitHub's, or a word. Raises ValueError for anything else."""
     if not re.fullmatch(r"[\w=-]{1,200}", value):
@@ -529,7 +534,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "rerun":
                     return partial(self._outcome, "problem", partial(app.reviews.rerun, key))
                 case "merge":
-                    return partial(self._outcome, "problem", partial(app.merges.merge, key, _heads(str(request["heads"])), str(request["base"]), MergeMethod(request["method"]), request["deleteBranches"] is True))
+                    return partial(self._outcome, "problem", partial(app.merges.merge, key, _heads(str(request["heads"])), _pulls(str(request["above"])), str(request["base"]), MergeMethod(request["method"]), request["deleteBranches"] is True))
                 case "base":
                     return partial(self._change, partial(app.merges.change_base, key, str(request["from"]), str(request["to"])))
                 case "send":

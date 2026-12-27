@@ -62,14 +62,17 @@ class Merges:
         titles = {item.pr.number: item.pr.title for item in self._store.snapshot().items if item.pr.repo == key.repo}
         return render_merge_form(steps, plan.methods, plan.options[0].preferred, [(number, titles.get(number, "")) for number in plan.above], self._warnings(key, plan))
 
-    def merge(self, key: PullKey, heads: Sequence[str], base: str, method: MergeMethod, delete_branches: bool) -> str | None:
-        """Merges them into `base` in one operation, then deletes their branches if asked and it still makes sense. Returns what went
-        wrong after the merge, if anything. Raises NotSent when nothing was merged, or GitHub didn't say in time."""
+    def merge(self, key: PullKey, heads: Sequence[str], above: Sequence[int], base: str, method: MergeMethod, delete_branches: bool) -> str | None:
+        """Merges them into `base` in one operation, then deletes their branches if asked and it still makes sense. `above` is what
+        you were told is left on top of them, bottom first. Returns what went wrong after the merge, if anything.
+        Raises NotSent when nothing was merged, or GitHub didn't say in time."""
         plan = self._read(key, heads)
         if method not in plan.methods:
             raise NotSent(f"{key.repo} doesn’t allow “{method.title}” anymore. Nothing was merged.")
         if (now := plan.pulls[0].pr.base_ref) != base:
             raise NotSent(f"{'It' if len(plan.pulls) == 1 else 'They'} would now be merged into {now}, not {base}. Nothing was merged: reload the page.")
+        if plan.above != tuple(above):
+            raise NotSent(_STACK_CHANGED)
         registered = self._register(plan)
         try:
             self._writes.merge(plan.pulls[-1].pr, method, plan.above)
@@ -109,13 +112,22 @@ class Merges:
         if len(seen.pulls) != len(heads):
             raise NotSent(_STACK_CHANGED)
         try:
-            self._store.reread_settled([pull.pr.id for pull in seen.pulls])
+            self._reread(key, seen)
             merge = self._as_seen(key, seen, heads)
             with ThreadPoolExecutor() as pool:
                 options = tuple(pool.map(self._merging.merge_options, (pull.pr for pull in merge.pulls)))
             return _plan(merge, options, self._merging.registered_stack(key.repo, merge.pulls[0].pr.number))
         except FetchError as error:
             raise NotSent(f"GitHub can’t be reached: {error}") from error
+
+    def _reread(self, key: PullKey, seen: Merge) -> None:
+        """Those to merge, and those above. Without one that was closed or moved since, others can come above: they are too."""
+        merge: Merge | None = seen
+        known: set[str] = set()
+        while merge and (unread := [item.pr.id for item in (*merge.pulls, *merge.above) if item.pr.id not in known]):
+            self._store.reread_settled(unread)
+            known.update(unread)
+            merge = merges_by_url(self._store.snapshot().items).get(key.url)
 
     def _as_seen(self, key: PullKey, seen: Merge, heads: Sequence[str]) -> Merge:
         """What there is to merge, now that it was read again. Raises NotSent when it changed."""
