@@ -17,6 +17,13 @@
     dialog.replaceChildren(said, buttons);
   };
 
+  // Shows the page as it is now. The list has its own way: it may have something to wait for.
+  const reload = () => {
+    if (dispatchEvent(new Event("ght-changed", { cancelable: true }))) return location.reload();
+    isSending = false;
+    dialog.close();
+  };
+
   document.addEventListener("click", async (event) => {
     if (event.target.closest(".merging .cancel")) return dialog.close();
     const opener = event.target.closest(".merge-button");
@@ -49,7 +56,7 @@
     dialog.showModal();
     try {
       await server.change(`${address}/base`, { from, to });
-      return location.reload();
+      return reload();
     } catch (error) {
       show(error.message, true);
     }
@@ -68,9 +75,9 @@
     refusal.hidden = true;
     try {
       const { problem } = await server.change(`${address}/merge`, body);
-      if (!problem) return location.reload();
+      if (!problem) return reload();
       show(problem, true);
-      dialog.addEventListener("close", () => location.reload());
+      dialog.addEventListener("close", reload, { once: true });
     } catch (error) {
       refusal.textContent = error.message;
       refusal.hidden = false;

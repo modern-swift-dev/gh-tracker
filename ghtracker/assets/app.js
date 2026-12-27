@@ -33,7 +33,15 @@
   const empty = document.getElementById("empty");
   const tiles = [...document.querySelectorAll(".tile")];
   const lanes = [...document.querySelectorAll(".lane")];
-  let focusedLane = null;
+  // Both stay in the address, so they are still there after a reload.
+  const address = new URLSearchParams(location.search);
+  input.value = address.get("q") ?? "";
+  let focusedLane = lanes.find((lane) => lane.dataset.lane === address.get("section"))?.dataset.lane ?? null;
+  const keepInAddress = () => {
+    const url = new URL(location.href);
+    for (const [name, value] of [["q", input.value], ["section", focusedLane]]) value ? url.searchParams.set(name, value) : url.searchParams.delete(name);
+    try { if (url.href !== location.href) history.replaceState(null, "", url); } catch {} // Safari refuses more than 100 in a few seconds.
+  };
 
   // Stacks you fold stay folded across reloads. Remembered by each of their pull requests, so a stack stays
   // folded as its bottom ones are merged and new ones are put on top. Unfolding it forgets them all.
@@ -72,7 +80,10 @@
     }
     empty.hidden = anyVisible || lanes.length === 0;
     for (const tile of tiles) tile.setAttribute("aria-pressed", String(tile.dataset.lane === focusedLane));
+    keepInAddress();
   };
+  if (input.value || focusedLane) apply();
+  else keepInAddress(); // A section that emptied since isn't focused once it fills again.
 
   // Focusing a lane unfolds it, folds every other one (so they stay folded once you see them all again),
   // and scrolls to it.
@@ -201,19 +212,18 @@
 
   const toast = document.getElementById("toast");
   let toastTimer;
+  const hideToast = () => {
+    if (document.visibilityState === "visible") toast.hidden = true;
+    else document.addEventListener("visibilitychange", () => (toastTimer = setTimeout(hideToast, 6000)), { once: true }); // You haven't seen it.
+  };
   const notify = (text, isError = false) => {
     toast.textContent = text;
     toast.classList.toggle("is-error", isError);
     toast.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast.hidden = true), isError ? 12000 : 6000);
+    toastTimer = setTimeout(hideToast, isError ? 12000 : 6000);
   };
 
-  // What to say once the page is reloaded.
-  const notifyAfterReload = (text) => {
-    try { sessionStorage.setItem("ght-notice", text); } catch {}
-    location.reload();
-  };
   try {
     const notice = sessionStorage.getItem("ght-notice");
     sessionStorage.removeItem("ght-notice");
@@ -227,42 +237,73 @@
     refresh.classList.toggle("busy", isBusy);
     refreshLabel.textContent = isBusy ? "Refreshing…" : "Refresh";
   };
-  let newData = false; // Fetched in the background, not shown yet.
+  let newData = false; // Fetched, not shown yet.
+  const offerNewData = () => {
+    busy(false);
+    newData = true;
+    refreshLabel.textContent = "Show new data";
+  };
   refresh.addEventListener("click", async () => {
-    if (newData) return location.reload();
+    if (newData) return reload();
     busy(true);
     try {
       await server.change("/refresh");
-      location.reload();
+      showNewData();
     } catch (error) {
       notify(error.message, true);
       busy(false);
     }
   });
 
-  // Newer data, or a failed fetch to report: reload, unless you're filtering or have a menu or a dialog open;
-  // then the button offers it. An open tip doesn't count: it shows again after the reload.
+  // What you asked gh-tracker for, such as starting an agent, and it hasn't answered yet: it may have to say why not.
+  let asked = 0;
+  const ask = async (path, body) => {
+    asked++;
+    try {
+      return await server.change(path, body);
+    } finally {
+      asked--;
+    }
+  };
+  // Reloads the page to show what you did, and says `problem` once it has. What you asked for and hasn't answered yet, such
+  // as an agent that is starting, comes first: only this page can say why it failed. The page then catches up by itself.
+  const reload = (problem = "") => {
+    if (asked) {
+      offerNewData();
+      return notify(problem || "An agent is still starting, or something else you asked for isn’t done: the list is brought up to date after that.", !!problem);
+    }
+    try { problem && sessionStorage.setItem("ght-notice", problem); } catch {}
+    location.reload();
+  };
+  addEventListener("ght-changed", (event) => { // From merge.js.
+    event.preventDefault();
+    reload();
+  });
+  // The page only reloads by itself when nothing you are doing would be lost: a filter, a section you focused, a menu, a
+  // dialog, comments, checks or a log you opened, something you asked for, or a message you are reading. An open tip
+  // doesn't count: it shows again after the reload.
+  const isIdle = () =>
+    !input.value && document.activeElement !== input && !focusedLane && !asked && toast.hidden &&
+    !document.querySelector(":popover-open:not(#tip), dialog[open], .panel:not([hidden])");
+  // Newer data, or a failed fetch to report. The button offers it until you're done.
   const showNewData = () => {
-    const idle = !input.value && document.activeElement !== input && !document.querySelector(":popover-open:not(#tip), dialog[open]");
-    if (idle) return location.reload();
-    busy(false);
-    newData = true;
-    refreshLabel.textContent = "Show new data";
+    if (isIdle()) return location.reload();
+    offerNewData();
   };
   // Asking for the status also makes the server fetch again once the data is older than the refresh
   // interval. Asked every minute while the page is visible, and when you come back to it.
   let waiting = "refreshing" in document.body.dataset; // A fetch is running: it ends with new data or an error.
   let checking = false;
   const check = async () => {
-    if (checking || newData) return;
+    if (checking) return;
     checking = true;
     try {
       for (;;) {
         const status = await (await server.get("/status")).json();
-        if (!status.refreshing) {
+        if (newData || !status.refreshing) {
           // Newer data, an agent that started or ended since the page was made, or notifications that work again or stopped to.
           const { running, problem } = document.body.dataset;
-          if (waiting || status.fetched_at !== generated.dateTime || status.running !== running || status.problem !== problem) showNewData();
+          if (newData || waiting || status.fetched_at !== generated.dateTime || status.running !== running || status.problem !== problem) showNewData();
           return;
         }
         waiting = true;
@@ -283,7 +324,7 @@
   // Buttons that change a pull request's row, and reload the page to show it: also when GitHub refused or its answer was
   // lost, as the row was read again.
   const showChange = (error, button) => {
-    if (!(error instanceof server.NoAnswer)) return notifyAfterReload(error.message);
+    if (!(error instanceof server.NoAnswer)) return reload(error.message);
     sayNotDone(error, button); // There is no page to reload.
   };
   const sayNotDone = (error, button) => {
@@ -297,8 +338,8 @@
         if (confirmation && !confirm(confirmation(button, ref))) return;
         button.disabled = true;
         try {
-          await server.change(path, { url });
-          location.reload();
+          await ask(path, { url });
+          reload();
         } catch (error) {
           whenNotDone(error, button);
         }
@@ -313,8 +354,8 @@
     button.addEventListener("click", async () => {
       button.disabled = true;
       try {
-        const { problem } = await server.change(`${button.closest(".pr").dataset.review}/rerun`);
-        problem ? notifyAfterReload(problem) : location.reload();
+        const { problem } = await ask(`${button.closest(".pr").dataset.review}/rerun`);
+        reload(problem);
       } catch (error) {
         showChange(error, button);
       }
@@ -460,13 +501,17 @@
     if (!item || !opener) return;
     const row = opener.closest(".pr");
     menu.hidePopover();
-    notify(`Starting “${item.firstChild.textContent}” on ${row.dataset.ref}…`);
+    // It can take minutes: getting the code, say.
+    const starting = Object.assign(document.createElement("span"), { className: "badge agent-run tone-info", textContent: `${item.firstChild.textContent} starting…` });
+    row.querySelector(".line3").append(starting);
     try {
-      const { message } = await server.change("/launch", { action: item.dataset.action, agent: agent.value, url: row.dataset.url });
+      const { message } = await ask("/launch", { action: item.dataset.action, agent: agent.value, url: row.dataset.url });
       notify(message);
       setTimeout(check, 6000); // Shows it running on its row, once the message is gone.
     } catch (error) {
       notify(error.message, true);
+    } finally {
+      starting.remove();
     }
   });
 })();

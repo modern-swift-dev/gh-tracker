@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import re
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,15 +19,18 @@ from uuid import uuid4
 
 from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
 
+from ghtracker.config import Agent
+from ghtracker.launch import LaunchError
 from ghtracker.review_app import NotSent, PullKey
 from ghtracker.runs import findings_path, record_run
 
 from .review_case import Files, ReviewCase
+from .test_checks import log, step
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_merge import MergeCase
-from .test_triage import asking, review
+from .test_triage import actions_check, asking, review, rollup
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -257,6 +262,223 @@ class ListTests(UiCase, MergeCase):
         self.github.on_write = lambda: setattr(self.github, "hidden", "Something went wrong")
         page.locator(".ask-again").click()
         expect(page.locator("#toast")).to_have_text(UNREAD)
+
+    def to_read(self) -> Page:
+        """The list, fetched a while ago: #1 is ready to merge, and #2 has a comment and a failing check to read."""
+        self.config = replace(self.config, agents=(Agent("claude", "true"),))
+        self.serve()
+        self.mine(1)
+        self.mine(2, commits=rollup("FAILURE", actions_check("test", 7)))
+        self.github.discuss(2, 100, "alice", "Why?")
+        self.github.jobs[70], self.github.logs[70] = {"steps": [step("Test", "01", "05", "failure")]}, log(("02", "It failed"))
+        self.refresh()
+        return self.open_old()
+
+    def open_old(self) -> Page:
+        for path in self.build.glob("*.json"):
+            os.utime(path, (time.time() - 100, time.time() - 100))
+        page = self.open("/")
+        page.evaluate("document.body.dataset.isSame = ''")
+        return page
+
+    def fetch_another(self) -> None:
+        """In the background: the list has one more."""
+        number = max(self.heads) + 1
+        self.mine(number)
+        self.refresh()
+
+    def come_back(self, page: Page) -> None:
+        """The page then checks, as it does every minute."""
+        with page.expect_response("**/status"):
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+    def expect_offer(self, page: Page) -> None:
+        expect(page.locator("#refresh")).to_have_text("Show new data")
+        expect(page.locator("#refresh")).to_be_enabled()
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+
+    def expect_reload(self, page: Page) -> None:
+        expect(page.locator("body:not([data-is-same])")).to_have_count(1)
+        expect(page.locator(f'[data-review$="/{max(self.heads)}"]')).to_have_count(1)
+
+    def test_new_data_shows_by_itself_when_you_do_nothing(self) -> None:
+        page = self.to_read()
+        self.fetch_another()
+        self.come_back(page)
+        self.expect_reload(page)
+
+    def test_what_you_are_doing_holds_new_data_back_until_you_are_done(self) -> None:
+        def click(selector: str) -> Callable[[Page], None]:
+            return lambda page: page.locator(selector).click()
+
+        def read_log(page: Page) -> None:
+            page.locator(".checks-toggle").click()
+            page.locator(".check-log summary").click()
+            expect(page.locator(".check-log pre")).to_have_text("It failed")
+
+        doing: dict[str, tuple[Callable[[Page], None], Callable[[Page], None]]] = {
+            "dialog": (click('[data-review$="/1"] .merge-button'), click(".merging .cancel")),
+            "menu": (click('[data-review$="/1"] .run'), lambda page: page.keyboard.press("Escape")),
+            "filter": (lambda page: page.locator("#q").fill("mine"), lambda page: page.keyboard.press("Escape")),
+            "section": (click('.tile[data-lane="checks"]'), click('.tile[data-lane="checks"]')),
+            "comments": (click(".comments-toggle"), click(".comments-toggle")),
+            "log": (read_log, click(".checks-toggle")),
+        }
+        page = self.to_read()
+        for name, (begin, end) in doing.items():
+            with self.subTest(name):
+                page = self.open_old()
+                begin(page)
+                self.fetch_another()
+                self.come_back(page)
+                self.expect_offer(page)
+                self.come_back(page)
+                self.expect_offer(page)
+                end(page)
+                self.come_back(page)
+                self.expect_reload(page)
+
+    def test_refresh_does_not_interrupt_what_you_do_meanwhile(self) -> None:
+        page = self.to_read()
+        self.mine(3)
+        goes_on, refresh = threading.Event(), self.store.refresh
+        self.addCleanup(goes_on.set)
+        with mock.patch.object(self.store, "refresh", lambda: goes_on.wait(20) and refresh()):
+            page.locator("#refresh").click()
+            page.locator('[data-review$="/1"] .merge-button').click()
+            expect(page.get_by_role("button", name="Merge on GitHub")).to_be_visible()
+            goes_on.set()
+            self.expect_offer(page)
+        page.locator(".merging .cancel").click()
+        page.locator("#refresh").click()
+        self.expect_reload(page)
+
+    def test_the_filter_comes_back_after_a_reload_you_asked_for(self) -> None:
+        page = self.to_read()
+        page.locator("#q").fill("mine 1")
+        page.locator('.tile[data-lane="ready"]').click()
+        self.fetch_another()
+        self.come_back(page)
+        self.expect_offer(page)
+        page.locator("#refresh").click()
+        self.expect_reload(page)
+        expect(page.locator(".tile[aria-pressed=true] .name")).to_have_text("Ready to merge")
+        page.locator(".tile[aria-pressed=true]").click()
+        for button in (".snooze", ".wake"):
+            expect(page.locator("#q")).to_have_value("mine 1")
+            expect(page.locator(".pr:visible")).to_have_count(1)
+            page.evaluate("document.body.dataset.isSame = ''")
+            page.locator(f'[data-review$="/1"] {button}').click()
+            self.expect_reload(page)
+        page.locator("#q").focus()
+        page.keyboard.press("Escape")
+        page.reload()
+        expect(page.locator("#q")).to_have_value("")
+        expect(page.locator(".pr")).to_have_count(3)
+
+    def start(self, page: Page) -> None:
+        page.locator('[data-review$="/1"] .run').click()
+        page.get_by_role("button", name="Review PR").click()
+
+    def test_an_agent_that_is_starting_is_shown_until_it_failed(self) -> None:
+        page = self.to_read()
+        page.clock.install()
+        fails = threading.Event()
+        self.addCleanup(fails.set)
+
+        def launch(*_: object) -> None:
+            fails.wait(20)
+            raise LaunchError("No app for it")
+
+        with mock.patch("ghtracker.server.launch", launch):
+            self.start(page)
+            starting = page.locator('[data-review$="/1"] .agent-run')
+            expect(starting).to_have_text("Review PR starting…")
+            page.clock.run_for(60_000)
+            expect(starting).to_be_visible()
+            self.fetch_another()
+            self.come_back(page)
+            self.expect_offer(page)
+            fails.set()
+            expect(page.locator("#toast")).to_have_text("No app for it")
+            expect(starting).to_have_count(0)
+        self.come_back(page)
+        self.expect_offer(page)  # You are reading why.
+        page.clock.run_for(20_000)
+        self.come_back(page)
+        self.expect_reload(page)
+
+    def test_the_list_you_ask_for_again_waits_for_an_agent_that_is_starting(self) -> None:
+        def merge(page: Page) -> None:
+            page.locator('[data-review$="/1"] .merge-button').click()
+            page.get_by_role("button", name="Merge on GitHub").click()
+            expect(page.locator(".merging")).to_be_hidden()
+
+        def show_new_data(page: Page) -> None:
+            self.fetch_another()
+            self.come_back(page)
+            page.locator("#refresh").click()
+
+        asking: dict[str, Callable[[Page], None]] = {"snooze": lambda page: page.locator('[data-review$="/2"] .snooze').click(), "show": show_new_data, "merge": merge}
+        self.to_read()
+        for name, ask in asking.items():
+            with self.subTest(name):
+                page = self.open_marked()
+                page.clock.install()
+                fails = threading.Event()
+                self.addCleanup(fails.set)
+                with mock.patch("ghtracker.server.launch", lambda *_, fails=fails: self.fail_once(fails)):
+                    self.start(page)
+                    starting = page.locator('[data-review$="/1"] .agent-run')
+                    expect(starting).to_be_visible()
+                    ask(page)
+                    expect(page.locator("#toast")).to_contain_text("still starting")
+                    expect(starting).to_be_visible()
+                    self.expect_offer(page)
+                    fails.set()
+                    expect(page.locator("#toast")).to_have_text("No app for it")
+                page.clock.run_for(20_000)
+                self.come_back(page)
+                self.expect_reload(page)
+
+    def fail_once(self, fails: threading.Event) -> None:
+        fails.wait(20)
+        raise LaunchError("No app for it")
+
+    def test_a_section_that_emptied_is_not_focused_once_it_fills_again(self) -> None:
+        self.mine(1)
+        self.refresh()
+        page = self.open("/?section=checks")
+        expect(page.locator(".pr")).to_have_count(1)
+        expect(page).to_have_url(re.compile("/$"))
+
+    def test_why_an_agent_did_not_start_waits_for_you(self) -> None:
+        page = self.to_read()
+        page.clock.install()
+        page.evaluate("Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })")
+        with mock.patch("ghtracker.server.launch", side_effect=LaunchError("No app for it")):
+            self.start(page)
+            expect(page.locator("#toast")).to_have_text("No app for it")
+        page.clock.run_for(60_000)
+        expect(page.locator("#toast")).to_be_visible()
+        page.evaluate("delete document.visibilityState")
+        self.come_back(page)
+        expect(page.locator("#toast")).to_be_visible()
+        page.clock.run_for(20_000)
+        expect(page.locator("#toast")).to_be_hidden()
+
+    def test_an_agent_that_started_shows_as_running(self) -> None:
+        page = self.to_read()
+        page.clock.install()
+
+        def launch(*_: object) -> None:
+            self.running(1)
+
+        with mock.patch("ghtracker.server.launch", launch):
+            self.start(page)
+            expect(page.locator("#toast")).to_contain_text("Review PR: started claude on #1")
+        page.clock.run_for(7_000)
+        expect(page.locator('[data-review$="/1"] .agent-run')).to_contain_text("Fix it running")
 
 
 class ReviewUiCase(UiCase, DraftCase):
