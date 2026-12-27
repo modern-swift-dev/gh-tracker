@@ -64,6 +64,14 @@ class ListTests(UiCase, MergeCase):
             expect(button).to_have_count(0)
         self.assertEqual([sent["number"] for sent in self.github.sent if sent["operation"] == "merge"], [1, 2])
 
+    def test_another_site_cannot_show_the_list_in_a_frame(self) -> None:
+        self.mine(1)
+        self.refresh()
+        page = self.open(f"http://localhost:{self.port}/assets/requests.js")  # Another origin than the list's.
+        with page.expect_console_message(lambda message: "frame-ancestors" in message.text, timeout=10_000):
+            page.set_content(f'<iframe src="http://127.0.0.1:{self.port}/"></iframe>')
+        expect(page.frame_locator("iframe").locator(".merge-button")).to_have_count(0)
+
     def test_moving_after_a_restart(self) -> None:
         for address in ("/", "/review/acme/app/2"):
             with self.subTest(address):

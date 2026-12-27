@@ -444,6 +444,8 @@ The code is read from your clone of the repository, found through `GHT_WORKDIR` 
 
 What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description and the comments, shown as GitHub rendered them: GitHub leaves scripts out, and the page's content security policy only runs gh-tracker's own scripts and only loads images from GitHub's servers. A file is only sent as one of a fixed list of image types, which run nothing even when opened on their own, or as a download.
 
+Other sites can't show gh-tracker's pages in a frame, where they could lead your clicks to its buttons.
+
 ## Actions
 
 Every Markdown file in `~/.config/ghtracker/prompts/` is an action in a pull request's **Run** menu. gh-tracker comes with none: **New action…**, in that menu, asks for a name, creates the file and opens it in your default app for Markdown, for you to write the prompt. Files are re-read on every request, so no restart is needed. For example, `babysit-pr.md`:

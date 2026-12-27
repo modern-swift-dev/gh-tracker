@@ -652,7 +652,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            for name, value in (headers or {}).items():
+            # In another site's frame, your clicks could be led to a button that merges.
+            for name, value in ({"Content-Security-Policy": "frame-ancestors 'none'"} | dict(headers or {})).items():
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)

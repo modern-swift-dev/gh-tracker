@@ -41,6 +41,15 @@ class SingleDiffTests(ReviewCase):
             self.assertEqual(self.get(f"/assets/{asset}")[0], 200)
         self.assertEqual(self.get("/assets/../server.py")[0], 404)
 
+    def test_no_other_site_can_show_a_page_in_a_frame(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1))
+        self.refresh()
+        for address in ("/", "/?view=reviews", "/review/acme/app/1"):
+            with self.subTest(address):
+                status, _, headers = self.fetch("GET", address)
+                self.assertEqual(status, 200)
+                self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+
     def test_both_pages_load_what_sends_their_requests_before_the_rest(self) -> None:
         self.add_pull(1, self.origin.open_pull(1))
         self.refresh()
