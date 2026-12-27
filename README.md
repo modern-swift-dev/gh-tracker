@@ -30,6 +30,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 - **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well.
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own.
 - **What could be read is kept:** when GitHub refuses only some PRs of a download, such as one organization's, the others are updated, and those are shown as last fetched. An answer that can't be read never replaces what's cached.
+- **What you do stays:** when you review or answer a PR while a fetch runs, the fetch doesn't put back what it had read of it before.
 - **Merge status is asked twice:** GitHub works out whether a PR can be merged only once asked. PRs it didn't know about yet are read again 3 seconds later, at the end of the fetch.
 - **Closed or merged PRs are left out:** GitHub's search can still find a PR for a while after it's closed or merged; each PR's own state is checked.
 - **Cut lists say so:**

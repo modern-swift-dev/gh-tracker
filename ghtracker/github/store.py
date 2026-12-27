@@ -8,7 +8,7 @@ import os
 import threading
 import time
 import traceback
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -102,11 +102,20 @@ class _Download:
 
 
 @dataclass(frozen=True)
+class _Reread:
+    node: dict[str, Any]
+    asked_at: float
+
+
+@dataclass(frozen=True)
 class _Fetch:
     """A fetch running in the background."""
 
     page_saved: threading.Event = field(default_factory=threading.Event)  # The page's searches are saved.
     done: threading.Event = field(default_factory=threading.Event)
+    # It may have read these before. The files' lock guards both.
+    reread: dict[str, _Reread] = field(default_factory=dict)  # The pull requests read again since it started, by id.
+    reviewed: set[str] = field(default_factory=set)  # The ids of those among them that you reviewed.
 
 
 class Store:
@@ -326,6 +335,8 @@ class Store:
                         _digest_path(download.path).write_text(download.query_digest)
                 elif self._outdated(download.path):
                     download.path.unlink()  # Can't be read anymore: better shown as missing, with the error.
+            if fetch := self._running:
+                self._put({pr_id: reread.node for pr_id, reread in fetch.reread.items()}, fetch.reviewed)
         return errors
 
     def _pulls(self, path: Path, search: str) -> _Fetched:
@@ -367,6 +378,7 @@ class Store:
     def reread(self, ids: Sequence[str]) -> None:
         """Reads those pull requests again and puts them in place of their cached copies. The cache's age stays that
         of its last fetch. Raises FetchError, also when only some could be read."""
+        fetch, asked_at = self._running, time.monotonic()
         try:
             nodes, problems = self.read(ids, self._viewer())
             for node in nodes.values():
@@ -374,13 +386,7 @@ class Store:
         except UNREADABLE as error:
             raise unreadable(error) from error
         with self._files_lock:
-            for path in self._paths:
-                if not self._usable(path):
-                    continue
-                data = json.loads(path.read_bytes())
-                if any(node["id"] in nodes for node in data["pullRequests"]):
-                    data["pullRequests"] = [nodes.get(node["id"], node) for node in data["pullRequests"]]
-                    write(path, json.dumps(data).encode(), modified_at=path.stat().st_mtime)
+            self._put(self._latest(fetch, nodes, asked_at))
         if not nodes.keys() >= set(ids):
             raise FetchError(joined(problems) or "it left some of them out")
 
@@ -406,24 +412,42 @@ class Store:
     def took_part(self, pr_id: str) -> None:
         """Reads a pull request you just reviewed again, and moves it from those that ask for your review to those you
         take part in, as GitHub does. Raises FetchError."""
+        fetch, asked_at = self._running, time.monotonic()
         nodes, problems = self.read([pr_id], self._viewer())
         if not nodes:
             raise FetchError(joined(problems) or "it left it out")
         with self._files_lock:
-            for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
-                if not self._usable(path):
-                    continue
-                data = json.loads(path.read_bytes())
-                found = {node["id"]: node for node in data["pullRequests"]}
-                if role is Role.AUTHOR and pr_id in found:
-                    found |= nodes
-                    nodes = {}  # Your own stays there.
-                elif role is Role.REVIEWER:
-                    found.pop(pr_id, None)
-                elif role is Role.PARTICIPANT:
-                    found |= nodes
-                data["pullRequests"] = list(found.values())
-                write(path, json.dumps(data).encode(), modified_at=path.stat().st_mtime)
+            if fetch:
+                fetch.reviewed.add(pr_id)
+            self._put(self._latest(fetch, nodes, asked_at), {pr_id})
+
+    def _latest(self, fetch: _Fetch | None, nodes: dict[str, dict[str, Any]], asked_at: float) -> dict[str, dict[str, Any]]:
+        """What was asked for last about those pull requests. It is kept for the end of `fetch`, the one that ran at
+        `asked_at`, if any. Requires _files_lock."""
+        if fetch is None:
+            return nodes
+        for pr_id, node in nodes.items():
+            if pr_id not in fetch.reread or fetch.reread[pr_id].asked_at <= asked_at:
+                fetch.reread[pr_id] = _Reread(node, asked_at)
+        return {pr_id: fetch.reread[pr_id].node for pr_id in nodes}
+
+    def _put(self, nodes: Mapping[str, dict[str, Any]], reviewed: Collection[str] = ()) -> None:
+        """Puts those in place of their cached copies, and those you just reviewed among the ones you take part in. The
+        cache's age stays the same. Requires _files_lock."""
+        moved = {pr_id: nodes[pr_id] for pr_id in reviewed}
+        for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
+            if not self._usable(path):
+                continue
+            data = json.loads(path.read_bytes())
+            found = {node["id"]: nodes.get(node["id"], node) for node in data["pullRequests"]}
+            if role is Role.AUTHOR:
+                moved = {pr_id: node for pr_id, node in moved.items() if pr_id not in found}  # Your own stay there.
+            elif role is Role.REVIEWER:
+                found = {pr_id: node for pr_id, node in found.items() if pr_id not in moved}
+            elif role is Role.PARTICIPANT:
+                found |= moved
+            if (pulls := list(found.values())) != data["pullRequests"]:
+                write(path, json.dumps(data | {"pullRequests": pulls}).encode(), modified_at=path.stat().st_mtime)
 
     def forget(self, merged: Iterable[PullRequest]) -> None:
         """Takes those that were merged off the list for good."""
