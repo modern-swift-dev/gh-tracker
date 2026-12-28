@@ -996,6 +996,32 @@ class SinceReviewTests(ReviewCase):
         self.assertNotIn(self.reviewed, git(self.clone, "rev-list", "--all"))
         self.assertEqual(self.files(self.diff(1, "?since=review")), ["one.txt"])
 
+    def test_a_file_with_another_name(self) -> None:
+        text, image = "".join(f"{n}\n" for n in range(20)), b"\0" + bytes(range(200))
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"kept-name.txt": text, "kept-name.bin": image, "back.bin": image[::-1], "base-name.txt": text + "base\n"})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.origin.git("mv", "kept-name.txt", "moved.txt")
+        self.origin.git("mv", "kept-name.bin", "moved.bin")
+        self.origin.git("mv", "back.bin", "away.bin")
+        self.reviewed = self.origin.commit({"added.txt": text + "added\n", "added.bin": image + b"added", "away.bin": image[::-1] + b"edited", "base-name.txt": text + "base, edited\n"}, "Named")
+        self.origin.git("switch", "-q", "main")
+        self.origin.git("mv", "base-name.txt", "renamed-by-base.txt")
+        self.origin.commit({})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.files_since_review(), [])
+        for old, new in (("added.txt", "added-too.txt"), ("added.bin", "added-too.bin"), ("moved.txt", "moved-too.txt"), ("moved.bin", "kept-name.bin"), ("away.bin", "back.bin")):
+            self.origin.git("mv", old, new)
+        self.origin.commit({})
+        self.assertEqual(self.files_since_review(), ["added-too.bin", "added-too.txt", "back.bin", "kept-name.bin", "moved-too.txt"])
+
+    def files_since_review(self) -> list[str]:
+        self.github.listed["review-requested:@me"].clear()
+        self.review(self.origin.head)
+        return self.files(self.diff(1, "?since=review"))
+
     def test_github_no_longer_has_the_reviewed_commit(self) -> None:
         self.review(self.origin.commit({"one.txt": "2\n"}), commit="1" * 40)
         html = self.diff(1, "?since=review")

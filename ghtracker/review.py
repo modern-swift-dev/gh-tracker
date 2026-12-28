@@ -69,9 +69,11 @@ class CommitStrip:
 
 def changes_differ(then: FileChange | None, now: FileChange | None, hunks_then: Sequence[Hunk], hunks_now: Sequence[Hunk]) -> bool:
     """Whether what a pull request does to a file isn't what it once did, wherever in the file that is: its base branch
-    can have changed the rest."""
+    can have changed the rest, or the name of a file that the pull request doesn't add or rename."""
     if then is None or now is None:
         return then is not now
+    if then.path != now.path and {then.kind, now.kind} & {ChangeKind.ADDED, ChangeKind.RENAMED}:
+        return True
     if then.is_binary or now.is_binary or then.is_submodule or now.is_submodule:
         return then.new_oid != now.new_oid
     return (then.kind, then.new_mode, _changed_lines(hunks_then)) != (now.kind, now.new_mode, _changed_lines(hunks_now))
