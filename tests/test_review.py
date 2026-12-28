@@ -1056,6 +1056,23 @@ class SinceReviewTests(ReviewCase):
         self.origin.commit({"copied.txt": None, "copied.bin": None} | renamed)
         self.assertEqual(self.files_since_review(), ["copied.bin", "copied.txt", "renamed.bin", "renamed.txt"])
 
+    def test_a_binary_file_whose_contents_the_base_branch_changed(self) -> None:
+        image = b"\0" + bytes(range(200))
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"tool.bin": image, "image.bin": image[::-1]})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.origin.git("mv", "image.bin", "moved.bin")
+        self.make_executable("tool.bin")
+        self.reviewed = self.origin.head
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"tool.bin": image + b"base", "image.bin": image[::-1] + b"base"})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.files_since_review(), [])
+        self.origin.commit({"tool.bin": image + b"changed", "moved.bin": image[::-1] + b"changed"})
+        self.assertEqual(self.files_since_review(), ["moved.bin", "tool.bin"])
+
     def test_an_edit_that_went_to_a_copy_of_the_file(self) -> None:
         text = "".join(f"{n}\n" for n in range(20))
         self.origin.git("switch", "-q", "main")

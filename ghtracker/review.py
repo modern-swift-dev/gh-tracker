@@ -69,7 +69,7 @@ class CommitStrip:
 
 def changes_differ(then: FileChange | None, now: FileChange | None, hunks_then: Sequence[Hunk], hunks_now: Sequence[Hunk]) -> bool:
     """Whether what a pull request does to a file isn't what it once did, wherever in the file that is: its base branch
-    can have changed the rest, its mode, or the name of a file that the pull request doesn't add or rename."""
+    can have changed the rest, its mode, what a binary one contains, or the name of a file that the pull request doesn't add or rename."""
     if then is None or now is None:
         return True  # Even when both are: in one of them, it was deleted or renamed under one of its names.
     if then.path != now.path and {then.kind, now.kind} & {ChangeKind.ADDED, ChangeKind.RENAMED}:
@@ -79,13 +79,13 @@ def changes_differ(then: FileChange | None, now: FileChange | None, hunks_then: 
     if then.old_oid == now.old_oid and then.new_oid != now.new_oid:
         return True  # The base branch didn't change it: even lines that only moved are the pull request's.
     if then.is_binary or now.is_binary or then.is_submodule or now.is_submodule:
-        return (then.new_oid, _given_mode(then)) != (now.new_oid, _given_mode(now))
-    return (then.kind, _given_mode(then), _changed_lines(hunks_then)) != (now.kind, _given_mode(now), _changed_lines(hunks_now))
+        return (_given(then.old_oid, then.new_oid), _given(then.old_mode, then.new_mode)) != (_given(now.old_oid, now.new_oid), _given(now.old_mode, now.new_mode))
+    return (then.kind, _given(then.old_mode, then.new_mode), _changed_lines(hunks_then)) != (now.kind, _given(now.old_mode, now.new_mode), _changed_lines(hunks_now))
 
 
-def _given_mode(file: FileChange) -> str | None:
-    """None when the pull request leaves it as its base branch has it."""
-    return file.new_mode if file.new_mode != file.old_mode else None
+def _given[T](before: T, after: T) -> T | None:
+    """What a pull request makes of something. None when it leaves it as its base branch has it, or deletes it."""
+    return after if after != before else None
 
 
 def _changed_lines(hunks: Sequence[Hunk]) -> list[tuple[LineKind, str, bool]]:
