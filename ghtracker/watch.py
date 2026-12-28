@@ -112,11 +112,13 @@ class _Known:
             needs_you=now.needs_you and (self.needs_you or not news and not came_back), events=now.events,
         )
 
-    def times_failed(self) -> dict[int, int]:
-        """How many times each workflow run did, by id: once, and once more for each re-run of its jobs, however many failed."""
-        failed = {(job.id, job.run.id, job.name) for job in self.failed}  # A job can be in there twice: from when its run still went on, and from after it ended.
-        jobs = Counter((run, name) for _, run, name in failed)
-        return {run: max(times for (its_run, _), times in jobs.items() if its_run == run) for run, _ in jobs}
+    def times_failed(self) -> Counter[int]:
+        """How many attempts of each workflow run had a failure, by the run's id."""
+        attempts: dict[tuple[int, int], int] = {}
+        for job in self.failed:  # One that failed before can show with the number of the re-run: its first one counts.
+            key = job.run.id, job.id
+            attempts[key] = min(job.run.attempt, attempts.get(key, job.run.attempt))
+        return Counter(run for run, _ in {(run, attempt) for (run, _), attempt in attempts.items()})
 
     def was_rerun(self, now: _Known) -> bool:
         """Whether a workflow run that had failed did again, `now`."""

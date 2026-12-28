@@ -154,11 +154,11 @@ def check_run(name: str, conclusion: str | None, status: str = "COMPLETED") -> d
             "checkSuite": {"status": status, "workflowRun": None}}
 
 
-def actions_check(name: str, run: int, conclusion: str | None = "FAILURE", *, workflow: str = "CI", job: int = 70, running: bool = False) -> dict[str, Any]:
+def actions_check(name: str, run: int, conclusion: str | None = "FAILURE", *, workflow: str = "CI", job: int = 70, attempt: int = 1, running: bool = False) -> dict[str, Any]:
     """A job of GitHub Actions. `running` is about the rest of its workflow."""
     return {"__typename": "CheckRun", "databaseId": job, "name": name, "status": "COMPLETED", "conclusion": conclusion,
             "detailsUrl": f"https://github.com/acme/app/actions/runs/{run}/job/{job}",
-            "checkSuite": {"status": "IN_PROGRESS" if running else "COMPLETED", "workflowRun": {"databaseId": run, "runAttempt": 1, "workflow": {"name": workflow}}}}
+            "checkSuite": {"status": "IN_PROGRESS" if running else "COMPLETED", "workflowRun": {"databaseId": run, "runAttempt": attempt, "workflow": {"name": workflow}}}}
 
 
 def unseen_of(pr: PullRequest, role: Role) -> UnseenCommits:

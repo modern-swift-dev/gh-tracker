@@ -509,26 +509,47 @@ class NewsWhileYouActTests(NotificationCase):
         lint, test = actions_check("lint", 8), actions_check("test", 7)
         self.start()
         self.fetched(commits=rollup("FAILURE", lint, test))
-        self.assertEqual(self.bodies(commits=rollup("FAILURE", lint, actions_check("test", 7, None, running=True, job=71))), [])
-        self.assert_told("Checks failing", commits=rollup("FAILURE", lint, actions_check("test", 7, job=71)))
+        self.assertEqual(self.bodies(commits=rollup("FAILURE", lint, actions_check("test", 7, None, running=True, job=71, attempt=2))), [])
+        self.assert_told("Checks failing", commits=rollup("FAILURE", lint, actions_check("test", 7, job=71, attempt=2)))
 
-    def test_a_rerun_is_told_once_however_many_of_its_jobs_fail_again(self) -> None:
-        def jobs(state: str, *numbers: int) -> dict[str, Any]:
-            return rollup(state, *(actions_check(name, 7, job=number) for name, number in zip("ab", numbers)))
+    def test_a_rerun_in_which_another_job_fails_while_another_check_kept_failing(self) -> None:
+        def checks(name: str, job: int, attempt: int, **more: Any) -> dict[str, Any]:
+            return rollup("FAILURE", actions_check("lint", 8, job=80), actions_check(name, 7, job=job, attempt=attempt, **more))
 
         self.start()
-        self.assert_told("Checks failing", commits=jobs("FAILURE", 71, 72))
+        self.assert_told("Checks failing", commits=checks("a", 71, 1))
+        self.assert_told("Checks failing", commits=checks("b", 72, 2, running=True))
+        self.assertEqual(self.bodies(commits=checks("b", 72, 2)), [])
+        self.assert_told("Checks failing", commits=checks("a", 73, 3))
+
+    def test_two_jobs_of_one_name_are_told_once(self) -> None:
+        self.start()
+        self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=71, running=True)))
+        self.assertEqual(self.bodies(commits=rollup("FAILURE", actions_check("test", 7, job=71), actions_check("test", 7, job=72))), [])
+
+    def test_a_job_that_failed_before_shows_as_part_of_the_rerun(self) -> None:
+        self.start()
+        self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=71)))
+        self.assertEqual(self.bodies(commits=rollup("FAILURE", actions_check("test", 7, job=71, attempt=2, running=True))), [])
+        self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=72, attempt=2)))
+
+    def test_a_rerun_is_told_once_however_many_of_its_jobs_fail_again(self) -> None:
+        def jobs(attempt: int, *numbers: int) -> dict[str, Any]:
+            return rollup("FAILURE", *(actions_check(name, 7, job=number, attempt=attempt) for name, number in zip("ab", numbers)))
+
+        self.start()
+        self.assert_told("Checks failing", commits=jobs(1, 71, 72))
         self.assertEqual(self.bodies(commits=running()), [])
-        self.assert_told("Checks failing", commits=jobs("FAILURE", 73))
-        self.assertEqual(self.bodies(commits=jobs("FAILURE", 73, 74)), [])
+        self.assert_told("Checks failing", commits=jobs(2, 73))
+        self.assertEqual(self.bodies(commits=jobs(2, 73, 74)), [])
         self.assertEqual(self.bodies(commits=running()), [])
-        self.assert_told("Checks failing", commits=jobs("FAILURE", 75))
+        self.assert_told("Checks failing", commits=jobs(3, 75))
 
     def test_a_job_that_failed_is_told_once_though_the_others_still_run(self) -> None:
         self.start()
-        for job in (71, 72):  # And once more when it is re-run.
-            self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=job, running=True)))
-            self.assertEqual(self.bodies(commits=rollup("FAILURE", actions_check("test", 7, job=job))), [])
+        for attempt, job in ((1, 71), (2, 72)):
+            self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=job, attempt=attempt, running=True)))
+            self.assertEqual(self.bodies(commits=rollup("FAILURE", actions_check("test", 7, job=job, attempt=attempt))), [])
 
     def test_checks_that_fail_again_before_their_rerun_was_seen(self) -> None:
         self.start(commits=red())
@@ -537,7 +558,7 @@ class NewsWhileYouActTests(NotificationCase):
         self.assertIn("lane-checks", self.get("/")[1])
         self.assertEqual(self.bodies(), [])  # The old ones, still.
         self.github.reads_before_rerun_shows = 0
-        self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=71)))
+        self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=71, attempt=2)))
 
 
 class OldNewsTests(NotificationCase):

@@ -178,7 +178,7 @@ While the server runs, macOS notifies you when a PR newly needs you, even with n
 - **One per fetch:** for one PR, it gives its title and the reason, and a click opens its review page. For several, it says how many need you and names them, and a click opens the list.
 - **The same PRs as the page,** with its default period and no filter. A snoozed PR is silent until it comes back by itself.
 - **What you do here is silent,** but what happened before it, what others say meanwhile and what comes of it later aren't: checks that failed before your comment, or that fail after your re-run, do notify, as they do after your push. What happened before is only lost when GitHub can't be read right before you act, which is tried twice.
-- **After you re-run a single job on GitHub's site,** another job of that run that had failed too can notify you while yours still runs. Nothing does then when yours fails.
+- **After you re-run a single job on GitHub's site,** another job of that run that had failed too can notify you while yours still runs. Nothing does then when yours fails. The same goes for a failure from right before any re-run that GitHub still shows after it.
 - **While GitHub works out whether a PR can be merged,** the sections it may only go through are silent, and so is what that alone explains once it's known, or what comes of your merging or changing a base branch. Anything else notifies at once.
 - **What was there already is silent** when the comment after it is deleted, or the repository renamed.
 - **The first fetch after a start is silent:** it only shows where things stand.
