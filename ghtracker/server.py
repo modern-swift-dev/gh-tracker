@@ -208,8 +208,11 @@ class PageQuery:
 
 def _commit(query: dict[str, list[str]], name: str) -> str | None:
     """A commit's hash in the address; None for anything else, which must not reach git."""
-    value = query.get(name, [""])[0]
-    return value if re.fullmatch(r"[0-9a-f]{40}", value) else None
+    return next(iter(_commits(query, name)), None)
+
+
+def _commits(query: dict[str, list[str]], name: str) -> tuple[str, ...]:
+    return tuple(value for value in query.get(name, []) if re.fullmatch(r"[0-9a-f]{40}", value))
 
 
 def _hex(value: str, length: int) -> str:
@@ -261,7 +264,7 @@ def _whole(request: dict[str, Any]) -> Shown:
 
 def _shown(query: dict[str, list[str]]) -> Shown | None:
     base, old, new = (_commit(query, name) for name in ("base", "old", "new"))
-    return Shown(base, old, new, _whitespace(query), old_base=_commit(query, "was")) if base and old and new else None
+    return Shown(base, old, new, _whitespace(query), old_base=_commit(query, "was"), parents=_commits(query, "parent")) if base and old and new else None
 
 
 def _picked(query: dict[str, list[str]]) -> tuple[str, str] | None:

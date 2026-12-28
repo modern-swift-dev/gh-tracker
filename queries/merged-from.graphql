@@ -1,0 +1,8 @@
+# The last pull requests merged from a branch, the last created first. Those of forks can have the same name for theirs.
+query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $branch, states: MERGED, first: 10, orderBy: { field: CREATED_AT, direction: DESC }) {
+      nodes { headRefOid mergedAt isCrossRepository mergeCommit { oid } }
+    }
+  }
+}

@@ -6,15 +6,17 @@ import json
 import threading
 from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from ..model import PullRequestDetails, ViewedState, parse_details, parse_pull_request
+from ..model import MergedPull, PreviousBase, PullRequestDetails, ViewedState, parse_details, parse_merged_from, parse_pull_request
 from ..triage import Role, TriagedPR, triage
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
 from .store import Store, write
 
 _DETAILS_KEPT_SECONDS = 14 * 24 * 60 * 60
+_MERGED_WITHIN = timedelta(minutes=1)  # Some tools move what is based on a branch right before they merge it.
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,16 @@ class Details:
                 after = ("-f", f"after={files['pageInfo']['endCursor']}")
             except UNREADABLE as error:
                 raise unreadable(error) from error
+
+    def merged_from(self, repo: str, base: PreviousBase) -> MergedPull | None:
+        """The pull request that was merged from that branch when another one based on it moved, if one was: what was
+        merged from it later can have the commits of that other one. Asks GitHub each time. Raises FetchError."""
+        owner, name = repo.split("/")
+        data, _ = self._gh.graphql("merged-from.graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"branch={base.branch}")
+        try:
+            return parse_merged_from(data["repository"]["pullRequests"]["nodes"], base.until + _MERGED_WITHIN)
+        except UNREADABLE as error:
+            raise unreadable(error) from error
 
     def prune(self, urls: Collection[str], now: float) -> None:
         """Forgets the pull requests read over two weeks ago, but for those at `urls`."""

@@ -330,6 +330,20 @@ class PullRequest:
 
 
 @dataclass(frozen=True)
+class PreviousBase:
+    """A base branch that a pull request had."""
+
+    branch: str
+    until: datetime  # The last time.
+
+
+@dataclass(frozen=True)
+class MergedPull:
+    head_oid: str
+    merge_oid: str  # The commit it became, or the last one, in the branch it was merged into.
+
+
+@dataclass(frozen=True)
 class PullRequestDetails:
     """What the list doesn't have about a pull request, and its review page needs."""
 
@@ -341,6 +355,7 @@ class PullRequestDetails:
     base_ref: str
     base_oid: str | None  # Once merged or closed, its base branch's commit from before.
     dropped_bases: tuple[str, ...]  # Those its base branch was at before each force-push.
+    previous_bases: tuple[PreviousBase, ...]  # Without the one it has now.
     pending_review_url: str | None  # The review you started on GitHub and haven't sent.
     threads: tuple[Thread, ...]  # The first 100.
     thread_count: int
@@ -695,11 +710,21 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
     threads = tuple(thread for thread in read if thread.comments)
     return PullRequestDetails(
         id=node["id"], state=state, updated_at=_date(node["updatedAt"]), body_html=node["bodyHTML"], head_oid=node["headRefOid"], base_ref=node["baseRefName"], base_oid=base_oid,
-        dropped_bases=tuple(event["beforeCommit"]["oid"] for event in _nodes(node["timelineItems"]) if event["beforeCommit"]),
+        dropped_bases=tuple(event["beforeCommit"]["oid"] for event in _nodes(node["timelineItems"]) if event.get("beforeCommit")),
+        previous_bases=tuple(PreviousBase(branch, until) for branch, until in {
+            event.get("previousRefName") or event["oldBase"]: _date(event["createdAt"]) for event in _nodes(node["timelineItems"]) if "beforeCommit" not in event
+        }.items() if branch != node["baseRefName"]),
         pending_review_url=next((review["url"] for review in _nodes(node["pendingReviews"])), None),
         threads=threads, thread_count=node["reviewThreads"]["totalCount"] - (len(read) - len(threads)),  # Without those of a review you haven't sent.
         conversation=_conversation(node), has_older_remarks=any(node[kind]["totalCount"] > len(_nodes(node[kind])) for kind in ("comments", "reviews")),
     )
+
+
+def parse_merged_from(nodes: Iterable[dict[str, Any]], until: datetime) -> MergedPull | None:
+    """Reads what queries/merged-from.graphql gives: the last pull request merged until then, if one was."""
+    merged = [node for node in nodes if not node["isCrossRepository"] and node["mergeCommit"] and _date(node["mergedAt"]) <= until]
+    last = max(merged, key=lambda node: _date(node["mergedAt"]), default=None)
+    return MergedPull(last["headRefOid"], last["mergeCommit"]["oid"]) if last else None
 
 
 def parse_said(node: dict[str, Any]) -> tuple[Said, ...]:

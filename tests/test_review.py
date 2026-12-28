@@ -1121,6 +1121,138 @@ class SinceReviewInAStackTests(ReviewCase):
         self.origin.commit({"child.txt": "2\n"})
         self.assertEqual(self.files(dropped=["1" * 40]), ["child.txt", "parent.txt"])
 
+    MOVED = {"oldBase": "parent", "createdAt": "2026-12-09T10:00:04Z"}  # By GitHub, when the parent's branch was deleted.
+
+    def merge_parent(self, files: Files, merged_at: str = "2026-12-09T10:00:02Z", into: str = "main") -> None:
+        """All of it is one commit there now. `files` are what it changes."""
+        self.origin.git("switch", "-q", into)
+        commit = {"oid": self.origin.commit(files, "Parent (#1)")}
+        self.add_pull(1, self.origin.open_pull(1, self.origin.git("rev-parse", "parent")), None, headRefName="parent", state="MERGED", mergedAt=merged_at, mergeCommit=commit)
+        self.origin.git("switch", "-q", "child")
+
+    def merge_changed_parent(self) -> None:
+        """It got another commit since your review."""
+        self.origin.git("switch", "-q", "parent")
+        self.origin.commit({"parent.txt": "2\n"})
+        self.merge_parent({"parent.txt": "2\n"})
+
+    def files_once_moved(self, event: dict[str, str]) -> list[str]:
+        """What is new since your review, now that the child is based on main."""
+        self.add_pull(2, self.origin.open_pull(2), reviews={"nodes": [review(ME, "COMMENTED", on=self.reviewed)]}, details={"timelineItems": {"nodes": [event]}})
+        self.refresh()
+        return self.files_shown()
+
+    def files_shown(self) -> list[str]:
+        html = self.diff(2, "?since=review")
+        found = sorted(re.findall(r'<article [^>]*data-file="([^"]+)"', html))
+        for path in found:
+            self.file(2, html, path)
+        return found
+
+    def test_the_parent_was_merged_as_one_commit(self) -> None:
+        self.merge_changed_parent()
+        self.origin.git("rebase", "-q", "--onto", "main", self.parents[0])
+        self.assertEqual(self.files_once_moved(self.MOVED), [])
+
+    def test_what_the_child_changed_after_its_parent_was_merged_is_new(self) -> None:
+        self.merge_changed_parent()
+        self.origin.git("rebase", "-q", "--onto", "main", self.parents[0])
+        self.origin.commit({"child.txt": "2\n"})
+        self.assertEqual(self.files_once_moved(self.MOVED), ["child.txt"])
+        self.assertEqual(self.get(f"/review/acme/app/2/file?{shown_query(self.diff(2, '?since=review'))}&path=parent.txt")[0], 404)
+
+    def test_somebody_moved_the_child_right_before_its_parent_was_merged(self) -> None:
+        self.merge_changed_parent()
+        self.origin.git("rebase", "-q", "--onto", "main", self.parents[0])
+        self.assertEqual(self.files_once_moved({"previousRefName": "parent", "createdAt": "2026-12-09T09:59:58Z"}), [])
+
+    def test_the_child_of_a_merged_parent_got_main_without_a_rebase(self) -> None:
+        self.merge_changed_parent()
+        self.origin.git("merge", "-q", "--no-edit", "-X", "theirs", "main")
+        self.assertEqual(self.files_once_moved(self.MOVED), [])
+
+    def test_the_child_of_a_merged_parent_still_has_its_commits(self) -> None:
+        lines = [f"{n}\n" for n in range(1, 21)]
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"both.txt": "".join(lines)})
+        for branch in ("parent", "child"):
+            self.origin.git("switch", "-q", branch)
+            self.origin.git("rebase", "-q", "main" if branch == "parent" else "parent")
+            self.origin.commit({"both.txt": "parent\n" + "".join(lines[1:])} if branch == "parent" else {"child.txt": "2\n"})
+        self.reviewed = self.origin.head
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"both.txt": "".join(lines[:-1]) + "main\n"})
+        for branch, below in (("parent", "main"), ("child", "parent")):
+            self.origin.git("switch", "-q", branch)
+            self.origin.git("merge", "-q", "--no-edit", below)
+        self.merge_parent({"both.txt": "parent\n" + "".join(lines[1:-1]) + "main\n"})
+        self.assertEqual(self.files_once_moved(self.MOVED), [])
+
+    def test_what_was_merged_from_the_parents_branch_later_has_the_childs_commits(self) -> None:
+        self.origin.commit({"dropped.txt": "x\n"})
+        self.reviewed = self.origin.head
+        self.origin.git("switch", "-q", "parent")
+        self.origin.git("merge", "-q", "--no-edit", "child")
+        self.merge_parent({"parent.txt": "2\n"}, merged_at="2026-12-10T10:00:00Z")
+        self.origin.git("reset", "-q", "--hard", "main")
+        self.origin.commit({"child.txt": "1\n", "kept.txt": "same\n"}, "Child, rebased")
+        self.assertIn("dropped.txt", self.files_once_moved(self.MOVED))
+
+    def test_the_child_got_main_before_more_of_its_parent(self) -> None:
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"other.txt": "main\n"})
+        self.origin.git("switch", "-q", "child")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.origin.git("switch", "-q", "parent")
+        self.origin.commit({"parent.txt": "2\n"})
+        self.origin.git("switch", "-q", "child")
+        self.origin.git("merge", "-q", "--no-edit", "parent")
+        self.merge_parent({"parent.txt": "2\n"})
+        self.assertEqual(self.files_once_moved(self.MOVED), [])
+
+    def test_a_file_the_child_deleted_looks_renamed_to_one_its_parent_added(self) -> None:
+        text = "".join(f"{n}\n" for n in range(20))
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"old.txt": text})
+        for branch, below in (("parent", "main"), ("child", "parent")):
+            self.origin.git("switch", "-q", branch)
+            self.origin.git("rebase", "-q", below)
+        self.reviewed = self.origin.head
+        self.origin.git("switch", "-q", "parent")
+        self.origin.commit({"copy.txt": text + "more\n"})
+        self.origin.git("switch", "-q", "child")
+        self.origin.git("merge", "-q", "--no-edit", "parent")
+        self.origin.commit({"old.txt": None})
+        self.merge_parent({"parent.txt": "1\n", "copy.txt": text + "more\n"})
+        self.assertEqual(self.files_once_moved(self.MOVED), ["copy.txt"])  # Which says that it was old.txt.
+
+    def test_the_parent_was_merged_into_another_branch_than_the_child_moved_to(self) -> None:
+        self.origin.git("switch", "-q", "parent")
+        self.origin.commit({"parent.txt": "2\n"})
+        self.origin.git("branch", "develop", "main")
+        self.origin.git("switch", "-q", "child")
+        self.origin.git("merge", "-q", "--no-edit", "parent")
+        self.merge_parent({"parent.txt": "2\n"}, into="develop")
+        self.assertEqual(self.files_once_moved(self.MOVED), ["parent.txt"])  # It is a part of the child there.
+
+    def test_others_were_merged_from_branches_of_the_parents_name(self) -> None:
+        self.merge_changed_parent()
+        main = self.origin.git("rev-parse", "main~")
+        self.add_pull(3, main, None, headRefName="parent", state="MERGED", mergedAt="2026-12-09T10:00:03Z", mergeCommit={"oid": main}, isCrossRepository=True)
+        self.add_pull(4, main, None, headRefName="parent", state="MERGED", mergedAt="2026-12-01T10:00:00Z", mergeCommit={"oid": main})
+        self.origin.git("rebase", "-q", "--onto", "main", self.parents[0])
+        self.assertEqual(self.files_once_moved(self.MOVED), [])
+
+    def test_github_does_not_say_what_was_merged_from_the_parents_branch(self) -> None:
+        self.merge_changed_parent()
+        self.origin.git("rebase", "-q", "--onto", "main", self.parents[0])
+        self.github.unreadable = "merged-from.graphql"
+        self.assertEqual(self.files_once_moved(self.MOVED), ["parent.txt"])
+        self.github.unreadable = None
+        self.assertEqual(self.files_shown(), [])
+        self.github.nodes[1]["state"] = "CLOSED"
+        self.assertEqual(self.files_shown(), ["parent.txt"])
+
 
 class OwnCloneTests(ReviewCase):
     """Reviews of repositories you have no full clone of."""

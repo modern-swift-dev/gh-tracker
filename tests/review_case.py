@@ -172,6 +172,9 @@ class GitHub(Gh):
             if number not in self.details:
                 raise FetchError(f"Could not resolve to a PullRequest with the number of {number}.")
             return _answer({"repository": {"pullRequest": self.details[number]}})
+        if variables["query"].endswith("merged-from.graphql"):
+            merged = [node for _, node in sorted(self.nodes.items(), reverse=True) if node["state"] == "MERGED" and node["headRefName"] == variables["branch"]]
+            return _answer({"repository": {"pullRequests": {"nodes": [{name: node[name] for name in ("headRefOid", "mergedAt", "isCrossRepository", "mergeCommit")} for node in merged[:10]]}}})
         if variables["query"].endswith("checks.graphql"):
             return self._checks(int(variables["id"].removeprefix("PR_")), int(variables.get("after", "0")))
         if variables["query"].endswith("merge.graphql"):

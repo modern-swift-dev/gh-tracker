@@ -318,7 +318,7 @@ The whole diff is what opens. A line above it says how many commits there are, a
 
 `u` shows only what the pull request changed since you last reviewed it, from the commit you reviewed to its latest; `u` again goes back to the whole diff. The **unseen commits** on the list open it too, and its address ends with `?since=review`.
 
-It shows the files that the pull request doesn't change the way it did then. Those that only its base branch changed since, by a merge or a rebase, are left out, also when that branch was amended, like the one under it in a [stack](#stacks). After a force-push, the commit you reviewed is fetched by its hash. When GitHub no longer has it, the page says so and shows the whole diff.
+It shows the files that the pull request doesn't change the way it did then. Those that only its base branch changed since, by a merge or a rebase, are left out, also when that branch was amended, like the one under it in a [stack](#stacks), or when that one was merged, in whichever way, and the pull request moved to the branch it went into. It has to have moved then, not before: otherwise, or if GitHub doesn't say what was merged, that one's changes can show too. After a force-push, the commit you reviewed is fetched by its hash. When GitHub no longer has it, the page says so and shows the whole diff.
 
 ### Keys
 
@@ -515,6 +515,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/viewed.graphql`: the query of the files you marked as viewed on GitHub
 - `queries/checks.graphql`: the query of every check of one pull request, to re-run those that failed
 - `queries/merged-base.graphql`: the query of the merged PRs that others are still based on, apart because it can be slow
+- `queries/merged-from.graphql`: the query of the last PRs merged from a branch, to tell what a PR that was based on it changed itself
 - `queries/merge.graphql`: the query of how a pull request can be merged
 - `queries/sent.graphql`: the query of what you said last on a pull request, to find what was just sent when GitHub's answer is lost
 - `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed and deletes branches

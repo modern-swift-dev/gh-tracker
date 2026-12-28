@@ -18,7 +18,7 @@ from .git.diffs import ChangeKind, FileChange, Hunk, Line, Whitespace, changes, 
 from .git.history import Commit, commits, count_commits, has_commit, is_ancestor, merge_base, touched, writers
 from .git.lfs import LfsDownloads, lfs_address, lfs_pointers
 from .git.submodules import submodule_addresses
-from .model import Place, Side
+from .model import MergedPull, Place, Side
 from .moved import Move, moved_lines
 from .review import FileDiff, Folder, Found, ReviewedFile, Shown, SubmoduleUpdate, changes_differ, found_lines, in_reading_order, left_out, noise_of, with_gaps
 
@@ -106,10 +106,11 @@ class Diff:
             raise ReviewError("The commits picked are on two branches merged later, so nothing has the changes of both and no others.")
         return replace(self, shown=replace(self.shown, old=first.parents[0] if first.parents else self.shown.base, new=last.oid))
 
-    def since(self, commit: str | None, called: str, branch: str, dropped: Sequence[str]) -> Diff:
+    def since(self, commit: str | None, called: str, branch: str, dropped: Sequence[str], merged: Sequence[MergedPull]) -> Diff:
         """Narrowed to what the pull request changed since it was at `commit`, which an error calls `called`.
         `branch` is its base branch's latest commit, and `dropped` those it was at before each force-push: the pull
-        request started from one of them then, if not from an earlier one of the branch."""
+        request started from one of them then, if not from an earlier one of the branch. `merged` are those it was based
+        on before: they count once they are in the branch."""
         fetched = self._fetched(commit, called)
         # At once, then one by one when GitHub no longer has some. Without them, what only its base branch changed can show too.
         try:
@@ -119,7 +120,13 @@ class Diff:
                 with suppress(GitError):
                     self._clones.fetch_commits(self._clone, self._number, base)
         bases = (branch, *(base for base in dropped if has_commit(self._clone, base)))
-        return replace(self, shown=replace(self.shown, old=fetched, old_base=merge_base(self._clone, fetched, *bases)))
+        parents = []
+        for pull in merged:
+            if is_ancestor(self._clone, pull.merge_oid, branch):
+                with suppress(GitError):
+                    self._clones.fetch_commits(self._clone, self._number, pull.head_oid)
+                    parents.append(pull.head_oid)
+        return replace(self, shown=replace(self.shown, old=fetched, old_base=merge_base(self._clone, fetched, *bases), parents=tuple(parents)))
 
     def at(self, commit: str | None, called: str, base: str | None = None) -> Diff:
         """The whole diff when the pull request was at `commit`, which an error calls `called`. `base` is where it
@@ -307,13 +314,24 @@ def _moves(diff: Diff) -> dict[str, dict[Place, Move]]:
 
 @lru_cache(maxsize=16)
 def _changed_since(clone: Clone, shown: Shown, old_base: str) -> tuple[FileChange, ...]:
-    """The files that differ because the pull request changes them otherwise than it did, not because its base branch did."""
-    then, now = (changes(clone, base, commit, attributes=shown.base) for base, commit in ((old_base, shown.old), (shown.base, shown.new)))
+    """The files that differ because the pull request changes them otherwise than it did, not because its base branch
+    did, or one of the merged pull requests it was based on."""
+    files = _changed_between(clone, shown, old_base, shown.base)
+    for parent in shown.parents:
+        own = _changed_between(clone, shown, merge_base(clone, shown.old, old_base, parent), merge_base(clone, shown.new, shown.base, parent))
+        names = {name for file in own for name in (file.path, file.old_path)}  # Git can see other renames from there.
+        files = tuple(file for file in files if file.path in names or file.old_path in names)
+    return files
+
+
+def _changed_between(clone: Clone, shown: Shown, old_base: str, new_base: str) -> tuple[FileChange, ...]:
+    """The files that differ because what the pull request changes from `new_base` isn't what it changed from `old_base`."""
+    then, now = (changes(clone, base, commit, attributes=shown.base) for base, commit in ((old_base, shown.old), (new_base, shown.new)))
     by_path_then, by_path_now = ({file.path: file for file in files} for files in (then, now))
     names = frozenset(path for file in (*then, *now) for path in (file.path, file.old_path))
     differing = changes(clone, shown.old, shown.new, attributes=shown.base, among=names)
     hunks_then = hunks(clone, old_base, shown.old, [by_path_then[file.old_path] for file in differing if file.old_path in by_path_then])
-    hunks_now = hunks(clone, shown.base, shown.new, [by_path_now[file.path] for file in differing if file.path in by_path_now])
+    hunks_now = hunks(clone, new_base, shown.new, [by_path_now[file.path] for file in differing if file.path in by_path_now])
     return tuple(
         file for file in differing
         if changes_differ(by_path_then.get(file.old_path), by_path_now.get(file.path), hunks_then.get(file.old_path, ()), hunks_now.get(file.path, ()))

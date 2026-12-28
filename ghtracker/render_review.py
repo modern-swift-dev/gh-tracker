@@ -279,7 +279,7 @@ def render_diff(shown: Shown, arrangement: Arrangement, files: Sequence[Reviewed
 
 def _query(shown: Shown, arrangement: Arrangement) -> str:
     """What asks for a part of that diff."""
-    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + (f"&was={shown.old_base}" if shown.old_base else "")
+    query = f"base={shown.base}&old={shown.old}&new={shown.new}" + (f"&was={shown.old_base}" if shown.old_base else "") + "".join(f"&parent={parent}" for parent in shown.parents)
     query += (f"&hide={shown.whitespace.choices}" if shown.whitespace.chosen else "") + ("&whitespace=all" if shown.whitespace.is_all_shown else "")
     return query + ("&view=split" if arrangement.split else "") + ("&files=tree" if arrangement.tree else "")
 

@@ -27,7 +27,7 @@ from .github.command import FetchError
 from .github.details import DetailedPR, Details
 from .github.store import Store
 from .github.writes import NotDone, Refused, Unread, Writes
-from .model import PullRequest, PullRequestState, Side, Span, Thread, Verdict, ViewedState, failed_jobs, runs_of
+from .model import MergedPull, PullRequest, PullRequestState, Side, Span, Thread, Verdict, ViewedState, failed_jobs, runs_of
 from .placing import Placing
 from .render import review_path
 from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
@@ -181,7 +181,7 @@ class Reviews:
                 if since_review:
                     if review is None:
                         raise ReviewError("You haven’t reviewed this pull request.")
-                    diff = whole.since(review.commit_oid, "the commit you last reviewed", tips.base, self._dropped_bases(key, item))
+                    diff = whole.since(review.commit_oid, "the commit you last reviewed", tips.base, *self._old_bases(key, item))
                     strip = replace(strip, is_since_review=True)
                 elif picked:
                     narrowed = strip.pick(*picked)
@@ -515,15 +515,22 @@ class Reviews:
         cached = self._details.cached(key.repo, key.number)
         return cached if cached and cached.details.state is PullRequestState.MERGED else self._read(key)
 
-    def _dropped_bases(self, key: PullKey, item: TriagedPR) -> tuple[str, ...]:
-        """The commits its base branch was at before each force-push, as last read when GitHub can't say."""
+    def _old_bases(self, key: PullKey, item: TriagedPR) -> tuple[tuple[str, ...], tuple[MergedPull, ...]]:
+        """The commits its base branch was at before each force-push, and the merged pull requests it was based on. As last
+        read when GitHub can't say, and without those it can't say anything of."""
         detailed = self._details.cached(key.repo, key.number)
         if detailed is None or detailed.details.updated_at < item.pr.updated_at:
             try:
                 detailed = self._read(key)
             except ReviewError:
                 pass
-        return detailed.details.dropped_bases if detailed else ()
+        if detailed is None:
+            return (), ()
+        merged = []
+        for base in detailed.details.previous_bases:
+            with suppress(FetchError):
+                merged.append(self._details.merged_from(key.repo, base))
+        return detailed.details.dropped_bases, tuple(filter(None, merged))
 
     def _open(self, key: PullKey, shown: Shown) -> AbstractContextManager[Diff]:
         """Raises ReviewError, also for what fails while it is open."""

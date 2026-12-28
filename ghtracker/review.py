@@ -29,6 +29,7 @@ class Shown:
     new: str
     whitespace: WhitespaceView = WhitespaceView()
     old_base: str | None = None  # Where the pull request started when it was at `old`, to show what it changed since.
+    parents: tuple[str, ...] = ()  # The last commits of those it was based on that were merged since: what they changed isn't its own.
 
     @property
     def is_whole(self) -> bool:
