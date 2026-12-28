@@ -1038,6 +1038,39 @@ class SinceReviewTests(ReviewCase):
         self.assertEqual(self.files_since_review(), ["added.bin", "one.txt"])
         self.assertIn("Mode 100644 → 100755", file_part(self.diff(1, "?since=review"), "added.bin"))
 
+    def test_a_file_that_was_deleted_or_brought_back(self) -> None:
+        copied: Files = {"copied.txt": "".join(f"{n}\n" for n in range(20)), "copied.bin": b"\0" + bytes(range(100))}
+        renamed: Files = {"renamed.txt": "".join(f"line {n}\n" for n in range(20)), "renamed.bin": b"\0" + bytes(range(100, 200))}
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit(copied | renamed)
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        for kind in ("txt", "bin"):
+            self.origin.git("mv", f"renamed.{kind}", f"new-name.{kind}")
+        self.reviewed = self.origin.commit({"copy.txt": copied["copied.txt"], "copy.bin": copied["copied.bin"]})
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"base.txt": "c\n"})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.files_since_review(), [])
+        self.origin.commit({"copied.txt": None, "copied.bin": None} | renamed)
+        self.assertEqual(self.files_since_review(), ["copied.bin", "copied.txt", "renamed.bin", "renamed.txt"])
+
+    def test_an_edit_that_went_to_a_copy_of_the_file(self) -> None:
+        text = "".join(f"{n}\n" for n in range(20))
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"v1.txt": text})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.reviewed = self.origin.commit({"v1.txt": text + "edited\n"})
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"v2.txt": text})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.files_since_review(), [])
+        self.origin.commit({"v1.txt": None, "v2.txt": text + "edited\n"})
+        self.assertEqual(self.files_since_review(), ["v2.txt"])  # Which says that it was v1.txt.
+
     def files_since_review(self) -> list[str]:
         self.github.listed["review-requested:@me"].clear()
         self.review(self.origin.head)

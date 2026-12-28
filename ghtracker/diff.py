@@ -328,11 +328,13 @@ def _changed_between(clone: Clone, shown: Shown, old_base: str, new_base: str) -
     """The files that differ because what the pull request changes from `new_base` isn't what it changed from `old_base`."""
     then, now = (changes(clone, base, commit, attributes=shown.base) for base, commit in ((old_base, shown.old), (new_base, shown.new)))
     by_path_then, by_path_now = ({file.path: file for file in files} for files in (then, now))
-    names = frozenset(path for file in (*then, *now) for path in (file.path, file.old_path))
-    differing = changes(clone, shown.old, shown.new, attributes=shown.base, among=names)
+    names_then, names_now = (frozenset(path for file in files for path in (file.path, file.old_path)) for files in (then, now))
+    differing = changes(clone, shown.old, shown.new, attributes=shown.base, among=names_then | names_now)
     hunks_then = hunks(clone, old_base, shown.old, [by_path_then[file.old_path] for file in differing if file.old_path in by_path_then])
     hunks_now = hunks(clone, new_base, shown.new, [by_path_now[file.path] for file in differing if file.path in by_path_now])
     return tuple(
         file for file in differing
-        if changes_differ(by_path_then.get(file.old_path), by_path_now.get(file.path), hunks_then.get(file.old_path, ()), hunks_now.get(file.path, ()))
+        # Git can pair two files as a rename: one that the pull request had deleted and is back, or one that it deletes now.
+        if (file.path != file.old_path and (file.path in names_then or file.old_path in names_now))
+        or changes_differ(by_path_then.get(file.old_path), by_path_now.get(file.path), hunks_then.get(file.old_path, ()), hunks_now.get(file.path, ()))
     )

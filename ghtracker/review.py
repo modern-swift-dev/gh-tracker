@@ -71,7 +71,7 @@ def changes_differ(then: FileChange | None, now: FileChange | None, hunks_then: 
     """Whether what a pull request does to a file isn't what it once did, wherever in the file that is: its base branch
     can have changed the rest, its mode, or the name of a file that the pull request doesn't add or rename."""
     if then is None or now is None:
-        return then is not now
+        return True  # Even when both are: in one of them, it was deleted or renamed under one of its names.
     if then.path != now.path and {then.kind, now.kind} & {ChangeKind.ADDED, ChangeKind.RENAMED}:
         return True
     if then.is_binary or now.is_binary or then.is_submodule or now.is_submodule:
