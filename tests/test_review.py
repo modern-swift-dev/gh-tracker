@@ -1017,6 +1017,27 @@ class SinceReviewTests(ReviewCase):
         self.origin.commit({})
         self.assertEqual(self.files_since_review(), ["added-too.bin", "added-too.txt", "back.bin", "kept-name.bin", "moved-too.txt"])
 
+    def make_executable(self, *names: str) -> None:
+        for name in names:
+            (self.origin.path / name).chmod(0o755)
+        self.origin.commit({})
+
+    def test_a_file_that_became_executable(self) -> None:
+        files: Files = {"tool.bin": b"\0\1", "tool.txt": "1\n"}
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit(files)
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.reviewed = self.origin.commit({"tool.bin": b"\0\2", "tool.txt": "1\n2\n", "added.bin": b"\0\3"})
+        self.origin.git("switch", "-q", "main")
+        self.make_executable("tool.bin", "tool.txt")
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.files_since_review(), [])  # Only the base branch did it.
+        self.make_executable("added.bin", "one.txt")
+        self.assertEqual(self.files_since_review(), ["added.bin", "one.txt"])
+        self.assertIn("Mode 100644 → 100755", file_part(self.diff(1, "?since=review"), "added.bin"))
+
     def files_since_review(self) -> list[str]:
         self.github.listed["review-requested:@me"].clear()
         self.review(self.origin.head)
