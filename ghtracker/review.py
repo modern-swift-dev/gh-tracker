@@ -74,6 +74,10 @@ def changes_differ(then: FileChange | None, now: FileChange | None, hunks_then: 
         return True  # Even when both are: in one of them, it was deleted or renamed under one of its names.
     if then.path != now.path and {then.kind, now.kind} & {ChangeKind.ADDED, ChangeKind.RENAMED}:
         return True
+    if then.kind is now.kind is ChangeKind.RENAMED and then.old_path != now.old_path:
+        return True
+    if then.old_oid == now.old_oid and then.new_oid != now.new_oid:
+        return True  # The base branch didn't change it: even lines that only moved are the pull request's.
     if then.is_binary or now.is_binary or then.is_submodule or now.is_submodule:
         return (then.new_oid, _given_mode(then)) != (now.new_oid, _given_mode(now))
     return (then.kind, _given_mode(then), _changed_lines(hunks_then)) != (now.kind, _given_mode(now), _changed_lines(hunks_now))

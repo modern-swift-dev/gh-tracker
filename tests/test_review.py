@@ -1071,6 +1071,35 @@ class SinceReviewTests(ReviewCase):
         self.origin.commit({"v1.txt": None, "v2.txt": text + "edited\n"})
         self.assertEqual(self.files_since_review(), ["v2.txt"])  # Which says that it was v1.txt.
 
+    def test_lines_that_only_moved(self) -> None:
+        lines = [f"{n}\n" for n in range(20)]
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"own.txt": "".join(lines), "both.txt": "".join(lines)})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.reviewed = self.origin.commit({name: "".join([*lines[:15], "added\n", *lines[15:]]) for name in ("own.txt", "both.txt")})
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit({"both.txt": "".join(["base\n", *lines])})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.files_since_review(), [])
+        self.origin.commit({"own.txt": "".join([*lines[:4], "added\n", *lines[4:]])})
+        self.assertEqual(self.files_since_review(), ["own.txt"])
+
+    def test_a_file_renamed_from_another_one(self) -> None:
+        first: Files = {"first.txt": "".join(f"{n}\n" for n in range(20)), "first.bin": b"\0" + bytes(range(100))}
+        self.origin.git("switch", "-q", "main")
+        self.origin.commit(first | {"second.txt": "".join(f"line {n}\n" for n in range(20)), "second.bin": b"\0" + bytes(range(100, 200))})
+        self.origin.git("switch", "-q", "feature")
+        self.origin.git("merge", "-q", "--no-edit", "main")
+        for kind in ("txt", "bin"):
+            self.origin.git("mv", f"first.{kind}", f"icon.{kind}")
+        self.reviewed = self.origin.commit({})
+        for kind in ("txt", "bin"):
+            self.origin.git("mv", "-f", f"second.{kind}", f"icon.{kind}")
+        self.origin.commit(first)
+        self.assertLessEqual({"icon.bin", "icon.txt"}, {*self.files_since_review()})
+
     def files_since_review(self) -> list[str]:
         self.github.listed["review-requested:@me"].clear()
         self.review(self.origin.head)
