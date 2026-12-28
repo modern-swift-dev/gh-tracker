@@ -964,12 +964,22 @@ class ReviewUiCase(UiCase, DraftCase):
         self.github.discuss(7, 100, "bob", "Why?")
 
     def review(self) -> Page:
-        page = self.open("/review/acme/app/7")
-        expect(page.locator(".file .thread")).to_be_visible()  # Everything was read.
+        page = self.open("about:blank")
+        with page.expect_response("**/drafts?base=*") as saved:  # What you type before that is saved at once, or not taken yet.
+            page.goto("/review/acme/app/7")
+        saved.value.finished()
+        page.wait_for_timeout(300)  # For the page to use it.
+        expect(page.locator(".file .thread")).to_be_visible()
         return page
 
     def texts(self) -> dict[str, Any]:
         return dict(self.drafts()["texts"])
+
+    def assert_soon_saved(self, texts: dict[str, Any]) -> None:
+        deadline = time.monotonic() + 10
+        while self.texts() != texts and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.texts(), texts)
 
     def reply(self, page: Page, text: str) -> tuple[Locator, Locator]:
         """Writes it in the thread. Returns the thread and where it was written."""
@@ -1040,19 +1050,13 @@ class ReviewTests(ReviewUiCase):
         self.assertEqual(file.read_text(), "{")
 
     def test_what_you_type_is_saved_when_you_leave_the_page(self) -> None:
-        page = self.open("about:blank")
-        with page.expect_response("**/drafts?base=*"):  # What you type before that is saved at once.
-            page.goto("/review/acme/app/7")
-        page.wait_for_timeout(300)  # For the page to use it.
+        page = self.review()
         page.clock.install()
         page.clock.pause_at(datetime.now() + timedelta(minutes=1))  # It isn't saved by itself.
         page.locator("#general textarea").fill("Nice")
         self.assertEqual(self.texts(), {})
         page.goto("about:blank")
-        deadline = time.monotonic() + 10
-        while not self.texts() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertEqual(self.texts(), {"comment": "Nice"})
+        self.assert_soon_saved({"comment": "Nice"})
 
     def test_without_gh_tracker_a_button_can_be_used_again(self) -> None:
         page = self.review()
@@ -1316,8 +1320,9 @@ class SavingTests(ReviewUiCase):
         page.locator(".draft textarea").press_sequentially("One comment, typed slowly", delay=60)
         expect(page.locator(".draft .saved")).to_have_text(SAVED)
         page.locator("#general textarea").press_sequentially("Another one", delay=60)
+        self.assert_soon_saved({"comment": "Another one"})  # The start of it can be saved first.
         expect(page.locator("#general .saved")).to_have_text(SAVED)
-        self.assertEqual((self.bodies(), self.texts()), (["One comment, typed slowly"], {"comment": "Another one"}))
+        self.assertEqual(self.bodies(), ["One comment, typed slowly"])
 
     def test_deleting_without_gh_tracker(self) -> None:
         self.write("Delete me")
@@ -1366,7 +1371,7 @@ class SavingTests(ReviewUiCase):
             route.continue_()
         expect(page.locator(".file .thread")).to_be_visible()
         expect(area).to_have_value("Yesterday’s text, and today’s")
-        self.assertEqual(self.texts(), {"comment": "Yesterday’s text, and today’s"})
+        self.assert_soon_saved({"comment": "Yesterday’s text, and today’s"})
 
     def test_nothing_can_be_typed_before_what_was_saved_is_known(self) -> None:
         self.save("comment", "Yesterday’s text")
@@ -1554,7 +1559,8 @@ class PlaceTests(ReviewUiCase):
         expect(page.locator(".draft.lost")).to_have_count(1)
         self.number(page, 11).click()
         page.keyboard.press("c")
-        page.keyboard.type("New one")
+        expect(page.locator(".draft:not(.lost) textarea")).to_be_focused()
+        page.locator(".draft:not(.lost) textarea").fill("New one")
         expect(page.locator(".draft:not(.lost) .saved")).to_have_text(SAVED)
         self.assertEqual(self.bodies(), ["Old remark", "New one"])
 
