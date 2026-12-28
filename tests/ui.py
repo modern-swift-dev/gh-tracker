@@ -1040,7 +1040,10 @@ class ReviewTests(ReviewUiCase):
         self.assertEqual(file.read_text(), "{")
 
     def test_what_you_type_is_saved_when_you_leave_the_page(self) -> None:
-        page = self.review()
+        page = self.open("about:blank")
+        with page.expect_response("**/drafts?base=*"):  # What you type before that is saved at once.
+            page.goto("/review/acme/app/7")
+        page.wait_for_timeout(300)  # For the page to use it.
         page.clock.install()
         page.clock.pause_at(datetime.now() + timedelta(minutes=1))  # It isn't saved by itself.
         page.locator("#general textarea").fill("Nice")
