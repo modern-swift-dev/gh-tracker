@@ -233,15 +233,30 @@ Bots' comments don't bring it back, nor do your own, nor a comment that was answ
 
 ### Notifications
 
-While the server runs, macOS notifies you when a PR newly needs you, even with no page open: it entered a section that asks something of you, such as **Review requested** or **Checks failing**, or it was in one already and got a comment waiting for you, a review or a review request, or moved to **Checks failing** or **Ready to merge**. More commits alone don't count, even when checks fail again.
+While the server runs, macOS notifies you when a PR or an issue newly needs you, even with no page open.
 
-- **One per fetch:** for one PR, it gives its title and the reason, and a click opens its review page. For several, it says how many need you and names them, and a click opens the list.
-- **The same PRs as the page,** with its default period and no filter. A snoozed PR is silent until it comes back by itself.
-- **What you do here is silent,** but what happened before it, what others say meanwhile and what comes of it later aren't: checks that failed before your comment, or that fail after your re-run, do notify, as they do after your push. What happened before is only lost when GitHub can't be read right before you act, which is tried twice.
-- **After you re-run a single job on GitHub's site,** another job of that run that had failed too can notify you while yours still runs. Nothing does then when yours fails. The same goes for a failure from right before any re-run that GitHub still shows after it.
-- **While GitHub works out whether a PR can be merged,** the sections it may only go through are silent, and so is what that alone explains once it's known, or what comes of your merging or changing a base branch. Anything else notifies at once.
+- **One per fetch,** for PRs and issues together: for one, it gives its title and the reason, and a click opens its page here. For several, it says how many need you and names them, and a click opens the view that has them, or **My PRs** when they are in several.
+- **The same ones as the page,** with its default period and no filter. A snoozed one is silent until it comes back by itself.
+- **What you do here is silent,** but what happened before it, what others say meanwhile and what comes of it later aren't.
 - **What was there already is silent** when the comment after it is deleted, or the repository renamed.
 - **The first fetch after a start is silent:** it only shows where things stand.
+
+A PR newly needs you when it enters a section that asks something of you, such as **Review requested** or **Checks failing**, or is in one already and gets a comment waiting for you, a review or a review request, or moves to **Checks failing** or **Ready to merge**. More commits alone don't count, even when checks fail again.
+
+- **Checks that failed before your comment,** or that fail after your re-run, do notify, as they do after your push. What happened before is only lost when GitHub can't be read right before you act, which is tried twice.
+- **After you re-run a single job on GitHub's site,** another job of that run that had failed too can notify you while yours still runs. Nothing does then when yours fails. The same goes for a failure from right before any re-run that GitHub still shows after it.
+- **While GitHub works out whether a PR can be merged,** the sections it may only go through are silent, and so is what that alone explains once it's known, or what comes of your merging or changing a base branch. Anything else notifies at once.
+
+An issue newly needs you when:
+
+- it enters a section that asks something of you, or moves to another one. This counts for what was opened or labelled with your login too, as that can be an agent. **Ready for agents** never notifies.
+- it gets a comment [waiting for you](#comments-that-wait-for-you).
+- it is in **Ready for you** and its last open blocker closes.
+
+A comment that is deleted, or shows again, doesn't count. Neither does an issue that stops waiting for your reply and is then where it already was without the comment. A [parent issue](#parent-issues) that is only a header is silent.
+
+- **The first fetch of your repositories' issues is silent,** and so is the first of those elsewhere: the two are fetched apart.
+- **Issues that GitHub refused from the start are silent once it gives them,** such as those of a repository it never let gh-tracker read. Those it refuses later stay as last fetched, and only what changed about them notifies.
 
 A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac when the server first starts, which takes Apple's developer tools, and again when it changes. macOS then asks once whether gh-tracker may send you notifications: closing that question counts as a no, which you can change in **System Settings > Notifications > gh-tracker**. It only ever opens pages of this server.
 
@@ -662,8 +677,9 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/unreadable.py`: why one of your files can't be read
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
 - `ghtracker/snooze.py`: the PRs and issues you snoozed
-- `ghtracker/news.py`: what was said and asked on a PR already, to tell what is new
-- `ghtracker/watch.py`: notices the PRs that newly need you after a fetch
+- `ghtracker/news.py`: what was said and asked on a PR or an issue already, to tell what is new
+- `ghtracker/watch.py`: notices the PRs that newly need you after a fetch, and sends one notification for them and the issues
+- `ghtracker/issue_watch.py`: notices the issues that newly need you
 - `ghtracker/notifier.py` and `ghtracker/notifier/`: the app that shows notifications, and what compiles and starts it
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, groups stacks, and says what can be merged or re-run

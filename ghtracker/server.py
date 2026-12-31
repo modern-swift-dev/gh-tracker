@@ -35,7 +35,7 @@ from .github.command import FetchError, Gh
 from .github.details import Details
 from .github.issue import IsPullRequest, read_issue
 from .github.issue_writes import CloseReason, IssueWrites
-from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, parse as parse_issues
+from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues
 from .github.merging import Merging
 from .github.store import Snapshot, Store
 from .github.writes import Writes
@@ -113,8 +113,8 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
     drafts = Drafts(drafts_dir)
     details = Details(store.gh, store, build_dir, config.long_lived_branches)
     snoozes = Snoozes(build_dir / "snoozed.json")
-    watch = Watch(store, snoozes, notifier.notify if notifier else lambda notification: None)
     issue_snoozes = IssueSnoozes(build_dir / "snoozed-issues.json")
+    watch = Watch(store, snoozes, issue_snoozes, notifier.notify if notifier else lambda notification: None)
     checks = Checks(store.gh)
     merging = Merging(store.gh, config.long_lived_branches)
     writes = Writes(store.gh, store, details, checks, merging, watch.acting_on)
@@ -406,15 +406,8 @@ def _view_drafts(all_drafts: Sequence[ItemDrafts], kind: DraftKind, listed: Sequ
 def _issues(app: App, viewer: str) -> FetchedIssues | None:
     """The issues as last fetched, with the snoozed ones set aside. None until a fetch of both downloads succeeds, unless
     the one that did found some: nothing can't be said to be all there is."""
-    fetched = app.issue_snoozes.apply(partial(_fetched_issues, app.store, viewer))
+    fetched = app.issue_snoozes.apply(partial(fetched_issues, app.store, viewer))
     return fetched if fetched.issues or fetched.is_complete else None
-
-
-def _fetched_issues(store: Store, viewer: str) -> FetchedIssues:
-    yours, elsewhere = store.saved(YOUR_ISSUES), store.saved(ISSUES_ELSEWHERE)
-    issues = triage_issues(parse_issues(yours.content) if yours else (), viewer, parse_issues(elsewhere.content) if elsewhere else ())
-    fetched_at = min((saved.fetched_at for saved in (yours, elsewhere) if saved), default=None)
-    return FetchedIssues(tuple(issues), fetched_at, bool(yours and elsewhere))
 
 
 def _keeping_snoozed(store: Store, snoozes: IssueSnoozes, issue_id: str, read: Callable[[], IssueRead]) -> AbstractContextManager[None]:
@@ -425,7 +418,7 @@ def _keeping_snoozed(store: Store, snoozes: IssueSnoozes, issue_id: str, read: C
 def _triaged_now(store: Store, read: IssueRead) -> TriagedIssue:
     """As the list has it, or else, being closed, as it was just read."""
     viewer = store.snapshot().viewer
-    if listed := next((item for item in _fetched_issues(store, viewer).issues if item.issue.id == read.id), None):
+    if listed := next((item for item in fetched_issues(store, viewer).issues if item.issue.id == read.id), None):
         return listed
     issue = parse_issue(read.node)
     return triage_issues((issue,) if read.is_yours else (), viewer, () if read.is_yours else (issue,))[0]
@@ -679,7 +672,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             of_issue = {"/snooze": self._snooze_issue, "/wake": self._wake_issue}.get(self.path)
             if of_issue and app.store.has_cache():
-                fetched = _fetched_issues(app.store, app.store.snapshot().viewer)
+                fetched = fetched_issues(app.store, app.store.snapshot().viewer)
                 if fetched_issue := next((one for one in fetched.issues if one.issue.url == url), None):
                     of_issue(fetched_issue, fetched, request)
                     return
@@ -810,7 +803,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             page."""
 
             def prepare() -> tuple[Subject, Path]:
-                issues = _fetched_issues(app.store, app.store.snapshot().viewer).issues if app.store.has_cache() else ()
+                issues = fetched_issues(app.store, app.store.snapshot().viewer).issues if app.store.has_cache() else ()
                 listed = next((item for item in issues if item.issue.url == url), None)
                 if listed:
                     subject = Subject.of_issue(listed.issue, listed.section.title)
@@ -870,12 +863,14 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except ValueError:
                 self._stale()
                 return
-            app.issue_snoozes.snooze(item, shown, fetched)
+            with app.watch.acting_on([item.issue.id]):
+                app.issue_snoozes.snooze(item, shown, fetched)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 
         def _wake_issue(self, item: TriagedIssue, fetched: FetchedIssues, request: dict[str, Any]) -> None:
-            app.issue_snoozes.wake(item)
+            with app.watch.acting_on([item.issue.id]):
+                app.issue_snoozes.wake(item)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 

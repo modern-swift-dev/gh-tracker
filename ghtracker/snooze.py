@@ -79,7 +79,7 @@ class SnoozedIssue:
     @classmethod
     def of(cls, item: TriagedIssue) -> SnoozedIssue:
         waited = {IssueSection.AWAITING_REPLY} if item.pending_comments else set()
-        return cls(frozenset(waited | {item.section_without_comments}), Seen.of(_events(item)), item.is_blocked)
+        return cls(frozenset(waited | {item.section_without_comments}), Seen.of(comment_events(item)), item.is_blocked)
 
     @classmethod
     def read(cls, saved: Any) -> SnoozedIssue:
@@ -99,7 +99,7 @@ class SnoozedIssue:
         section that needs you, or no open blocker where there was one."""
         nothing_waited = IssueSection.AWAITING_REPLY not in self.sections
         # One that is older than those read then was there, though its name wasn't seen.
-        if any(event.is_for_you and (not self.seen.has(event) or nothing_waited and event.name in self.seen.names) for event in _events(item)):
+        if any(event.is_for_you and (not self.seen.has(event) or nothing_waited and event.name in self.seen.names) for event in comment_events(item)):
             return None
         section = item.section_without_comments
         if section.needs_you and section not in self.sections or self.blocked and not item.is_blocked:
@@ -109,12 +109,12 @@ class SnoozedIssue:
     def accepting(self, before: TriagedIssue, after: TriagedIssue) -> SnoozedIssue:
         """Once you changed it: the section and blocked state it has now are accepted, and so is what waits only because of
         what you did. A comment that wasn't there before you did isn't."""
-        there = {event.name for event in _events(before)} | {""}  # The description, which has that name, always was.
+        there = {event.name for event in comment_events(before)} | {""}  # The description, which has that name, always was.
         now = SnoozedIssue.of(after)
-        return SnoozedIssue(self.sections | now.sections, self.seen | Seen.of(event for event in _events(after) if event.name in there), now.blocked)
+        return SnoozedIssue(self.sections | now.sections, self.seen | Seen.of(event for event in comment_events(after) if event.name in there), now.blocked)
 
 
-def _events(item: TriagedIssue) -> list[Event]:
+def comment_events(item: TriagedIssue) -> list[Event]:
     """The comments read there, and the description when it waits for you."""
     issue = item.issue
     waiting = {comment.url for comment in item.pending_comments}

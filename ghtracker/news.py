@@ -1,4 +1,4 @@
-"""What was said and asked on a pull request already, to tell what is new."""
+"""What was said and asked on a pull request or an issue already, to tell what is new, and what is then told."""
 
 from __future__ import annotations
 
@@ -6,12 +6,24 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from .triage import Event
+from .triage import Event, View
+
+
+@dataclass(frozen=True)
+class News:
+    """One pull request or issue that newly needs you, as a notification tells it."""
+
+    title: str
+    reason: str
+    repo: str
+    number: int
+    path: str  # Its page, on this server.
+    view: View
 
 
 @dataclass(frozen=True)
 class Seen:
-    """The events there were on a pull request."""
+    """The events there were on a pull request or an issue."""
 
     names: frozenset[str]
     last: Mapping[str, datetime]  # When the last one was, in each place.

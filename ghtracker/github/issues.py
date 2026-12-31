@@ -13,10 +13,10 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any
 
-from ..issues import Issue, parse_issue
+from ..issues import FetchedIssues, Issue, parse_issue, triage_issues
 from ..triage import FollowWindow
 from .command import UNREADABLE, FetchError, Gh, incomplete, joined, unreadable
-from .store import Amendment, Download, Fetched
+from .store import Amendment, Download, Fetched, Store
 
 _PAGE = 100  # As queries/issues.graphql reads them.
 _AT_ONCE = 4  # Repositories read at the same time.
@@ -44,6 +44,29 @@ class _Repository:
     name: str  # `owner/name`.
     is_yours: bool  # You administer it.
     open_issues: int
+
+
+@dataclass(frozen=True)
+class Coverage:
+    """What a download says, in its file, of what GitHub refused it: what shows up once it doesn't may not be new. A
+    file saved before it said that says nothing."""
+
+    read: frozenset[str] = frozenset()  # The repositories it has ever read issues of; yours without an open one too.
+    unread: frozenset[str] = frozenset()  # Those of yours it refused, and that were never read.
+    unnamed: int = 0  # How much more it refused without saying of which repository.
+
+    def saved(self) -> dict[str, Any]:
+        return {"read": sorted(self.read), "unread": sorted(self.unread), "unnamed": self.unnamed}
+
+    def hid(self, repo: str, now: Coverage) -> bool:
+        """Whether an issue of that repository that is there `now`, and wasn't, may have been all along."""
+        return repo in self.unread or now.unnamed < self.unnamed and repo not in self.read
+
+
+def coverage(content: bytes) -> Coverage:
+    """Of what a fetch saves."""
+    saved = json.loads(content)
+    return Coverage(frozenset(saved.get("read", ())), frozenset(saved.get("unread", ())), saved.get("unnamed", 0))
 
 
 @dataclass(frozen=True)
@@ -82,16 +105,17 @@ def putting(issue: IssueRead, *, is_commented: bool, is_added: bool) -> Amendmen
             says = "youCommented" in before or is_commented
             return issue.node | ({"youCommented": is_commented or before["youCommented"]} if says else {})
 
-        saved = {download: _saved(content) for download, content in files.items() if download in (YOUR_ISSUES, ISSUES_ELSEWHERE)}
-        is_found = any(node["id"] == issue.id for nodes in saved.values() for node in nodes)
+        saved = {download: json.loads(content) for download, content in files.items() if download in (YOUR_ISSUES, ISSUES_ELSEWHERE)}
+        is_found = any(node["id"] == issue.id for data in saved.values() for node in data["issues"])
         where = YOUR_ISSUES if issue.is_yours else ISSUES_ELSEWHERE
         after = dict(files)
-        for download, nodes in saved.items():
+        for download, data in saved.items():
+            nodes = data["issues"]
             then = [now(node) if node["id"] == issue.id else node for node in nodes if node["id"] != issue.id or issue.is_open]
             if issue.is_open and is_added and not is_found and download == where:
                 then.append(now({}))
             if then != nodes:
-                after[download] = json.dumps({"issues": then}).encode()
+                after[download] = json.dumps(data | {"issues": then}).encode()
         return after
 
     return put
@@ -100,6 +124,14 @@ def putting(issue: IssueRead, *, is_commented: bool, is_added: bool) -> Amendmen
 def parse(content: bytes) -> tuple[Issue, ...]:
     """Reads what a fetch saves."""
     return tuple(map(parse_issue, json.loads(content)["issues"]))
+
+
+def fetched_issues(store: Store, viewer: str) -> FetchedIssues:
+    """Both downloads' issues as last saved, sorted for `viewer`."""
+    yours, elsewhere = store.saved(YOUR_ISSUES), store.saved(ISSUES_ELSEWHERE)
+    issues = triage_issues(parse(yours.content) if yours else (), viewer, parse(elsewhere.content) if elsewhere else ())
+    fetched_at = min((saved.fetched_at for saved in (yours, elsewhere) if saved), default=None)
+    return FetchedIssues(tuple(issues), fetched_at, bool(yours and elsewhere))
 
 
 def _fetch(gh: Gh, before: bytes | None) -> Fetched:
@@ -115,6 +147,9 @@ def _fetch(gh: Gh, before: bytes | None) -> Fetched:
     nodes: list[dict[str, Any]] = []
     refused: dict[str, list[str]] = {}  # The repositories refused, by why.
     failed = 0
+    previous = coverage(before) if before else Coverage()
+    has_read = previous.read | kept.keys() | {repository.name for repository in repositories if repository.is_yours and not repository.open_issues}
+    nothing_of: set[str] = set()  # Those refused without an issue.
     for name, future in reads:
         try:
             read, problems = future.result()
@@ -122,6 +157,10 @@ def _fetch(gh: Gh, before: bytes | None) -> Fetched:
             read, problems, failed = [], [str(error)], failed + 1
         except UNREADABLE as error:
             read, problems, failed = [], [str(unreadable(error))], failed + 1
+        if read or not problems:
+            has_read |= {name}
+        else:
+            nothing_of.add(name)
         if problems:  # GitHub doesn't say which issues it left out.
             found = {node["id"] for node in read}
             read += [node for node in kept.get(name, []) if node["id"] not in found]
@@ -132,9 +171,12 @@ def _fetch(gh: Gh, before: bytes | None) -> Fetched:
         listed = {repository.name for repository in repositories}
         nodes += [node for name, cached in kept.items() if name not in listed for node in cached]
     messages = [f"{_named(names)}: {reason}" for reason, names in refused.items()] + list_problems
-    if yours and failed == len(yours):
+    unread = (previous.unread | nothing_of) - has_read
+    # With nothing read, the file is saved again only to record one more unread repository.
+    if yours and failed == len(yours) and (before is None or unread <= previous.unread):
         raise FetchError(joined(messages) or "")
-    return Fetched(json.dumps({"issues": nodes}).encode(), joined(messages))
+    now = Coverage(has_read, unread, len(list_problems))
+    return Fetched(json.dumps({"issues": nodes} | now.saved()).encode(), joined(messages))
 
 
 def _fetch_elsewhere(gh: Gh, before: bytes | None) -> Fetched:
@@ -142,13 +184,15 @@ def _fetch_elsewhere(gh: Gh, before: bytes | None) -> Fetched:
     repositories you own are left to YOUR_ISSUES, as they would fill up the search's 1,000 results. What GitHub refuses
     is kept as last fetched. Raises FetchError."""
     previous = _saved(before)
+    has_read = coverage(before).read if before else frozenset()
     since = (datetime.now(UTC) - timedelta(days=FollowWindow.widest())).date().isoformat()
     nodes, problems = _search(gh, _Operation.INVOLVED, f"{_SEARCH} involves:@me -user:@me updated:>={since}")
     if problems:  # GitHub doesn't say which issues it left out.
         found = {node["id"] for node in nodes}
         nodes += [node for node in previous if node["id"] not in found]
+    now = Coverage(has_read | {node["repository"]["nameWithOwner"] for node in nodes}, unnamed=len(problems))
     problems += _mark_commented(gh, nodes, previous)
-    return Fetched(json.dumps({"issues": nodes}).encode(), joined(problems))
+    return Fetched(json.dumps({"issues": nodes} | now.saved()).encode(), joined(problems))
 
 
 def _saved(content: bytes | None) -> list[dict[str, Any]]:

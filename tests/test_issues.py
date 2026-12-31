@@ -1535,6 +1535,16 @@ class ReadAgainTests(AnswerCase):
         self.assertEqual(self.act("comment", 2, "other/tool", body="Me too", was=[""], title="")[0], 200)
         self.assertEqual(self.cached(ISSUES_ELSEWHERE), [("other/tool", 2)])
 
+    def test_the_file_still_says_what_was_refused(self) -> None:
+        self.add_issue(1, repo="acme/lib")
+        self.github.refused_repositories["acme/lib"] = SAML
+        self.store.refresh()
+        self.act("comment", body="Me too", was=[""], title="")
+        saved = self.store.saved(YOUR_ISSUES)
+        assert saved is not None
+        said = json.loads(saved.content)
+        self.assertEqual((said["read"], said["unread"], said["unnamed"]), (["acme/app"], ["acme/lib"], 0))
+
     def test_one_is_not_added_when_nothing_was_done(self) -> None:
         self.add_involving_issue(2)
         found = self.github.involving.pop()

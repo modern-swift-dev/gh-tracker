@@ -1,4 +1,5 @@
-"""Notices the pull requests that newly need you after each fetch, for notifications."""
+"""Notices the pull requests that newly need you after each fetch, and with issue_watch.py the issues, for one
+notification."""
 
 from __future__ import annotations
 
@@ -10,9 +11,10 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from .github.store import Snapshot, Store
+from .issue_watch import IssueWatch
 from .model import Job, ReviewDecision, ReviewRequest, ReviewState, RollupState, StackedOn, failed_jobs
-from .news import Seen
-from .snooze import Snoozes
+from .news import News, Seen
+from .snooze import IssueSnoozes, Snoozes
 from .triage import Event, EventKind, FollowWindow, Lane, Reasons, Role, TriagedPR, View, review_path, within_window
 
 _OUTCOMES = (Lane.CHECKS_FAILING, Lane.READY_TO_MERGE)  # Of a push or a re-run: news even about one that already needed you.
@@ -125,21 +127,16 @@ class _Known:
         return any(times > before.get(run, times) for run, times in now.times_failed().items())
 
 
-@dataclass(frozen=True)
-class _News:
-    item: TriagedPR
-    reason: str
-
-
 class Watch:
     """Compares what each pull request asks of you with the last time. Pull requests are first seen in silence when their
-    search had no answer before: at the first fetch after a start, say."""
+    search had no answer before: at the first fetch after a start, say. IssueWatch does the same for issues."""
 
-    def __init__(self, store: Store, snoozes: Snoozes, notify: Callable[[Notification], None]) -> None:
+    def __init__(self, store: Store, snoozes: Snoozes, issue_snoozes: IssueSnoozes, notify: Callable[[Notification], None]) -> None:
         self._store = store
         self._snoozes = snoozes
         self._notify = notify
         self._lock = threading.Lock()  # Guards the fields below.
+        self._issues = IssueWatch(store, issue_snoozes)
         self._known: dict[str, _Known] = {}  # By GitHub's id, as every pull request here: it stays when the repository is renamed.
         self._searched: frozenset[Role] = frozenset()  # The searches that answered.
         self._acting: Counter[str] = Counter()  # Those you are acting on now.
@@ -157,11 +154,14 @@ class Watch:
 
     @contextmanager
     def acting_on(self, ids: Collection[str], decides_merging: bool = False) -> Iterator[None]:
-        """What you do to those pull requests meanwhile isn't news to you, but what comes of it later is, and so is what
-        they were already when you began. `decides_merging` when it changes whether they can be merged: what GitHub works
-        out then comes of it too."""
+        """What you do to those pull requests or issues meanwhile isn't news to you, but what comes of it later is, and so
+        is what they were already when you began. `decides_merging` when it changes whether pull requests can be merged:
+        what GitHub works out then comes of it too."""
         with self._lock:
-            self._began |= {item.pr.id: _Known.of(item, is_shown) for item, is_shown in self._shown(self._read()) if item.pr.id in ids and not self._acting[item.pr.id]}
+            if self._store.has_cache():  # An issue's page works without.
+                snapshot, new = self._read(), [id for id in ids if not self._acting[id]]
+                self._began |= {item.pr.id: _Known.of(item, is_shown) for item, is_shown in self._shown(snapshot) if item.pr.id in new}
+                self._issues.begin(snapshot.viewer, new)
             self._acting.update(ids)
         try:
             yield
@@ -170,11 +170,14 @@ class Watch:
                 self._acting.subtract(ids)
                 if self._store.is_refreshing:
                     self._outdated.update(ids)
-                self._settle(ids, decides_merging)
+                if self._store.has_cache():
+                    snapshot = self._read()
+                    self._settle(snapshot, ids, decides_merging)
+                    self._issues.settle(snapshot.viewer, ids)
 
-    def _settle(self, ids: Collection[str], decides_merging: bool) -> None:
+    def _settle(self, snapshot: Snapshot, ids: Collection[str], decides_merging: bool) -> None:
         """Knows of what changed since you began, but of nothing that had changed before."""
-        for item, is_shown in self._shown(self._read()):
+        for item, is_shown in self._shown(snapshot):
             if (id := item.pr.id) not in ids or id not in self._known:
                 continue
             known, now = self._known[id], _Known.of(item, is_shown)
@@ -195,8 +198,8 @@ class Watch:
         shown = {item.pr.id for item in within_window(snapshot.items, FollowWindow.default(), datetime.now(UTC))}
         return [(item, item.pr.id in shown) for item in snapshot.items]
 
-    def _news(self) -> list[_News]:
-        news: list[_News] = []
+    def _news(self) -> list[News]:
+        news: list[News] = []
         snapshot = self._read()
         # One that is gone was closed or left you alone, unless its download failed.
         known = dict(self._known) if self._store.last_error else {}
@@ -216,21 +219,29 @@ class Watch:
             if not now.needs_you:
                 continue
             if not before.needs_you:
-                news.append(_News(item, now.lane.title))
+                news.append(_told(item, now.lane.title))
             elif new := [event.text for event in item.events if event.is_for_you and not before.seen.has(event)]:
-                news.append(_News(item, new[-1]))
+                news.append(_told(item, new[-1]))
             elif now.lane is not before.lane and (now.lane in _OUTCOMES or not before.lane.needs_you) or now.lane is Lane.CHECKS_FAILING and before.was_rerun(now):
-                news.append(_News(item, now.lane.title))
+                news.append(_told(item, now.lane.title))
         self._known = known
         self._searched |= snapshot.searched
+        news += self._issues.news(snapshot.viewer, (+self._acting).keys() | self._outdated)
         self._outdated.clear()
         return news
 
 
-def _notification(news: list[_News]) -> Notification:
+def _told(item: TriagedPR, reason: str) -> News:
+    pr = item.pr
+    return News(pr.title, reason, pr.repo, pr.number, review_path(pr.repo, pr.number), item.lane.view)
+
+
+def _notification(news: list[News]) -> Notification:
     if len(news) == 1:
-        pr = news[0].item.pr
-        return Notification(pr.title, f"{news[0].reason}\n{pr.repo}#{pr.number}", review_path(pr.repo, pr.number))
-    are_reviews = all(one.item.lane.view is View.MY_REVIEWS for one in news)
-    lines = (f"{one.item.pr.title}: {one.reason[0].lower()}{one.reason[1:]}" for one in news)
-    return Notification(f"{len(news)} pull requests need you", "\n".join(lines), f"/?view={View.MY_REVIEWS.value}" if are_reviews else "/")
+        one = news[0]
+        return Notification(one.title, f"{one.reason}\n{one.repo}#{one.number}", one.path)
+    views = {one.view for one in news}
+    what = "pull requests" if View.ISSUES not in views else "issues" if views == {View.ISSUES} else "pull requests and issues"
+    lines = (f"{one.title}: {one.reason[0].lower()}{one.reason[1:]}" for one in news)
+    path = "/" if len(views) > 1 or View.default() in views else f"/?view={views.pop().value}"  # The list that has them.
+    return Notification(f"{len(news)} {what} need you", "\n".join(lines), path)
