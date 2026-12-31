@@ -23,7 +23,7 @@ mkdir -p ~/.config/ghtracker/prompts
 cp config.env.example ~/.config/ghtracker/config.env
 ```
 
-The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default, and 60 at least). The list's page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, [Issues](#issues) that it is fetching yours, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. The server uses the queries it started with until you restart it. While you are [doing something](#how-fresh-is-it), the button says **Show new data** instead. **Refresh** always fetches again.
+The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default, and 60 at least). The list's page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, [Issues](#issues) that it is fetching your issues, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. The server uses the queries it started with until you restart it. While you are [doing something](#how-fresh-is-it), the button says **Show new data** instead. **Refresh** always fetches again.
 
 ### How fresh is it?
 
@@ -32,7 +32,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 - **It never reloads under your hands:** with text in the filter, a section you focused, a menu or a dialog open, comments, failing checks or a log open, an agent that is starting, or a message on screen, new data waits behind **Show new data**, also after **Refresh**. Once you're done, the page reloads at its next check. A reload you ask for waits only for an agent that is starting, or anything else that hasn't answered yet. The filter's text and the section you focused stay in the address (`?q=` and `?section=`), so they are still there after any reload.
 - **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well. An error there is printed in its terminal, and the next minute it checks again.
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own.
-- **Issues are kept by repository:** when GitHub refuses one of yours, or some issues in it, those stay as last fetched and the banner names the repository. One that isn't yours anymore, or has no open issue left, disappears. Without the list of your repositories, or with all of them refused, the issues stay as last fetched.
+- **Issues are kept by repository:** when GitHub refuses one of yours, or some issues in it, those stay as last fetched and the banner names the repository. One that isn't yours anymore, or has no open issue left, disappears. Without the list of your repositories, or with all of them refused, your issues stay as last fetched. Those elsewhere are a download of their own: when GitHub refuses some of them, or all, they stay as last fetched.
 - **What could be read is kept:** when GitHub refuses only some PRs of a download, such as one organization's, or a part of a PR, such as its reviews, the others are updated, and those stay as last fetched, on the list and in the statistics. One that was never fetched before is missing until it can be read whole. GitHub doesn't always say which ones it refused: until a search is complete again, PRs it no longer finds stay too, unless they were closed or merged. An answer that can't be read never replaces what's cached.
 - **What you do stays:** when you review or answer a PR while a fetch runs, the fetch doesn't put back what it had read of it before.
 - **Merge status is asked twice:** GitHub works out whether a PR can be merged only once asked. PRs it didn't know about yet are read again 3 seconds later, at the end of the fetch.
@@ -44,9 +44,9 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads your issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you.
+Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you.
 
-Issues cost more where there are many. The list of repositories costs 1 point for each 100 of them, then each of yours with open issues costs 5 points for each 100 issues, or part of 100. They are read 4 repositories at a time, and one with more than 100 open issues from both ends at once, oldest and newest first, which halves the time and can read one page twice. So 1,000 open issues in one repository cost about 60 points a fetch and take some 15 seconds, which the page doesn't wait for. At the default `GHT_CACHE_TTL`, that is 240 points an hour with a page open.
+Issues cost more where there are many. Those elsewhere cost 5 points for each 100 that involve you, or part of 100, and the search for your comments on issues that mention you 1 point. In your repositories, the list of repositories costs 1 point for each 100 of them, then each of yours with open issues costs 5 points for each 100 issues, or part of 100. They are read 4 repositories at a time, and one with more than 100 open issues from both ends at once, oldest and newest first, which halves the time and can read one page twice. So 1,000 open issues in one repository cost about 60 points a fetch and take some 15 seconds, which the page doesn't wait for. At the default `GHT_CACHE_TTL`, that is 240 points an hour with a page open.
 
 ## What you see
 
@@ -172,26 +172,38 @@ Rows show the **replies to you**, **unseen commits** and the merge status.
 
 ### Issues
 
-Every open issue of the repositories you administer on GitHub and that aren't archived, whoever opened it. Each goes into one section, decided by its **triage label**: `needs-triage`, `needs-info`, `ready-for-human`, `ready-for-agent`, `wontfix` or `delayed`, whatever the capitals. With several, the first of these counts: `needs-triage`, `delayed`, `needs-info`, `wontfix`, `ready-for-human`, `ready-for-agent`. An issue is **blocked** when GitHub says another open issue blocks it.
+Every open issue of the repositories you administer on GitHub (**your repositories**), whoever opened it, and those elsewhere that you opened, commented on, are assigned to or are mentioned in, when they were updated within the **Period**. None from archived repositories. Your repositories' issues ignore the Period.
+
+Each goes into the first section that matches. A **triage label** says who it waits for: `needs-triage`, `needs-info`, `ready-for-human`, `ready-for-agent`, `wontfix` or `delayed`, whatever the capitals, in your repositories or not. An issue is **blocked** when GitHub says another open issue blocks it.
 
 | Section | When… | Needs you |
 | --- | --- | --- |
-| To triage | it has `needs-triage`, or no triage label | yes |
+| Awaiting your reply | a comment or a mention [waits for you](#comments-that-wait-for-you) | yes |
+| Assigned to you | it's assigned to you and has no triage label | yes |
+| To triage | it has `needs-triage`, or it has no triage label and is in your repositories | yes |
 | Ready for you | it has `ready-for-human`, blocked or not | yes |
 | Ready for agents | it has `ready-for-agent`, and nothing blocks it | no |
 | Blocked | it has `ready-for-agent` and is blocked, or it has `delayed`. Collapsed | no |
-| Waiting on others | it has `needs-info` or `wontfix`. Collapsed | no |
+| Waiting on others | it has `needs-info` or `wontfix`, or no triage label and is elsewhere. Collapsed | no |
 
-An issue that an open pull request will close is in **Waiting on others**, whatever its labels. Rows are sorted by last update, newest first, and **Ready for you** lists those you can start before the blocked ones.
+Except in **Awaiting your reply**, two things come before the labels: an issue that an open pull request will close is in **Waiting on others**, and so is one assigned to other people and not to you. With several triage labels, the first of these counts: `needs-triage`, `delayed`, `needs-info`, `wontfix`, `ready-for-human`, `ready-for-agent`. Rows are sorted by last update, newest first, and **Ready for you** lists those you can start before the blocked ones.
 
-A row shows the title, `owner/repo#number`, author, last update and labels, and these badges:
+A row shows the title, `owner/repo#number`, author, last update and labels, the comments that wait for you, and these badges:
 
 - **Blocked by #12**, linking to that issue. With several it says how many more (**Blocked by #12 and 2 more**), and hover it for their titles. One in another repository is named with it (`acme/lib#12`).
 - **#34 will close it**, linking to that pull request's [review](#reviewing-a-pull-request).
 
-Click a title to [read the issue](#reading-an-issue). Its `owner/repo#number` opens it on GitHub. The **Repositories** menu and the filter work as in the other views. The **Period** and **Your reviews** have no part in it.
+Click a title to [read the issue](#reading-an-issue). Its `owner/repo#number` opens it on GitHub. The **Repositories** menu and the filter work as in the other views. **Your reviews** has no part in it.
 
-The issues are read with their own [queries](#layout), repository by repository, as GitHub's search stops at 1,000 results. The other views never wait for them. Until a first fetch of them succeeds, this view says that it is fetching them, or that they could not be fetched.
+#### Comments that wait for you
+
+A comment waits for you when a person wrote it after your last one. Bots' comments don't count. A comment written with your login is yours, even when an agent wrote it. On an issue you neither opened nor are assigned to, outside your repositories, comments wait only when the last one @mentions you. Until you comment there, only those that @mention you do. When none does, the description waits if it @mentions you, also until you comment.
+
+The row says how many wait, or that the description mentions you. Click that to read them, and one of them to open it in the [issue's page](#reading-an-issue). Only the last 5 comments of an issue are read.
+
+#### How they are read
+
+The issues are read with their own [queries](#layout). Those of your repositories are read repository by repository, as GitHub's search stops at 1,000 results. The others come from a search for those that involve you, outside the repositories you own, updated in the last 90 days. That search stops at 1,000 results too. A second search tells which issues mentioning you have a comment of yours, however old. The other views never wait for any of this. Until a first fetch of them succeeds, this view says that it is fetching them, or that they could not be fetched.
 
 ### Snooze
 
@@ -546,7 +558,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 
 - `queries/search.graphql`: the GraphQL query of the page's three searches, which find the PRs' ids
 - `queries/repositories.graphql`: the query of the repositories you may administer, with how many issues are open in each
-- `queries/issues.graphql`: the query of a page of one repository's open issues
+- `queries/issues.graphql`: the queries of a page of one repository's open issues, of the issues that involve you, and of those you commented on
 - `queries/issue.graphql`: the query of what an issue's page shows, or of which pull request its number is
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
 - `queries/history.graphql`: the query of the review statistics' history
@@ -561,7 +573,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/github/`: everything asked of GitHub
   - `command.py`: runs `gh`
   - `store.py`: runs the searches, and caches your pull requests and what else a fetch downloads
-  - `issues.py`: reads the open issues of your repositories
+  - `issues.py`: reads the open issues of your repositories, and those elsewhere that involve you
   - `issue.py`: reads one issue for its page
   - `details.py`: what a review page needs of a pull request besides code, cached too
   - `writes.py`: what you do there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches. It tells GitHub's refusals from its lost answers
@@ -595,7 +607,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/notifier.py` and `ghtracker/notifier/`: the app that shows notifications, and what compiles and starts it
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, groups stacks, and says what can be merged or re-run
-- `ghtracker/issues.py`: decides the section and badges of each issue
+- `ghtracker/issues.py`: says what waits for you on each issue, and decides its section and badges
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at

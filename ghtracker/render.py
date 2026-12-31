@@ -10,7 +10,7 @@ from html import escape
 from urllib.parse import urlsplit
 
 from .drafts import PullDrafts
-from .render_list import Controls, Listing, Section, badge_tag, label_tags, plural, render_list, time_tag
+from .render_list import CHEVRON, ICON_COMMENT, Controls, Listing, Section, badge_tag, comment_item, comments_panel, comments_toggle, label_tags, plural, render_list, time_tag
 from .render_merge import merge_button, move_button
 from .runs import Run
 from .snooze import Snoozed
@@ -397,8 +397,6 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
         </li>"""
 
 
-_CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>'
-_ICON_COMMENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>'
 _ICON_COMMIT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4m5 0h4"/></svg>'
 _ICON_AGAIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>'
 _ICON_CROSS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg>'
@@ -466,11 +464,8 @@ def _comments_stat(item: TriagedPR, panel_id: str) -> str:
     count = len(item.pending_comments)
     text = _comments_text(item)
     if not count:
-        return f'<span class="stat zero">{_ICON_COMMENT}{text}</span>'
-    return (
-        f'<button type="button" class="toggle comments-toggle" aria-expanded="false" aria-controls="{panel_id}-comments">'
-        f"{_CHEVRON}{_ICON_COMMENT}{text}</button>"
-    )
+        return f'<span class="stat zero">{ICON_COMMENT}{text}</span>'
+    return comments_toggle(panel_id, text)
 
 
 def _commits_stat(item: TriagedPR) -> str:
@@ -489,7 +484,7 @@ def _commits_stat(item: TriagedPR) -> str:
 
 def _unsent_link(drafts: PullDrafts) -> str:
     text = plural(drafts.unsent_comments, "unsent comment") if drafts.unsent_comments else "Unsent summary"
-    return f'<a class="stat" href="{escape(review_path(drafts.repo, drafts.number))}" title="Only you see what you wrote until you send your review">{_ICON_COMMENT}{text}</a>'
+    return f'<a class="stat" href="{escape(review_path(drafts.repo, drafts.number))}" title="Only you see what you wrote until you send your review">{ICON_COMMENT}{text}</a>'
 
 
 def _left_with_drafts(left: Sequence[PullDrafts]) -> str:
@@ -516,14 +511,14 @@ def _checks_toggle(item: TriagedPR, panel_id: str) -> str:
         text = plural(count, "failing check")
     return (
         f'<button type="button" class="toggle checks-toggle" aria-expanded="false" aria-controls="{panel_id}-checks">'
-        f"{_CHEVRON}{_ICON_CROSS}{text}</button>"
+        f"{CHEVRON}{_ICON_CROSS}{text}</button>"
     )
 
 
 def failed_checks(item: TriagedPR) -> str:
     """Those of GitHub Actions open to show why they failed (see check-logs.js); the others are links."""
     items = "".join(
-        f'<li><details class="check-log" data-job="{check.job.id}"><summary class="check">{_CHEVRON}<span>{escape(check.name)}</span></summary><pre tabindex="0" hidden></pre><p role="status"></p></details>'
+        f'<li><details class="check-log" data-job="{check.job.id}"><summary class="check">{CHEVRON}<span>{escape(check.name)}</span></summary><pre tabindex="0" hidden></pre><p role="status"></p></details>'
         f'<a class="whole-log" href="{escape(check.url or item.checks_url)}" target="_blank" rel="noopener">Whole log ↗</a></li>'
         if check.job
         else f'<li><a class="check" href="{escape(check.url or item.checks_url)}" target="_blank" rel="noopener">{_ICON_CROSS}<span>{escape(check.name)}</span></a></li>'
@@ -572,9 +567,6 @@ def status_icon(item: TriagedPR) -> str:
     )
 
 
-_MAX_COMMENT_CHARS = 600
-
-
 def _panels(item: TriagedPR, panel_id: str) -> str:
     """Hidden panels, opened by the toggles on line 3: each failing check and each unanswered comment."""
     panels: list[str] = []
@@ -587,10 +579,7 @@ def _panels(item: TriagedPR, panel_id: str) -> str:
     if item.pending_comments:
         comments = "".join(_comment(c, review_path(item.pr.repo, item.pr.number)) for c in item.pending_comments)
         heading = "Unanswered comments" if item.role is Role.AUTHOR else "Replies to you"
-        panels.append(
-            f'<div class="panel" id="{panel_id}-comments" hidden><h3>{heading}</h3>'
-            f'<ul class="comments">{comments}</ul></div>'
-        )
+        panels.append(comments_panel(panel_id, heading, comments))
     return "".join(panels)
 
 
@@ -606,16 +595,8 @@ def _unlisted_checks_note(item: TriagedPR) -> str:
 
 def _comment(comment: PendingComment, review: str) -> str:
     """`review` is the address of its pull request's review."""
-    body = comment.body.strip() or "(no text)"
-    if len(body) > _MAX_COMMENT_CHARS:
-        body = body[:_MAX_COMMENT_CHARS].rstrip() + "…"
     where = (
         f' on <code>{escape(comment.location)}</code>' if comment.location else " in the conversation"
     )
     # The review page has it, on its line or in the conversation, and a link to GitHub.
-    return (
-        f'<li><a class="comment" href="{escape(review)}#{escape(comment.url.partition("#")[2])}" title="Open it in its review">'
-        f'<span class="comment-head"><strong>@{escape(comment.author)}</strong>{where}'
-        f'<span class="sep">·</span>{time_tag(comment.created_at)}</span>'
-        f'<span class="comment-body">{escape(body)}</span></a></li>'
-    )
+    return comment_item(comment, f"{review}#{comment.url.partition('#')[2]}", "Open it in its review", where)

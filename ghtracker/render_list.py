@@ -14,7 +14,7 @@ from .drafts import PullDrafts
 from .model import Label
 from .runs import Run
 from .tips import Tip
-from .triage import Badge, FollowWindow, Merge, View
+from .triage import Badge, FollowWindow, Merge, PendingComment, View
 from .unreadable import Unreadable
 
 ASSETS = Path(__file__).parent / "assets"
@@ -78,7 +78,6 @@ class Listing:
     before: str = ""  # HTML above the switch between views.
     after: str = ""  # HTML under the sections.
     note: str = ""  # Said under the sections, or in their place when there are none.
-    has_period: bool = True  # Whether the Period's menu applies to it.
 
 
 def render_list(listing: Listing, viewer: str, generated_at: datetime | None, controls: Controls) -> str:
@@ -117,7 +116,7 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
     <div class="tools">
     {_repo_picker(controls.repositories, controls.selected_repos)}
     {listing.tools}
-    {_window_picker(controls.follow_window) if listing.has_period else ""}
+    {_window_picker(controls.follow_window, controls.view)}
     <button class="button" id="refresh" type="button">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
       <span>Refresh</span>
@@ -205,15 +204,16 @@ def _repo_picker(repositories: tuple[tuple[str, int], ...], selected: frozenset[
     </div>"""
 
 
-def _window_picker(selected: FollowWindow) -> str:
+def _window_picker(selected: FollowWindow, view: View) -> str:
     options = "".join(
         f'<option value="{w.value}"{" selected" if w is selected else ""}>last {w.value} days</option>' for w in FollowWindow
     )
-    return (
-        '<label class="window" title="Period of the review statistics, and how far back My Reviews lists '
-        'pull requests you only commented on or were mentioned in">'
-        f'<span>Period</span><select id="days">{options}</select></label>'
+    title = (
+        "How far back the issues outside your repositories are listed, by their last update"
+        if view is View.ISSUES
+        else "Period of the review statistics, and how far back My Reviews lists pull requests you only commented on or were mentioned in"
     )
+    return f'<label class="window" title="{title}"><span>Period</span><select id="days">{options}</select></label>'
 
 
 def _tile(section: Section) -> str:
@@ -286,6 +286,40 @@ def time_tag(value: datetime, extra_attr: str = "") -> str:
 
 def label_tags(labels: tuple[Label, ...]) -> str:
     return "".join(f'<span class="label" style="--c:#{escape(label.color)}">{escape(label.name)}</span>' for label in labels)
+
+
+CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>'
+ICON_COMMENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>'
+_MAX_COMMENT_CHARS = 600
+
+
+def comments_toggle(panel_id: str, text: str) -> str:
+    """Opens the row's panel of comments that wait for you (see app.js)."""
+    return (
+        f'<button type="button" class="toggle comments-toggle" aria-expanded="false" aria-controls="{panel_id}-comments">'
+        f"{CHEVRON}{ICON_COMMENT}{text}</button>"
+    )
+
+
+def comments_panel(panel_id: str, heading: str, comments: str) -> str:
+    """Hidden until its toggle opens it. `comments` are comment_item's."""
+    return (
+        f'<div class="panel" id="{panel_id}-comments" hidden><h3>{heading}</h3>'
+        f'<ul class="comments">{comments}</ul></div>'
+    )
+
+
+def comment_item(comment: PendingComment, url: str, tip: str, where: str) -> str:
+    """One that waits for you, linking to `url`. `where` is HTML: the place it was written in."""
+    body = comment.body.strip() or "(no text)"
+    if len(body) > _MAX_COMMENT_CHARS:
+        body = body[:_MAX_COMMENT_CHARS].rstrip() + "…"
+    return (
+        f'<li><a class="comment" href="{escape(url)}" title="{tip}">'
+        f'<span class="comment-head"><strong>@{escape(comment.author)}</strong>{where}'
+        f'<span class="sep">·</span>{time_tag(comment.created_at)}</span>'
+        f'<span class="comment-body">{escape(body)}</span></a></li>'
+    )
 
 
 def badge_tag(badge: Badge) -> str:

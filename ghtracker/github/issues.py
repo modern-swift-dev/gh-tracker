@@ -1,6 +1,7 @@
-"""The open issues of the repositories you administer, which a fetch brings, and Store caches in build/.
+"""The open issues of the repositories you administer, and those elsewhere that involve you, which a fetch brings, and
+Store caches in build/.
 
-GitHub's search stops at 1,000 results, so they are read repository by repository."""
+GitHub's search stops at 1,000 results, so those of your repositories are read repository by repository."""
 
 from __future__ import annotations
 
@@ -8,15 +9,26 @@ import json
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any
 
 from ..issues import Issue, parse_issue
+from ..triage import FollowWindow
 from .command import UNREADABLE, FetchError, Gh, incomplete, joined, unreadable
 from .store import Download, Fetched
 
 _PAGE = 100  # As queries/issues.graphql reads them.
 _AT_ONCE = 4  # Repositories read at the same time.
+_SEARCH = "is:open is:issue archived:false"
+
+
+class _Operation(Enum):
+    """Of queries/issues.graphql."""
+
+    REPOSITORY = "Repository"
+    INVOLVED = "Involved"
+    COMMENTED = "Commented"
 
 
 class _Direction(Enum):
@@ -42,7 +54,7 @@ def _fetch(gh: Gh, before: bytes | None) -> Fetched:
     """Every open issue of your repositories. What GitHub refuses, of one or of the list of them, is kept as last fetched.
     Raises FetchError when the list can't be read at all, or none of your repositories."""
     kept: dict[str, list[dict[str, Any]]] = {}
-    for node in json.loads(before)["issues"] if before else []:
+    for node in _saved(before):
         kept.setdefault(node["repository"]["nameWithOwner"], []).append(node)
     repositories, list_problems = _repositories(gh)
     yours = [repository for repository in repositories if repository.is_yours and repository.open_issues]
@@ -71,6 +83,53 @@ def _fetch(gh: Gh, before: bytes | None) -> Fetched:
     if yours and failed == len(yours):
         raise FetchError(joined(messages) or "")
     return Fetched(json.dumps({"issues": nodes}).encode(), joined(messages))
+
+
+def _fetch_elsewhere(gh: Gh, before: bytes | None) -> Fetched:
+    """The open issues that involve you, updated within the widest period the page offers: it narrows them. Those of the
+    repositories you own are left to YOUR_ISSUES, as they would fill up the search's 1,000 results. What GitHub refuses
+    is kept as last fetched. Raises FetchError."""
+    previous = _saved(before)
+    since = (datetime.now(UTC) - timedelta(days=FollowWindow.widest())).date().isoformat()
+    nodes, problems = _search(gh, _Operation.INVOLVED, f"{_SEARCH} involves:@me -user:@me updated:>={since}")
+    if problems:  # GitHub doesn't say which issues it left out.
+        found = {node["id"] for node in nodes}
+        nodes += [node for node in previous if node["id"] not in found]
+    problems += _mark_commented(gh, nodes, previous)
+    return Fetched(json.dumps({"issues": nodes}).encode(), joined(problems))
+
+
+def _saved(content: bytes | None) -> list[dict[str, Any]]:
+    """The issues a fetch saved, if any."""
+    return json.loads(content)["issues"] if content else []
+
+
+def _mark_commented(gh: Gh, nodes: list[dict[str, Any]], previous: list[dict[str, Any]]) -> list[str]:
+    """Says, on those that mention you, whether you commented: beyond the few comments read, only a search tells. Returns
+    why it may have missed some, which then stay as last fetched. Raises FetchError."""
+    found, problems = _search(gh, _Operation.COMMENTED, f"{_SEARCH} commenter:@me mentions:@me")
+    commented = {node["id"] for node in found}
+    if problems:
+        commented |= {node["id"] for node in previous if node.get("youCommented")}
+    for node in nodes:
+        node["youCommented"] = node["id"] in commented
+    return problems
+
+
+def _search(gh: Gh, operation: _Operation, search: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Every issue the search finds, read whole, and why some are missing. Raises FetchError."""
+    nodes: dict[str, dict[str, Any]] = {}  # A page can repeat one of the page before.
+    problems: list[str] = []
+    cursor: tuple[str, ...] = ()
+    while True:
+        data, page_problems = gh.graphql("issues.graphql", "-f", f"operationName={operation.value}", "-f", f"q={search}", *cursor)
+        page = data["search"]
+        lacking = incomplete(page_problems, "search", "nodes")
+        nodes |= {node["id"]: node for index, node in enumerate(page["nodes"]) if node and index not in lacking}
+        problems += [problem.message for problem in page_problems]
+        if not page["pageInfo"]["hasNextPage"]:
+            return list(nodes.values()), problems
+        cursor = ("-f", f"endCursor={page['pageInfo']['endCursor']}")
 
 
 def _repositories(gh: Gh) -> tuple[list[_Repository], list[str]]:
@@ -121,7 +180,9 @@ def _open_issues(gh: Gh, repository: _Repository) -> tuple[list[dict[str, Any]],
 def _page(gh: Gh, repo: str, direction: _Direction, cursor: tuple[str, ...]) -> tuple[dict[str, Any], list[str]]:
     """The `issues` of one page, with None for those that weren't read whole, and why. Raises FetchError."""
     owner, name = repo.split("/")
-    data, problems = gh.graphql("issues.graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"direction={direction.value}", *cursor)
+    data, problems = gh.graphql(
+        "issues.graphql", "-f", f"operationName={_Operation.REPOSITORY.value}", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"direction={direction.value}", *cursor
+    )
     issues = data["repository"]["issues"]
     if issues is None:
         raise FetchError(joined([problem.message for problem in problems]) or "GitHub did not say anything about its issues")
@@ -138,3 +199,4 @@ def _named(names: list[str]) -> str:
 
 
 YOUR_ISSUES = Download("your-issues.json", "your issues", ("repositories.graphql", "issues.graphql"), _fetch, parse)
+ISSUES_ELSEWHERE = Download("involving-issues.json", "issues elsewhere that involve you", ("issues.graphql",), _fetch_elsewhere, parse)

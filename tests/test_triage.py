@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from collections.abc import Sequence
 from html import escape
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -963,7 +964,7 @@ def issue_node(number: int = 1, *labels: str, repo: str = "acme/app", updated: s
         "id": f"I_{repo}_{number}", "number": number, "title": f"Issue {number}", "url": f"https://github.com/{repo}/issues/{number}", "repository": {"nameWithOwner": repo},
         "createdAt": "2026-12-01T10:00:00Z", "updatedAt": updated, "author": user("bob"), "labels": {"nodes": [{"name": name, "color": "0e8a16"} for name in labels]},
         "assignees": {"nodes": []}, "parent": None, "subIssuesSummary": {"total": 0, "completed": 0}, "blockedBy": {"nodes": []},
-        "issueDependenciesSummary": {"blockedBy": 0}, "closedByPullRequestsReferences": {"nodes": []}, "comments": {"nodes": []},
+        "issueDependenciesSummary": {"blockedBy": 0}, "closedByPullRequestsReferences": {"nodes": []}, "comments": {"nodes": []}, "bodyText": "",
     } | more
 
 
@@ -992,13 +993,26 @@ def blocked_by(*blockers: dict[str, Any]) -> dict[str, Any]:
     return {"blockedBy": {"nodes": list(blockers)}, "issueDependenciesSummary": {"blockedBy": sum(blocker["state"] == "OPEN" for blocker in blockers)}}
 
 
+def assigned(*logins: str) -> dict[str, Any]:
+    return {"assignees": {"nodes": [{"login": login} for login in logins]}}
+
+
+def comments(*said: tuple[str, str]) -> dict[str, Any]:
+    """Each by a login, `name[bot]` for a bot, oldest first."""
+    return {"comments": {"nodes": [
+        {"author": user(login.removesuffix("[bot]"), "Bot" if login.endswith("[bot]") else "User"), "bodyText": body,
+         "createdAt": f"2026-12-03T10:{at:02}:00Z", "url": f"https://github.com/acme/app/issues/1#issuecomment-{at}"}
+        for at, (login, body) in enumerate(said)
+    ]}}
+
+
 def closed_by(*pulls: dict[str, Any]) -> dict[str, Any]:
     return {"closedByPullRequestsReferences": {"nodes": list(pulls)}}
 
 
 class IssueTests(unittest.TestCase):
-    def sorted_issues(self, *nodes: dict[str, Any]) -> list[TriagedIssue]:
-        return triage_issues([parse_issue(node) for node in nodes])
+    def sorted_issues(self, *nodes: dict[str, Any], elsewhere: Sequence[dict[str, Any]] = ()) -> list[TriagedIssue]:
+        return triage_issues([parse_issue(node) for node in nodes], ME, [parse_issue(node) for node in elsewhere])
 
     def section_of(self, *labels: str, **more: Any) -> IssueSection:
         (found,) = self.sorted_issues(issue_node(1, *labels, **more))
@@ -1011,7 +1025,10 @@ class IssueTests(unittest.TestCase):
     def test_the_sections(self) -> None:
         self.assertEqual(
             [(section.title, section.needs_you, section.is_open) for section in IssueSection],
-            [("To triage", True, True), ("Ready for you", True, True), ("Ready for agents", False, True), ("Blocked", False, False), ("Waiting on others", False, False)],
+            [
+                ("Awaiting your reply", True, True), ("Assigned to you", True, True), ("To triage", True, True), ("Ready for you", True, True),
+                ("Ready for agents", False, True), ("Blocked", False, False), ("Waiting on others", False, False),
+            ],
         )
         self.assertFalse({section.value for section in IssueSection} & {lane.value for lane in Lane})
 
@@ -1101,6 +1118,78 @@ class IssueTests(unittest.TestCase):
         self.assertEqual((issue.parent.number, issue.parent.repo, issue.sub_issues.total, issue.sub_issues.completed), (2, "acme/lib", 3, 1))
         self.assertEqual([(comment.body, comment.created_at) for comment in issue.comments], [("Why?", datetime(2026, 12, 3, 10, tzinfo=UTC))])
         self.assertIsNone(parse_issue(issue_node(6, author=None)).author)
+
+    def elsewhere(self, *labels: str, **more: Any) -> IssueSection:
+        (found,) = self.sorted_issues(elsewhere=[issue_node(1, *labels, **more)])
+        return found.section
+
+    def waiting(self, is_yours: bool = True, **more: Any) -> list[str]:
+        """What the comments that wait for you say, on an issue bob opened in a repository of yours or not."""
+        node = issue_node(1, "needs-info", **more)
+        (found,) = self.sorted_issues(node) if is_yours else self.sorted_issues(elsewhere=[node])
+        self.assertIs(found.section, IssueSection.AWAITING_REPLY if found.pending_comments else IssueSection.WAITING)
+        return [comment.body for comment in found.pending_comments]
+
+    def test_one_assigned_to_you_without_a_triage_label_is_assigned_to_you(self) -> None:
+        for labels, section in (((), IssueSection.ASSIGNED_TO_YOU), (("bug",), IssueSection.ASSIGNED_TO_YOU), (("needs-triage",), IssueSection.TO_TRIAGE), (("ready-for-agent",), IssueSection.READY_FOR_AGENTS)):
+            with self.subTest(labels=labels):
+                self.assertIs(self.section_of(*labels, **assigned(ME, "alice")), section)
+                self.assertIs(self.elsewhere(*labels, **assigned(ME)), section)
+
+    def test_one_assigned_to_others_waits_on_them(self) -> None:
+        for labels in ((), ("needs-triage",), ("ready-for-human",), ("ready-for-agent",), ("delayed",)):
+            with self.subTest(labels=labels):
+                self.assertIs(self.section_of(*labels, **assigned("alice")), IssueSection.WAITING)
+
+    def test_elsewhere_triage_labels_count_and_none_waits_on_others(self) -> None:
+        for labels, section in (((), IssueSection.WAITING), (("bug",), IssueSection.WAITING), (("needs-triage",), IssueSection.TO_TRIAGE), (("ready-for-human",), IssueSection.READY_FOR_YOU)):
+            with self.subTest(labels=labels):
+                self.assertIs(self.elsewhere(*labels), section)
+
+    def test_comments_wait_in_your_repositories_and_on_what_you_opened_or_are_assigned(self) -> None:
+        said = comments(("alice", "Why?"))
+        self.assertEqual(self.waiting(**said), ["Why?"])
+        self.assertEqual(self.waiting(is_yours=False, author=user(ME), **said), ["Why?"])
+        self.assertEqual(self.waiting(is_yours=False, **said, **assigned(ME)), ["Why?"])
+        self.assertEqual(self.waiting(is_yours=False, **said), [])
+
+    def test_only_comments_by_people_since_your_last_one_wait(self) -> None:
+        said = comments(("alice", "One"), (ME, "Mine"), ("alice", "Two"), ("bob", "Three"), ("robot[bot]", "Built"))
+        self.assertEqual(self.waiting(**said), ["Two", "Three"])
+        self.assertEqual(self.waiting(**comments(("alice", "Why?"), (ME, "Because"), ("robot[bot]", "Built"))), [])
+        self.assertEqual(self.waiting(**comments(("robot[bot]", "Built"))), [])
+
+    def test_elsewhere_a_comment_waits_only_when_the_last_one_mentions_you(self) -> None:
+        self.assertEqual(self.waiting(is_yours=False, **comments(("alice", f"@{ME} look"), ("bob", "Me too"))), [])
+        said = comments(("alice", "Hm"), ("alice", f"@{ME} why?"), ("bob", f"Yes, @{ME}"), ("robot[bot]", "Built"))
+        self.assertEqual(self.waiting(is_yours=False, **said), [f"@{ME} why?", f"Yes, @{ME}"])
+        since = comments((ME, "Mine"), ("alice", "Hm"), ("bob", f"@{ME} why?"))
+        self.assertEqual(self.waiting(is_yours=False, **since), ["Hm", f"@{ME} why?"])
+        # Your comment was before those read: GitHub's search says you wrote one.
+        self.assertEqual(self.waiting(is_yours=False, youCommented=True, **comments(("alice", "Hm"), ("bob", f"@{ME} why?"))), ["Hm", f"@{ME} why?"])
+
+    def test_elsewhere_a_description_that_mentions_you_waits_until_you_comment(self) -> None:
+        asked: dict[str, Any] = {"bodyText": f"Could @{ME} say?"}
+        self.assertEqual(self.waiting(is_yours=False, **asked), [f"Could @{ME} say?"])
+        self.assertEqual(self.waiting(is_yours=False, **asked, **comments(("alice", "Me too"))), [f"Could @{ME} say?"])
+        self.assertEqual(self.waiting(is_yours=False, youCommented=True, **asked), [])
+        self.assertEqual(self.waiting(is_yours=False, **asked, **comments((ME, "Yes"))), [])
+
+    def test_a_description_that_mentions_you_does_not_wait_where_labels_and_assignees_say_what_to_do(self) -> None:
+        asked: dict[str, Any] = {"bodyText": f"Could @{ME} say?"}
+        self.assertEqual(self.waiting(**asked), [])
+        self.assertEqual(self.waiting(is_yours=False, author=user(ME), **asked), [])
+        self.assertEqual(self.waiting(is_yours=False, **asked, **assigned(ME)), [])
+
+    def test_a_comment_that_waits_comes_before_everything_else(self) -> None:
+        said = comments(("alice", "Why?"))
+        for more in (closed_by(linked(34, kind="pull")), assigned("alice"), assigned(ME), blocked_by(linked(12))):
+            with self.subTest(more=more):
+                self.assertIs(self.section_of("ready-for-agent", **said, **more), IssueSection.AWAITING_REPLY)
+
+    def test_an_issue_that_both_bring_is_one_of_your_repositories(self) -> None:
+        found = self.sorted_issues(issue_node(1), elsewhere=[issue_node(1), issue_node(2, repo="acme/lib")])
+        self.assertEqual([(item.issue.number, item.section, item.in_your_repository) for item in found], [(1, IssueSection.TO_TRIAGE, True), (2, IssueSection.WAITING, False)])
 
 
 class TipTests(unittest.TestCase):

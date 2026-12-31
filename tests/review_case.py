@@ -25,7 +25,7 @@ from urllib.parse import quote
 
 from ghtracker.config import ROOT, Config
 from ghtracker.github.command import FetchError, Gh
-from ghtracker.github.issues import YOUR_ISSUES
+from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES
 from ghtracker.github.store import Store
 from ghtracker.notifier import Notifier, NotifierError
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
@@ -84,6 +84,18 @@ class Repo:
         commit = commit or self.head
         self.git("update-ref", f"refs/pull/{number}/head", commit)
         return commit
+
+
+def _last_comments(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Those issues as GitHub answers about them: with the last 5 comments only."""
+    return [node | {"comments": {"nodes": node["comments"]["nodes"][-5:]}} for node in deepcopy(nodes)]
+
+
+def _commented_and_mentioned(node: dict[str, Any]) -> bool:
+    """What `commenter:@me mentions:@me` finds."""
+    comments = node["comments"]["nodes"]
+    texts = [node["bodyText"], *(comment["bodyText"] for comment in comments)]
+    return any(comment["author"] == user(ME) for comment in comments) and any(f"@{ME}" in text for text in texts)
 
 
 class GitHub(Gh):
@@ -148,6 +160,9 @@ class GitHub(Gh):
         self.unread_issues: set[int] = set()  # Those it refuses to read.
         self.issue_reads: list[tuple[str, str]] = []  # The repository and direction of each page of issues read.
         self.on_issues_read: Callable[[], object] = lambda: None  # What happens there once a page was read.
+        self.involving: list[dict[str, Any]] = []  # The open issues elsewhere that involve you.
+        self.failing_issue_search: str | None = None  # Why the search for them fails.
+        self.issue_searches: list[str] = []  # What each search for issues looked for.
         self._issues_lock = threading.Lock()  # Pages are read at the same time.
 
     def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
@@ -175,6 +190,8 @@ class GitHub(Gh):
         if variables["query"].endswith("repositories.graphql"):
             return self._repositories(int(variables.get("endCursor", "0")))
         if variables["query"].endswith("issues.graphql"):
+            if variables["operationName"] != "Repository":
+                return self._search_issues(variables["operationName"], variables["q"], int(variables.get("endCursor", "0")))
             with self._issues_lock:
                 return self._issues(f"{variables['owner']}/{variables['name']}", variables["direction"], variables.get("endCursor"))
         if variables["query"].endswith("viewed.graphql"):
@@ -260,9 +277,23 @@ class GitHub(Gh):
             ordered = [node for node in ordered if (key(node) > (created, int(number)) if is_ascending else key(node) < (created, int(number)))]
         nodes = ordered[:100]
         page = {"hasNextPage": len(ordered) > 100, "endCursor": f"{nodes[-1]['createdAt']}|{nodes[-1]['number']}" if nodes else None}
-        data = {"repository": {"issues": {"pageInfo": page, "nodes": deepcopy(nodes)}}}
+        data = {"repository": {"issues": {"pageInfo": page, "nodes": _last_comments(nodes)}}}
         self.on_issues_read()
         return _without(data, ("repository", "issues", "nodes"), [() if node["number"] in self.unread_issues else None for node in nodes])
+
+    def _search_issues(self, operation: str, search: str, start: int) -> bytes:
+        self.issue_searches.append(search)
+        if operation == "Involved":
+            if self.failing_issue_search:
+                raise FetchError(self.failing_issue_search)
+            found = self.involving
+        else:
+            known = [*self.involving, *(node for nodes in self.issues.values() for node in nodes)]
+            found = list({node["id"]: node for node in known if _commented_and_mentioned(node)}.values())
+        shown = found[start : start + 100]
+        page = {"hasNextPage": start + 100 < len(found), "endCursor": str(start + 100)}
+        data = {"search": {"pageInfo": page, "nodes": _last_comments(shown) if operation == "Involved" else [{"id": node["id"]} for node in shown]}}
+        return _without(data, ("search", "nodes"), [() if node["number"] in self.unread_issues else None for node in shown])
 
     def _post_or_lose(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
@@ -667,7 +698,7 @@ class ReviewCase(RepositoryCase):
         self.port = _free_port()
         self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=self.workdir_template, agents=(), default_agent="claude",
                              daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset({"develop"}), notifications=True)
-        self.store = Store(self.github, self.build, self.config.cache_ttl_seconds, self.config.long_lived_branches, others=(YOUR_ISSUES,))
+        self.store = Store(self.github, self.build, self.config.cache_ttl_seconds, self.config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
         self.server: LocalServer | None = None
         self.token = "secret"
         self.serve()
@@ -722,6 +753,12 @@ class ReviewCase(RepositoryCase):
     def add_issue_page(self, number: int, repo: str = "acme/app", **node: Any) -> None:
         """Makes GitHub able to show one issue, on the list or not."""
         self.github.issue_pages[(repo, number)] = issue_page_node(number, repo, **node)
+
+    def add_involving_issue(self, number: int, *labels: str, repo: str = "other/tool", **node: Any) -> dict[str, Any]:
+        """Makes GitHub find an open issue elsewhere that involves you."""
+        found = issue_node(number, *labels, repo=repo, **node)
+        self.github.involving.append(found)
+        return found
 
     def refresh(self) -> None:
         """Fetches the list, then the code and descriptions of its pull requests."""

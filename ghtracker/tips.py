@@ -51,7 +51,7 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         "Three views",
         "<strong>My PRs</strong> lists the pull requests you opened; <strong>My Reviews</strong>, others' that ask "
         "for your review or that you're involved in; <strong>Issues</strong>, the open issues of the repositories you "
-        "administer. The number on each is how many need you there.",
+        "administer, and those elsewhere that involve you. The number on each is how many need you there.",
     ),
     Tip.SECTIONS: (
         ".tiles",
@@ -140,7 +140,7 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         "#days",
         "Period",
         "How far back your review statistics go, and how long My Reviews keeps pull requests you only commented on "
-        "or were mentioned in.",
+        "or were mentioned in. On Issues, how long it keeps those outside your repositories.",
     ),
     Tip.STATS: (
         "#stats > summary h2",

@@ -277,6 +277,8 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 [data-lane="replies"] { --lane: var(--reply); }
 [data-lane="commits"] { --lane: var(--info); }
 [data-lane="review-checks"] { --lane: var(--checks); }
+[data-lane="issue-reply"] { --lane: var(--checks); }
+[data-lane="issue-assigned"] { --lane: var(--following); }
 [data-lane="issue-triage"] { --lane: var(--reply); }
 [data-lane="issue-you"] { --lane: var(--review); }
 [data-lane="issue-agents"] { --lane: var(--info); }

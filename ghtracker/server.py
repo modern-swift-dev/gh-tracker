@@ -33,7 +33,7 @@ from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
 from .github.issue import IsPullRequest, read_issue
-from .github.issues import YOUR_ISSUES, parse as parse_issues
+from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse as parse_issues
 from .github.merging import Merging
 from .github.store import Snapshot, Store
 from .github.writes import Writes
@@ -41,7 +41,7 @@ from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
-from .issues import TriagedIssue, triage_issues
+from .issues import TriagedIssue, triage_issues, within_period
 from .launch import LaunchError, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
@@ -174,7 +174,7 @@ def _interrupt_when_asked_to_end() -> None:
 def serve(config: Config) -> None:
     """Until you stop it, which ends the process. Raises NotStarted."""
     _claim(ROOT)
-    store = Store(Gh(ROOT / "queries"), BUILD_DIR, config.cache_ttl_seconds, config.long_lived_branches, others=(YOUR_ISSUES,))
+    store = Store(Gh(ROOT / "queries"), BUILD_DIR, config.cache_ttl_seconds, config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
     address = f"http://127.0.0.1:{config.port}"
     notifier = Notifier(BUILD_DIR, address) if config.notifications else None
     app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, PROMPTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
@@ -325,9 +325,11 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     """The page, from the cache. Requires app.store.has_cache()."""
     stamp = app.store.stamp
     snapshot = app.snoozes.apply(app.store.snapshot)
-    issues, issues_fetched_at = _issues(app)
-    picked_issues = None if issues is None else [item for item in issues if not query.repos or item.issue.repo in query.repos]
     now = datetime.now(UTC)
+    issues, issues_fetched_at = _issues(app, snapshot.viewer)
+    if issues is not None:
+        issues = within_period(issues, query.window, now)
+    picked_issues = None if issues is None else [item for item in issues if not query.repos or item.issue.repo in query.repos]
     listed = windowed = within_window(snapshot.items, query.window, now)
     if query.hide_failing:
         windowed = without_failing_checks(windowed)
@@ -381,10 +383,14 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
 
 
-def _issues(app: App) -> tuple[list[TriagedIssue] | None, datetime | None]:
-    """Your issues as last fetched, and when; None until a fetch of them succeeds."""
-    saved = app.store.saved(YOUR_ISSUES)
-    return (None, None) if saved is None else (triage_issues(parse_issues(saved.content)), saved.fetched_at)
+def _issues(app: App, viewer: str) -> tuple[list[TriagedIssue] | None, datetime | None]:
+    """Your repositories' issues and those elsewhere as last fetched, and when the oldest of the two was. None until a
+    fetch of both succeeds, unless the one that did found some: nothing can't be said to be all there is."""
+    yours, elsewhere = app.store.saved(YOUR_ISSUES), app.store.saved(ISSUES_ELSEWHERE)
+    issues = triage_issues(parse_issues(yours.content) if yours else (), viewer, parse_issues(elsewhere.content) if elsewhere else ())
+    if not issues and not (yours and elsewhere):
+        return None, None
+    return issues, min(saved.fetched_at for saved in (yours, elsewhere) if saved)
 
 
 def _notifications_problem(app: App) -> str:
@@ -522,7 +528,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if isinstance(found, IsPullRequest):
                 self._send(HTTPStatus.FOUND, "text/plain", b"", {"Location": review_path(found.repo, found.number)})
                 return
-            listed = _issues(app)[0]
+            listed = _issues(app, app.store.snapshot().viewer)[0] if app.store.has_cache() else None
             is_listed = None if listed is None else any(item.issue.url == found.url for item in listed)
             self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed))
 

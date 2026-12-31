@@ -703,26 +703,26 @@ def _pending_comments(pr: PullRequest, role: Role, viewer: str) -> list[PendingC
         if role is not Role.AUTHOR and thread.started_by != viewer:
             continue
         location = f"{thread.path}:{thread.line}" if thread.line is not None else thread.path
-        result.append(_pending(last, location))
+        result.append(pending_comment(last, location))
 
     last = pr.last_comment
     if last is None or last.author is None or last.author.login == viewer:
         return result
-    if role is not Role.AUTHOR and not _mentions(last.body, viewer):
+    if role is not Role.AUTHOR and not mentions(last.body, viewer):
         return result
     answers = [commit.at for commit in pr.commits if role is Role.AUTHOR and commit.author == viewer]
     if pr.your_last_review:
         answers.append(pr.your_last_review.submitted_at)
     if not any(at > last.created_at for at in answers):
-        result.append(_pending(last, None))
+        result.append(pending_comment(last, None))
     return result
 
 
-def _mentions(text: str, login: str) -> bool:
+def mentions(text: str, login: str) -> bool:
     return re.search(rf"(?<![\w@])@{re.escape(login)}(?![\w-])", text, re.IGNORECASE) is not None
 
 
-def _pending(comment: Comment, location: str | None) -> PendingComment:
+def pending_comment(comment: Comment, location: str | None) -> PendingComment:
     return PendingComment(
         author=comment.author.login if comment.author else "ghost",
         body=comment.body,

@@ -35,7 +35,7 @@ from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
-from .test_triage import actions_check, asking, check_run, connection, linked, repository, review, rollup
+from .test_triage import actions_check, asking, check_run, comments, connection, linked, repository, review, rollup
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -814,7 +814,7 @@ class PickTests(UiCase, FetchCase):
 
 
 class IssuesViewTests(UiCase):
-    """The Issues view, which leaves out the Period and the statistics that app.js looks for."""
+    """The Issues view, which leaves out the statistics that app.js looks for."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -877,6 +877,25 @@ class IssuesViewTests(UiCase):
         may_answer.set()
         expect(page.locator(".issue")).to_have_count(1)
 
+    def test_a_row_opens_on_the_comments_that_wait(self) -> None:
+        self.add_issue(1, **comments(("alice", "Why?")))
+        self.refresh()
+        page = self.open_issues()
+        toggle, panel = page.locator(".issue .comments-toggle"), page.locator(".issue .panel")
+        expect(panel).to_be_hidden()
+        toggle.click()
+        expect(panel).to_contain_text("Why?")
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+
+    def test_the_period_narrows_the_issues_elsewhere(self) -> None:
+        self.add_issue(1)
+        self.add_involving_issue(2, updated=(datetime.now(UTC) - timedelta(days=20)).isoformat())
+        self.refresh()
+        page = self.open_issues()
+        expect(page.locator(".issue")).to_have_count(2)
+        page.locator("#days").select_option("7")
+        expect(page.locator(".issue")).to_have_count(1)
+
     def test_no_tip_points_at_a_row_as_at_a_pull_request(self) -> None:
         self.add_issue(1)
         self.refresh()
@@ -886,7 +905,7 @@ class IssuesViewTests(UiCase):
             titles.append(page.locator("#tip-title").inner_text())
             expect(page.locator(".issue .tip-target, .issue.tip-target")).to_have_count(0)
             page.locator("#tip-next").click()
-        self.assertEqual(titles, ["Three views", "Most urgent first", "Find one quickly", "Narrow it down", "How fresh the data is", "More as you go"])
+        self.assertEqual(titles, ["Three views", "Most urgent first", "Find one quickly", "Narrow it down", "Period", "How fresh the data is", "More as you go"])
 
 
 class OneIssueTests(UiCase):

@@ -1,15 +1,15 @@
-"""Typed view of the issues read with queries/issues.graphql, and which section each belongs to."""
+"""Typed view of the issues read with queries/issues.graphql, what waits for you on each, and which section it belongs to."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
 from .model import Actor, Comment, Label, PullRequestState, parse_actor, parse_comments, parse_labels
-from .triage import Badge, Tone, issue_path, review_path
+from .triage import Badge, FollowWindow, PendingComment, Tone, issue_path, mentions, pending_comment, review_path
 
 
 class TriageLabel(Enum):
@@ -33,6 +33,8 @@ class IssueSection(Enum):
     """Where an issue is shown. Declaration order is display order; each issue is in exactly one. Their values are on the
     page along with the lanes' (triage.Lane), so none is the same."""
 
+    AWAITING_REPLY = "issue-reply"
+    ASSIGNED_TO_YOU = "issue-assigned"
     TO_TRIAGE = "issue-triage"
     READY_FOR_YOU = "issue-you"
     READY_FOR_AGENTS = "issue-agents"
@@ -49,7 +51,7 @@ class IssueSection(Enum):
 
     @property
     def needs_you(self) -> bool:
-        return self in (IssueSection.TO_TRIAGE, IssueSection.READY_FOR_YOU)
+        return self in (IssueSection.AWAITING_REPLY, IssueSection.ASSIGNED_TO_YOU, IssueSection.TO_TRIAGE, IssueSection.READY_FOR_YOU)
 
     @property
     def is_open(self) -> bool:
@@ -58,11 +60,13 @@ class IssueSection(Enum):
 
 
 _SECTION_TEXT: dict[IssueSection, tuple[str, str]] = {
+    IssueSection.AWAITING_REPLY: ("Awaiting your reply", "Comments or a mention that you haven’t answered."),
+    IssueSection.ASSIGNED_TO_YOU: ("Assigned to you", "Yours, and nobody said yet what comes next."),
     IssueSection.TO_TRIAGE: ("To triage", "Nobody said yet who they wait for."),
     IssueSection.READY_FOR_YOU: ("Ready for you", "Yours to do. Blocked ones come last."),
     IssueSection.READY_FOR_AGENTS: ("Ready for agents", "An agent can start on these."),
     IssueSection.BLOCKED: ("Blocked", "Waiting for another issue, or delayed."),
-    IssueSection.WAITING: ("Waiting on others", "A pull request will close them, they need information, or won’t be done."),
+    IssueSection.WAITING: ("Waiting on others", "A pull request or somebody else has them, they need information, or won’t be done."),
 }
 
 
@@ -108,6 +112,7 @@ class Issue:
     title: str
     url: str
     repo: str
+    body: str  # The description, in plain text.
     created_at: datetime
     updated_at: datetime
     author: Actor | None
@@ -119,6 +124,7 @@ class Issue:
     open_blockers: int  # All those open.
     closing_pulls: tuple[ClosingPull, ...]  # The first 5.
     comments: tuple[Comment, ...]  # The last few, oldest first.
+    you_commented: bool  # What GitHub's search says, of those elsewhere that mention you: your comment may be older than the ones read.
 
     @property
     def author_login(self) -> str:
@@ -132,6 +138,8 @@ class TriagedIssue:
     section: IssueSection
     badges: tuple[Badge, ...]
     blockers: tuple[LinkedIssue, ...]  # The open ones that were read: `issue.open_blockers` counts them all.
+    in_your_repository: bool  # One you administer.
+    pending_comments: tuple[PendingComment, ...]  # What waits for you, oldest first. The description can be one.
 
     @property
     def is_blocked(self) -> bool:
@@ -145,6 +153,7 @@ def parse_issue(node: dict[str, Any]) -> Issue:
         title=node["title"],
         url=node["url"],
         repo=node["repository"]["nameWithOwner"],
+        body=node["bodyText"],
         created_at=datetime.fromisoformat(node["createdAt"]),
         updated_at=datetime.fromisoformat(node["updatedAt"]),
         author=parse_actor(node["author"]),
@@ -156,6 +165,7 @@ def parse_issue(node: dict[str, Any]) -> Issue:
         open_blockers=node["issueDependenciesSummary"]["blockedBy"],
         closing_pulls=tuple(parse_closing_pull(pull) for pull in node["closedByPullRequestsReferences"]["nodes"] if pull),
         comments=parse_comments(node["comments"]),
+        you_commented=node.get("youCommented", False),  # A fetch adds it: it isn't GitHub's.
     )
 
 
@@ -167,27 +177,65 @@ def parse_closing_pull(node: dict[str, Any]) -> ClosingPull:
     return ClosingPull(node["number"], node["title"], node["url"], node["repository"]["nameWithOwner"], PullRequestState(node["state"]))
 
 
-def triage_issues(issues: Iterable[Issue]) -> list[TriagedIssue]:
-    """In the page's order: by section, then by last update, newest first. Ready for you has those you can start first."""
+def triage_issues(yours: Iterable[Issue], viewer: str, elsewhere: Iterable[Issue] = ()) -> list[TriagedIssue]:
+    """In the page's order: by section, then by last update, newest first. Ready for you has those you can start first.
+    `yours` are those of your repositories; one that is also in `elsewhere` counts as theirs."""
+    yours = tuple(yours)
+    found = {issue.id for issue in yours}
+    triaged = [_triage(issue, viewer, True) for issue in yours]
+    triaged += [_triage(issue, viewer, False) for issue in elsewhere if issue.id not in found]
     order = list(IssueSection)
     return sorted(
-        map(_triage, issues),
+        triaged,
         key=lambda item: (order.index(item.section), item.section is IssueSection.READY_FOR_YOU and item.is_blocked, -item.issue.updated_at.timestamp()),
     )
 
 
-def _triage(issue: Issue) -> TriagedIssue:
+def within_period(issues: Iterable[TriagedIssue], window: FollowWindow, now: datetime) -> list[TriagedIssue]:
+    """Drops issues outside your repositories that nobody updated within the window."""
+    cutoff = now - timedelta(days=window)
+    return [item for item in issues if item.in_your_repository or item.issue.updated_at >= cutoff]
+
+
+def _triage(issue: Issue, viewer: str, in_your_repository: bool) -> TriagedIssue:
     closing = tuple(pull for pull in issue.closing_pulls if pull.state is PullRequestState.OPEN)
     blockers = tuple(blocker.issue for blocker in issue.blockers if blocker.is_open)
     badges = [_closing_badge(issue, pull) for pull in closing]
     if issue.open_blockers:
         badges.append(_blocked_badge(issue, blockers))
-    return TriagedIssue(issue, IssueSection.WAITING if closing else _section(issue), tuple(badges), blockers)
+    waiting = _pending_comments(issue, viewer, in_your_repository)
+    if waiting:
+        section = IssueSection.AWAITING_REPLY
+    elif closing or issue.assignees and viewer not in issue.assignees:
+        section = IssueSection.WAITING
+    else:
+        section = _section(issue, viewer, in_your_repository)
+    return TriagedIssue(issue, section, tuple(badges), blockers, in_your_repository, waiting)
 
 
-def _section(issue: Issue) -> IssueSection:
-    """What the labels and blockers say."""
+def _pending_comments(issue: Issue, viewer: str, in_your_repository: bool) -> tuple[PendingComment, ...]:
+    """People's comments since your last one. On an issue that isn't yours in any way, only when the last one @mentions
+    you, and only those that do until you comment. Else the description there, when it @mentions you, until you comment."""
+    said = [comment for comment in issue.comments if comment.author and not comment.author.is_bot]
+    mine = [at for at, comment in enumerate(said) if comment.author and comment.author.login == viewer]
+    waiting = said[mine[-1] + 1 :] if mine else said
+    if not (in_your_repository or issue.author_login == viewer or viewer in issue.assignees):
+        commented = bool(mine) or issue.you_commented
+        if not (waiting and mentions(waiting[-1].body, viewer)):
+            asks_you = not commented and mentions(issue.body, viewer)
+            return (PendingComment(issue.author_login, issue.body, issue.url, issue.created_at, None),) if asks_you else ()
+        if not commented:
+            waiting = [comment for comment in waiting if mentions(comment.body, viewer)]
+    return tuple(pending_comment(comment, None) for comment in waiting)
+
+
+def _section(issue: Issue, viewer: str, in_your_repository: bool) -> IssueSection:
+    """What the labels and blockers say, of an issue that is yours to look at."""
     match TriageLabel.of(issue.labels):
+        case None if viewer in issue.assignees:
+            return IssueSection.ASSIGNED_TO_YOU
+        case None if not in_your_repository:
+            return IssueSection.WAITING
         case None | TriageLabel.NEEDS_TRIAGE:
             return IssueSection.TO_TRIAGE
         case TriageLabel.DELAYED:

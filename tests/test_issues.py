@@ -5,18 +5,20 @@ from __future__ import annotations
 import os
 import re
 import threading
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from ghtracker.github.issues import YOUR_ISSUES, parse
+from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse
+from ghtracker.github.store import Download
 
-from .review_case import SAML, ReviewCase, user
-from .test_triage import blocked_by, closed_by, connection, linked
+from .review_case import ME, SAML, ReviewCase, user
+from .test_triage import blocked_by, closed_by, comments, connection, linked
 
 
 class IssueCase(ReviewCase):
-    def cached(self) -> list[tuple[str, int]]:
+    def cached(self, download: Download = YOUR_ISSUES) -> list[tuple[str, int]]:
         """The issues saved, by repository and number."""
-        saved = self.store.saved(YOUR_ISSUES)
+        saved = self.store.saved(download)
         assert saved is not None
         return sorted((issue.repo, issue.number) for issue in parse(saved.content))
 
@@ -139,6 +141,53 @@ class FetchIssueTests(IssueCase):
         self.assertIn("Could not fetch your issues: gh: Bad Gateway", self.banner())
 
 
+class FetchElsewhereTests(IssueCase):
+    def test_it_has_the_open_issues_elsewhere_that_involve_you(self) -> None:
+        self.add_involving_issue(1)
+        self.refresh()
+        self.assertEqual(self.cached(ISSUES_ELSEWHERE), [("other/tool", 1)])
+        since = (datetime.now(UTC) - timedelta(days=90)).date().isoformat()
+        self.assertIn(f"is:open is:issue archived:false involves:@me -user:@me updated:>={since}", self.github.issue_searches)
+
+    def test_every_page_is_read(self) -> None:
+        for number in range(1, 102):
+            self.add_involving_issue(number)
+        self.refresh()
+        self.assertEqual(len(self.cached(ISSUES_ELSEWHERE)), 101)
+
+    def test_those_refused_stay_as_last_fetched(self) -> None:
+        self.add_involving_issue(1)
+        self.add_involving_issue(2)
+        self.refresh()
+        self.add_involving_issue(3)
+        self.github.unread_issues = {2}
+        self.store.refresh()
+        self.assertEqual(self.cached(ISSUES_ELSEWHERE), [("other/tool", 1), ("other/tool", 2), ("other/tool", 3)])
+        self.assertIn(f"Could not fetch all issues elsewhere that involve you: {SAML}", self.banner())
+
+    def test_it_fails_on_its_own(self) -> None:
+        self.add_issue(1)
+        self.add_involving_issue(2)
+        self.refresh()
+        self.add_issue(3)
+        self.github.failing_issue_search = "gh: Bad Gateway (HTTP 502)"
+        self.store.refresh()
+        self.assertEqual(self.cached(), [("acme/app", 1), ("acme/app", 3)])
+        self.assertEqual(self.cached(ISSUES_ELSEWHERE), [("other/tool", 2)])
+        self.assertIn("Could not fetch issues elsewhere that involve you: gh: Bad Gateway", self.banner())
+
+    def test_it_knows_that_you_commented_before_the_comments_read(self) -> None:
+        said = comments((ME, "Yes"), *(("alice", f"Still {number}") for number in range(5)))
+        asked = {"bodyText": f"Could @{ME} say?"}
+        self.add_involving_issue(1, **said, **asked)
+        self.add_involving_issue(2, **asked)
+        self.refresh()
+        saved = self.store.saved(ISSUES_ELSEWHERE)
+        assert saved is not None
+        self.assertEqual({issue.number: issue.you_commented for issue in parse(saved.content)}, {1: True, 2: False})
+        self.assertIn("is:open is:issue archived:false commenter:@me mentions:@me", self.github.issue_searches)
+
+
 class IssuePageTests(IssueCase):
     def page(self, address: str = "/?view=issues") -> str:
         status, page = self.get(address)
@@ -207,11 +256,11 @@ class IssuePageTests(IssueCase):
         self.assertIn(">#2</a>", page)
         self.assertEqual(self.switch(self.page("/?repo=acme%2Fapp"))[2], "Issues 1")
 
-    def test_the_period_is_kept_but_not_offered(self) -> None:
+    def test_the_period_is_offered_but_the_statistics_are_not(self) -> None:
         self.add_issue(1)
         self.refresh()
         page = self.page("/?view=issues&days=7")
-        self.assertNotIn('id="days"', page)
+        self.assertIn('<option value="7" selected>last 7 days</option>', page)
         self.assertNotIn('<details class="stats"', page)
         self.assertIn('href="?days=7"', page)
         self.assertIn('id="days"', self.page("/?days=7"))
@@ -249,7 +298,7 @@ class IssuePageTests(IssueCase):
     def test_without_any_issue_it_says_so(self) -> None:
         self.refresh()
         page = self.page()
-        self.assertIn("You have no open issues in the repositories you administer.", page)
+        self.assertIn("You have no open issues in the repositories you administer. Elsewhere, none that involves you was updated in the last 30 days.", page)
         self.assertEqual(self.switch(page)[2], "Issues")
 
     def test_a_repository_without_issues_picked(self) -> None:
@@ -258,6 +307,79 @@ class IssuePageTests(IssueCase):
         page = self.page("/?view=issues&repo=acme%2Flib")
         self.assertIn('<p class="empty">No issues match this filter.</p>', page)
         self.assertNotIn("You have no open issues", page)
+
+    def test_it_has_the_issues_elsewhere_that_involve_you_too(self) -> None:
+        self.add_issue(1)
+        self.add_involving_issue(2, "ready-for-human")
+        self.add_involving_issue(3)
+        self.add_involving_issue(4, **comments(("alice", f"@{ME} why?")))
+        self.refresh()
+        page = self.page()
+        self.assertEqual(self.rows(page), {
+            "Awaiting your reply (open)": ["other/tool#4"], "To triage (open)": ["acme/app#1"], "Ready for you (open)": ["other/tool#2"], "Waiting on others": ["other/tool#3"],
+        })
+        self.assertEqual(self.switch(page)[2], "Issues 3")
+
+    def test_the_period_narrows_only_the_issues_elsewhere(self) -> None:
+        def ago(days: int) -> str:
+            return (datetime.now(UTC) - timedelta(days=days)).isoformat()
+
+        self.add_issue(1, updated=ago(200))
+        self.add_involving_issue(2, updated=ago(20))
+        self.add_involving_issue(3, updated=ago(2))
+        self.refresh()
+        self.assertEqual(self.rows(self.page()), {"To triage (open)": ["acme/app#1"], "Waiting on others": ["other/tool#3", "other/tool#2"]})
+        page = self.page("/?view=issues&days=7")
+        self.assertEqual(self.rows(page), {"To triage (open)": ["acme/app#1"], "Waiting on others": ["other/tool#3"]})
+        self.assertIn('<span class="n">1</span></label>', page.split('value="other/tool"')[1].split("</label>")[0] + "</label>")
+
+    def test_an_issue_that_both_downloads_bring_is_shown_once(self) -> None:
+        self.add_issue(1)
+        self.add_involving_issue(1, repo="acme/app")
+        self.refresh()
+        self.assertEqual(self.rows(self.page()), {"To triage (open)": ["acme/app#1"]})
+
+    def test_the_issues_of_the_download_that_succeeds_are_shown(self) -> None:
+        self.add_issue(1)
+        self.add_involving_issue(2)
+        self.github.failing_issue_search = "gh: Bad Gateway (HTTP 502)"
+        self.store.refresh()
+        self.assertEqual(self.rows(self.page()), {"To triage (open)": ["acme/app#1"]})
+        self.assertIn("Could not fetch issues elsewhere that involve you", self.banner())
+
+    def test_the_issues_elsewhere_are_shown_without_yours(self) -> None:
+        self.add_issue(1)
+        self.add_involving_issue(2)
+        self.github.unreadable = "repositories.graphql"
+        self.store.refresh()
+        self.assertEqual(self.rows(self.page()), {"Waiting on others": ["other/tool#2"]})
+
+    def test_its_age_is_that_of_the_oldest_issues(self) -> None:
+        self.add_involving_issue(1)
+        self.refresh()
+        os.utime(self.build / "involving-issues.json", (1_000_000, 1_000_000))
+        self.assertIn('datetime="1970-01-12T13:46:40+00:00" data-generated', self.page())
+
+    def test_a_row_opens_to_show_the_comments_that_wait(self) -> None:
+        self.add_issue(7, **comments(("alice", "Why <b>?"), ("bob", "Any news?")))
+        self.refresh()
+        row = self.page().split('<li class="issue"')[1].split("</details>")[0]
+        self.assertIn('aria-controls="issue-acme/app-7-comments"', row)
+        self.assertIn("2 comments wait for you</button>", row)
+        self.assertIn('<div class="panel" id="issue-acme/app-7-comments" hidden><h3>Waiting for you</h3>', row)
+        self.assertIn('href="/issue/acme/app/7#issuecomment-0" title="Read it here">', row)
+        self.assertIn('<strong>@alice</strong><span class="sep">·</span>', row)
+        self.assertIn('<span class="comment-body">Why &lt;b&gt;?</span>', row)
+
+    def test_a_row_shows_the_description_that_mentions_you(self) -> None:
+        self.add_involving_issue(7, bodyText=f"Could @{ME} say?")
+        self.add_involving_issue(8)
+        self.refresh()
+        first, second = self.page().split('<li class="issue"')[1:]
+        self.assertIn("Its description mentions you</button>", first)
+        self.assertIn('<strong>@bob</strong> in the description<span class="sep">·</span>', first)
+        self.assertIn('href="/issue/other/tool/7" title="Read it here"><span class="comment-head">', first)
+        self.assertNotIn("toggle", second.split("</li>")[0])
 
 
 def said(login: str, body: str, id: int = 1, kind: str = "User") -> dict[str, Any]:

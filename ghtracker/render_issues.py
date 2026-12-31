@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from html import escape
 
-from .issues import IssueSection, TriagedIssue
-from .render_list import Controls, Listing, Section, badge_tag, label_tags, render_list, time_tag
-from .triage import issue_path
+from .issues import Issue, IssueSection, TriagedIssue
+from .render_list import Controls, Listing, Section, badge_tag, comment_item, comments_panel, comments_toggle, label_tags, plural, render_list, time_tag
+from .triage import PendingComment, issue_path
 
 _ICON_ISSUE = '<span class="status status-issue" role="img" aria-label="Open issue" title="Open issue"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><circle class="mark" cx="8" cy="8" r="1.8"/></svg></span>'
 
@@ -22,7 +22,7 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
     elif any(count for _, count in controls.repositories):  # Some repository has one.
         note = "No issues match this filter."
     else:
-        note = "You have no open issues in the repositories you administer."
+        note = f"You have no open issues in the repositories you administer. Elsewhere, none that involves you was updated in the last {controls.follow_window.value} days."
     listing = Listing(
         title="Issues",
         noun="issue",
@@ -30,7 +30,6 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
         sections=() if issues is None else tuple(_section(section, [item for item in issues if item.section is section], controls) for section in IssueSection),
         filter_hint="Filter by title, repo, author, label…",
         note=note,
-        has_period=False,
     )
     return render_list(listing, viewer, fetched_at, controls)
 
@@ -41,12 +40,30 @@ def _section(section: IssueSection, issues: list[TriagedIssue], controls: Contro
     return Section(id=section.value, title=section.title, summary=section.summary, needs_you=section.needs_you, is_open=section.is_open, rows=rows, count=len(issues))
 
 
+def _waiting(item: TriagedIssue, panel_id: str) -> tuple[str, str]:
+    """The toggle for line 3 that says what waits for you, and the panel it opens; both empty when nothing does."""
+    if not item.pending_comments:
+        return "", ""
+    count = len(item.pending_comments)
+    of_description = item.pending_comments[0].url == item.issue.url
+    text = "Its description mentions you" if of_description else f"{plural(count, 'comment')} {'waits' if count == 1 else 'wait'} for you"
+    comments = "".join(_comment(comment, item.issue) for comment in item.pending_comments)
+    return comments_toggle(panel_id, text), comments_panel(panel_id, "Waiting for you", comments)
+
+
+def _comment(comment: PendingComment, issue: Issue) -> str:
+    where = " in the description" if comment.url == issue.url else ""
+    return comment_item(comment, f"{issue_path(issue.repo, issue.number)}{''.join(comment.url.partition('#')[1:])}", "Read it here", where)
+
+
 def _row(item: TriagedIssue, show_repo: bool) -> str:
-    """Line 1: title. Line 2: id (with its repository if `show_repo`), author, last update. Line 3: labels and badges."""
+    """Line 1: title. Line 2: id (with its repository if `show_repo`), author, last update. Line 3: comments that wait for
+    you, labels and badges."""
     issue = item.issue
     name = f"{issue.repo}#{issue.number}"
     search_text = " ".join([issue.title, name, f"@{issue.author_login}", *(label.name for label in issue.labels)])
-    line3 = label_tags(issue.labels) + "".join(map(badge_tag, item.badges))
+    toggle, panel = _waiting(item, escape(f"issue-{issue.repo}-{issue.number}"))
+    line3 = toggle + label_tags(issue.labels) + "".join(map(badge_tag, item.badges))
     return f"""
         <li class="issue" data-search="{escape(search_text.lower())}" data-url="{escape(issue.url)}" data-ref="{escape(name)}">
           {_ICON_ISSUE}
@@ -54,5 +71,5 @@ def _row(item: TriagedIssue, show_repo: bool) -> str:
             <div class="line1"><a class="title" href="{escape(issue_path(issue.repo, issue.number))}" title="Read it here">{escape(issue.title)}</a></div>
             <div class="line2"><a class="ref" href="{escape(issue.url)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub">{escape(name if show_repo else f"#{issue.number}")}</a><span class="sep">·</span><span class="author">@{escape(issue.author_login)}</span><span class="sep">·</span><span>updated {time_tag(issue.updated_at)}</span></div>
             {f'<div class="line3">{line3}</div>' if line3 else ""}
-          </div>
+          </div>{panel}
         </li>"""
