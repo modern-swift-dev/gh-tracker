@@ -181,19 +181,28 @@ Each goes into the first section that matches. A **triage label** says who it wa
 | Awaiting your reply | a comment or a mention [waits for you](#comments-that-wait-for-you) | yes |
 | Assigned to you | it's assigned to you and has no triage label | yes |
 | To triage | it has `needs-triage`, or it has no triage label and is in your repositories | yes |
-| Ready for you | it has `ready-for-human`, blocked or not | yes |
+| Ready for you | it has `ready-for-human`, blocked or not. Also a [parent issue](#parent-issues) whose sub-issues are all closed, for you to check and close | yes |
 | Ready for agents | it has `ready-for-agent`, and nothing blocks it | no |
 | Blocked | it has `ready-for-agent` and is blocked, or it has `delayed`. Collapsed | no |
-| Waiting on others | it has `needs-info` or `wontfix`, or no triage label and is elsewhere. Collapsed | no |
+| Waiting on others | it has `needs-info` or `wontfix`, or no triage label and is elsewhere. Also a parent issue with no open sub-issue on the page. Collapsed | no |
 
-Except in **Awaiting your reply**, two things come before the labels: an issue that an open pull request will close is in **Waiting on others**, and so is one assigned to other people and not to you. With several triage labels, the first of these counts: `needs-triage`, `delayed`, `needs-info`, `wontfix`, `ready-for-human`, `ready-for-agent`. Rows are sorted by last update, newest first, and **Ready for you** lists those you can start before the blocked ones.
+Except in **Awaiting your reply**, two things come before the labels and the sub-issues: an issue that an open pull request will close is in **Waiting on others**, and so is one assigned to other people and not to you. With several triage labels, the first of these counts: `needs-triage`, `delayed`, `needs-info`, `wontfix`, `ready-for-human`, `ready-for-agent`. Rows are sorted by last update, newest first, and **Ready for you** lists those you can start before the blocked ones.
 
 A row shows the title, `owner/repo#number`, author, last update and labels, the comments that wait for you, and these badges:
 
 - **Blocked by #12**, linking to that issue. With several it says how many more (**Blocked by #12 and 2 more**), and hover it for their titles. One in another repository is named with it (`acme/lib#12`).
 - **#34 will close it**, linking to that pull request's [review](#reviewing-a-pull-request).
+- **4 of 11 sub-issues done**, on the row of a parent issue with open sub-issues, or **All sub-issues closed**, for you to check and close.
 
 Click a title to [read the issue](#reading-an-issue). Its `owner/repo#number` opens it on GitHub. The **Repositories** menu and the filter work as in the other views. **Your reviews** has no part in it.
+
+#### Parent issues
+
+In every section, sub-issues are under their **parent issue**'s title, with its number and progress (**12 of 90 done**, closed sub-issues counted). The title opens the parent's page, and the number opens it on GitHub. A group shows only the rows of its section, so a parent can head a group in several. Groups sit among the other issues by their newest row. In **Ready for you**, a group lists what you can start first, and one with nothing to start comes after. Under **Blocked**, groups are folded, and this browser remembers the ones you unfold.
+
+While it has an open sub-issue on the page, the parent has no row of its own, only that header: nobody starts work on it. It has one all the same when a comment there waits for you, in **Awaiting your reply**. When none of its open sub-issues is on the page, because you didn't pick their repositories for instance, it has one in **Waiting on others**. Once they are all closed, it is in **Ready for you**, even assigned to you, whatever its labels. A sub-issue with sub-issues of its own is only their header: groups aren't nested. Sections, tiles and the headline count issues, not headers.
+
+The filter shows the sub-issues that match under their parent, unfolded. When the parent's title matches, or you give its address, its whole group shows.
 
 #### Comments that wait for you
 
@@ -607,7 +616,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/notifier.py` and `ghtracker/notifier/`: the app that shows notifications, and what compiles and starts it
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
 - `ghtracker/triage.py`: decides lanes and badges, groups stacks, and says what can be merged or re-run
-- `ghtracker/issues.py`: says what waits for you on each issue, and decides its section and badges
+- `ghtracker/issues.py`: says what waits for you on each issue, decides its section and badges, and groups the sub-issues
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at

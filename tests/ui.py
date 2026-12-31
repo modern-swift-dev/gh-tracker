@@ -35,7 +35,7 @@ from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
-from .test_triage import actions_check, asking, check_run, comments, connection, linked, repository, review, rollup
+from .test_triage import actions_check, asking, check_run, comments, connection, linked, part_of, repository, review, rollup
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -906,6 +906,68 @@ class IssuesViewTests(UiCase):
             expect(page.locator(".issue .tip-target, .issue.tip-target")).to_have_count(0)
             page.locator("#tip-next").click()
         self.assertEqual(titles, ["Three views", "Most urgent first", "Find one quickly", "Narrow it down", "Period", "How fresh the data is", "More as you go"])
+
+    def test_the_filter_shows_matching_sub_issues_under_their_parent(self) -> None:
+        plan = part_of(100, total=3, title="The plan")
+        self.add_issue(1, "ready-for-agent", title="Parse the file", **plan)
+        self.add_issue(2, "ready-for-agent", title="Write the file", **plan)
+        self.add_issue(3, "delayed", title="Parse it back", **plan)
+        self.add_issue(4, "ready-for-agent", title="Plan a release")
+        self.refresh()
+        page = self.open_issues()
+        heads = page.locator(".family-head:visible")
+        agents = page.locator('.tile[data-lane="issue-agents"] .count')
+        for text, found, groups, count in (
+            ("write", ["acme/app#2"], 1, "1"),
+            ("parse", ["acme/app#1", "acme/app#3"], 2, "1"),  # The blocked one's group unfolds.
+            ("the plan", ["acme/app#1", "acme/app#2", "acme/app#3"], 2, "2"),
+            ("plan", ["acme/app#1", "acme/app#2", "acme/app#4", "acme/app#3"], 2, "3"),
+            ("https://github.com/acme/app/issues/100", ["acme/app#1", "acme/app#2", "acme/app#3"], 2, "2"),
+            ("nothing like it", [], 0, "0"),
+        ):
+            with self.subTest(text):
+                page.locator("#q").fill(text)
+                self.assertCountEqual(self.shown(page), found)
+                expect(heads).to_have_count(groups)
+                expect(agents).to_have_text(count)
+        page.locator("#q").fill("")
+        self.assertCountEqual(self.shown(page), ["acme/app#1", "acme/app#2", "acme/app#4"])  # Blocked is folded again.
+        page.locator('.lane[data-lane="issue-blocked"] > summary').click()
+        expect(page.locator(".family.folds details:not([open])")).to_have_count(1)  # What the filter unfolded wasn't remembered.
+
+    def test_a_blocked_group_you_unfold_stays_unfolded(self) -> None:
+        self.add_issue(1, "delayed", **part_of(100, total=2))
+        self.add_issue(2, "ready-for-agent", **part_of(100, total=2))
+        self.refresh()
+        page = self.open_issues()
+        blocked = page.locator('.lane[data-lane="issue-blocked"]')
+        agents = page.locator('.lane[data-lane="issue-agents"] .family details')
+        folded = blocked.locator(".family details:not([open])")
+
+        def see_blocked() -> None:
+            page.reload()
+            page.locator('.lane[data-lane="issue-blocked"] > summary').click()
+
+        page.context.route("https://github.com/**", lambda route: route.fulfill(body=""))
+        self.add_issue_page(100, title="The plan")
+        blocked.locator("> summary").click()
+        expect(folded).to_have_count(1)
+        with page.context.expect_page():
+            blocked.locator(".family-head .ref").click()  # Opens the parent on GitHub, and folds nothing.
+        expect(folded).to_have_count(1)
+        blocked.locator(".family-head .title").click()  # Opens its page here, in the same tab.
+        expect(page.locator("#header h1")).to_have_text("The plan")
+        page.get_by_role("link", name="← Issues").click()
+        blocked.locator("> summary").click()
+        expect(folded).to_have_count(1)
+        blocked.locator(".family-head .progress").click()
+        agents.locator("summary .progress").click()  # Folding isn't remembered outside Blocked.
+        see_blocked()
+        expect(folded).to_have_count(0)
+        expect(agents).to_have_attribute("open", "")
+        blocked.locator(".family-head .progress").click()
+        see_blocked()
+        expect(folded).to_have_count(1)
 
 
 class OneIssueTests(UiCase):

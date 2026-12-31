@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from html import escape
 
-from .issues import Issue, IssueSection, TriagedIssue
+from .issues import Issue, IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues
 from .render_list import Controls, Listing, Section, badge_tag, comment_item, comments_panel, comments_toggle, label_tags, plural, render_list, time_tag
 from .triage import PendingComment, issue_path
 
@@ -36,7 +36,10 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
 
 def _section(section: IssueSection, issues: list[TriagedIssue], controls: Controls) -> Section:
     show_repo = len(controls.selected_repos) != 1  # With one repository picked, every row would repeat it.
-    rows = "".join(_row(item, show_repo) for item in issues)
+    rows = "".join(
+        _group(entry, section, show_repo, controls.selected_repos) if isinstance(entry, SubIssueGroup) else _row(entry, show_repo)
+        for entry in group_sub_issues(issues)
+    )
     return Section(id=section.value, title=section.title, summary=section.summary, needs_you=section.needs_you, is_open=section.is_open, rows=rows, count=len(issues))
 
 
@@ -54,6 +57,27 @@ def _waiting(item: TriagedIssue, panel_id: str) -> tuple[str, str]:
 def _comment(comment: PendingComment, issue: Issue) -> str:
     where = " in the description" if comment.url == issue.url else ""
     return comment_item(comment, f"{issue_path(issue.repo, issue.number)}{''.join(comment.url.partition('#')[1:])}", "Read it here", where)
+
+
+def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, selected_repos: frozenset[str]) -> str:
+    """The parent's title and progress, then its sub-issues of this section. app.js folds them, under Blocked from the start."""
+    parent = group.parent
+    name = f"{parent.repo}#{parent.number}"
+    # A number alone would read as one of the picked repository.
+    ref = f"#{parent.number}" if not show_repo and parent.repo in selected_repos else name
+    folds = section is IssueSection.BLOCKED
+    rows = "".join(_row(item, show_repo) for item in group.issues)
+    return f"""
+        <li class="family{" folds" if folds else ""}" data-parent="{escape(name)}" data-search="{escape(parent.title.lower())}"><details{"" if folds else " open"}>
+          <summary class="family-head">
+            <a class="title" href="{escape(issue_path(parent.repo, parent.number))}" title="Read it here">{escape(parent.title)}</a>
+            <a class="ref" href="{escape(parent.url)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub">{escape(ref)}</a>
+            <span class="progress">{parent.sub_issues.completed} of {parent.sub_issues.total} done</span>
+            <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+          </summary>
+          <ul>{rows}
+          </ul>
+        </details></li>"""
 
 
 def _row(item: TriagedIssue, show_repo: bool) -> str:

@@ -41,7 +41,7 @@ from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
-from .issues import TriagedIssue, triage_issues, within_period
+from .issues import TriagedIssue, triage_issues, within_period, without_headers
 from .launch import LaunchError, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
@@ -329,7 +329,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     issues, issues_fetched_at = _issues(app, snapshot.viewer)
     if issues is not None:
         issues = within_period(issues, query.window, now)
-    picked_issues = None if issues is None else [item for item in issues if not query.repos or item.issue.repo in query.repos]
+    picked_issues = None if issues is None else without_headers(item for item in issues if not query.repos or item.issue.repo in query.repos)
     listed = windowed = within_window(snapshot.items, query.window, now)
     if query.hide_failing:
         windowed = without_failing_checks(windowed)

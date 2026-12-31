@@ -12,7 +12,7 @@ from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse
 from ghtracker.github.store import Download
 
 from .review_case import ME, SAML, ReviewCase, user
-from .test_triage import blocked_by, closed_by, comments, connection, linked
+from .test_triage import blocked_by, closed_by, comments, connection, linked, part_of, split_into
 
 
 class IssueCase(ReviewCase):
@@ -381,6 +381,76 @@ class IssuePageTests(IssueCase):
         self.assertIn('href="/issue/other/tool/7" title="Read it here"><span class="comment-head">', first)
         self.assertNotIn("toggle", second.split("</li>")[0])
 
+    def groups(self, page: str) -> list[str]:
+        """Each group's header, as it reads."""
+        heads = re.findall(r'<summary class="family-head">(.*?)</summary>', page, re.DOTALL)
+        return [" ".join(part.strip() for part in re.split(r"<[^>]+>", head) if part.strip()) for head in heads]
+
+    def test_sub_issues_are_under_their_parent(self) -> None:
+        plan = {"title": "Ship <it>"}
+        self.add_issue(1, "ready-for-agent", **split_into(90, done=12), **plan)
+        self.add_issue(2, "ready-for-agent", **part_of(1, total=90, done=12, **plan))
+        self.add_issue(3, "ready-for-human", **part_of(1, total=90, done=12, **plan))
+        self.add_issue(4, "ready-for-agent")
+        self.refresh()
+        page = self.page()
+        self.assertEqual(self.rows(page), {"Ready for you (open)": ["acme/app#3"], "Ready for agents (open)": ["acme/app#2", "acme/app#4"]})
+        self.assertEqual(self.groups(page), ["Ship &lt;it&gt; acme/app#1 12 of 90 done"] * 2)
+        self.assertIn('<li class="family" data-parent="acme/app#1" data-search="ship &lt;it&gt;"><details open>', page)
+        self.assertIn('<a class="title" href="/issue/acme/app/1" title="Read it here">Ship &lt;it&gt;</a>', page)
+        self.assertIn('<a class="ref" href="https://github.com/acme/app/issues/1" target="_blank" rel="noopener" title="Open acme/app#1 on GitHub">acme/app#1</a>', page)
+        self.assertIn("<strong>1</strong> issue needs you.", page)  # The header isn't counted.
+        self.assertEqual(re.findall(r'<span class="count">(\d+)</span><span class="name">([^<]+)', page)[3:5], [("1", "Ready for you"), ("2", "Ready for agents")])
+
+    def test_a_parent_keeps_its_row_when_a_comment_waits_there(self) -> None:
+        self.add_issue(1, "ready-for-agent", **split_into(2, done=1), **comments(("alice", "Why?")))
+        self.add_issue(2, "ready-for-agent", **part_of(1, total=2, done=1))
+        self.refresh()
+        page = self.page()
+        self.assertEqual(self.rows(page), {"Awaiting your reply (open)": ["acme/app#1"], "Ready for agents (open)": ["acme/app#2"]})
+        self.assertEqual(self.groups(page), ["Work 1 acme/app#1 1 of 2 done"])
+        self.assertIn(">1 of 2 sub-issues done</span>", page)
+
+    def test_a_sub_issue_older_than_the_period_is_not_on_the_page(self) -> None:
+        def ago(days: int) -> str:
+            return (datetime.now(UTC) - timedelta(days=days)).isoformat()
+
+        self.add_involving_issue(1, "ready-for-human", updated=ago(2), **split_into(1))
+        self.add_involving_issue(2, "ready-for-human", updated=ago(20), **part_of(1, repo="other/tool"))
+        self.refresh()
+        self.assertEqual(self.rows(self.page()), {"Ready for you (open)": ["other/tool#2"]})
+        self.assertEqual(self.rows(self.page("/?view=issues&days=7")), {"Waiting on others": ["other/tool#1"]})
+
+    def test_blocked_groups_start_folded(self) -> None:
+        self.add_issue(2, "delayed", **part_of(1))
+        self.refresh()
+        self.assertIn('<li class="family folds" data-parent="acme/app#1" data-search="work 1"><details>', self.page())
+
+    def test_a_parent_elsewhere_is_named_with_its_repository(self) -> None:
+        self.add_issue(2, **part_of(7, total=2, repo="acme/plans"))
+        self.refresh()
+        for address in ("/?view=issues", "/?view=issues&repo=acme%2Fapp"):
+            with self.subTest(address):
+                page = self.page(address)
+                self.assertEqual(self.groups(page), ["Work 7 acme/plans#7 0 of 2 done"])
+                self.assertIn('href="https://github.com/acme/plans/issues/7"', page)
+
+    def test_a_parent_in_the_picked_repository_is_named_by_its_number(self) -> None:
+        self.add_issue(2, **part_of(1))
+        self.refresh()
+        self.assertEqual(self.groups(self.page("/?view=issues&repo=acme%2Fapp")), ["Work 1 #1 0 of 1 done"])
+
+    def test_a_parent_waits_on_others_when_no_sub_issue_of_its_is_picked(self) -> None:
+        self.add_issue(1, "ready-for-human", **split_into(1))
+        self.add_issue(2, "ready-for-human", repo="acme/lib", **part_of(1))
+        self.refresh()
+        self.assertEqual(self.rows(self.page()), {"Ready for you (open)": ["acme/lib#2"]})
+        page = self.page("/?view=issues&repo=acme%2Fapp")
+        self.assertEqual(self.rows(page), {"Waiting on others": ["acme/app#1"]})
+        self.assertNotIn("need you.</strong>", page)
+        self.assertEqual(self.switch(page)[2], "Issues")
+        self.assertEqual(self.groups(page), [])
+
 
 def said(login: str, body: str, id: int = 1, kind: str = "User") -> dict[str, Any]:
     """A comment on #7, as GitHub renders it."""
@@ -452,6 +522,14 @@ class OneIssueTests(IssueCase):
         self.assertIn(f"37 older comments aren’t shown: <a {github}see them all on GitHub ↗</a>", page)
         self.assertIn(f"<a {github}4 more on GitHub ↗</a>", page)
         self.assertIn(f"<a {github}2 more on GitHub ↗</a>", page)
+
+    def test_one_that_only_heads_a_group_is_still_on_your_list(self) -> None:
+        self.add_issue(7, **split_into(1))
+        self.add_issue(8, **part_of(7))
+        self.add_issue_page(7)
+        self.refresh()
+        self.assertNotIn('data-ref="acme/app#7"', self.get("/?view=issues")[1])
+        self.assertNotIn("on your list", self.issue_page())
 
     def test_bots_comments_are_marked_and_can_be_hidden(self) -> None:
         self.add_issue_page(7, comments=connection(said("dan", "Hi"), said("ci", "Built", 2, kind="Bot")))

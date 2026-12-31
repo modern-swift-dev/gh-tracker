@@ -333,6 +333,25 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 /* Rows and stacks set their own display, which would otherwise win over the filter's `hidden`. */
 .pr[hidden], .issue[hidden], .stack[hidden] { display: none; }
 
+/* A parent issue's title and progress, over its sub-issues of the section. */
+.family { border-top: 1px solid var(--border); }
+.family:first-child { border-top: 0; }
+.family-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px;
+  padding: 10px 16px 10px 18px;
+  background: color-mix(in srgb, var(--lane) 5%, transparent);
+  font-size: 12.5px; color: var(--muted);
+  cursor: pointer; list-style: none;
+}
+.family-head::-webkit-details-marker { display: none; }
+.family-head:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.family-head .title:not(:hover) { color: var(--text); }
+.family-head .progress { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.family-head .chev { align-self: center; }
+.family details:not([open]) > .family-head .chev { transform: rotate(-90deg); }
+.family ul .issue { border-top: 1px dashed var(--border); padding-left: 34px; }
+.family ul .issue::before { left: 16px; }
+
 /* Stacks: pull requests stacked on one another, bottom first, under a header with their merge order. */
 .stack { border-top: 1px solid var(--border); }
 .stack:first-child { border-top: 0; }

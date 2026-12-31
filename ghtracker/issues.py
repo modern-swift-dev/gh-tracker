@@ -66,7 +66,7 @@ _SECTION_TEXT: dict[IssueSection, tuple[str, str]] = {
     IssueSection.READY_FOR_YOU: ("Ready for you", "Yours to do. Blocked ones come last."),
     IssueSection.READY_FOR_AGENTS: ("Ready for agents", "An agent can start on these."),
     IssueSection.BLOCKED: ("Blocked", "Waiting for another issue, or delayed."),
-    IssueSection.WAITING: ("Waiting on others", "A pull request or somebody else has them, they need information, or won’t be done."),
+    IssueSection.WAITING: ("Waiting on others", "A pull request, sub-issues or somebody else has them, they need information, or won’t be done."),
 }
 
 
@@ -78,6 +78,24 @@ class LinkedIssue:
     title: str
     url: str
     repo: str
+
+
+@dataclass(frozen=True)
+class SubIssues:
+    total: int
+    completed: int  # Those closed, as not planned too.
+
+    @property
+    def all_closed(self) -> bool:
+        """False for an issue without any."""
+        return 0 < self.total <= self.completed
+
+
+@dataclass(frozen=True)
+class ParentIssue(LinkedIssue):
+    """The issue another one is a sub-issue of."""
+
+    sub_issues: SubIssues
 
 
 @dataclass(frozen=True)
@@ -98,12 +116,6 @@ class ClosingPull:
 
 
 @dataclass(frozen=True)
-class SubIssues:
-    total: int
-    completed: int
-
-
-@dataclass(frozen=True)
 class Issue:
     """An open issue."""
 
@@ -118,7 +130,7 @@ class Issue:
     author: Actor | None
     labels: tuple[Label, ...]
     assignees: tuple[str, ...]
-    parent: LinkedIssue | None
+    parent: ParentIssue | None
     sub_issues: SubIssues
     blockers: tuple[Blocker, ...]  # The first 5, open or closed.
     open_blockers: int  # All those open.
@@ -145,6 +157,19 @@ class TriagedIssue:
     def is_blocked(self) -> bool:
         return self.issue.open_blockers > 0
 
+    @property
+    def comes_last(self) -> bool:
+        """In Ready for you, those you can't start yet come after the others."""
+        return self.section is IssueSection.READY_FOR_YOU and self.is_blocked
+
+
+@dataclass(frozen=True)
+class SubIssueGroup:
+    """The sub-issues of one parent that a section shows, under its title."""
+
+    parent: ParentIssue
+    issues: tuple[TriagedIssue, ...]
+
 
 def parse_issue(node: dict[str, Any]) -> Issue:
     return Issue(
@@ -159,8 +184,8 @@ def parse_issue(node: dict[str, Any]) -> Issue:
         author=parse_actor(node["author"]),
         labels=parse_labels(node["labels"]),
         assignees=tuple(assignee["login"] for assignee in node["assignees"]["nodes"] if assignee),
-        parent=parse_linked(node["parent"]) if node["parent"] else None,
-        sub_issues=SubIssues(node["subIssuesSummary"]["total"], node["subIssuesSummary"]["completed"]),
+        parent=_parent(node["parent"]) if node["parent"] else None,
+        sub_issues=_sub_issues(node),
         blockers=tuple(Blocker(parse_linked(blocker), blocker["state"] == "OPEN") for blocker in node["blockedBy"]["nodes"] if blocker),
         open_blockers=node["issueDependenciesSummary"]["blockedBy"],
         closing_pulls=tuple(parse_closing_pull(pull) for pull in node["closedByPullRequestsReferences"]["nodes"] if pull),
@@ -171,6 +196,14 @@ def parse_issue(node: dict[str, Any]) -> Issue:
 
 def parse_linked(node: dict[str, Any]) -> LinkedIssue:
     return LinkedIssue(node["number"], node["title"], node["url"], node["repository"]["nameWithOwner"])
+
+
+def _parent(node: dict[str, Any]) -> ParentIssue:
+    return ParentIssue(node["number"], node["title"], node["url"], node["repository"]["nameWithOwner"], _sub_issues(node))
+
+
+def _sub_issues(node: dict[str, Any]) -> SubIssues:
+    return SubIssues(node["subIssuesSummary"]["total"], node["subIssuesSummary"]["completed"])
 
 
 def parse_closing_pull(node: dict[str, Any]) -> ClosingPull:
@@ -187,7 +220,7 @@ def triage_issues(yours: Iterable[Issue], viewer: str, elsewhere: Iterable[Issue
     order = list(IssueSection)
     return sorted(
         triaged,
-        key=lambda item: (order.index(item.section), item.section is IssueSection.READY_FOR_YOU and item.is_blocked, -item.issue.updated_at.timestamp()),
+        key=lambda item: (order.index(item.section), item.comes_last, -item.issue.updated_at.timestamp()),
     )
 
 
@@ -197,10 +230,29 @@ def within_period(issues: Iterable[TriagedIssue], window: FollowWindow, now: dat
     return [item for item in issues if item.in_your_repository or item.issue.updated_at >= cutoff]
 
 
+def without_headers(issues: Iterable[TriagedIssue]) -> list[TriagedIssue]:
+    """The rows for the issues shown. A parent that one of them names is only their header, unless a comment there waits for
+    you."""
+    issues = tuple(issues)
+    parents = {item.issue.parent.url for item in issues if item.issue.parent}
+    return [item for item in issues if item.pending_comments or item.issue.url not in parents]
+
+
+def group_sub_issues(issues: Iterable[TriagedIssue]) -> list[TriagedIssue | SubIssueGroup]:
+    """One section's rows, as triage_issues sorted them, with those of each parent together. A group is placed by its newest
+    row, and comes last when all of them do."""
+    together: dict[str, list[TriagedIssue]] = {}
+    for item in issues:
+        together.setdefault(item.issue.parent.url if item.issue.parent else item.issue.url, []).append(item)
+    placed = sorted(together.values(), key=lambda rows: (all(row.comes_last for row in rows), -max(row.issue.updated_at for row in rows).timestamp()))
+    return [SubIssueGroup(rows[0].issue.parent, tuple(rows)) if rows[0].issue.parent else rows[0] for rows in placed]
+
+
 def _triage(issue: Issue, viewer: str, in_your_repository: bool) -> TriagedIssue:
     closing = tuple(pull for pull in issue.closing_pulls if pull.state is PullRequestState.OPEN)
     blockers = tuple(blocker.issue for blocker in issue.blockers if blocker.is_open)
-    badges = [_closing_badge(issue, pull) for pull in closing]
+    badges = [_sub_issues_badge(issue.sub_issues)] if issue.sub_issues.total else []
+    badges += [_closing_badge(issue, pull) for pull in closing]
     if issue.open_blockers:
         badges.append(_blocked_badge(issue, blockers))
     waiting = _pending_comments(issue, viewer, in_your_repository)
@@ -230,7 +282,9 @@ def _pending_comments(issue: Issue, viewer: str, in_your_repository: bool) -> tu
 
 
 def _section(issue: Issue, viewer: str, in_your_repository: bool) -> IssueSection:
-    """What the labels and blockers say, of an issue that is yours to look at."""
+    """What the sub-issues say, else the labels and blockers, of an issue that is yours to look at."""
+    if issue.sub_issues.total:  # A parent with a row: none of its open sub-issues is on the page.
+        return IssueSection.READY_FOR_YOU if issue.sub_issues.all_closed else IssueSection.WAITING
     match TriageLabel.of(issue.labels):
         case None if viewer in issue.assignees:
             return IssueSection.ASSIGNED_TO_YOU
@@ -251,6 +305,14 @@ def _section(issue: Issue, viewer: str, in_your_repository: bool) -> IssueSectio
 def _name(issue: Issue, repo: str, number: int) -> str:
     """How GitHub writes, on that issue, one in `repo`."""
     return f"{'' if repo == issue.repo else repo}#{number}"
+
+
+def _sub_issues_badge(sub_issues: SubIssues) -> Badge:
+    """What a parent's own row says of them."""
+    total = sub_issues.total
+    if sub_issues.all_closed:
+        return Badge("All sub-issues closed", Tone.SUCCESS, tip=f"All {total} are closed: check it, then close it.")
+    return Badge(f"{sub_issues.completed} of {total} sub-issue{'' if total == 1 else 's'} done", Tone.NEUTRAL)
 
 
 def _closing_badge(issue: Issue, pull: ClosingPull) -> Badge:

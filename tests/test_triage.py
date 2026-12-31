@@ -6,7 +6,7 @@ from html import escape
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from ghtracker.issues import IssueSection, TriagedIssue, parse_issue, triage_issues
+from ghtracker.issues import IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues, parse_issue, triage_issues, without_headers
 from ghtracker.model import MergeState, PullRequest, StackedOn, parse_pull_request
 from ghtracker.render import render_page
 from ghtracker.render_list import Controls
@@ -1010,6 +1010,17 @@ def closed_by(*pulls: dict[str, Any]) -> dict[str, Any]:
     return {"closedByPullRequestsReferences": {"nodes": list(pulls)}}
 
 
+def split_into(total: int, done: int = 0) -> dict[str, Any]:
+    """What GitHub says of an issue with sub-issues: `done` counts the closed ones, whatever closed them."""
+    return {"subIssuesSummary": {"total": total, "completed": done}}
+
+
+def part_of(number: int, total: int = 1, done: int = 0, repo: str = "acme/app", title: str = "") -> dict[str, Any]:
+    """What GitHub says of a sub-issue of `repo`#`number`, which has `done` of its `total` closed."""
+    parent = {"id": f"I_{repo}_{number}", "number": number, "title": title or f"Work {number}", "url": f"https://github.com/{repo}/issues/{number}", "repository": {"nameWithOwner": repo}}
+    return {"parent": parent | split_into(total, done)}
+
+
 class IssueTests(unittest.TestCase):
     def sorted_issues(self, *nodes: dict[str, Any], elsewhere: Sequence[dict[str, Any]] = ()) -> list[TriagedIssue]:
         return triage_issues([parse_issue(node) for node in nodes], ME, [parse_issue(node) for node in elsewhere])
@@ -1110,12 +1121,13 @@ class IssueTests(unittest.TestCase):
     def test_what_later_views_need_is_read(self) -> None:
         issue = parse_issue(issue_node(
             5, author={"__typename": "Bot", "login": "robot"}, assignees={"nodes": [{"login": "alice"}]}, subIssuesSummary={"total": 3, "completed": 1},
-            parent={"id": "I_2", "number": 2, "title": "The plan", "url": "https://github.com/acme/lib/issues/2", "repository": {"nameWithOwner": "acme/lib"}},
+            **part_of(2, total=4, done=1, repo="acme/lib"),
             comments={"nodes": [{"author": user("alice"), "bodyText": "Why?", "createdAt": "2026-12-03T10:00:00Z", "url": "https://github.com/acme/app/issues/5#issuecomment-1"}]},
         ))
         assert issue.author is not None and issue.parent is not None
         self.assertEqual((issue.author.login, issue.author.is_bot, issue.assignees), ("robot", True, ("alice",)))
         self.assertEqual((issue.parent.number, issue.parent.repo, issue.sub_issues.total, issue.sub_issues.completed), (2, "acme/lib", 3, 1))
+        self.assertEqual((issue.parent.sub_issues.total, issue.parent.sub_issues.completed), (4, 1))
         self.assertEqual([(comment.body, comment.created_at) for comment in issue.comments], [("Why?", datetime(2026, 12, 3, 10, tzinfo=UTC))])
         self.assertIsNone(parse_issue(issue_node(6, author=None)).author)
 
@@ -1190,6 +1202,102 @@ class IssueTests(unittest.TestCase):
     def test_an_issue_that_both_bring_is_one_of_your_repositories(self) -> None:
         found = self.sorted_issues(issue_node(1), elsewhere=[issue_node(1), issue_node(2, repo="acme/lib")])
         self.assertEqual([(item.issue.number, item.section, item.in_your_repository) for item in found], [(1, IssueSection.TO_TRIAGE, True), (2, IssueSection.WAITING, False)])
+
+    def numbers(self, *nodes: dict[str, Any]) -> list[tuple[int, IssueSection]]:
+        """The rows of the page that shows those, all of your repositories."""
+        return [(item.issue.number, item.section) for item in without_headers(self.sorted_issues(*nodes))]
+
+    def test_a_parent_with_a_sub_issue_on_the_page_has_no_row(self) -> None:
+        for labels in ((), ("needs-triage",), ("ready-for-human",), ("ready-for-agent",)):
+            with self.subTest(labels=labels):
+                found = self.numbers(issue_node(1, *labels, **split_into(2)), issue_node(2, "ready-for-agent", **part_of(1, total=2)))
+                self.assertEqual(found, [(2, IssueSection.READY_FOR_AGENTS)])
+
+    def test_a_parent_whose_open_sub_issues_are_elsewhere_waits_on_others(self) -> None:
+        for labels in ((), ("needs-triage",), ("ready-for-human",), ("ready-for-agent",), ("delayed",)):
+            with self.subTest(labels=labels):
+                self.assertIs(self.section_of(*labels, **split_into(2, done=1)), IssueSection.WAITING)
+
+    def test_a_parent_whose_sub_issues_are_all_closed_is_yours_to_check(self) -> None:
+        over = split_into(3, done=3)
+        for labels in ((), ("needs-triage",), ("delayed",), ("needs-info",), ("wontfix",), ("ready-for-agent",)):
+            with self.subTest(labels=labels):
+                self.assertIs(self.section_of(*labels, **over), IssueSection.READY_FOR_YOU)
+        self.assertEqual(self.badges_of(**over), [("All sub-issues closed", None, "All 3 are closed: check it, then close it.")])
+        self.assertIs(self.section_of(**over, **closed_by(linked(34, kind="pull"))), IssueSection.WAITING)
+
+    def test_a_parent_keeps_its_row_when_a_comment_waits_there(self) -> None:
+        said = comments(("alice", "Why?"))
+        found = self.numbers(issue_node(1, "ready-for-agent", **split_into(2), **said), issue_node(2, "ready-for-agent", **part_of(1, total=2)))
+        self.assertEqual(found, [(1, IssueSection.AWAITING_REPLY), (2, IssueSection.READY_FOR_AGENTS)])
+
+    def test_what_comes_first_for_a_parent(self) -> None:
+        over, ongoing = split_into(2, done=2), split_into(2, done=1)
+        said, closing = comments(("alice", "Why?")), closed_by(linked(34, kind="pull"))
+        for more, section in (
+            (over | said | closing, IssueSection.AWAITING_REPLY),
+            (over | said | assigned("alice"), IssueSection.AWAITING_REPLY),
+            (over | closing, IssueSection.WAITING),
+            (over | assigned("alice"), IssueSection.WAITING),
+            (over | assigned(ME), IssueSection.READY_FOR_YOU),
+            (over | assigned(ME, "alice"), IssueSection.READY_FOR_YOU),
+            (ongoing | assigned(ME), IssueSection.WAITING),
+            (ongoing | said, IssueSection.AWAITING_REPLY),
+        ):
+            for labels in ((), ("ready-for-agent",)):
+                with self.subTest(more=more, labels=labels):
+                    self.assertIs(self.section_of(*labels, **more), section)
+        self.assertIs(self.elsewhere(**over), IssueSection.READY_FOR_YOU)
+
+    def test_a_parent_with_open_sub_issues_says_how_many_are_done(self) -> None:
+        self.assertEqual(self.badges_of(**split_into(11, done=4)), [("4 of 11 sub-issues done", None, None)])
+        self.assertEqual(self.badges_of(**split_into(1))[0][0], "0 of 1 sub-issue done")
+        (found,) = self.sorted_issues(issue_node(1, **split_into(11, done=4)))
+        self.assertEqual([badge.tone for badge in found.badges], [Tone.NEUTRAL])
+
+    def test_a_sub_issue_with_sub_issues_of_its_own_is_only_their_header(self) -> None:
+        found = self.numbers(
+            issue_node(1, **split_into(1)),
+            issue_node(2, **split_into(1), **part_of(1)),
+            issue_node(3, **part_of(2)),
+        )
+        self.assertEqual(found, [(3, IssueSection.TO_TRIAGE)])
+
+    def placed(self, *nodes: dict[str, Any]) -> list[int | tuple[str, list[int]]]:
+        """The one section of those issues: a loose issue's number, or a group's parent and the numbers under it."""
+        found = self.sorted_issues(*nodes)
+        self.assertEqual(len({item.section for item in found}), 1)
+        return [(entry.parent.title, [item.issue.number for item in entry.issues]) if isinstance(entry, SubIssueGroup) else entry.issue.number for entry in group_sub_issues(found)]
+
+    def test_sub_issues_are_under_their_parent_and_a_group_is_placed_by_its_newest(self) -> None:
+        def on(day: int) -> str:
+            return f"2026-12-{day:02}T10:00:00Z"
+
+        found = self.placed(
+            issue_node(1, updated=on(9)),
+            issue_node(2, updated=on(1), **part_of(100, title="Old but newest")),
+            issue_node(3, updated=on(8), **part_of(100, title="Old but newest")),
+            issue_node(4, updated=on(5)),
+            issue_node(5, updated=on(7), **part_of(100, repo="acme/lib", title="Elsewhere")),
+            issue_node(6, updated=on(20), **part_of(100, title="Old but newest")),
+        )
+        self.assertEqual(found, [("Old but newest", [6, 3, 2]), 1, ("Elsewhere", [5]), 4])
+
+    def test_in_ready_for_you_what_you_can_start_comes_first(self) -> None:
+        def ready(number: int, day: int, blocked: bool = False, parent: int = 0) -> dict[str, Any]:
+            more = (blocked_by(linked(99)) if blocked else {}) | (part_of(parent, total=9) if parent else {})
+            return issue_node(number, "ready-for-human", updated=f"2026-12-{day:02}T10:00:00Z", **more)
+
+        found = self.placed(
+            ready(1, 30, blocked=True, parent=100),
+            ready(2, 29, blocked=True),
+            ready(3, 10),
+            ready(4, 2, parent=200),
+            ready(5, 20, blocked=True, parent=200),
+            ready(6, 5),
+            ready(7, 25, blocked=True, parent=100),
+        )
+        self.assertEqual(found, [("Work 200", [4, 5]), 3, 6, ("Work 100", [1, 7]), 2])
 
 
 class TipTests(unittest.TestCase):

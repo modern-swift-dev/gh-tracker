@@ -51,10 +51,25 @@
   const readFolded = () => { try { return new Set(JSON.parse(localStorage.getItem("ght-stacks-folded")) || []); } catch { return new Set(); } };
   let foldedRefs = readFolded();
   const stackRefs = (stack) => [...stack.querySelectorAll(ROW)].map((row) => row.dataset.ref);
-  const isFolded = (stack) => stackRefs(stack).some((ref) => foldedRefs.has(ref));
+  const isStackFolded = (stack) => stackRefs(stack).some((ref) => foldedRefs.has(ref));
+
+  // A parent's sub-issues fold under Blocked, where they start folded, so what is remembered is the parents you unfolded.
+  const readUnfolded = () => { try { return new Set(JSON.parse(localStorage.getItem("ght-parents-unfolded")) || []); } catch { return new Set(); } };
+  const unfoldedParents = readUnfolded();
+  const isFolded = (group) => group.matches(".stack") ? isStackFolded(group) : group.matches(".folds") && !unfoldedParents.has(group.dataset.parent);
+  for (const family of document.querySelectorAll(".family.folds")) {
+    const details = family.querySelector("details");
+    details.open = !isFolded(family);
+    details.querySelector("summary").addEventListener("click", (event) => {
+      if (event.target.closest("a")) return; // The parent's title or number, which open it and fold nothing.
+      const parents = readUnfolded(); // Another tab may have unfolded others since.
+      for (const set of [parents, unfoldedParents]) details.open ? set.delete(family.dataset.parent) : set.add(family.dataset.parent);
+      try { localStorage.setItem("ght-parents-unfolded", JSON.stringify([...parents])); } catch {}
+    });
+  }
   for (const stack of document.querySelectorAll(".stack")) {
     const details = stack.querySelector("details");
-    details.open = !isFolded(stack);
+    details.open = !isStackFolded(stack);
     // A click on the header, before it toggles: only your own clicks are remembered, not the filter's unfolding.
     details.querySelector("summary").addEventListener("click", () => {
       foldedRefs = readFolded(); // Another tab may have folded others since.
@@ -67,21 +82,25 @@
     const term = input.value.trim().toLowerCase();
     // A pull request's or an issue's address on GitHub, whichever of its pages it is, finds that one only.
     const [, repo, number] = term.match(/^(?:https?:\/\/)?[^/\s]+\/([^/\s]+\/[^/\s]+)\/(?:pull|issues)\/(\d+)/) ?? [];
-    const matches = (row) => (repo ? row.dataset.ref.toLowerCase() === `${repo}#${number}` : row.dataset.search.includes(term));
+    const matches = (item, ref = item.dataset.ref) => (repo ? ref.toLowerCase() === `${repo}#${number}` : item.dataset.search.includes(term));
     let anyVisible = false;
     for (const lane of lanes) {
       const laneMatches = !focusedLane || lane.dataset.lane === focusedLane;
       let found = 0; // How many rows the text shows, once the section is.
-      // Each item of a lane is a row or a group of rows, such as a stack, shown whole when any of its rows matches.
+      // Each item of a lane is a row or a group of rows. A stack is shown whole when any of its rows matches. A parent's
+      // sub-issues show those that match, or all of them when the parent does.
       for (const group of lane.querySelectorAll(":scope > ul > li")) {
         const isGroup = !group.matches(ROW);
         const rows = isGroup ? [...group.querySelectorAll(ROW)] : [group];
-        const isFound = !term || rows.some(matches);
-        const show = laneMatches && isFound;
+        const hits = term ? rows.filter((row) => matches(row)) : rows;
+        const isWhole = group.matches(".stack") ? hits.length > 0 : group.matches(".family") && matches(group, group.dataset.parent);
+        const kept = isWhole ? rows : hits;
+        for (const row of rows) row.hidden = !kept.includes(row);
+        const show = laneMatches && kept.length > 0;
         group.hidden = !show;
         // A folded group unfolds while the filter's text matches it, and folds again once it's cleared.
         if (isGroup) group.querySelector("details").open = (show && !!term) || !isFolded(group);
-        if (isFound) found += rows.length;
+        found += kept.length;
       }
       const visible = laneMatches ? found : 0;
       lane.querySelector(".pill").textContent = found;

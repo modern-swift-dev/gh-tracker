@@ -39,7 +39,7 @@ fragment issue on Issue {
   author { __typename login }
   labels(first: 10) { nodes { name color } }
   assignees(first: 10) { nodes { login } }
-  parent { id number title url repository { nameWithOwner } }
+  parent { id number title url repository { nameWithOwner } subIssuesSummary { total completed } }
   subIssuesSummary { total completed }
   # Closed ones too: only `issueDependenciesSummary.blockedBy` counts the open ones alone.
   blockedBy(first: 5) { nodes { number title url state repository { nameWithOwner } } }
