@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Collection, Iterator, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from enum import Enum
 from http import HTTPStatus
@@ -104,7 +104,7 @@ class IssueWrites:
             opened(id)
             self._acted.add(id)
             with self._acting_on([id], False):
-                self._try_reread(repo, number)
+                self._read_again(repo, number)
         return number
 
     def comment(self, repo: str, number: int, body: str) -> None:
@@ -126,8 +126,8 @@ class IssueWrites:
                 raise CantEdit("GitHub doesn’t let you edit this issue." if about is None else "This comment can’t be edited anymore: it was deleted, or GitHub doesn’t let you.")
             current, since = there.fields, edit.since.fields
             # What GitHub has already is done.
-            new = {field: text for field, text in edit.changes.items() if not same_text(text, current[field])}
-            if any(not same_text(current[field], since[field]) for field in new):
+            new = {field: text for field, text in edit.changes.items() if not same_text(field, text, current[field])}
+            if any(not same_text(field, current[field], since[field]) for field in new):
                 raise ChangedThere(there)
             if new:
                 address = f"repos/{repo}/issues/{number}" if about is None else f"repos/{repo}/issues/comments/{about}"
@@ -158,10 +158,9 @@ class IssueWrites:
 
     def change_labels(self, repo: str, number: int, add: Sequence[str], remove: Sequence[str]) -> None:
         """Adds and removes those, by name in whichever capitals, and leaves the other labels. Creates none: raises
-        NoSuchLabel, and changes nothing, when the repository hasn't one to add. Raises LabelsUnchanged."""
+        NoSuchLabel, and changes nothing, when the repository hasn't one of them. Raises LabelsUnchanged."""
         own = self._labels_of(repo)
-        added = _spelled(add, own)
-        removed = list(dict.fromkeys(own.get(name.lower(), name) for name in remove))
+        added, removed = _spelled(add, own), _spelled(remove, own)
         not_added: dict[str, NotDone] = {}
         with self._writing(repo, number) as (github, issue):
             if added:
@@ -249,7 +248,7 @@ class IssueWrites:
     def _found_saying(self, repo: str, number: int, about: Edited, texts: dict[Field, str]) -> Wording | None:
         """The issue's or the comment's, when it says those texts. Raises FetchError."""
         there = self._wording(repo, number, about)
-        return there if there and all(same_text(there.fields[field], text) for field, text in texts.items()) else None
+        return there if there and all(same_text(field, there.fields[field], text) for field, text in texts.items()) else None
 
     def _found_with_labels(self, repo: str, number: int, names: list[str], there: bool) -> IssueDetails | None:
         """The issue, when it has all of those labels or, unless `there`, none. Raises FetchError."""
@@ -280,23 +279,45 @@ class IssueWrites:
     @contextmanager
     def _writing(self, repo: str, number: int) -> Iterator[tuple[Poster, IssueRead]]:
         """The way to post anything about it. It is read first, in two tries, for its id and so that what happened to it
-        since the last fetch doesn't pass for what you do, and again whatever GitHub answers. Raises FetchError when it
-        can't be read first, and Unread when neither the write nor the reading after it was answered."""
+        since the last fetch doesn't pass for what you do, and again whatever GitHub answers, until what was posted shows.
+        Raises FetchError when it can't be read first, and Unread when neither the write nor the reading after it was
+        answered."""
         try:
             issue = self._reread(repo, number)
         except FetchError:
             issue = self._reread(repo, number)
+        poster = Poster(self._gh)
+
+        def read_what_was_done() -> None:
+            if poster.may_have_posted:
+                self._read_again(repo, number, issue.node["updatedAt"])
+            else:
+                self._try_reread(repo, number)
+
         with self._acting_on([issue.id], False), self._keeping_snoozed(issue.id, lambda: self._last_read[issue.id]):
-            with reading_after(lambda: self._try_reread(repo, number), lambda: self._try_reread(repo, number)):
-                yield Poster(self._gh), issue
+            with reading_after(lambda: self._try_reread(repo, number), read_what_was_done):
+                yield poster, issue
 
     def _reread(self, repo: str, number: int) -> IssueRead:
-        """Reads it and puts it in the list. Raises FetchError."""
+        """Reads it and, when GitHub left nothing out, puts it in the list: else the list keeps the last whole copy. Raises
+        FetchError."""
         asked = self._store.ask()
         issue = read_one(self._gh, repo, number)
-        self._store.put_in_saved(issue.id, putting(issue, is_commented=issue.id in self._commented, is_added=issue.id in self._acted), asked)
+        if issue.is_whole:
+            self._store.put_in_saved(issue.id, putting(issue, is_commented=issue.id in self._commented, is_added=issue.id in self._acted), asked)
         self._last_read[issue.id] = issue
         return issue
+
+    def _read_again(self, repo: str, number: int, before: str | None = None) -> None:
+        """Reads it after a write that worked, a few times at most: until GitHub answers and, with `before`, the issue's
+        `updatedAt` isn't that one anymore, as it can take a moment to show what it took. The next fetch does the rest."""
+
+        def shown() -> IssueRead | None:
+            issue = self._reread(repo, number)
+            return issue if issue.node["updatedAt"] != before else None
+
+        with suppress(Unanswered):
+            look_for(self._gh, shown)
 
     def _try_reread(self, repo: str, number: int) -> bool:
         """Returns whether it could: when that fails, the next fetch does it."""

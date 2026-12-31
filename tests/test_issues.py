@@ -979,6 +979,43 @@ class WrittenTests(AnswerCase):
                 self.assertIn(f'href="{shown}"', page)
                 self.assertNotIn(f'href="{hidden}"', page)
 
+    def now_at(self, repo: str, number: int) -> None:
+        """GitHub has acme/app#7 under that name, and says so at the old address too."""
+        page = self.github.issue_pages[("acme/app", 7)]
+        page |= {"number": number, "url": f"https://github.com/{repo}/issues/{number}", "repository": page["repository"] | {"nameWithOwner": repo}}
+        self.github.issue_pages[(repo, number)] = page
+
+    def redirect(self, address: str) -> tuple[int, str | None]:
+        status, _, headers = self.fetch("GET", address)
+        return status, headers.get("Location")
+
+    def test_it_goes_with_an_issue_that_is_now_elsewhere(self) -> None:
+        self.save("One")
+        self.now_at("acme/new", 12)
+        self.assertEqual(self.redirect("/issue/acme/app/7"), (302, "/issue/acme/new/12"))
+        self.assertEqual(self.area(12, "acme/new"), "One")
+        self.assertFalse((self.tmp / "drafts" / "acme" / "app" / "7.json").exists())
+
+    def test_both_stay_when_there_is_something_written_at_the_new_address(self) -> None:
+        self.save("One")
+        self.save("Two", number=12, repo="acme/new")
+        self.now_at("acme/new", 12)
+        self.assertEqual(self.redirect("/issue/acme/app/7"), (302, "/issue/acme/new/12"))
+        texts = [json.loads((self.tmp / "drafts" / name).read_text())["texts"] for name in ("acme/app/7.json", "acme/new/12.json")]
+        self.assertEqual(texts, [{"comment": "One"}, {"comment": "Two"}])
+
+    def test_a_damaged_file_stays_where_it_is(self) -> None:
+        self.save("One")
+        saved = self.tmp / "drafts" / "acme" / "app" / "7.json"
+        saved.write_text("{")
+        self.now_at("acme/new", 7)
+        self.assertEqual(self.redirect("/issue/acme/app/7"), (302, "/issue/acme/new/7"))
+        self.assertEqual((saved.read_text(), (self.tmp / "drafts" / "acme" / "new" / "7.json").exists()), ("{", False))
+
+    def test_other_capitals_in_the_address_are_the_same_issue(self) -> None:
+        self.github.issue_pages[("Acme/App", 7)] = self.github.issue_pages[("acme/app", 7)]
+        self.assertEqual(self.redirect("/issue/Acme/App/7"), (200, None))
+
     def test_one_saved_before_issues_had_any_is_a_pull_requests(self) -> None:
         saved = self.tmp / "drafts" / "acme" / "app" / "8.json"
         saved.parent.mkdir(parents=True)
@@ -1043,6 +1080,14 @@ class CommentTests(AnswerCase):
         self.assertEqual(status, 409)
         self.assertIn("GitHub can’t be reached: ", answer["error"])
         self.assertEqual((self.github.sent, self.area()), ([], "On it"))
+
+    def test_one_github_reads_in_part_takes_it_and_the_list_keeps_the_copy_it_had(self) -> None:
+        self.github.hidden_parents = SAML
+        self.assertEqual(self.comment("On it"), (200, {}))
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/issues/7/comments", "body": "On it"}])
+        saved = self.store.saved(YOUR_ISSUES)
+        assert saved is not None
+        self.assertEqual([node["comments"]["nodes"] for node in json.loads(saved.content)["issues"]], [[]])
 
     def test_an_issue_that_cannot_be_read_again_is_not_a_failed_comment(self) -> None:
         self.github.on_write = lambda: setattr(self.github, "unreadable", "issues.graphql")
@@ -1483,6 +1528,14 @@ class ChangeLabelsTests(TriageCase):
         self.assertEqual(self.github.sent[0]["labels"], ["Docs", "Needs-Info"])
         self.assertEqual(self.labels(), ["ready-for-human", "Docs", "Needs-Info"])
 
+    def test_nothing_changes_when_the_repository_has_not_one_to_remove(self) -> None:
+        self.assertEqual(self.change(["Docs"], ["renamed", "bug"]), (409, {"error": "This repository has no renamed label."}))
+        self.assertEqual((self.sent(), self.labels()), ([], ["ready-for-human", "bug"]))
+
+    def test_one_taken_off_meanwhile_is_removed_all_the_same(self) -> None:
+        self.github.unlabel_issue("acme/app", 7, "bug")
+        self.assertEqual(self.change(remove=["bug"]), (200, {}))
+
     def test_no_label_is_created(self) -> None:
         self.assertEqual(self.change(["Docs", "gone", "old"], ["bug"]), (409, {"error": "This repository has no gone and old labels."}))
         self.assertEqual((self.sent(), self.labels()), ([], ["ready-for-human", "bug"]))
@@ -1568,6 +1621,13 @@ class AssignTests(TriageCase):
         self.assertEqual(self.assignees(), ["alice"])
         self.assertEqual(self.sections(), {"Waiting on others": ["acme/app#7"]})
         self.assertEqual([(sent["method"], sent["assignees"]) for sent in self.github.sent], [("POST", [ME]), ("DELETE", [ME])])
+
+    def test_one_you_had_already_changes_nothing_that_could_be_waited_for(self) -> None:
+        for node in (self.github.find_issue("acme/app", 7), self.github.issue_pages[("acme/app", 7)]):
+            assert node is not None
+            node |= assigned(ME)
+        self.assertEqual(self.assign(), (200, {}))
+        self.assertEqual(self.github.waits, [1.0, 1.0])
 
     def test_one_that_github_ignores_is_said(self) -> None:
         self.github.ignores_assignees = True
@@ -1856,6 +1916,19 @@ class EditSentTests(EditCase):
         self.assertIn("Fix the crash", self.row())
         self.assertIn("<p>It <crashes></p>", self.page())
 
+    def test_an_edit_github_has_already_posts_nothing_and_waits_for_nothing(self) -> None:
+        before = len(self.github.sent)
+        self.assertEqual(self.edit("save", self.of_issue(since_title="Old")), (200, {}))
+        self.assertEqual((len(self.github.sent) - before, self.github.waits), (0, []))
+
+    def test_spaces_at_the_start_of_a_text_are_a_change_and_around_a_title_are_not(self) -> None:
+        before = len(self.github.sent)
+        self.assertEqual(self.edit("save", self.of_issue(title=" Fix it ", body="    What is wrong")), (200, {}))
+        self.assertEqual(self.edit("save", self.of_comment("    Mine"), comment=700), (200, {}))
+        self.assertEqual(self.github.sent[before:], [
+            {"path": "repos/acme/app/issues/7", "body": "    What is wrong"}, {"path": "repos/acme/app/issues/comments/700", "body": "    Mine"},
+        ])
+
     def test_a_comment_is_saved_in_its_place(self) -> None:
         self.assertEqual(self.edit("save", self.of_comment("Mine, fixed"), comment=700), (200, {}))
         self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/comments/700", "body": "Mine, fixed"})
@@ -1896,8 +1969,8 @@ class EditSentTests(EditCase):
         self.assertEqual(self.edit("save", self.of_issue(title="Mine now")), (200, {}))
         self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "title": "Mine now"})
 
-    def test_line_ends_and_outer_spaces_are_no_change(self) -> None:
-        self.github.issue_pages[("acme/app", 7)]["body"] = "\r\nOne\r\ntwo\r\n"
+    def test_line_ends_and_what_is_blank_at_the_end_are_no_change(self) -> None:
+        self.github.issue_pages[("acme/app", 7)]["body"] = "One\r\ntwo \r\n"
         self.assertEqual(self.edit("save", self.of_issue(body="Three", since_body="One\ntwo")), (200, {}))
         self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "body": "Three"})
 
@@ -2160,6 +2233,11 @@ class CreateIssueTests(NewIssueCase):
         self.github.repository_labels["acme/app"] = ["Bug", "area: sync", "Needs-Triage"]
         self.assertEqual(self.create(labels=["needs-triage", "bug", "area: sync"])[0], 200)
         self.assertEqual(self.github.sent[0]["labels"], ["Needs-Triage", "Bug", "area: sync"])
+
+    def test_it_is_on_the_list_though_it_is_not_read_at_the_first_try(self) -> None:
+        self.github.on_write = lambda: setattr(self.github, "bad_gateways", 1)
+        self.assertEqual(self.create()[0], 200)
+        self.assertIn("acme/app#2", self.sections()["To triage"])
 
     def test_without_a_label(self) -> None:
         self.assertEqual(self.create()[0], 200)

@@ -142,6 +142,12 @@ class GitHub(Gh):
         self.meanwhile: Callable[[], object] = lambda: None  # What happens there then.
         self.unreadable: str | None = None  # The one of queries/ it doesn't answer.
         self.reads_before_sent_shows = 0  # How many times what you said is read as it was, after that.
+        self.stale_reads = 0  # How many times one issue is read as it was, after something was posted.
+        self.bad_gateways = 0  # How many times the reading of one issue fails, before it answers again.
+        self.hidden_parents: str | None = None  # Why it leaves the parent out of one issue read again, if it does.
+        self.waits: list[float] = []  # What was waited for it to work something out, in seconds.
+        self._answered: dict[tuple[str, int], bytes] = {}  # What it said last of one issue.
+        self._changes = 0  # How many times something posted changed an issue.
         self.unsaid_bases: str | None = None  # Why it doesn't say what was merged from the branches others are based on, if it doesn't.
         self.says_other_bases = False  # Whether it answers the rest of that question then.
         self.deleted_branches: set[str] = set()  # Those that merged pull requests went into.
@@ -276,7 +282,7 @@ class GitHub(Gh):
         return _without(_search_data([{"id": f"PR_{number}"} for number in found]), ("search", "nodes"), [() if number in self.unfound else None for number in found])
 
     def wait(self, seconds: float) -> None:
-        pass
+        self.waits.append(seconds)
 
     def _markdown(self, body: dict[str, str]) -> bytes:
         """Renders a paragraph, as GitHub does of plain text. It posts nothing, so it notifies nobody."""
@@ -337,13 +343,24 @@ class GitHub(Gh):
         return next((node for node in known if (node["repository"]["nameWithOwner"], node["number"]) == (repo, number)), None)
 
     def _one_issue(self, repo: str, number: int) -> bytes:
+        if self.bad_gateways:
+            self.bad_gateways -= 1
+            raise FetchError("gh: Bad Gateway (HTTP 502)")
+        if self.stale_reads and self.sent:
+            self.stale_reads -= 1
+            return self._answered[repo, number]
         node = self.find_issue(repo, number)
         if node is None:
             raise _refused(f"Could not resolve to an issue or pull request with the number of {number}.")
         closed = self.closed.get(node["id"])
         state = {"state": "CLOSED", "stateReason": closed[2]} if closed else {"state": "OPEN", "stateReason": "REOPENED" if node["id"] in self.reopened else None}
         permission = {"viewerPermission": self.repositories.get(repo, "READ")}
-        return _answer({"repository": {"issue": _last_comments([node])[0] | state | {"repository": node["repository"] | permission}}})
+        issue = _last_comments([node])[0] | state | {"repository": node["repository"] | permission}
+        if self.hidden_parents:
+            error = {"message": self.hidden_parents, "path": ["repository", "issue", "parent"]}
+            raise FetchError(f"gh: {self.hidden_parents}", json.dumps({"data": {"repository": {"issue": issue | {"parent": None}}}, "errors": [error]}).encode())
+        self._answered[repo, number] = _answer({"repository": {"issue": issue}})
+        return self._answered[repo, number]
 
     def comment_on_issue(self, repo: str, number: int, author: str, body: str) -> None:
         """Adds a comment, on the list and on the issue's page."""
@@ -369,9 +386,15 @@ class GitHub(Gh):
                 page["bodyHTML"] = f"<p>{text}</p>"
             if node:
                 node["bodyText" if field == "body" else field] = text
-        if node:
-            node["updatedAt"] = "2026-12-21T12:00:00Z"
+        self._touch(repo, number)
         return b"{}"
+
+    def _touch(self, repo: str, number: int) -> None:
+        """As GitHub does of an issue that something posted changed."""
+        self._changes += 1
+        at = f"2026-12-21T12:{self._changes // 60:02}:{self._changes % 60:02}Z"
+        for node in self._copies(repo, number):
+            node["updatedAt"] = at
 
     def _edit_comment(self, path: str, repo: str, id: int, body: str) -> bytes:
         self.sent.append({"path": path, "body": body})
@@ -382,6 +405,7 @@ class GitHub(Gh):
                     for said in (self.find_issue(repo, number) or {}).get("comments", {}).get("nodes", []):
                         if said["url"] == comment["url"]:
                             said["bodyText"] = body
+                    self._touch(repo, number)
                     return b"{}"
         raise FetchError("gh: Not Found (HTTP 404)", json.dumps({"message": "Not Found"}).encode())
 
@@ -402,6 +426,7 @@ class GitHub(Gh):
             self.reopened.add(node["id"])
         if page := self.issue_pages.get((repo, number)):
             page["state"] = state.upper()
+        self._touch(repo, number)
         return b"{}"
 
     def _copies(self, repo: str, number: int) -> list[dict[str, Any]]:
@@ -421,8 +446,11 @@ class GitHub(Gh):
         """`name` is the label to remove; without one, those of `body` are added."""
         if name is None:
             self.sent.append({"path": path} | body)
+            before = [node["labels"] for node in self._copies(repo, number)]
             for added in body["labels"]:
                 self.label_issue(repo, number, added)
+            if [node["labels"] for node in self._copies(repo, number)] != before:
+                self._touch(repo, number)
             return b"[]"
         if name in self.kept_labels:
             raise FetchError("gh: Forbidden (HTTP 403)", json.dumps({"message": self.kept_labels[name]}).encode())
@@ -430,17 +458,21 @@ class GitHub(Gh):
             raise not_answered(404, "Label does not exist")
         self.sent.append({"path": path, "method": "DELETE"})
         self.unlabel_issue(repo, number, name)
+        self._touch(repo, number)
         return b"[]"
 
     def _assign(self, path: str, repo: str, number: int, method: str, logins: list[str]) -> bytes:
         self.sent.append({"path": path, "method": method, "assignees": logins})
         nodes = self._copies(repo, number)
+        before = [node["assignees"] for node in nodes]
         now: list[str] = []
         for node in nodes:
             now = [assignee["login"] for assignee in node["assignees"]["nodes"]]
             if not self.ignores_assignees:
                 now = [login for login in now if login not in logins] + (logins if method == "POST" else [])
             node["assignees"] = {"nodes": [{"login": login} for login in now]}
+        if [node["assignees"] for node in nodes] != before:
+            self._touch(repo, number)
         return json.dumps({"assignees": [{"login": login} for login in now]}).encode()
 
     def _repositories(self, start: int) -> bytes:

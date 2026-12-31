@@ -40,13 +40,18 @@ class Poster:
 
     def __init__(self, gh: Gh) -> None:
         self._gh = gh
+        self.may_have_posted = False  # Whether GitHub took something given to `post`, or its answer about it was lost.
 
     def post(self, address: str, body: dict[str, Any], method: str = "POST") -> bytes:
         """Raises NotDone."""
         try:
-            return self._gh.post((address,), body, method)
+            answer = self._gh.post((address,), body, method)
         except FetchError as error:
-            raise _not_done(error) from error
+            why = _not_done(error)
+            self.may_have_posted |= isinstance(why, Unanswered)
+            raise why from error
+        self.may_have_posted = True
+        return answer
 
     def mutate(self, operation: str, **variables: Any) -> dict[str, Any]:
         """Runs one of the operations of queries/send.graphql. Raises NotDone."""
@@ -75,7 +80,8 @@ def reading_after(after_failure: Callable[[], bool], after_success: Callable[[],
 
 
 def look_for[T](gh: Gh, find: Callable[[], T | None]) -> T:
-    """What `find` finds of what was asked for, when GitHub's answer is lost. Raises Unanswered when it can't be found."""
+    """What `find` finds of what was asked for, looked for a few times as GitHub can take a moment to show it. Raises
+    Unanswered when it can't be found."""
     for attempt in range(_LOOKS):
         if attempt:
             gh.wait(_LOOK_WAIT_SECONDS)

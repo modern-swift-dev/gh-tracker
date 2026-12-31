@@ -1719,6 +1719,14 @@ class EditTests(UiCase):
         form.locator("textarea").fill(text)
         expect(form.locator(".saved")).to_have_text(SAVED)
 
+    def test_spaces_added_at_the_start_of_the_text_are_saved(self) -> None:
+        page = self.issue()
+        self.edit(page)
+        self.write(self.form(page), "    What is wrong")
+        self.button(self.form(page), "Save").click()
+        expect(self.form(page)).to_be_hidden()
+        self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "body": "    What is wrong"})
+
     def test_it_opens_in_the_place_of_the_text_and_closes_without_asking(self) -> None:
         page = self.issue()
         expect(self.form(page)).to_be_hidden()
@@ -1969,6 +1977,46 @@ class NewIssueTests(UiCase):
         self.button(page, "Create issue").click()
         expect(page.locator("#header h1")).to_have_text("It breaks")
         self.assertEqual(self.github.sent[0]["labels"], [])
+
+    def held_labels(self) -> tuple[Page, list[Route]]:
+        """The form, with a title, while the labels of its repository are being read."""
+        page = self.open("about:blank")
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        held: list[Route] = []
+        page.route(re.compile(r"/labels\?"), held.append)
+        page.goto("/new-issue?repo=acme%2Fapp")
+        self.fields(page)[1].fill("It breaks")
+        while not held:
+            page.wait_for_timeout(50)
+        return page, held
+
+    def test_create_waits_for_the_labels(self) -> None:
+        page, held = self.held_labels()
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(self.button(page, "Creating…")).to_be_disabled()
+        held[0].continue_()
+        expect(page.locator("#header h1")).to_have_text("It breaks")
+        self.assertEqual(self.github.sent[0]["labels"], ["needs-triage"])
+
+    def test_nothing_is_created_when_the_labels_cannot_be_read_while_create_waits(self) -> None:
+        page, held = self.held_labels()
+        self.button(page, "Create issue").click()
+        held[0].fulfill(status=502, json={"error": "gh: Bad Gateway (HTTP 502)"})
+        expect(page.locator(".labels-status")).to_contain_text("The labels couldn’t be read. You can create the issue without any.")
+        expect(self.button(page, "Create issue")).to_be_enabled()
+        expect(self.button(page, "Choose labels")).to_be_disabled()
+        self.assertEqual(self.github.sent, [])
+        self.button(page, "Create issue").click()
+        expect(page.locator("#header h1")).to_have_text("It breaks")
+        self.assertEqual(self.github.sent[0]["labels"], [])
+
+    def test_labels_read_while_it_is_being_created_can_still_be_chosen(self) -> None:
+        page, held = self.held_labels()
+        self.github.refusal = "Forbidden"
+        self.button(page, "Create issue").click()
+        held[0].continue_()
+        expect(page.locator("#new-issue .refusal")).to_have_text("GitHub refused it: Forbidden")
+        expect(self.button(page, "Choose labels")).to_be_enabled()
 
     def test_without_the_labels_it_can_still_be_created(self) -> None:
         self.github.unreadable = "/labels.graphql"

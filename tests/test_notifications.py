@@ -1278,6 +1278,15 @@ class IssueSnoozeNotificationTests(IssueNotificationCase):
         self.assertEqual(self.now(), ["To triage\nacme/app#1"])
         self.assertEqual(json.loads((self.build / "snoozed-issues.json").read_text()), {})
 
+    def test_a_label_you_add_does_not_bring_it_back_though_github_shows_it_late(self) -> None:
+        self.add_issue(1, "ready-for-human")
+        self.add_issue_page(1, **labelled("ready-for-human"))
+        self.told()
+        self.press_on_issue("snooze")
+        self.github.stale_reads = 1
+        self.assertEqual(self.post("/issue/acme/app/1/labels", {"add": ["needs-triage"], "remove": []}), (200, {}))
+        self.assertEqual((self.now(), self.is_snoozed()), ([], True))
+
 
 class IssueNewsWhileYouActTests(IssueNotificationCase):
     """What you do to an issue is silent. What others did before or meanwhile isn't."""
@@ -1330,6 +1339,15 @@ class IssueNewsWhileYouActTests(IssueNotificationCase):
                 self.act(part, number, **request)
                 self.github.on_write = lambda: None
                 self.assertEqual(self.now(), [f"Comment by @alice\nacme/app#{number}"])
+
+    def test_what_you_do_is_silent_though_it_is_not_read_again_at_the_first_try(self) -> None:
+        hers = {"nodes": [{"login": "alice"}]}
+        self.add_issue(2, assignees=hers)  # Waiting on others.
+        self.add_issue_page(2, assignees=hers)
+        self.now()
+        self.github.on_write = lambda: setattr(self.github, "bad_gateways", 1)
+        self.act("assign", 2, assigned=True)
+        self.assertEqual(self.now(), [])
 
     def test_your_comment_is_silent(self) -> None:
         self.comment()

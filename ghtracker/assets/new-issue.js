@@ -33,6 +33,17 @@
     labelsStatus.textContent = text;
     labelsStatus.hidden = !text;
   };
+  const controls = [create, discard, repository, title, description];
+  // While something is asked of gh-tracker, nothing can be pressed or written. Labels are only chosen once they are read.
+  let isLocked = false;
+  const enable = () => {
+    for (const control of controls) control.disabled = isLocked;
+    choose.disabled = isLocked || !listed.length;
+  };
+  const lock = (locked) => {
+    isLocked = locked;
+    enable();
+  };
   // Those ticked, beside the button.
   const showPicked = () => {
     for (const chip of choose.parentElement.querySelectorAll(".label")) chip.remove(); // The button stays, and keeps the focus.
@@ -44,11 +55,12 @@
   };
   const offer = (labels) => {
     listed = labels;
-    choose.disabled = !labels.length;
+    enable();
     showPicked();
   };
   // Only the answer about the repository picked last counts.
   let asked = 0;
+  let pending = null; // While they are read: resolves to false when they can't be.
   const readLabels = async () => {
     const asking = ++asked;
     field.hidden = false;
@@ -62,15 +74,21 @@
       field.hidden = !labels.length; // None either where you may not label issues.
       showStatus("");
     } catch (error) {
-      if (asking === asked) showStatus(`The labels couldn’t be read. You can create the issue without any. ${error.message}`);
+      if (asking !== asked) return;
+      showStatus(`The labels couldn’t be read. You can create the issue without any. ${error.message}`);
+      return false;
     }
   };
-  readLabels();
+  const startReading = () => {
+    const started = readLabels().finally(() => { if (pending === started) pending = null; });
+    pending = started;
+  };
+  startReading();
 
   const changed = () => saving.change(written());
   title.addEventListener("input", changed);
   description.addEventListener("input", changed);
-  repository.addEventListener("change", () => { changed(); readLabels(); });
+  repository.addEventListener("change", () => { changed(); startReading(); });
   labelPicker({
     labels: async () => listed,
     ticked: () => wanted,
@@ -82,18 +100,16 @@
     },
   });
 
-  const controls = [create, discard, repository, title, description, choose];
-  // While something is asked of gh-tracker, nothing can be pressed or written.
-  const lock = () => {
-    const were = controls.map((control) => control.disabled);
-    for (const control of controls) control.disabled = true;
-    return () => controls.forEach((control, i) => (control.disabled = were[i]));
-  };
   const act = async () => {
     if (create.disabled || attaching.holds(refusal, description)) return;
-    const unlock = lock();
+    lock(true);
     create.textContent = "Creating…";
     refusal.hidden = true;
+    const stop = () => {
+      lock(false);
+      create.textContent = "Create issue";
+    };
+    if (await pending === false) return stop(); // The form says why, and that you can create it without any.
     changed(); // Also when nothing was typed since: what is created is what is saved.
     await saving.now();
     let answer = { error: saving.problem };
@@ -104,20 +120,19 @@
       saving.wasSent();
       return location.replace(answer.address); // Back doesn't return to the form.
     }
-    unlock();
-    create.textContent = "Create issue";
+    stop();
     refusal.textContent = answer.error;
     refusal.hidden = false;
   };
   create.addEventListener("click", act);
   discard.addEventListener("click", async () => {
     if (written() && !confirm("Discard this new issue?")) return;
-    const unlock = lock();
+    lock(true);
     if (await saving.drop()) {
       attaching.drop(description);
       return location.assign(back.href);
     }
-    unlock();
+    lock(false);
   });
   form.addEventListener("submit", (event) => event.preventDefault());
   form.addEventListener("keydown", (event) => {

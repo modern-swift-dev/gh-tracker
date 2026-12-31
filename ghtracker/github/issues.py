@@ -15,7 +15,7 @@ from typing import Any
 
 from ..issues import FetchedIssues, Issue, parse_issue, triage_issues
 from ..triage import FollowWindow
-from .command import UNREADABLE, FetchError, Gh, incomplete, joined, unreadable
+from .command import UNREADABLE, FetchError, Gh, Problem, incomplete, joined, unreadable
 from .store import Amendment, Download, Fetched, Store
 
 _PAGE = 100  # As queries/issues.graphql reads them.
@@ -78,22 +78,25 @@ class IssueRead:
     state_reason: str | None  # Why it is in that state, as GitHub's REST API names it.
     is_yours: bool  # Its repository is one you administer.
     node: dict[str, Any]  # As a fetch saves it.
+    is_whole: bool  # GitHub left nothing of it out, as it does of what an organization wants single sign-on for.
 
 
 def read_one(gh: Gh, repo: str, number: int) -> IssueRead:
-    """Raises FetchError."""
+    """Raises FetchError, also when GitHub gives no issue, or one that can't be read."""
     owner, name = repo.split("/")
+    problems: list[Problem] = []
     try:
         data, problems = gh.graphql("issues.graphql", "-f", f"operationName={_Operation.ONE.value}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}")
         node = data["repository"]["issue"]
-        if problems or node is None:  # One read in part would be saved without the rest.
+        if node is None:
             raise FetchError(joined([problem.message for problem in problems]) or "GitHub did not say anything about it")
         permission = node["repository"].pop("viewerPermission")
         state, reason = node.pop("state"), node.pop("stateReason")
         parse_issue(node)
     except UNREADABLE as error:
-        raise unreadable(error) from error
-    return IssueRead(node["id"], state == "OPEN", reason.lower() if reason else None, permission == "ADMIN", node)
+        why = joined([problem.message for problem in problems])  # What GitHub left out is why, if it says.
+        raise (FetchError(why) if why else unreadable(error)) from error
+    return IssueRead(node["id"], state == "OPEN", reason.lower() if reason else None, permission == "ADMIN", node, not problems)
 
 
 def putting(issue: IssueRead, *, is_commented: bool, is_added: bool) -> Amendment:

@@ -68,7 +68,7 @@ class Edit:
     @property
     def changes(self) -> dict[Field, str]:
         since = self.since.fields
-        return {field: text for field, text in self.new.fields.items() if not same_text(text, since[field])}
+        return {field: text for field, text in self.new.fields.items() if not same_text(field, text, since[field])}
 
 
 type Edited = int | None  # What an edit is of: a comment, by its databaseId, or None for the issue itself.
@@ -79,9 +79,11 @@ def unix_lines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def same_text(one: str, other: str) -> bool:
-    """But for line ends and the spaces around: an edit can be about those inside."""
-    return unix_lines(one).strip() == unix_lines(other).strip()
+def same_text(field: Field, one: str, other: str) -> bool:
+    """Whether a field says the same with either: but for line ends and what is blank at the end, as spaces at the start
+    can make a code block. Around a title they say nothing."""
+    trimmed = str.strip if field is Field.TITLE else str.rstrip
+    return trimmed(unix_lines(one)) == trimmed(unix_lines(other))
 
 
 @dataclass(frozen=True)
@@ -147,6 +149,21 @@ class Drafts:
     def of(self, repo: str, number: int) -> ItemDrafts:
         with self._lock:
             return self._read(repo, number)
+
+    def move(self, repo: str, number: int, to_repo: str, to_number: int) -> None:
+        """Takes what you wrote on an issue along when GitHub now has it elsewhere. Nothing moves when there is something
+        written there already, or when the file can't be read."""
+        with self._lock:
+            path, to = self._path(repo, number), self._path(to_repo, to_number)
+            if to.exists() or not path.exists():
+                return
+            try:
+                self._read(repo, number)
+            except Unreadable:
+                return
+            to.parent.mkdir(parents=True, exist_ok=True)
+            path.rename(to)
+            self.on_changed()
 
     def all(self) -> tuple[list[ItemDrafts], list[Unreadable]]:
         """And the files that can't be read."""

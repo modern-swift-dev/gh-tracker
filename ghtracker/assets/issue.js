@@ -32,9 +32,12 @@
     dress(form.querySelector("textarea"));
     let replaced = null; // What it has now, once it said that this isn't that anymore.
     let isSending = false;
-    // As gh-tracker compares them: but for line ends and the spaces around.
-    const same = (one, other) => one.replace(/\r\n?/g, "\n").trim() === other.replace(/\r\n?/g, "\n").trim();
-    const isChanged = () => fields.some((field) => !same(field.value, since[field.name]));
+    // As gh-tracker compares them: but for line ends and what is blank at the end, and around a title.
+    const same = (name, one, other) => {
+      const [first, second] = [one, other].map((text) => text.replace(/\r\n?/g, "\n")[name === "title" ? "trim" : "trimEnd"]());
+      return first === second;
+    };
+    const isChanged = () => fields.some((field) => !same(field.name, field.value, since[field.name]));
     // As it is saved: empty when it says what it said.
     const written = () => isChanged() ? JSON.stringify({ title: null, ...Object.fromEntries(fields.map((field) => [field.name, field.value])), since }) : "";
     const saving = composing.knowingSaver((text, isLeaving) => server.post(`${location.pathname}/edit`, { title: heading(), comment, ...text }, isLeaving), form.querySelector(".saved"));
@@ -43,7 +46,7 @@
     // The texts you left alone say what GitHub has now.
     const follow = (now) => {
       for (const field of fields) {
-        if (!same(since[field.name], now[field.name]) && same(field.value, since[field.name])) field.value = since[field.name] = now[field.name];
+        if (!same(field.name, since[field.name], now[field.name]) && same(field.name, field.value, since[field.name])) field.value = since[field.name] = now[field.name];
       }
     };
     follow(JSON.parse(form.dataset.now));
@@ -54,7 +57,7 @@
       theirs.hidden = !now;
       if (!now) return;
       follow(now);
-      const others = fields.filter((field) => !same(since[field.name], now[field.name]));
+      const others = fields.filter((field) => !same(field.name, since[field.name], now[field.name]));
       theirs.replaceChildren(
         Object.assign(document.createElement("p"), { textContent: "On GitHub now:" }),
         ...others.map((field) => Object.assign(document.createElement("pre"), { textContent: now[field.name] || "(empty)" })),

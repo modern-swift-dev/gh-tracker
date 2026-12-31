@@ -627,7 +627,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._page_of_github(status, render_issue_problem(repo, number, str(error)))
                 return
             if isinstance(found, IsPullRequest):
-                self._send(HTTPStatus.FOUND, "text/plain", b"", {"Location": review_path(found.repo, found.number)})
+                self._redirect(review_path(found.repo, found.number))
+                return
+            if (found.repo.lower(), found.number) != (repo.lower(), number):  # Renamed or transferred.
+                app.drafts.move(repo, number, found.repo, found.number)
+                self._redirect(issue_path(found.repo, found.number))
                 return
             listed = _issues(app, app.store.snapshot().viewer) if app.store.has_cache() else None
             is_listed = None if listed is None else any(item.issue.url == found.url for item in listed.issues)
@@ -674,6 +678,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
                 else:
                     self._json(HTTPStatus.OK, {"labels": labels})
+
+        def _redirect(self, address: str) -> None:
+            self._send(HTTPStatus.FOUND, "text/plain", b"", {"Location": address})
 
         def _page_of_github(self, status: HTTPStatus, html: str) -> None:
             """A page that shows what GitHub rendered: only gh-tracker's own scripts run there, and images only come from
