@@ -73,6 +73,7 @@
       const isDropped = await saving.drop();
       lock(false);
       if (!isDropped) return;
+      attaching.drop(form.querySelector("textarea"));
       const isStale = isDropping || replaced;
       if (replaced) since = replaced;
       for (const field of fields) field.value = since[field.name];
@@ -82,7 +83,7 @@
       if (isStale) await showText(); // As GitHub has it now.
     };
     const save = async () => {
-      if (isSending) return;
+      if (isSending || attaching.holds(refusal, form.querySelector("textarea"))) return;
       if (replaced) since = replaced; // It's what you now replace.
       if (!isChanged()) return drop();
       lock(true);
@@ -96,6 +97,7 @@
       }
       if (answer.ok) {
         saving.wasSent();
+        await attaching.settled(); // Of the other boxes.
         await flush();
         return location.reload(); // Locked until then.
       }
@@ -131,7 +133,10 @@
     const thread = document.adoptNode(now);
     for (const open of shown.querySelectorAll(".edit-form:not([hidden])")) {
       const fresh = thread.querySelector(`.edit-form[data-of="${open.dataset.of}"]`);
-      if (!fresh) continue; // It can't be saved anymore: the new thread shows what is saved of it.
+      if (!fresh) { // It can't be saved anymore: the new thread shows what is saved of it.
+        attaching.drop(open.querySelector("textarea"));
+        continue;
+      }
       edits.get(open).follow(JSON.parse(fresh.dataset.now));
       fresh.replaceWith(open);
     }
@@ -257,14 +262,15 @@
       await saving?.now(); // Also when its text stays: the page is reloaded with what is saved.
       return server.post(`${address}/${part}`, { title, ...more, ...written });
     });
-    if (answer.ok) {
+    if (answer?.ok) {
       button.textContent = PENDING[action];
       for (const other of buttons) other.disabled = true; // Until the page is reloaded.
+      await attaching.settled(); // Of the other boxes.
       await flush();
       return location.reload();
     }
     button.textContent = label;
-    await showIssue(); // Something may have been done all the same.
+    if (answer) await showIssue(); // Something may have been done all the same.
   };
   form.addEventListener("submit", (event) => {
     event.preventDefault();

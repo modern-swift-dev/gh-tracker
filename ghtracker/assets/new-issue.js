@@ -91,7 +91,7 @@
     return () => controls.forEach((control, i) => (control.disabled = were[i]));
   };
   const act = async () => {
-    if (create.disabled) return;
+    if (create.disabled || attaching.holds(refusal, description)) return;
     const unlock = lock();
     create.textContent = "Creating…";
     refusal.hidden = true;
@@ -114,7 +114,10 @@
   discard.addEventListener("click", async () => {
     if (written() && !confirm("Discard this new issue?")) return;
     const unlock = lock();
-    if (await saving.drop()) return location.assign(back.href);
+    if (await saving.drop()) {
+      attaching.drop(description);
+      return location.assign(back.href);
+    }
     unlock();
   });
   form.addEventListener("submit", (event) => event.preventDefault());

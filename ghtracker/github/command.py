@@ -91,9 +91,10 @@ class Gh:
         except FetchError as error:
             raise FetchError(refusal(error), error.output, error.status) from error
 
-    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None, timeout: float = 120) -> bytes:
+        """`timeout` is in seconds."""
         try:
-            result = commands.run(command, stdin or b"", timeout=120)
+            result = commands.run(command, stdin or b"", timeout=timeout)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise FetchError(f"Could not run gh: {error}") from error
         if result.returncode != 0:

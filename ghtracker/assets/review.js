@@ -1006,7 +1006,9 @@
     area.readOnly = false;
     if (isGone) removeDraft(draft);
   };
+  const areaOf = (draft) => draft.box.querySelector("textarea");
   const removeDraft = (draft) => {
+    attaching.drop(areaOf(draft));
     (draft.box.closest("li") ?? draft.box).remove();
     drafts.delete(draft.id);
     countDrafts();
@@ -1100,7 +1102,7 @@
     const writing = [...drafts.values()].find(({ box }) => box.contains(area));
     for (const draft of drafts.values()) {
       const isNew = !draft.body.trim() && draft.commit === head && !comments.some(({ id }) => id === draft.id);
-      if (isNew || unsaved.has(draft.saving)) continue; // Only this page has it.
+      if (isNew || unsaved.has(draft.saving) || attaching.isUploading(areaOf(draft))) continue; // Only this page has it.
       draft.box.remove();
       drafts.delete(draft.id);
     }
@@ -1384,6 +1386,13 @@
     if (!form) return;
     const area = form.querySelector("textarea");
     form.querySelector(".saved").replaceWith(replySaving(thread.id).status);
+    // On the box itself: a file can be written there while the thread isn't on the page.
+    if (!area.closest(".writing")) {
+      area.addEventListener("input", () => {
+        replies[thread.id] = area.value;
+        replySaving(thread.id).change(area.value);
+      });
+    }
     dress(area, true);
     if (!areDraftsRead) area.readOnly = true;
     thread.box.open = true;
@@ -1430,7 +1439,7 @@
   const sendReply = async (thread) => {
     const [form, saving] = [thread.box.querySelector("form"), replySaving(thread.id)];
     const [area, submit] = [form.querySelector("textarea"), form.querySelector("[type=submit]")];
-    if (submit.disabled || area.readOnly) return;
+    if (submit.disabled || area.readOnly || attaching.holds(thread.box.querySelector(".refusal"), area)) return;
     submit.disabled = area.readOnly = true;
     await saving.now();
     const isSent = !saving.problem && (await change(thread, submit, "reply", { comment: Number(thread.box.dataset.first), body: area.value, was: saving.was() }));
@@ -1460,16 +1469,11 @@
     const isGone = await replySaving(thread.id).drop();
     area.readOnly = false;
     if (!isGone) return;
+    attaching.drop(area);
     area.value = "";
     form.hidden = true;
     delete replies[thread.id];
   };
-  document.addEventListener("input", ({ target }) => {
-    if (!target.matches(".thread textarea")) return;
-    const { id } = threadOf(target);
-    replies[id] = target.value;
-    replySaving(id).change(target.value);
-  });
   document.addEventListener("submit", (event) => {
     if (!event.target.matches(".thread form")) return;
     event.preventDefault();
@@ -1669,7 +1673,8 @@
   };
   const sendReview = async (despiteNewCommits = false) => {
     const submit = finishForm.querySelector("[type=submit]");
-    if (submit.disabled) return;
+    const sent = [finishForm.elements.summary, ...[...drafts.values()].map(areaOf)];
+    if (submit.disabled || attaching.holds(finishForm.querySelector(".refusal"), ...sent)) return;
     submit.disabled = true;
     refuse("");
     try {

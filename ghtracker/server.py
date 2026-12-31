@@ -11,10 +11,11 @@ import secrets
 import signal
 import socketserver
 import sys
+import tempfile
 import threading
 import traceback
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -23,7 +24,7 @@ from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import commands
@@ -38,6 +39,7 @@ from .github.issue_writes import CloseReason, IssueWrites
 from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues, parse_repositories
 from .github.merging import Merging
 from .github.store import Snapshot, Store
+from .github.uploads import TAKEN, MediaKind, MediaType, NotUploaded, label, upload
 from .github.writes import Writes
 from .git.clones import Clones
 from .git.command import GitError, shown_path
@@ -70,6 +72,7 @@ DRAFTS_DIR = ROOT / "drafts"  # What you wrote: not in the build folder, which c
 TOKEN_HEADER = "X-GHT-Token"
 _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 _PATIENCE_SECONDS = 1.0  # What stopping waits for.
+_CHUNK = 1024 * 1024  # Of a file you add, how much is in memory at once.
 # <owner>/<name>/<number>, of a pull request or an issue.
 _NUMBERED = r"(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})"
 _REPOSITORY = re.compile(r"[A-Za-z0-9][\w-]*/(?!\.\.?$)[\w.-]+")  # <owner>/<name>
@@ -83,7 +86,7 @@ _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "writing.js": "text/javascript", "labels.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "writing.js": "text/javascript", "attaching.js": "text/javascript", "labels.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -723,7 +726,10 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:
             if not self._host_ok():
                 return
+            address = urlsplit(self.path)
             if not hmac.compare_digest(self.headers.get(TOKEN_HEADER, ""), app.token):
+                if address.path == "/upload":
+                    self._drain()  # The page can then read the answer.
                 self._json(HTTPStatus.FORBIDDEN, {"error": "Stale page: reload it and try again."})
                 return
             if self.path == "/refresh":
@@ -735,6 +741,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/preview":
                 self._preview()
+                return
+            if address.path == "/upload":
+                self._upload(parse_qs(address.query))
                 return
             if match := _NEW_ISSUE_PATH.fullmatch(self.path):
                 self._new_issue_action(match["part"])
@@ -851,6 +860,49 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.BAD_GATEWAY, {"error": f"GitHub didn’t answer: {error}"})
             else:
                 self._json(HTTPStatus.OK, {"html": github_html(html)})
+
+        def _upload(self, query: dict[str, list[str]]) -> None:
+            """Sends the file that the body holds to GitHub, for a repository, and answers with its Markdown. It is on
+            disk only meanwhile."""
+            repo, name = query.get("repo", [""])[0], label(query.get("name", [""])[0])
+            media = MediaType.of(name)
+            if not _REPOSITORY.fullmatch(repo) or not self._length():
+                self._drain()
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+            elif media is None or self._length() > media.kind.value:
+                self._drain()
+                self._json(HTTPStatus.CONFLICT, {"error": TAKEN})
+            else:
+                with tempfile.NamedTemporaryFile(prefix="gh-tracker-") as file:
+                    if not self._receive(file):
+                        return  # The page is gone: half a file isn't sent.
+                    try:
+                        status, answer = HTTPStatus.OK, {"markdown": upload(app.store.gh, repo, name, media, Path(file.name)), "isBlock": media.kind is MediaKind.VIDEO}
+                    except NotUploaded as error:
+                        status, answer = HTTPStatus.CONFLICT, {"error": str(error)}
+                self._json(status, answer)  # Once the file is gone.
+
+        def _length(self) -> int:
+            """Of the request's body; 0 when it doesn't say."""
+            value = self.headers.get("Content-Length", "")
+            return int(value) if re.fullmatch(r"[0-9]{1,15}", value) else 0
+
+        def _body(self) -> Iterator[bytes]:
+            left = self._length()
+            while left and (chunk := self.rfile.read(min(left, _CHUNK))):
+                left -= len(chunk)
+                yield chunk
+
+        def _drain(self) -> None:
+            """Reads the body and drops it: a browser that is still sending it doesn't see the answer."""
+            for _ in self._body():
+                pass
+
+        def _receive(self, file: IO[bytes]) -> bool:
+            """Writes the body there. Returns whether all of it came."""
+            received = sum(file.write(chunk) for chunk in self._body())
+            file.flush()
+            return received == self._length()
 
         def _new_issue_action(self, part: str) -> None:
             """What the form of a new issue asks to do."""

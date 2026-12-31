@@ -25,6 +25,7 @@ from uuid import uuid4
 from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect, sync_playwright
 
 from ghtracker.config import Agent
+from ghtracker.github.command import FetchError
 from ghtracker.github.store import Store
 from ghtracker.launch import LaunchError
 from ghtracker.review_app import PullKey
@@ -3490,20 +3491,22 @@ class ToolbarTests(Writing):
     def test_the_toolbar_is_one_stop_with_arrows_between_its_buttons(self) -> None:
         page, box, area = self.issue()
         expect(box.get_by_role("toolbar", name="Formatting")).to_be_visible()
-        self.assertEqual([button.get_attribute("aria-label") for button in box.get_by_role("toolbar").get_by_role("button").all()], list(TOOLS))
+        self.assertEqual([button.get_attribute("aria-label") for button in box.get_by_role("toolbar").get_by_role("button").all()], [*TOOLS, "Add images or videos"])
         area.fill("x")
         page.keyboard.press("Shift+Tab")
         expect(self.tool(box, "Heading")).to_be_focused()
         page.keyboard.press("ArrowRight")
         expect(self.tool(box, "Bold")).to_be_focused()
         page.keyboard.press("End")
-        expect(self.tool(box, "Task list")).to_be_focused()
+        expect(self.tool(box, "Add images or videos")).to_be_focused()
         page.keyboard.press("ArrowRight")
         expect(self.tool(box, "Heading")).to_be_focused()
         page.keyboard.press("ArrowLeft")
         page.keyboard.press("Tab")
         expect(area).to_be_focused()
         page.keyboard.press("Shift+Tab")
+        expect(self.tool(box, "Add images or videos")).to_be_focused()
+        page.keyboard.press("ArrowLeft")
         expect(self.tool(box, "Task list")).to_be_focused()
         page.keyboard.press("Enter")
         expect(area).to_have_value("- [ ] x")
@@ -3766,3 +3769,429 @@ class ReviewWritingTests(Writing, ReviewUiCase):
         page = self.review()
         page.keyboard.press("?")
         expect(page.locator("#keys dt", has_text="⌘B")).to_be_visible()
+
+
+# A file as a test gives it to a page: its name, its type and what it holds.
+type Sample = tuple[str, str, str]
+SHOT: Sample = ("shot.png", "image/png", "picture")
+ASSET = "https://github.com/user-attachments/assets/"
+STILL = "A file is still being uploaded. Wait until it’s done."
+TAKEN = "GitHub takes png, jpg, jpeg, gif, webp and svg up to 10 MB, and mp4, mov and webm up to 100 MB."
+_DATA = """const data = new DataTransfer();
+for (const [name, type, content] of files) data.items.add(new File([content], name, { type }));
+"""
+PASTE = f"""(area, [files, text]) => {{ {_DATA}
+  if (text) data.setData("text/plain", text);
+  return !area.dispatchEvent(new ClipboardEvent("paste", {{ clipboardData: data, bubbles: true, cancelable: true }}));
+}}"""
+DRAG = f"""(target, [files, events]) => {{ {_DATA}
+  return events.map((type) => !target.dispatchEvent(new DragEvent(type, {{ dataTransfer: data, bubbles: true, cancelable: true }})));
+}}"""
+LEAVING_ASKS = "() => !dispatchEvent(new Event('beforeunload', { cancelable: true }))"
+
+
+class FileCase(Writing):
+    """What the tests of the files added to a box share."""
+
+    def paste(self, area: Locator, *files: Sample, text: str = "") -> bool:
+        """Returns whether the page took it, instead of the box."""
+        return bool(area.evaluate(PASTE, [files, text]))
+
+    def drop(self, area: Locator, *files: Sample) -> None:
+        area.evaluate(DRAG, [files, ["dragenter", "dragover", "drop"]])
+
+    def pick(self, page: Page, box: Locator, file: Sample | Path) -> None:
+        with page.expect_file_chooser() as chooser:
+            self.tool(box, "Add images or videos").click()
+        chooser.value.set_files(file if isinstance(file, Path) else {"name": file[0], "mimeType": file[1], "buffer": file[2].encode()})
+
+    def status(self, box: Locator) -> Locator:
+        return box.locator(".attaching")
+
+    def hold(self) -> Callable[[], None]:
+        """Keeps GitHub from answering about the files sent from now on, until what is returned is called."""
+        release = threading.Event()
+        self.github.on_upload = lambda name: release.wait(30)
+        self.addCleanup(release.set)
+        return release.set
+
+    def names(self) -> list[str]:
+        return [sent["name"] for sent in self.github.uploaded]
+
+    def wait_for(self, page: Page, check: Callable[[], bool]) -> None:
+        deadline = time.monotonic() + 10
+        while not check() and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        self.assertTrue(check())
+
+
+class IssueFileTests(FileCase):
+    """Files added to the comment on an issue, and to the edits there."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(7, "ready-for-human", title="Fix it")
+        self.add_issue_page(7, title="Fix it", viewerCanUpdate=True, viewerCanClose=True)
+        self.github.comment_on_issue("acme/app", 7, ME, "Mine")
+        self.refresh()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def issue(self) -> tuple[Page, Locator, Locator]:
+        """The page, the comment's box and what is written in it."""
+        page = self.open("about:blank")
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.goto("/issue/acme/app/7")
+        area = page.locator("#answer textarea")
+        return page, self.box(area), area
+
+    def edit(self, page: Page) -> tuple[Locator, Locator, Locator]:
+        """Opens the edit of your comment: its form, box and what is written in it."""
+        page.get_by_role("button", name=re.compile("^Edit your comment")).click()
+        form = page.locator(".edit-form:not([hidden])")
+        return form, self.box(form.locator("textarea")), form.locator("textarea")
+
+    def saved(self, page: Page) -> str:
+        expect(page.locator("#answer .saved")).to_have_text(SAVED)
+        return str(json.loads((self.tmp / "drafts" / "acme" / "app" / "7.json").read_text())["texts"]["comment"])
+
+    def test_a_picked_image_goes_where_the_cursor_is_and_can_be_undone(self) -> None:
+        page, box, area = self.issue()
+        area.fill("Before after")
+        area.evaluate(SELECT, [6, 6])
+        with page.expect_file_chooser() as chooser:
+            self.tool(box, "Add images or videos").click()
+        self.assertTrue(chooser.value.is_multiple())
+        self.assertEqual(chooser.value.element.get_attribute("accept"), ".png,.jpg,.jpeg,.gif,.webp,.svg,.mp4,.mov,.webm")
+        chooser.value.set_files({"name": "shot.png", "mimeType": "image/png", "buffer": b"picture"})
+        expect(area).to_have_value(f"Before ![shot]({ASSET}1) after")
+        expect(area).to_be_focused()
+        expect(self.status(box)).to_have_text("")
+        self.assertEqual(self.saved(page), f"Before ![shot]({ASSET}1) after")
+        page.keyboard.press("ControlOrMeta+z")
+        expect(area).to_have_value("Before after")
+
+    def test_a_pasted_picture_without_a_name_gets_the_date_and_time(self) -> None:
+        page, box, area = self.issue()
+        area.focus()
+        self.assertTrue(self.paste(area, ("image.png", "image/png", "picture")))
+        expect(area).to_have_value(re.compile(rf"^!\[image-\d{{4}}(-\d\d){{5}}\]\({ASSET}1\)$"))
+        self.assertRegex(self.names()[0], r"^image-\d{4}(-\d\d){5}\.png$")
+
+    def test_pasted_text_stays_as_it_is_with_a_picture_of_it_too(self) -> None:
+        page, box, area = self.issue()
+        area.focus()
+        self.assertFalse(self.paste(area, ("image.png", "image/png", "picture"), text="The words"))
+        self.assertFalse(self.paste(area, text="The words"))
+        page.wait_for_timeout(200)
+        self.assertEqual(self.github.uploaded, [])
+        expect(self.status(box)).to_have_text("")
+
+    def test_files_pasted_with_their_names_as_text_are_files(self) -> None:
+        page, box, area = self.issue()
+        area.focus()
+        self.assertTrue(self.paste(area, SHOT, ("two.gif", "image/gif", "2"), text="shot.png\ntwo.gif"))
+        expect(area).to_have_value(f"![shot]({ASSET}1) ![two]({ASSET}2)")
+
+    def test_dropped_files_are_sent_one_after_the_other(self) -> None:
+        page, box, area = self.issue()
+        release = self.hold()
+        area.evaluate(DRAG, [[SHOT], ["dragenter", "dragover"]])
+        expect(box).to_have_class(re.compile(r"\bdragging\b"))
+        area.evaluate(DRAG, [[SHOT], ["dragleave"]])
+        expect(box).not_to_have_class(re.compile(r"\bdragging\b"))
+        self.drop(area, ("one.png", "image/png", "1"), ("two.gif", "image/gif", "2"))
+        expect(box).not_to_have_class(re.compile(r"\bdragging\b"))
+        expect(self.status(box)).to_have_text("Uploading one.png… (1 of 2)")
+        self.assertEqual(self.status(box).get_attribute("role"), "status")
+        page.wait_for_timeout(200)
+        expect(area).to_have_value("")  # Nothing stands for them meanwhile.
+        release()
+        expect(area).to_have_value(f"![one]({ASSET}1) ![two]({ASSET}2)")
+        expect(self.status(box)).to_have_text("")
+        self.assertEqual(self.names(), ["one.png", "two.gif"])
+
+    def test_a_video_goes_on_a_line_of_its_own(self) -> None:
+        page, box, area = self.issue()
+        area.fill("Before\nafter")
+        area.evaluate(SELECT, [6, 6])
+        self.drop(area, ("demo.mp4", "video/mp4", "film"))
+        expect(area).to_have_value(f"Before\n\n{ASSET}1\n\nafter")
+        self.assertEqual(area.evaluate("(area) => area.value.slice(area.selectionStart)"), "after")
+
+    def test_you_can_write_elsewhere_while_it_is_uploaded(self) -> None:
+        page, box, area = self.issue()
+        release = self.hold()
+        area.fill("See")
+        self.drop(area, SHOT)
+        expect(self.status(box)).to_have_text("Uploading shot.png…")
+        area.press_sequentially(": ")
+        form, _, other = self.edit(page)
+        other.fill("Elsewhere")
+        release()
+        expect(area).to_have_value(f"See: ![shot]({ASSET}1)")
+        expect(other).to_be_focused()
+        expect(other).to_have_value("Elsewhere")
+        self.assertEqual(self.saved(page), f"See: ![shot]({ASSET}1)")
+
+    def test_it_is_written_while_the_preview_is_shown(self) -> None:
+        page, box, area = self.issue()
+        release = self.hold()
+        area.fill("See")
+        self.drop(area, SHOT)
+        self.tab(box, "Preview").click()
+        expect(box.get_by_role("tabpanel")).to_have_text("See")
+        release()
+        expect(area).to_have_value(f"See ![shot]({ASSET}1)")
+        expect(area).to_be_visible()
+
+    def test_a_box_that_is_read_only_for_a_moment_takes_it_after(self) -> None:
+        page, box, area = self.issue()
+        release = self.hold()
+        self.drop(area, SHOT)
+        expect(self.status(box)).to_have_text("Uploading shot.png…")
+        area.evaluate("(area) => (area.readOnly = true)")
+        release()
+        page.wait_for_timeout(300)
+        expect(area).to_have_value("")
+        area.evaluate("(area) => (area.readOnly = false)")
+        expect(area).to_have_value(f"![shot]({ASSET}1)")
+
+    def test_another_type_or_too_large_a_file_is_said_until_you_type(self) -> None:
+        page, box, area = self.issue()
+        area.fill("Kept")
+        large = self.tmp / "large.png"
+        with large.open("wb") as file:
+            file.truncate(10 * 1024 * 1024 + 1)
+        self.pick(page, box, large)
+        expect(self.status(box)).to_have_text(f"large.png: {TAKEN}")
+        self.drop(area, ("notes.pdf", "application/pdf", "x"), SHOT)
+        expect(area).to_have_value(f"Kept ![shot]({ASSET}1)")
+        expect(self.status(box)).to_have_text(f"notes.pdf: {TAKEN}")
+        self.assertEqual(self.names(), ["shot.png"])
+        area.press_sequentially("!")
+        expect(self.status(box)).to_have_text("")
+
+    def test_a_refusal_and_a_lost_answer_are_said_and_nothing_changes(self) -> None:
+        page, box, area = self.issue()
+        area.fill("Kept")
+        self.github.upload_permission = "READ"
+        self.drop(area, SHOT)
+        expect(self.status(box)).to_have_text("shot.png: GitHub only takes files from people who can write to the repository.")
+        self.github.upload_permission = "WRITE"
+        self.github.failed_upload = FetchError("Could not run gh: timed out")
+        self.drop(area, SHOT)
+        expect(self.status(box)).to_have_text("shot.png: GitHub didn’t answer: add the file again.")
+        expect(area).to_have_value("Kept")
+
+    def test_a_page_left_open_over_a_restart_sends_files_too(self) -> None:
+        page, box, area = self.issue()
+        self.restart()
+        self.drop(area, SHOT)
+        expect(area).to_have_value(f"![shot]({ASSET}1)")
+
+    def test_nothing_is_commented_or_closed_while_a_file_is_uploaded(self) -> None:
+        page, box, area = self.issue()
+        release = self.hold()
+        area.fill("Done")
+        self.drop(area, SHOT)
+        refusal = page.locator("#answer .refusal")
+        for name in ("Comment", "Close as completed"):
+            page.locator("#answer").get_by_role("button", name=name, exact=True).click()
+            expect(refusal).to_have_text(STILL)
+        area.press("ControlOrMeta+Enter")
+        expect(refusal).to_have_text(STILL)
+        self.assertTrue(page.evaluate(LEAVING_ASKS))
+        page.wait_for_timeout(300)
+        self.assertEqual(self.github.sent, [])
+        release()
+        expect(area).to_have_value(f"Done ![shot]({ASSET}1)")
+        expect(refusal).to_be_hidden()
+        self.saved(page)
+        self.assertFalse(page.evaluate(LEAVING_ASKS))
+        page.locator("#answer").get_by_role("button", name="Comment", exact=True).click()
+        self.wait_for(page, lambda: bool(self.github.sent))
+        self.assertEqual(self.github.sent[0]["body"], f"Done ![shot]({ASSET}1)")
+
+    def test_an_edit_is_not_saved_or_dropped_while_its_file_is_uploaded(self) -> None:
+        page, _, _ = self.issue()
+        release = self.hold()
+        form, box, area = self.edit(page)
+        self.drop(area, SHOT)
+        form.get_by_role("button", name="Save", exact=True).click()  # Nothing changed yet: it must not close.
+        expect(form.locator(".refusal")).to_have_text(STILL)
+        expect(area).to_be_visible()
+        area.press("ControlOrMeta+Enter")
+        release()
+        expect(area).to_have_value(f"Mine ![shot]({ASSET}1)")
+        self.assertEqual(self.github.sent, [])
+        form.get_by_role("button", name="Save", exact=True).click()
+        self.wait_for(page, lambda: bool(self.github.sent))
+        self.assertEqual(self.github.sent[0]["body"], f"Mine ![shot]({ASSET}1)")
+
+    def test_an_edit_that_is_cancelled_drops_its_files(self) -> None:
+        page, _, _ = self.issue()
+        release = self.hold()
+        form, box, area = self.edit(page)
+        self.drop(area, SHOT, ("two.png", "image/png", "2"))
+        expect(self.status(box)).to_have_text("Uploading shot.png… (1 of 2)")
+        form.get_by_role("button", name="Cancel", exact=True).click()
+        expect(page.locator(".edit-form:not([hidden])")).to_have_count(0)
+        self.assertFalse(page.evaluate(LEAVING_ASKS))
+        release()
+        page.wait_for_timeout(300)
+        _, box, area = self.edit(page)
+        expect(area).to_have_value("Mine")
+        expect(self.status(box)).to_have_text("")
+        self.assertEqual(self.names(), ["shot.png"])  # The second one isn't sent.
+
+    def test_an_edit_that_moves_into_a_new_thread_still_gets_its_file(self) -> None:
+        page, _, _ = self.issue()
+        release = self.hold()
+        _, _, area = self.edit(page)
+        self.drop(area, SHOT)
+        thread = page.locator("#thread").element_handle()
+        page.locator(".about .assign").click()
+        page.wait_for_function("(thread) => !thread.isConnected", arg=thread)
+        release()
+        expect(page.locator(".edit-form:not([hidden]) textarea")).to_have_value(f"Mine ![shot]({ASSET}1)")
+
+    def test_a_file_dropped_beside_the_boxes_does_not_leave_the_page(self) -> None:
+        page, _, _ = self.issue()
+        self.assertEqual(page.locator("#header h1").evaluate(DRAG, [[SHOT], ["dragover", "drop"]]), [True, True])
+        page.wait_for_timeout(200)
+        self.assertEqual(self.github.uploaded, [])
+
+
+class NewIssueFileTests(FileCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(1, title="Old")
+        self.add_issue(1, repo="acme/lib", title="Older")
+        self.refresh()
+
+    def form(self, address: str = "/new-issue?repo=acme%2Fapp") -> tuple[Page, Locator, Locator]:
+        page = self.open(address)
+        area = page.get_by_label("Description", exact=True)
+        return page, self.box(area), area
+
+    def test_a_repository_is_picked_first(self) -> None:
+        page, box, area = self.form("/new-issue")
+        self.drop(area, SHOT)
+        expect(self.status(box)).to_have_text("Choose a repository first: files belong to one.")
+        self.assertEqual(self.github.uploaded, [])
+        page.locator("#new-issue [name=repository]").select_option("acme/lib")
+        self.drop(area, SHOT)
+        expect(area).to_have_value(f"![shot]({ASSET}1)")
+        page.locator("#new-issue [name=repository]").select_option("acme/app")
+        expect(area).to_have_value(f"![shot]({ASSET}1)")
+
+    def test_files_are_pasted_dropped_and_picked_and_the_issue_waits_for_them(self) -> None:
+        page, box, area = self.form()
+        page.locator("#new-issue [name=title]").fill("It breaks")
+        area.focus()
+        self.assertTrue(self.paste(area, ("one.png", "image/png", "1")))
+        expect(area).to_have_value(f"![one]({ASSET}1)")
+        self.drop(area, ("two.png", "image/png", "2"))
+        expect(area).to_have_value(f"![one]({ASSET}1) ![two]({ASSET}2)")
+        release = self.hold()
+        self.pick(page, box, ("demo.webm", "video/webm", "film"))
+        expect(self.status(box)).to_have_text("Uploading demo.webm…")
+        page.get_by_role("button", name="Create issue").click()
+        refusal = page.locator("#new-issue .refusal")
+        expect(refusal).to_have_text(STILL)
+        area.press("ControlOrMeta+Enter")
+        page.wait_for_timeout(300)
+        self.assertEqual(self.github.sent, [])
+        release()
+        body = f"![one]({ASSET}1) ![two]({ASSET}2)\n\n{ASSET}3\n\n"
+        expect(area).to_have_value(body)
+        page.get_by_role("button", name="Create issue").click()
+        self.wait_for(page, lambda: bool(self.github.sent))
+        self.assertEqual(self.github.sent[0]["body"], body)
+
+
+class ReviewFileTests(FileCase, ReviewUiCase):
+    """Files added to the boxes of a review."""
+
+    def comment(self) -> tuple[Page, Locator, Locator]:
+        """On line 11: the page, the comment's box and what is written in it."""
+        page = self.review()
+        self.number(page, 11).click()
+        page.keyboard.press("c")
+        area = page.locator(".draft textarea")
+        expect(area).to_be_focused()
+        return page, self.box(area), area
+
+    def bodies(self) -> list[str]:
+        return [comment["body"] for comment in self.drafts()["comments"]]
+
+    def test_a_comment_on_a_line_takes_files_pasted_dropped_and_picked(self) -> None:
+        page, box, area = self.comment()
+        self.assertTrue(self.paste(area, ("one.png", "image/png", "1")))
+        expect(area).to_have_value(f"![one]({ASSET}1)")
+        self.drop(area, ("two.png", "image/png", "2"))
+        expect(area).to_have_value(f"![one]({ASSET}1) ![two]({ASSET}2)")
+        self.pick(page, box, ("three.svg", "image/svg+xml", "<svg/>"))
+        body = f"![one]({ASSET}1) ![two]({ASSET}2) ![three]({ASSET}3)"
+        expect(area).to_have_value(body)
+        self.wait_for(page, lambda: self.bodies() == [body])
+
+    def test_a_review_is_not_sent_while_a_comment_on_a_line_waits_for_its_file(self) -> None:
+        page, _, area = self.comment()
+        release = self.hold()
+        self.drop(area, SHOT)
+        form = self.finish(page, "Good")
+        form.get_by_role("button", name="Send comment on GitHub").click()
+        expect(form.locator(".refusal")).to_have_text(STILL)
+        page.wait_for_timeout(300)
+        self.assertEqual(self.github.sent, [])
+        release()
+        self.wait_for(page, lambda: self.bodies() == [f"![shot]({ASSET}1)"])  # The dialog stays where you write.
+        expect(form.locator("[name=summary]")).to_have_value("Good")
+        form.get_by_role("button", name="Send comment on GitHub").click()
+        expect(page.locator("#finishing .sent")).to_be_visible()
+        self.assertEqual([comment["body"] for comment in self.github.sent[0]["comments"]], [f"![shot]({ASSET}1)"])
+
+    def test_a_review_is_not_sent_while_its_summary_waits_for_a_file(self) -> None:
+        page = self.review()
+        release = self.hold()
+        form = self.finish(page, "Good")
+        summary = form.locator("[name=summary]")
+        self.drop(summary, SHOT)
+        summary.press("ControlOrMeta+Enter")
+        expect(form.locator(".refusal")).to_have_text(STILL)
+        page.wait_for_timeout(300)
+        self.assertEqual(self.github.sent, [])
+        release()
+        expect(summary).to_have_value(f"Good ![shot]({ASSET}1)")
+
+    def test_a_reply_and_a_general_comment_wait_for_their_files_and_no_other(self) -> None:
+        page = self.review()
+        release = self.hold()
+        thread, reply = self.reply(page, "Because")
+        self.drop(reply, SHOT)
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(thread.locator(".refusal")).to_have_text(STILL)
+        general = page.locator("#general textarea")
+        general.fill("Nice")
+        self.drop(general, ("two.png", "image/png", "2"))
+        page.locator("#general [type=submit]").click()
+        expect(page.locator("#general .refusal")).to_have_text(STILL)
+        page.wait_for_timeout(300)
+        self.assertEqual(self.github.sent, [])
+        release()
+        expect(reply).to_have_value(re.compile(rf"^Because !\[shot\]\({ASSET}\d\)$"))
+        expect(general).to_have_value(re.compile(rf"^Nice !\[two\]\({ASSET}\d\)$"))
+        self.assert_soon_saved({"PRRT_100": reply.input_value(), "comment": general.input_value()})
+
+    def test_a_comment_that_is_deleted_drops_its_file(self) -> None:
+        page, _, area = self.comment()
+        release = self.hold()
+        self.drop(area, SHOT)
+        page.locator(".draft").get_by_role("button", name="Delete").click()
+        expect(page.locator(".draft")).to_have_count(0)
+        self.assertFalse(page.evaluate(LEAVING_ASKS))
+        release()
+        page.wait_for_timeout(300)
+        self.assertEqual(self.bodies(), [])

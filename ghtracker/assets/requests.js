@@ -27,10 +27,8 @@ const server = (() => {
       throw new NoAnswer(); // It stopped before the end.
     }
   };
-  // Resolves to gh-tracker's answer, with `ok` false and an `error` when it refused. Rejects with NoAnswer without one.
-  // `isLeaving` is for what must arrive though the page closes.
-  const post = async (address, body = {}, isLeaving = false) => {
-    const ask = () => send(address, { method: "POST", headers: { "Content-Type": "application/json", "X-GHT-Token": token.content }, body: JSON.stringify(body), keepalive: isLeaving });
+  const sendWithToken = async (address, type, body, isLeaving) => {
+    const ask = () => send(address, { method: "POST", headers: { "Content-Type": type, "X-GHT-Token": token.content }, body, keepalive: isLeaving });
     let response = await ask();
     if (response.status === 403) { // The token was refused, so nothing was done: trying again is safe.
       await renewToken();
@@ -38,6 +36,11 @@ const server = (() => {
     }
     return parsed(response);
   };
+  // Resolves to gh-tracker's answer, with `ok` false and an `error` when it refused. Rejects with NoAnswer without one.
+  // `isLeaving` is for what must arrive though the page closes.
+  const post = (address, body = {}, isLeaving = false) => sendWithToken(address, "application/json", JSON.stringify(body), isLeaving);
+  // The same, with a file as the body.
+  const upload = (address, file) => sendWithToken(address, "application/octet-stream", file, false);
   // `change` and `read`, a post and a get, also reject when gh-tracker refused, with its reason.
   const orThrow = ({ ok, error, ...answer }) => {
     if (!ok) throw new Error(error);
@@ -45,5 +48,5 @@ const server = (() => {
   };
   const change = async (address, body) => orThrow(await post(address, body));
   const read = async (address) => orThrow(await parsed(await send(address)));
-  return { SILENT, NoAnswer, get: (address) => send(address), read, post, change };
+  return { SILENT, NoAnswer, get: (address) => send(address), read, post, upload, change };
 })();

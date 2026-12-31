@@ -1,4 +1,5 @@
-// What gives a box where you write Markdown its toolbar and its preview, on a review, an issue and the form for a new one.
+// What gives a box where you write Markdown its toolbar, its preview and, with attaching.js, its files, on a review, an
+// issue and the form for a new one.
 const writing = (() => {
   const isMac = navigator.platform.startsWith("Mac");
 
@@ -152,6 +153,20 @@ const writing = (() => {
     return replaced(at, at, added, at + added.length);
   };
 
+  // Where a file's Markdown goes: an image in the line, with a space where needed, a video on a line of its own.
+  const placed = (value, at, markdown, isBlock) => {
+    const [before, after] = [value.slice(0, at), value.slice(at)];
+    if (isBlock) {
+      const lead = before && "\n".repeat(Math.max(0, 2 - before.match(/\n*$/)[0].length));
+      const trail = "\n".repeat(Math.max(0, 2 - after.match(/^\n*/)[0].length));
+      return replaced(at, at, `${lead}${markdown}${trail}`, at + lead.length + markdown.length + 2);
+    }
+    const lead = /\S$/.test(before) ? " " : "";
+    const trail = /^\S/.test(after) ? " " : "";
+    return replaced(at, at, `${lead}${markdown}${trail}`, at + lead.length + markdown.length + trail.length);
+  };
+  const PICTURE = ["M2.5 3h11v10h-11z", "m3 11.5 3.25-3.25 2.75 2.75 1.75-1.75 2.75 2.75", "M10.5 6h.01"];
+
   // The buttons, with their icons: paths in a square of 16, drawn with a line.
   const TOOLS = [
     { name: "Heading", edit: heading, icon: ["M4 3v10M12 3v10M4 8h8"] },
@@ -207,8 +222,8 @@ const writing = (() => {
   };
 
   let boxes = 0;
-  // Gives `area` its toolbar and its preview, once. `repo` says which repository the text is for, empty when none is
-  // picked yet. A `compact` one shows its toolbar while you write.
+  // Gives `area` its toolbar, its preview and its files, once. `repo` says which repository the text is for, empty when
+  // none is picked yet. A `compact` one shows its toolbar while you write.
   const dress = (area, { repo, compact = false }) => {
     if (area.closest(".writing")) return;
     const box = make("div", { className: compact ? "writing compact" : "writing" });
@@ -224,6 +239,8 @@ const writing = (() => {
       button.addEventListener("click", () => edit(area, change));
       return button;
     });
+    const adding = make("button", { type: "button", ariaLabel: "Add images or videos", title: "Add images or videos" }, drawn(PICTURE));
+    buttons.push(adding);
     const tools = make("div", { role: "toolbar", ariaLabel: "Formatting" }, ...buttons);
     tools.setAttribute("aria-controls", area.id);
     const bar = make("div", { className: "writing-bar" }, tabs, tools);
@@ -289,6 +306,30 @@ const writing = (() => {
     write.addEventListener("click", () => (shown ? back(true, true) : area.focus()));
     area.addEventListener("input", () => back(false, true)); // Something else wrote in it.
     select();
+
+    // A file goes where the cursor is, or at the end of a box that never had it.
+    let hasCursor = document.activeElement === area;
+    area.addEventListener("focus", () => (hasCursor = true));
+    const aim = () => {
+      if (!hasCursor) area.setSelectionRange(area.value.length, area.value.length);
+      if (!shown) area.focus({ preventScroll: true });
+    };
+    // A file can be ready while you write elsewhere: the focus stays there then.
+    const insert = (markdown, isBlock) => {
+      const isHere = box.contains(document.activeElement);
+      back(false, false);
+      const change = placed(area.value, area.selectionEnd, markdown, isBlock);
+      if (isHere) area.focus({ preventScroll: true });
+      if (isHere && document.activeElement === area) return apply(area, change);
+      area.setRangeText(change.text, change.from, change.to);
+      area.setSelectionRange(change.start, change.end);
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const pick = attaching.setUp(box, area, { repo, aim, insert });
+    adding.addEventListener("click", () => {
+      aim();
+      pick();
+    });
 
     area.addEventListener("keydown", (event) => {
       if (event.isComposing || event.altKey || event.shiftKey || area.readOnly) return;

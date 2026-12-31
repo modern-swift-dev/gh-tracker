@@ -86,9 +86,10 @@ const composing = (() => {
 
   // Sends what a form has, once what is written in `area` is saved: `post` is given its text and what it replaces. The
   // text is emptied once it was sent. Meanwhile, nothing can be pressed or written. A form without an `area` has no text
-  // to send. Returns gh-tracker's answer, whose `error` the form shows, or null when it is being sent already.
+  // to send. Returns gh-tracker's answer, whose `error` the form shows, or null when nothing was asked of it: it is being
+  // sent already, or a file of the `area` is still being uploaded.
   const send = async ({ area = null, saving = null, buttons, refusal }, post) => {
-    if (buttons.some((button) => button.disabled) || area?.readOnly) return null;
+    if (buttons.some((button) => button.disabled) || area?.readOnly || (area && attaching.holds(refusal, area))) return null;
     const lock = (locked) => {
       for (const button of buttons) button.disabled = locked;
       if (area) area.readOnly = locked;

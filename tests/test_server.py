@@ -860,7 +860,7 @@ class _Answering(Gh):
 
     answer: Callable[[tuple[str, ...]], bytes]
 
-    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None, timeout: float = 120) -> bytes:
         return self.answer(command)
 
 
@@ -871,7 +871,7 @@ class _ManyPullRequests(Gh):
         super().__init__(queries_dir)
         self.batches: list[int] = []
 
-    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None, timeout: float = 120) -> bytes:
         if "user/teams" in command:
             return b"[[]]"
         ids = [int(part.removeprefix("ids[]=PR_")) for part in command if part.startswith("ids[]=")]
@@ -889,7 +889,7 @@ class _FakeGitHub(Gh):
 
     refuse_involves = True
 
-    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None, timeout: float = 120) -> bytes:
         if self.refuse_involves and any("involves:" in part for part in command):
             raise FetchError("Resource protected by organization SAML enforcement")
         if "user/teams" in command:
@@ -912,7 +912,7 @@ class _Rereading(_FakeGitHub):
     def wait(self, seconds: float) -> None:
         pass
 
-    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None, timeout: float = 120) -> bytes:
         if "POST" in command:
             self.posted.append((command[command.index("--input") - 1], json.loads(stdin or b"")))
             return b"{}"
@@ -928,7 +928,7 @@ class _SlowStatistics(_FakeGitHub):
         super().__init__(queries_dir)
         self.release = threading.Event()
 
-    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None, timeout: float = 120) -> bytes:
         if not any("is:open" in part or part.startswith("ids[]=") for part in command):
             self.release.wait(5)
         return super().run(command)

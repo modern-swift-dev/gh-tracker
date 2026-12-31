@@ -1,0 +1,7 @@
+# What GitHub needs to take a file for a repository, and whether it takes yours.
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    viewerPermission
+  }
+}

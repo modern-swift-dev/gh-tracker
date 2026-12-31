@@ -21,7 +21,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
 from unittest import mock
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from ghtracker.config import ROOT, Config
 from ghtracker.github.command import FetchError, Gh
@@ -177,11 +177,19 @@ class GitHub(Gh):
         self.label_lists: list[str] = []  # The repositories asked for all their labels, once per page.
         self.ignores_assignees = False  # As it silently does with an assignment you may not make.
         self.opened: dict[str, list[dict[str, Any]]] = {}  # Your latest issues in each, newest first, as queries/opened.graphql reads them.
+        self.upload_permission = "WRITE"  # Yours, on any repository a file is added for.
+        self.uploaded: list[dict[str, str]] = []  # What the address of each file sent said, in order.
+        self.uploaded_files: list[tuple[Path, bytes, float]] = []  # Where each was read, what it held, and how long it may take.
+        self.failed_upload: FetchError | None = None  # What gh says instead of answering, if it does.
+        self.upload_answer: bytes | None = None  # What it answers, if not the usual.
+        self.on_upload: Callable[[str], object] = lambda name: None  # What happens while a file is on its way.
         self._issues_lock = threading.Lock()  # Pages are read at the same time.
 
-    def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+    def run(self, command: tuple[str, ...], stdin: bytes | None = None, timeout: float = 120) -> bytes:
         if self.down:
             raise FetchError(self.down)
+        if any(part.startswith("https://uploads.github.com/") for part in command):
+            return self._upload(command, timeout)
         if "markdown" in command:
             return self._markdown(json.loads(stdin or b""))
         if "--method" in command:
@@ -201,6 +209,8 @@ class GitHub(Gh):
         variables["query"] = next(path.name for path in (ROOT / "queries").iterdir() if path.read_text() == variables["query"])
         if self.unreadable and variables["query"].endswith(self.unreadable):
             raise FetchError("gh: Bad Gateway (HTTP 502)")
+        if variables["query"] == "upload.graphql":
+            return _answer({"repository": {"databaseId": 4321, "viewerPermission": self.upload_permission}})
         if variables["query"] == "labels.graphql":
             return self._labels(f"{variables['owner']}/{variables['name']}", int(variables.get("endCursor", "0")))
         if variables["query"].endswith("triage-labels.graphql"):
@@ -488,6 +498,20 @@ class GitHub(Gh):
         page = {"hasNextPage": start + 100 < len(found), "endCursor": str(start + 100)}
         data = {"search": {"pageInfo": page, "nodes": _last_comments(shown) if operation == "Involved" else [{"id": node["id"]} for node in shown]}}
         return _without(data, ("search", "nodes"), [() if node["number"] in self.unread_issues else None for node in shown])
+
+    def _upload(self, command: tuple[str, ...], timeout: float) -> bytes:
+        """As uploads.github.com takes a file: an upload notifies nobody."""
+        assert command[:4] == ("gh", "api", "--method", "POST") and "Content-Type: application/octet-stream" in command, command
+        address = urlsplit(command[4])
+        assert f"{address.netloc}{address.path}" == "uploads.github.com/user-attachments/assets", command
+        query = dict(parse_qsl(address.query, strict_parsing=True))
+        file = Path(command[command.index("--input") + 1])
+        self.on_upload(query["name"])
+        self.uploaded.append(query)
+        self.uploaded_files.append((file, file.read_bytes(), timeout))
+        if self.failed_upload:
+            raise self.failed_upload
+        return self.upload_answer or json.dumps({"url": f"https://github.com/user-attachments/assets/{len(self.uploaded)}"}).encode()
 
     def _post_or_lose(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]

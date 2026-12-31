@@ -518,7 +518,7 @@ Once sent, the pull request is read again, so it moves to its new section on the
 
 ### What it changes on GitHub
 
-Only what you ask for, with a button that says so, `⌘Enter` in a form or, for files viewed, `v`:
+Only what you ask for, with a button that says so, `⌘Enter` in a form, `v` for files viewed, or by adding a file to a box:
 
 - your review and its comments, when you send it
 - your replies to threads, and marking them as resolved or not
@@ -528,6 +528,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - the title and description of an issue, and your comments there, when you save an [edit](#editing)
 - the labels of an issue, and whether you're assigned to it, from [its page](#triaging-and-taking-it). Its triage label also from the list, for [several issues at once](#triaging-several-at-once)
 - marking files as viewed or not
+- the [images and videos](#images-and-videos) you add to a box, uploaded as soon as you paste, drop or pick them
 - a request for another review, from the button on [your pull requests](#my-prs)
 - [re-running failed checks](#re-run-failed-checks)
 - [changing the base branch](#left-on-a-merged-branch) of a pull request left on a merged one's
@@ -615,6 +616,18 @@ The boxes that take Markdown have a toolbar: comments on issues, the description
 - **With the keyboard,** the toolbar is one stop of `Tab`, and the arrows go between its buttons.
 - **Preview** shows the text as GitHub renders it, with mentions, links to issues, tasks and images, and **Write** goes back to it, where you were. A preview sends your text to GitHub, which renders it and posts nothing. When GitHub can't, because the text is over 400 KB for example, the preview says why, and your text stays.
 
+### Images and videos
+
+All these boxes take images and videos: paste them, drop them on the box, or pick them with **Add images or videos**, at the end of the toolbar, several at once if you like.
+
+- **A file is uploaded to GitHub at once,** also when you never send the text, and **that can't be undone**. Anybody who can read the repository can open the file's address. Only people who can write to the repository can add one.
+- **GitHub takes** png, jpg, jpeg, gif, webp and svg up to 10 MB, and mp4, mov and webm up to 100 MB, or 10 MB on a free plan. Another type, or a larger file, isn't sent to GitHub, and the page says so.
+- **Once GitHub has it,** its Markdown is added where your cursor is, so you can go on writing meanwhile: an image as `![name](address)`, a video as its address on a line of its own, which GitHub shows as a player and a preview as a link. Files are uploaded one after the other, and a line under the box says which.
+- **Until then, what is in the box isn't sent,** and leaving the page asks first. When you cancel or delete the box meanwhile, its files are dropped, though the one on its way still gets to GitHub.
+- **Pasted text stays text,** also when the clipboard has a picture of it. A pasted picture without a name gets one with the date and time.
+- **For a new issue,** pick the repository first: a file belongs to one.
+- **When GitHub refuses a file,** the page says why, and when its answer is lost, it says to add the file again. What you wrote doesn't change. gh-tracker keeps no copy of your files.
+
 ## Actions
 
 Every Markdown file in `~/.config/ghtracker/prompts/` is an action in a **Run** menu: that of pull requests, or with `for: issue` in its header, that of issues. gh-tracker comes with none: **New action…**, in that menu, asks for a name, creates the file and opens it in your default app for Markdown, for you to write the prompt. Files are re-read on every request, so no restart is needed. When one can't be read, because it isn't UTF-8 for example, the page names it and shows the others; those whose name starts with a dot are ignored. For example, `babysit-pr.md`:
@@ -678,6 +691,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/issue.graphql`: the query of what an issue's page shows, or of which pull request its number is
 - `queries/triage-labels.graphql`: the query of one repository's triage labels, for those you ticked on the list
 - `queries/labels.graphql`: the query of all of one repository's labels, for the picker of an issue's page and of a new one
+- `queries/upload.graphql`: the query of a repository's number and your permission there, before a file is added to it
 - `queries/opened.graphql`: the query of your latest issues in a repository, to find the one just created when GitHub's answer is lost
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
 - `queries/history.graphql`: the query of the review statistics' history
@@ -697,6 +711,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `details.py`: what a review page needs of a pull request besides code, cached too
   - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches
   - `issue_writes.py`: what you do to issues there: creates them, comments, closes and reopens them, changes their labels and assigns them to you
+  - `uploads.py`: uploads the images and videos you add to a box
   - `posting.py`: what both need: posting, telling GitHub's refusals from its lost answers, and looking for what was sent
   - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows
@@ -735,7 +750,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `labels.js` is the picker of labels, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, and `new-issue.js` is that form's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
+- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `labels.js` is the picker of labels, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, and `new-issue.js` is that form's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs only Python and Git
 - `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands
