@@ -3301,3 +3301,468 @@ class FilesTests(DiffUiCase):
         page = self.read({}, {name: '(module (func $add (param i32) (result i32)))\n' for name in ("a.wat", "b.wast")})
         for name in ("a.wat", "b.wast"):
             expect(self.of(page, name).locator(".hl-keyword").first).to_be_visible()
+
+
+SELECT = "(area, [start, end]) => { area.focus(); area.setSelectionRange(start, end) }"
+# What is written, and what of it is selected.
+WRITTEN = "(area) => [area.value, area.value.slice(area.selectionStart, area.selectionEnd)]"
+CURSOR = "(area) => [area.value, area.selectionStart, area.selectionEnd]"
+TOOLS = ("Heading", "Bold", "Italic", "Quote", "Code", "Link", "Bulleted list", "Numbered list", "Task list")
+
+
+class Writing(UiCase):
+    """What the tests of a box's toolbar and preview share."""
+
+    def box(self, area: Locator) -> Locator:
+        """The box with its toolbar, around `area`."""
+        return area.locator("xpath=..")
+
+    def tool(self, box: Locator, name: str) -> Locator:
+        return box.get_by_role("button", name=name, exact=True)
+
+    def tab(self, box: Locator, name: str) -> Locator:
+        return box.get_by_role("tab", name=name, exact=True)
+
+    def select(self, area: Locator, text: str, part: str) -> None:
+        area.fill(text)
+        area.evaluate(SELECT, [text.index(part), text.index(part) + len(part)])
+
+
+class ToolbarTests(Writing):
+    """The toolbar of the comment on an issue, and of the edits there."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(7, "ready-for-human", title="Fix it")
+        self.add_issue_page(7, title="Fix it", viewerCanUpdate=True, labels={"nodes": [{"name": "ready-for-human", "color": "0e8a16"}]})
+        self.github.comment_on_issue("acme/app", 7, ME, "Mine")
+        self.refresh()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def issue(self) -> tuple[Page, Locator, Locator]:
+        """The page, the comment's box and what is written in it."""
+        page = self.open("about:blank")
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.goto("/issue/acme/app/7")
+        area = page.locator("#answer textarea")
+        return page, self.box(area), area
+
+    def saved(self) -> str:
+        path = self.tmp / "drafts" / "acme" / "app" / "7.json"
+        return str(json.loads(path.read_text())["texts"].get("comment", "")) if path.exists() else ""
+
+    def assert_soon_saved(self, page: Page, text: str) -> None:
+        deadline = time.monotonic() + 10
+        while self.saved() != text and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        self.assertEqual(self.saved(), text)
+
+    def test_each_button_acts_on_the_selection_and_the_marks_come_off_again(self) -> None:
+        _, box, area = self.issue()
+        for name, text, part, result, selected, comes_off in (
+            ("Heading", "Title", "itl", "### Title", "itl", True),
+            ("Bold", "a big dog", "big ", "a **big** dog", "big", True),
+            ("Italic", "a big dog", "big", "a _big_ dog", "big", True),
+            ("Quote", "one\ntwo", "ne\nt", "> one\n> two", "ne\n> t", True),
+            ("Code", "run ls now", "ls", "run `ls` now", "ls", True),
+            ("Code", "a ``` b\nc", "a ``` b\nc", "````\na ``` b\nc\n````", "a ``` b\nc", True),
+            ("Link", "see docs", "docs", "see [docs](url)", "url", False),
+            ("Link", "at https://x.dev/a now", "https://x.dev/a", "at [text](https://x.dev/a) now", "text", False),
+            ("Bulleted list", "one\ntwo\nrest", "one\ntwo", "- one\n- two\nrest", "one\n- two", True),
+            ("Numbered list", "one\ntwo\n\nthree", "one\ntwo\n\nthree", "1. one\n2. two\n\n3. three", "one\n2. two\n\n3. three", True),
+            ("Task list", "  one\n  two", "one\n  two", "  - [ ] one\n  - [ ] two", "one\n  - [ ] two", True),
+        ):
+            with self.subTest(name, text=text):
+                self.select(area, text, part)
+                self.tool(box, name).click()
+                self.assertEqual(area.evaluate(WRITTEN), [result, selected])
+                expect(area).to_be_focused()
+                if comes_off:
+                    self.tool(box, name).click()
+                    self.assertEqual(area.evaluate(WRITTEN), [text, part.strip()])
+
+    def test_marks_around_the_selection_come_off_and_others_stay(self) -> None:
+        _, box, area = self.issue()
+        for name, text, part, result in (
+            ("Bold", "a __big__ dog", "__big__", "a big dog"),
+            ("Italic", "a *big* dog", "big", "a big dog"),
+            ("Italic", "a **big** dog", "big", "a **_big_** dog"),
+            ("Bold", "a ***big*** dog", "big", "a *big* dog"),
+            ("Code", "run ``a`b`` now", "a`b", "run a`b now"),
+            ("Code", "a\n```\nx\ny\n```\nb", "x\ny", "a\nx\ny\nb"),
+            ("Quote", "> one\ntwo", "> one\ntwo", "> one\n> two"),
+            ("Heading", "# one", "one", "### one"),
+        ):
+            with self.subTest(name, text=text):
+                self.select(area, text, part)
+                self.tool(box, name).click()
+                expect(area).to_have_value(result)
+
+    def test_each_button_acts_where_the_cursor_is(self) -> None:
+        _, box, area = self.issue()
+        for name, result, start, end, again in (
+            ("Heading", "### ", 4, 4, ""),
+            ("Bold", "****", 2, 2, ""),
+            ("Italic", "__", 1, 1, ""),
+            ("Quote", "> ", 2, 2, ""),
+            ("Code", "``", 1, 1, ""),
+            ("Link", "[text](url)", 7, 10, None),
+            ("Bulleted list", "- ", 2, 2, ""),
+            ("Numbered list", "1. ", 3, 3, ""),
+            ("Task list", "- [ ] ", 6, 6, ""),
+        ):
+            with self.subTest(name):
+                area.fill("")
+                self.tool(box, name).click()
+                self.assertEqual(area.evaluate(CURSOR), [result, start, end])
+                if again is not None:
+                    self.tool(box, name).click()
+                    expect(area).to_have_value(again)
+
+    def test_a_list_of_another_kind_takes_the_place_of_the_one_there(self) -> None:
+        _, box, area = self.issue()
+        self.select(area, "- a\n- b", "a\n- b")
+        for name, result in (("Numbered list", "1. a\n2. b"), ("Task list", "- [ ] a\n- [ ] b"), ("Bulleted list", "- a\n- b")):
+            self.tool(box, name).click()
+            expect(area).to_have_value(result)
+
+    def test_undo_takes_back_what_a_button_did(self) -> None:
+        page, box, area = self.issue()
+        for name, result in (("Bold", "one\n**two**"), ("Bulleted list", "one\n- two"), ("Code", "```\none\ntwo\n```")):
+            with self.subTest(name):
+                area.fill("")
+                area.press_sequentially("one\ntwo")
+                area.evaluate(SELECT, [0, 7] if name == "Code" else [4, 7])
+                self.tool(box, name).click()
+                expect(area).to_have_value(result)
+                page.keyboard.press("ControlOrMeta+z")
+                expect(area).to_have_value("one\ntwo")
+
+    def test_what_a_button_writes_is_saved(self) -> None:
+        page, box, area = self.issue()
+        self.select(area, "Fixed", "Fixed")
+        self.tool(box, "Bold").click()
+        self.assert_soon_saved(page, "**Fixed**")
+        page.reload()
+        expect(area).to_have_value("**Fixed**")
+
+    def test_the_shortcuts_are_those_of_github(self) -> None:
+        page, box, area = self.issue()
+        for key, name, result in (("b", "Bold", "**it**"), ("i", "Italic", "_it_"), ("e", "Code", "`it`"), ("k", "Link", "[it](url)")):
+            with self.subTest(name):
+                self.select(area, "it", "it")
+                page.keyboard.press(f"ControlOrMeta+{key}")
+                expect(area).to_have_value(result)
+                expect(self.tool(box, name)).to_have_attribute("title", re.compile(f"{name} \\((⌘|Ctrl\\+){key.upper()}\\)"))
+
+    def test_enter_goes_on_with_a_list_and_ends_it_on_an_empty_item(self) -> None:
+        page, _, area = self.issue()
+        for before, after in (
+            ("- one", "- one\n- "),
+            ("  * one", "  * one\n  * "),
+            ("9. nine", "9. nine\n10. "),
+            ("1) one", "1) one\n2) "),
+            ("- [x] done", "- [x] done\n- [ ] "),
+            ("- one\n- ", "- one\n"),
+            ("  2. ", ""),
+            ("- [ ] ", ""),
+            ("plain", "plain\n"),
+        ):
+            with self.subTest(before):
+                area.fill(before)
+                area.evaluate(SELECT, [len(before), len(before)])
+                page.keyboard.press("Enter")
+                expect(area).to_have_value(after)
+        self.select(area, "- one two", " two")
+        area.evaluate(SELECT, [5, 5])
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("- one\n-  two")
+        page.keyboard.press("ControlOrMeta+z")
+        expect(area).to_have_value("- one two")
+        area.fill("- one")
+        page.keyboard.press("Shift+Enter")
+        expect(area).to_have_value("- one\n")
+        area.fill("- one")
+        self.assertFalse(area.evaluate("(area) => !area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))"))
+        expect(area).to_have_value("- one")
+
+    def test_the_toolbar_is_one_stop_with_arrows_between_its_buttons(self) -> None:
+        page, box, area = self.issue()
+        expect(box.get_by_role("toolbar", name="Formatting")).to_be_visible()
+        self.assertEqual([button.get_attribute("aria-label") for button in box.get_by_role("toolbar").get_by_role("button").all()], list(TOOLS))
+        area.fill("x")
+        page.keyboard.press("Shift+Tab")
+        expect(self.tool(box, "Heading")).to_be_focused()
+        page.keyboard.press("ArrowRight")
+        expect(self.tool(box, "Bold")).to_be_focused()
+        page.keyboard.press("End")
+        expect(self.tool(box, "Task list")).to_be_focused()
+        page.keyboard.press("ArrowRight")
+        expect(self.tool(box, "Heading")).to_be_focused()
+        page.keyboard.press("ArrowLeft")
+        page.keyboard.press("Tab")
+        expect(area).to_be_focused()
+        page.keyboard.press("Shift+Tab")
+        expect(self.tool(box, "Task list")).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("- [ ] x")
+        expect(area).to_be_focused()
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Shift+Tab")
+        expect(self.tab(box, "Write")).to_be_focused()
+
+    def test_a_box_that_is_locked_takes_nothing(self) -> None:
+        page, box, area = self.issue()
+        held: list[Route] = []
+        page.route("**/issue/acme/app/7/comment", held.append)
+        area.fill("Nice")
+        page.locator("#answer").get_by_role("button", name="Comment", exact=True).click()
+        for name in TOOLS:
+            expect(self.tool(box, name)).to_be_disabled()
+        while not held:
+            page.wait_for_timeout(20)
+        held[0].abort()
+        expect(self.tool(box, "Bold")).to_be_enabled()
+
+    def test_an_edit_has_the_toolbar_on_its_text_and_saves_what_it_writes(self) -> None:
+        page, _, _ = self.issue()
+        page.get_by_role("button", name="Edit the title and description").click()
+        form = page.locator('.edit-form[data-of="issue"]')
+        expect(form.get_by_role("toolbar")).to_have_count(1)
+        area = form.locator("textarea")
+        self.select(area, "What is wrong", "wrong")
+        page.keyboard.press("ControlOrMeta+b")
+        expect(form.locator(".saved")).to_have_text(SAVED)
+        page.get_by_role("button", name="Assign to me").click()  # The thread is replaced around the open edit.
+        expect(page.get_by_role("button", name="Unassign me")).to_be_enabled()
+        expect(form.get_by_role("toolbar")).to_have_count(1)
+        form.get_by_role("button", name="Save", exact=True).click()
+        expect(form).to_be_hidden()
+        self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "body": "What is **wrong**"})
+
+    def preview(self, box: Locator) -> Locator:
+        self.tab(box, "Preview").click()
+        return box.get_by_role("tabpanel", name="Preview")
+
+    def test_the_preview_shows_what_github_renders_and_going_back_keeps_your_place(self) -> None:
+        page, box, area = self.issue()
+        self.select(area, "See <b> #1 now", "#1")
+        pane = self.preview(box)
+        expect(pane.locator(".markdown")).to_have_text("See <b> #1 now")
+        expect(area).to_be_hidden()
+        expect(self.tab(box, "Preview")).to_have_attribute("aria-selected", "true")
+        self.assertEqual(self.github.rendered, [{"mode": "gfm", "context": "acme/app", "text": "See <b> #1 now"}])
+        self.tab(box, "Write").click()
+        expect(area).to_be_focused()
+        expect(pane).to_have_count(0)
+        self.assertEqual(area.evaluate(WRITTEN), ["See <b> #1 now", "#1"])
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_long_text_stays_scrolled_where_you_were(self) -> None:
+        _, box, area = self.issue()
+        area.fill("line\n" * 60)
+        area.evaluate("(area) => { area.setSelectionRange(12, 12); area.scrollTop = 200 }")
+        self.preview(box)
+        self.tab(box, "Write").click()
+        self.assertEqual(area.evaluate("(area) => [area.scrollTop, area.selectionStart]"), [200, 12])
+
+    def test_an_empty_box_has_nothing_to_preview(self) -> None:
+        _, box, area = self.issue()
+        area.fill(" \n ")
+        expect(self.preview(box)).to_have_text("Nothing to preview.")
+        self.assertEqual(self.github.rendered, [])
+
+    def test_a_preview_that_is_refused_says_why_and_keeps_the_text(self) -> None:
+        _, box, area = self.issue()
+        self.github.unrendered = "The text is too large"
+        area.fill("Long")
+        expect(self.preview(box)).to_have_text("GitHub refused it: The text is too large")
+        self.tab(box, "Write").click()
+        expect(area).to_have_value("Long")
+
+    def test_a_preview_without_gh_tracker_says_so(self) -> None:
+        _, box, area = self.issue()
+        area.fill("Hello")
+        self.stop()
+        expect(self.preview(box)).to_have_text(SILENT)
+
+    def test_only_the_answer_about_what_was_asked_last_shows(self) -> None:
+        page, box, area = self.issue()
+        held: list[Route] = []
+        page.route("**/preview", held.append)
+        area.fill("Before")
+        expect(self.preview(box)).to_have_text("Rendering…")
+        self.tab(box, "Write").click()
+        area.fill("After")
+        pane = self.preview(box)
+        while len(held) < 2:
+            page.wait_for_timeout(20)
+        held[1].continue_()
+        expect(pane).to_have_text("After")
+        held[0].continue_()
+        page.wait_for_timeout(300)
+        expect(pane).to_have_text("After")
+
+    def test_commenting_from_the_preview_sends_and_goes_back_to_write(self) -> None:
+        page, box, area = self.issue()
+        area.fill("On it")
+        expect(self.preview(box)).to_contain_text("On it")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(page.locator(".conversation .markdown")).to_have_count(2)
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["On it"])
+
+    def test_an_edit_is_previewed_and_saved_from_there(self) -> None:
+        page, _, _ = self.issue()
+        page.get_by_role("button", name="Edit your comment of 2026-12-20 12:40").click()
+        form = page.locator('.edit-form[data-of="700"]')
+        area = form.locator("textarea")
+        area.fill("Mine, fixed")
+        expect(self.preview(self.box(area))).to_have_text("Mine, fixed")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(form).to_be_hidden()
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/issues/comments/700", "body": "Mine, fixed"}])
+
+    def test_a_cancelled_edit_opens_on_write_again(self) -> None:
+        page, _, _ = self.issue()
+        page.get_by_role("button", name="Edit your comment of 2026-12-20 12:40").click()
+        form = page.locator('.edit-form[data-of="700"]')
+        area = form.locator("textarea")
+        expect(self.preview(self.box(area))).to_have_text("Mine")
+        form.get_by_role("button", name="Cancel").click()
+        expect(form.locator("[role=tabpanel]")).to_have_count(0)
+        page.get_by_role("button", name="Edit your comment of 2026-12-20 12:40").click()
+        expect(area).to_be_focused()
+
+
+class NewIssueWritingTests(Writing):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(1, title="Old")
+        self.add_issue(1, repo="acme/lib", title="Older")
+        self.refresh()
+
+    def test_the_description_is_previewed_for_the_repository_picked(self) -> None:
+        page = self.open("/new-issue")
+        area = page.get_by_label("Description", exact=True)
+        box = self.box(area)
+        expect(page.get_by_role("toolbar")).to_have_count(1)  # The title has none.
+        area.fill("See #1")
+        self.tab(box, "Preview").click()
+        expect(box.get_by_role("tabpanel")).to_have_text("See #1")
+        page.locator("#new-issue [name=repository]").select_option("acme/lib")
+        expect(box.get_by_role("tabpanel")).to_have_text("See #1")
+        deadline = time.monotonic() + 10
+        while len(self.github.rendered) < 2 and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        self.assertEqual(self.github.rendered, [{"mode": "gfm", "text": "See #1"}, {"mode": "gfm", "context": "acme/lib", "text": "See #1"}])
+        self.tab(box, "Write").click()
+        page.locator("#new-issue [name=title]").fill("It breaks")
+        area.evaluate(SELECT, [0, 3])
+        self.tool(box, "Bold").click()
+        draft = self.tmp / "drafts" / "new-issue.json"
+        while not (draft.exists() and "**See** #1" in draft.read_text()) and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        self.assertIn("**See** #1", draft.read_text())
+
+
+class ReviewWritingTests(Writing, ReviewUiCase):
+    """The toolbar of the boxes of a review."""
+
+    def comment(self) -> tuple[Page, Locator, Locator]:
+        """On line 11: the page, the comment's box and what is written in it."""
+        page = self.review()
+        self.number(page, 11).click()
+        page.keyboard.press("c")
+        area = page.locator(".draft textarea")
+        expect(area).to_be_focused()
+        return page, self.box(area), area
+
+    def test_a_comment_on_a_line_shows_its_toolbar_while_you_write_without_moving(self) -> None:
+        page, box, area = self.comment()
+        bar = box.locator(".writing-bar")
+        expect(bar).to_have_css("opacity", "1")
+        place = area.bounding_box()
+        area.blur()
+        expect(bar).to_have_css("opacity", "0")
+        self.assertEqual(area.bounding_box(), place)
+
+    def test_a_comment_on_a_line_takes_the_buttons_and_the_preview(self) -> None:
+        page, box, area = self.comment()
+        area.fill("x = 1\ny = 2")
+        area.evaluate(SELECT, [0, 11])
+        self.tool(box, "Code").click()
+        expect(area).to_have_value("```\nx = 1\ny = 2\n```")
+        deadline = time.monotonic() + 10
+        while [comment["body"] for comment in self.drafts()["comments"]] != ["```\nx = 1\ny = 2\n```"] and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        self.assertEqual([comment["body"] for comment in self.drafts()["comments"]], ["```\nx = 1\ny = 2\n```"])
+        self.tab(box, "Preview").click()
+        pane = box.get_by_role("tabpanel")
+        expect(pane.locator(".markdown")).to_contain_text("x = 1")
+        area.blur()
+        expect(box.locator(".writing-bar")).to_have_css("opacity", "1")  # To go back.
+        self.assertEqual(self.github.rendered[-1]["context"], "acme/app")
+        self.tab(box, "Write").click()
+        expect(area).to_be_focused()
+
+    def test_code_in_a_preview_shows_like_elsewhere(self) -> None:
+        """A comment on a line hides the code it is on, not the code you write."""
+        page, box, area = self.comment()
+        page.route("**/preview", lambda route: route.fulfill(json={"html": '<div class="markdown"><p>Text</p><pre>code</pre></div>'}))
+        area.fill("x")
+        self.tab(box, "Preview").click()
+        expect(box.get_by_role("tabpanel").locator("pre")).to_be_visible()
+        self.assertEqual(box.get_by_role("tabpanel").locator("p").evaluate("(p) => getComputedStyle(p).display"), "block")
+
+    def test_keys_on_a_toolbar_and_a_preview_do_nothing_to_the_page(self) -> None:
+        page, box, area = self.comment()
+        area.fill("x")
+        page.keyboard.press("Shift+Tab")
+        expect(self.tool(box, "Heading")).to_be_focused()
+        page.keyboard.press("?")
+        page.keyboard.press("a")
+        expect(page.locator("#keys")).to_be_hidden()
+        expect(page.locator("#finishing")).to_be_hidden()
+        self.tab(box, "Preview").click()
+        page.keyboard.press("?")
+        expect(page.locator("#keys")).to_be_hidden()
+
+    def test_a_reply_is_sent_from_its_preview_and_the_box_goes_back_to_write(self) -> None:
+        page = self.review()
+        thread, area = self.reply(page, "Because")
+        box = self.box(area)
+        area.evaluate(SELECT, [0, 7])
+        self.tool(box, "Italic").click()
+        expect(area).to_have_value("_Because_")
+        self.tab(box, "Preview").click()
+        expect(box.get_by_role("tabpanel")).to_contain_text("_Because_")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(thread.locator("form")).to_be_hidden()
+        expect(thread.locator("[role=tabpanel]")).to_have_count(0)
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["_Because_"])
+        thread.locator(".reply").click()
+        expect(area).to_be_focused()
+
+    def test_the_general_comment_and_the_summary_have_the_toolbar(self) -> None:
+        page = self.review()
+        general = self.box(page.locator("#general textarea"))
+        expect(general.get_by_role("toolbar")).to_be_visible()
+        self.finish(page, "")
+        summary = page.locator("#finishing [name=summary]")
+        box = self.box(summary)
+        summary.fill("Good")
+        summary.evaluate(SELECT, [0, 4])
+        self.tool(box, "Bold").click()
+        expect(page.locator("#finishing .saved")).to_have_text(SAVED)
+        self.assertEqual(self.texts(), {"summary": "**Good**"})
+        self.tab(box, "Preview").click()
+        expect(box.get_by_role("tabpanel")).to_contain_text("**Good**")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(page.locator("#finishing .sent")).to_contain_text("Your review was sent.")
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["**Good**"])
+
+    def test_the_list_of_keys_has_those_of_the_boxes(self) -> None:
+        page = self.review()
+        page.keyboard.press("?")
+        expect(page.locator("#keys dt", has_text="⌘B")).to_be_visible()

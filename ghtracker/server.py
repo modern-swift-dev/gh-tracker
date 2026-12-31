@@ -50,6 +50,7 @@ from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
 from .notifier import Notifier
 from .render import render_page
+from .render_conversation import github_html
 from .render_issue import AgentControls, render_issue_page, render_issue_problem, render_new_issue_page
 from .render_issues import render_issues_page
 from .render_list import ASSETS, Controls
@@ -82,7 +83,7 @@ _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "labels.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "writing.js": "text/javascript", "labels.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -732,6 +733,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if self.path == "/new-action":
                 self._new_action()
                 return
+            if self.path == "/preview":
+                self._preview()
+                return
             if match := _NEW_ISSUE_PATH.fullmatch(self.path):
                 self._new_issue_action(match["part"])
                 return
@@ -826,6 +830,27 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._change, partial(app.issues.assign_yourself, key, request["assigned"] is True))
                 case _:
                     return partial(self._json, HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+        def _preview(self) -> None:
+            """How GitHub shows a Markdown text of that repository, or of none yet. It posts nothing."""
+            try:
+                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                repo, text = str(request["repo"]), str(request["text"])
+                if repo and not _REPOSITORY.fullmatch(repo):
+                    raise ValueError(repo)
+            except (ValueError, KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            context = {"context": repo} if repo else {}
+            try:
+                html = app.store.gh.post(("markdown",), {"mode": "gfm", "text": text} | context).decode()
+            except FetchError as error:
+                if error.is_refusal:
+                    self._json(HTTPStatus.CONFLICT, {"error": f"GitHub refused it: {error}"})
+                else:
+                    self._json(HTTPStatus.BAD_GATEWAY, {"error": f"GitHub didn’t answer: {error}"})
+            else:
+                self._json(HTTPStatus.OK, {"html": github_html(html)})
 
         def _new_issue_action(self, part: str) -> None:
             """What the form of a new issue asks to do."""

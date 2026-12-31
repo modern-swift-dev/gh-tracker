@@ -27,6 +27,7 @@
     ? JSON.stringify({ repository: repository.value, title: title.value, description: description.value, labels: wanted })
     : "";
   saving.startFrom(written());
+  writing.dress(description, { repo: () => repository.value });
 
   const showStatus = (text) => {
     labelsStatus.textContent = text;

@@ -431,6 +431,7 @@ They do nothing while you type in a field, but a slider only keeps the arrows, `
 | `i` | All images on one screen |
 | `h` | Open or close the description and the conversation |
 | `a` | Finish the review: pick a verdict and write the summary |
+| `⌘B` / `⌘I` / `⌘E` / `⌘K` | Bold, italic, code or a link, in a [box you write in](#writing-in-markdown) |
 | `⌘Enter` | Send, from the form you are in |
 | `?` | List the keys |
 | `Esc` | Close what is open |
@@ -532,6 +533,8 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - [changing the base branch](#left-on-a-merged-branch) of a pull request left on a merged one's
 - [merging your pull requests](#merge), and deleting their branches. For a stack, registering it on GitHub first; GitHub then rebases what is left of it
 
+A [preview](#writing-in-markdown) changes nothing, but it does send your text to GitHub.
+
 ### Fetched ahead
 
 After each refresh, the code of every open pull request on the page is fetched in the background with the latest commit of its base branch, in one fetch per repository, along with the descriptions, threads and conversations of those that changed. Opening one then doesn't wait for the network; one still being fetched says so, and shows its diff once it's there. A repository that fails doesn't stop the others, and keeps what it had: its reviews say why, and show the commits last fetched.
@@ -548,7 +551,7 @@ The code is read from your clone of the repository, found through `GHT_WORKDIR` 
 
 ### Safety
 
-What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description and the comments, shown as GitHub rendered them: GitHub leaves scripts out, and the page's content security policy only runs gh-tracker's own scripts and only loads images from GitHub's servers. A file is only sent as one of a fixed list of image types, which run nothing even when opened on their own, or as a download.
+What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description and the comments, and the [preview](#writing-in-markdown) of what you write, shown as GitHub rendered them: GitHub leaves scripts out, and the page's content security policy only runs gh-tracker's own scripts and only loads images from GitHub's servers. A file is only sent as one of a fixed list of image types, which run nothing even when opened on their own, or as a download.
 
 Other sites can't show gh-tracker's pages in a frame, where they could lead your clicks to its buttons.
 
@@ -601,6 +604,16 @@ The box under the conversation comments on the issue, in Markdown, with **Commen
 - **Labels:** **Choose labels** opens the same picker as [an issue's page](#triaging-and-taking-it), without **Apply**: each tick counts at once, and those ticked show beside the button. `needs-triage` starts ticked, if the repository has it. Pick another repository and those it has too stay ticked. The others are kept, in case you go back. gh-tracker creates none: when one you ticked is gone, the form says so and creates nothing. None are offered where you may not label issues, as GitHub would drop them. While they are read, or when they can't be, you can create the issue without any.
 - **What you haven't created is kept,** saved as you type in `drafts/new-issue.json`, until you create it or **Discard** it: a reload, a restart and `make clean` leave it alone. There is one at a time, and the link says **Continue your new issue** meanwhile.
 - **When GitHub refuses,** the form says why and keeps everything. When its answer is lost, gh-tracker looks among your latest issues there for one with the same title and description, and counts it as created if it is there. Otherwise the form says that it may be there all the same: look before you create it again. It never creates it again by itself, nor twice at the same time.
+
+## Writing in Markdown
+
+The boxes that take Markdown have a toolbar: comments on issues, the description of a new issue, the edit of a description or a comment, and in a review, comments on lines, replies, the general comment and the summary. On lines and replies it is small, and only shows while you are there.
+
+- **Its buttons** are heading, bold, italic, quote, code, link, bulleted list, numbered list and task list. Each acts on what you selected, or where the cursor is. Heading, bold, italic, quote, code and lists come off again when what is selected has them. Code over several lines makes a block. `⌘Z` undoes what a button did, and what it writes is saved as what you type is.
+- **Shortcuts:** `⌘B` is bold, `⌘I` italic, `⌘E` code and `⌘K` a link.
+- **`Enter` in a list** starts the next item, and on an empty one ends the list.
+- **With the keyboard,** the toolbar is one stop of `Tab`, and the arrows go between its buttons.
+- **Preview** shows the text as GitHub renders it, with mentions, links to issues, tasks and images, and **Write** goes back to it, where you were. A preview sends your text to GitHub, which renders it and posts nothing. When GitHub can't, because the text is over 400 KB for example, the preview says why, and your text stays.
 
 ## Actions
 

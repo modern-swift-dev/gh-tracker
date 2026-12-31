@@ -3,6 +3,8 @@
 (() => {
   const review = document.body.dataset.review;
   const { SILENT } = server;
+  const repo = review.split("/").slice(2, 4).join("/");
+  const dress = (area, compact) => writing.dress(area, { repo: () => repo, compact });
   const { relative, updateTimes, remember, recall, listAddress } = reading;
   const $ = (id) => document.getElementById(id);
 
@@ -985,6 +987,7 @@
     }, status);
     const remove = button("Delete", () => (!area.value.trim() || confirm("Delete this comment?")) && dropDraft(draft));
     draft.box = make("section", { className: draft.isLost ? "draft lost" : "draft" }, make("p", { className: "where" }, where, status), code, area, make("p", {}, suggest, ...forLost, remove));
+    dress(area, true);
     area.addEventListener("input", () => {
       draft.body = area.value;
       draft.saving.change(area.value);
@@ -1381,6 +1384,7 @@
     if (!form) return;
     const area = form.querySelector("textarea");
     form.querySelector(".saved").replaceWith(replySaving(thread.id).status);
+    dress(area, true);
     if (!areDraftsRead) area.readOnly = true;
     thread.box.open = true;
     form.hidden = false;
@@ -1494,6 +1498,7 @@
 
   // The conversation is beside the diff, with a form that stays when it is read again.
   const general = $("general");
+  dress(general.querySelector("textarea"));
   const generalSaving = textSaver("comment", general.querySelector(".saved"));
   const sendGeneral = async () => {
     const [area, submit, refusal] = [general.querySelector("textarea"), general.querySelector("[type=submit]"), general.querySelector(".refusal")];
@@ -1646,6 +1651,7 @@
   const link = (href, textContent) => Object.assign(document.createElement("a"), { href, textContent });
   const finishing = $("finishing");
   const finishForm = finishing.querySelector("form");
+  dress(finishForm.elements.summary);
   const nameVerdict = () => { finishForm.querySelector("[type=submit]").textContent = `${finishForm.querySelector(":checked").dataset.send} on GitHub`; };
   const refuse = (text, ...more) => {
     const place = finishForm.querySelector(".refusal");
@@ -1766,6 +1772,7 @@
     { keys: ["i"], text: "i", does: "All images on one screen", run: () => showImages() },
     { keys: ["h"], text: "h", does: "Open or close the description and the conversation", run: () => toggleDetails() },
     { keys: ["a"], text: "a", does: "Finish the review: pick a verdict and write the summary", run: () => openFinishing() },
+    { keys: [], text: "⌘B / ⌘I / ⌘E / ⌘K", does: "Bold, italic, code or a link, in a box you write in" },
     { keys: [], text: "⌘Enter", does: "Send, from the form you are in" },
     { keys: ["?"], text: "?", does: "List the keys", run: () => showKeys() },
     { keys: ["Escape"], text: "Esc", does: "Close what is open", run: () => escape() },

@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import re
 from html import unescape
+from typing import Any
 
-from .review_case import ME
+from .review_case import ME, ReviewCase
 from .test_drafts import DraftCase
 
 UNANSWERED = "GitHub didn’t answer, and what you wrote can’t be found there. It may still show: look there before you send it again."
@@ -121,3 +122,31 @@ class AnswerTests(ConversationCase):
         self.github.lost_answer = None
         self.assertEqual(self.say("Thanks"), (200, {}))
         self.assertEqual((len(self.github.sent), self.saved()), (1, ""))
+
+
+class PreviewTests(ReviewCase):
+    """What the Preview of a box shows, which GitHub renders and nothing keeps."""
+
+    def preview(self, repo: str, text: str) -> tuple[int, dict[str, Any]]:
+        return self.post("/preview", {"repo": repo, "text": text})
+
+    def test_github_renders_it_as_it_would_in_that_repository(self) -> None:
+        self.assertEqual(self.preview("acme/app", "See #1 <b>now</b>"), (200, {"html": '<div class="markdown"><p dir="auto">See #1 &lt;b&gt;now&lt;/b&gt;</p></div>'}))
+        self.assertEqual(self.github.rendered, [{"mode": "gfm", "context": "acme/app", "text": "See #1 <b>now</b>"}])
+        self.assertEqual(self.github.sent, [])
+
+    def test_without_a_repository_it_has_no_context(self) -> None:
+        self.assertEqual(self.preview("", "Hi")[0], 200)
+        self.assertEqual(self.github.rendered, [{"mode": "gfm", "text": "Hi"}])
+
+    def test_a_refusal_and_a_lost_answer_say_why(self) -> None:
+        self.github.unrendered = "The text is too large"
+        self.assertEqual(self.preview("acme/app", "Hi"), (409, {"error": "GitHub refused it: The text is too large"}))
+        self.github.down = "gh: timeout"
+        self.assertEqual(self.preview("acme/app", "Hi"), (502, {"error": "GitHub didn’t answer: gh: timeout"}))
+
+    def test_only_gh_trackers_pages_can_ask(self) -> None:
+        self.assertEqual(self.fetch("POST", "/preview", {}, {"repo": "acme/app", "text": "Hi"})[0], 403)
+        self.assertEqual(self.preview("../app", "Hi")[0], 400)
+        self.assertEqual(self.post("/preview", {"text": "Hi"})[0], 400)
+        self.assertEqual(self.github.rendered, [])

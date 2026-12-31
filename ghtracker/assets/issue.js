@@ -11,6 +11,8 @@
   if (!document.getElementById("run-menu")) return; // It couldn't be read.
 
   const heading = () => document.querySelector("#header h1").textContent;
+  const repo = location.pathname.split("/").slice(2, 4).join("/");
+  const dress = (area) => writing.dress(area, { repo: () => repo });
   // What an edit can change. The rest stays, as buttons there may be waiting for what was asked of them.
   const showText = () => show("#header .heading", "#thread");
   let answering = null; // What saves the comment under the conversation.
@@ -27,6 +29,7 @@
     const refusal = form.querySelector(".refusal");
     const theirs = form.querySelector(".now");
     let since = JSON.parse(form.dataset.since); // What GitHub had when you started.
+    dress(form.querySelector("textarea"));
     let replaced = null; // What it has now, once it said that this isn't that anymore.
     let isSending = false;
     // As gh-tracker compares them: but for line ends and the spaces around.
@@ -234,6 +237,7 @@
   const saving = area && composing.knowingSaver((text, isLeaving) => server.post(`${address}/text`, { title, ...text }, isLeaving), form.querySelector(".saved"));
   answering = saving;
   if (area) {
+    dress(area);
     saving.startFrom(area.defaultValue);
     area.addEventListener("input", () => saving.change(area.value));
   }

@@ -16,7 +16,7 @@ import unittest
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
-from html import unescape
+from html import escape, unescape
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
@@ -160,6 +160,8 @@ class GitHub(Gh):
         self.refused_repositories: dict[str, str] = {}  # Why it refuses the issues of one.
         self.unread_issues: set[int] = set()  # Those it refuses to read.
         self.label_reads: list[str] = []  # The repositories asked for their triage labels alone.
+        self.rendered: list[dict[str, str]] = []  # The Markdown it was asked to render.
+        self.unrendered: str | None = None  # Why it refuses to render it, if it does.
         self.issue_reads: list[tuple[str, str]] = []  # The repository and direction of each page of issues read.
         self.on_issues_read: Callable[[], object] = lambda: None  # What happens there once a page was read.
         self.involving: list[dict[str, Any]] = []  # The open issues elsewhere that involve you.
@@ -180,6 +182,8 @@ class GitHub(Gh):
     def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         if self.down:
             raise FetchError(self.down)
+        if "markdown" in command:
+            return self._markdown(json.loads(stdin or b""))
         if "--method" in command:
             assert self.silences, f"{command} would notify you of what you do"
             return self._post_or_lose(command, json.loads(stdin or b""))
@@ -265,6 +269,13 @@ class GitHub(Gh):
 
     def wait(self, seconds: float) -> None:
         pass
+
+    def _markdown(self, body: dict[str, str]) -> bytes:
+        """Renders a paragraph, as GitHub does of plain text. It posts nothing, so it notifies nobody."""
+        self.rendered.append(body)
+        if self.unrendered:
+            raise FetchError(f"gh: {self.unrendered} (HTTP 403)", json.dumps({"message": self.unrendered, "status": "403"}).encode())
+        return f'<p dir="auto">{escape(body["text"])}</p>'.encode()
 
     def _issue_or_pull(self, repo: str, number: int) -> bytes:
         found = self.issue_pages.get((repo, number))

@@ -78,7 +78,7 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
 {_label_picker(applies=True)}
 <div class="toast" id="toast" role="status" hidden></div>"""
     return _page(
-        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "labels.js", "issue.js"),
+        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "labels.js", "writing.js", "issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(controls.token)}">', header_attrs=f' data-url="{escape(issue.url)}" data-ref="{escape(name)}"',
     )
 
@@ -209,7 +209,7 @@ def render_new_issue_page(token: str, repositories: list[str], picked: str, writ
 <form id="new-issue" autocomplete="off" data-labels="{escape(json.dumps(labels))}">
 <label class="field">Repository <select name="repository">{choose}{options}</select></label>{none}
 <label class="field">Title <input name="title" type="text" value="{escape(title)}"></label>
-<label class="field">Description <textarea name="description" rows="12" placeholder="Describe the issue, in Markdown">\n{escape(body)}</textarea></label>
+<div class="field"><label for="description">Description</label> <textarea name="description" id="description" rows="12" placeholder="Describe the issue, in Markdown">\n{escape(body)}</textarea></div>
 <p class="saved" role="status"></p>
 <div class="field labels-field">Labels<div class="labels-row"><button type="button" class="action labels-edit" popovertarget="label-menu" disabled>Choose labels</button></div></div>
 <p class="none labels-status" role="status" hidden></p>
@@ -219,7 +219,7 @@ def render_new_issue_page(token: str, repositories: list[str], picked: str, writ
 </main>
 {_label_picker(applies=False)}"""
     return _page(
-        "New issue", '<div class="heading"><h1>New issue</h1></div>', content, scripts=("requests.js", "reading.js", "composing.js", "labels.js", "new-issue.js"),
+        "New issue", '<div class="heading"><h1>New issue</h1></div>', content, scripts=("requests.js", "reading.js", "composing.js", "labels.js", "writing.js", "new-issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(token)}">',
     )
 
