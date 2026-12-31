@@ -32,6 +32,7 @@ from .drafts import Drafts, PullDrafts, span_from
 from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
+from .github.issue import IsPullRequest, read_issue
 from .github.issues import YOUR_ISSUES, parse as parse_issues
 from .github.merging import Merging
 from .github.store import Snapshot, Store
@@ -46,6 +47,7 @@ from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
 from .notifier import Notifier
 from .render import render_page
+from .render_issue import render_issue_page, render_issue_problem
 from .render_issues import render_issues_page
 from .render_list import ASSETS, Controls
 from .review import Arrangement, Shown, image_type
@@ -63,13 +65,16 @@ DRAFTS_DIR = ROOT / "drafts"  # What you wrote: not in the build folder, which c
 TOKEN_HEADER = "X-GHT-Token"
 _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 _PATIENCE_SECONDS = 1.0  # What stopping waits for.
+# <owner>/<name>/<number>, of a pull request or an issue.
+_NUMBERED = r"(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})"
 # /review/<owner>/<name>/<number>, and the parts of that page.
-_REVIEW_PATH = re.compile(r"/review/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})(?:/(?P<part>[a-z-]+))?")
+_REVIEW_PATH = re.compile(rf"/review/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
+_ISSUE_PATH = re.compile(rf"/issue/{_NUMBERED}")
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
-# The files the review page loads: what it runs is only ever one of these.
+# The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "review.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "review.js": "text/javascript", "issue.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -432,6 +437,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._send(HTTPStatus.OK, f"{_ASSET_TYPES[name]}; charset=utf-8", (ASSETS / name).read_bytes())
             elif match := _REVIEW_PATH.fullmatch(url.path):
                 self._review(PullKey(match["repo"], int(match["number"])), match["part"], parse_qs(url.query, errors="surrogateescape"))
+            elif match := _ISSUE_PATH.fullmatch(url.path):
+                self._issue(match["repo"], int(match["number"]))
             else:
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 
@@ -466,14 +473,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             match part:
                 case None:
-                    # Everything shown comes from the pull request: only gh-tracker's own scripts run, and images only
-                    # come from GitHub's servers.
-                    assets = f"http://{self.headers['Host']}/assets/"
-                    policy = (
-                        f"default-src 'none'; script-src {assets}; style-src {assets}; connect-src 'self'; img-src 'self' {_GITHUB_IMAGES}; "
-                        f"media-src {_GITHUB_IMAGES}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-                    )
-                    self._send(HTTPStatus.OK, "text/html; charset=utf-8", app.reviews.page(key, app.token).encode(), {"Content-Security-Policy": policy})
+                    self._page_of_github(HTTPStatus.OK, app.reviews.page(key, app.token))
                 case "details":
                     self._answer(partial(app.reviews.details, key))
                 case "commits" if (shown := _shown(query)) and "path" in query:
@@ -507,6 +507,34 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._found(key, partial(app.reviews.search, key, shown, _arrangement(query), text))
                 case _:
                     self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
+
+        def _issue(self, repo: str, number: int) -> None:
+            # Each time asks GitHub: another site may link here, but not make this server ask by embedding it.
+            if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none") and self.headers.get("Sec-Fetch-Dest", "document") != "document":
+                self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
+                return
+            try:
+                found = read_issue(app.store.gh, repo, number)
+            except FetchError as error:
+                status = HTTPStatus.NOT_FOUND if error.status == HTTPStatus.NOT_FOUND else HTTPStatus.BAD_GATEWAY
+                self._page_of_github(status, render_issue_problem(repo, number, str(error)))
+                return
+            if isinstance(found, IsPullRequest):
+                self._send(HTTPStatus.FOUND, "text/plain", b"", {"Location": review_path(found.repo, found.number)})
+                return
+            listed = _issues(app)[0]
+            is_listed = None if listed is None else any(item.issue.url == found.url for item in listed)
+            self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed))
+
+        def _page_of_github(self, status: HTTPStatus, html: str) -> None:
+            """A page that shows what GitHub rendered: only gh-tracker's own scripts run there, and images only come from
+            GitHub's servers."""
+            assets = f"http://{self.headers['Host']}/assets/"
+            policy = (
+                f"default-src 'none'; script-src {assets}; style-src {assets}; connect-src 'self'; img-src 'self' {_GITHUB_IMAGES}; "
+                f"media-src {_GITHUB_IMAGES}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            )
+            self._send(status, "text/html; charset=utf-8", html.encode(), {"Content-Security-Policy": policy})
 
         def _answer(self, read: Callable[[], dict[str, Any]]) -> None:
             try:

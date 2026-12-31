@@ -1,6 +1,6 @@
 """Renders a pull request's review: the page, and the parts it asks for once shown.
 
-Everything in a pull request is untrusted: it is escaped, except the HTML GitHub made safe (see _github_html)."""
+Everything in a pull request is untrusted: it is escaped, except the HTML GitHub made safe (see render_conversation)."""
 
 from __future__ import annotations
 
@@ -16,9 +16,10 @@ from .git.command import shown_path
 from .git.contents import has_capitals
 from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace
 from .github.details import DetailedPR
-from .model import Actor, CheckOutcome, Place, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
+from .model import CheckOutcome, Place, PullRequestDetails, PullRequestState, Side, Span, Thread, ThreadComment
 from .moved import Move, Moves
 from .render import failed_checks, rerun_button, size_chip, status_icon, status_text
+from .render_conversation import conversation, description, github_html, login
 from .render_list import plural, time_tag
 from .render_merge import merge_button, move_button
 from .review import Arrangement, Became, CommitStrip, FileDiff, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
@@ -82,6 +83,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
 <dialog id="keys" class="keys" aria-label="Keyboard shortcuts"></dialog>
 <script src="/assets/requests.js"></script>
 <script src="/assets/check-logs.js"></script>
+<script src="/assets/reading.js"></script>
 <script src="/assets/merge.js"></script>
 <script src="/assets/review.js"></script>
 </body>
@@ -120,40 +122,10 @@ def render_details(detailed: DetailedPR) -> str:
     """The merge status, the checks, the description and the conversation."""
     item, state = detailed.item, detailed.details.state
     merge = f'<p class="merge">{status_icon(item)}<span>{escape(status_text(item))}</span></p>' if state is PullRequestState.OPEN else ""
-    body = _github_html(detailed.details.body_html) if detailed.details.body_html.strip() else '<p class="none">No description.</p>'
+    older = f'<p class="none">Older ones are on GitHub: <a href="{escape(item.pr.url)}" target="_blank" rel="noopener">see them all ↗</a></p>' if detailed.details.has_older_remarks else ""
     return f"""{merge}{_checks(item)}{_threads(detailed.details, item.pr.url)}
-<section><h2>Description</h2>{body}</section>
-{_conversation(detailed.details, item.pr.url)}"""
-
-
-_VERDICT_TEXT: dict[ReviewState | None, str] = {
-    None: "",
-    ReviewState.APPROVED: "approved",
-    ReviewState.CHANGES_REQUESTED: "requested changes",
-    ReviewState.DISMISSED: "reviewed, since dismissed",
-}
-
-
-def _conversation(details: PullRequestDetails, url: str) -> str:
-    said = details.conversation
-    if not said:
-        return '<section><h2>Conversation</h2><p class="none">Nobody said anything yet.</p></section>'
-    bots = sum(_is_by_bot(remark) for remark in said)
-    toggle = f'<button type="button" class="link" id="toggle-bots"><span class="when-shown">Hide</span><span class="when-hidden">Show</span> {bots} from {"a bot" if bots == 1 else "bots"}</button>' if bots else ""
-    older = f'<p class="none">Older ones are on GitHub: <a href="{escape(url)}" target="_blank" rel="noopener">see them all ↗</a></p>' if details.has_older_remarks else ""
-    return f"""<section><h2>Conversation {toggle}</h2>{older}<ol class="conversation">{"".join(_remark(remark) for remark in said)}</ol></section>"""
-
-
-def _is_by_bot(remark: Remark) -> bool:
-    return remark.author is not None and remark.author.is_bot
-
-
-def _remark(remark: Remark) -> str:
-    """Its place in the page is named as on GitHub's."""
-    is_bot = _is_by_bot(remark)
-    verdict = _VERDICT_TEXT.get(remark.verdict, "reviewed")
-    shown = f' <span class="verdict verdict-{remark.verdict.value.lower()}">{verdict}</span>' if remark.verdict else ""
-    return f"""<li id="{escape(remark.url.partition("#")[2])}"{' class="by-bot"' if is_bot else ""}><p class="by"><strong>@{escape(_login(remark.author))}</strong>{shown}{' <span class="tag">Bot</span>' if is_bot else ""} {time_tag(remark.at)}<a href="{escape(remark.url)}" target="_blank" rel="noopener" title="Open it on GitHub">↗</a></p>{_github_html(remark.body_html) if remark.body_html.strip() else ""}</li>"""
+{description(detailed.details.body_html)}
+{conversation(detailed.details.conversation, older)}"""
 
 
 def _threads(details: PullRequestDetails, url: str) -> str:
@@ -184,11 +156,11 @@ def _thread(thread: Thread) -> str:
     reply = '<button type="button" class="link reply" title="Reply to this thread (r)">Reply</button>' if thread.can_reply else ""
     resolve = f'<button type="button" class="link resolve" data-resolved="{str(not thread.is_resolved).lower()}">{"Unresolve" if thread.is_resolved else "Resolve"} on GitHub</button>' if thread.can_resolve else ""
     form = (
-        f"""<form hidden><textarea rows="3" placeholder="Reply, in Markdown" aria-label="Reply to @{escape(_login(first.author))}"></textarea><p class="saved" role="status"></p><p class="buttons">"""
+        f"""<form hidden><textarea rows="3" placeholder="Reply, in Markdown" aria-label="Reply to @{escape(login(first.author))}"></textarea><p class="saved" role="status"></p><p class="buttons">"""
         '<button type="button" class="button cancel">Cancel</button><button type="submit" class="button primary">Reply on GitHub</button></p></form>'
     )
     return f"""<details class="thread" data-thread="{escape(thread.id)}" data-first="{first.id}" data-file="{file_key(thread.path)}"{place}{"" if thread.is_resolved else " open"}>
-<summary><strong>@{escape(_login(first.author))}</strong><span>{was}</span>{tags}<span class="by">{plural(thread.comment_count, "comment")}, last {time_tag(last.created_at)}</span></summary>
+<summary><strong>@{escape(login(first.author))}</strong><span>{was}</span>{tags}<span class="by">{plural(thread.comment_count, "comment")}, last {time_tag(last.created_at)}</span></summary>
 {f'<div class="became">{code}</div>' if code else ""}<ol>{"".join(_thread_comment(comment) for comment in thread.comments)}</ol>{more}
 <p class="actions">{reply}{resolve}<a href="{escape(first.url)}" target="_blank" rel="noopener">On GitHub ↗</a></p><div class="refusal" role="alert" hidden></div>{form if thread.can_reply else ""}</details>"""
 
@@ -219,18 +191,8 @@ def _where(span: Span | None) -> str:
     return f"On {lines}{' of the old version' if span.end.side is Side.OLD else ''}"
 
 
-def _login(author: Actor | None) -> str:
-    return author.login if author else "ghost"  # As GitHub calls deleted accounts.
-
-
 def _thread_comment(comment: ThreadComment) -> str:
-    return f"""<li id="discussion_r{comment.id}"><p class="by"><strong>@{escape(_login(comment.author))}</strong> {time_tag(comment.created_at)}</p>{_github_html(comment.body_html)}</li>"""
-
-
-def _github_html(html: str) -> str:
-    """What GitHub rendered from Markdown, the one thing that isn't escaped: GitHub took scripts out of it, and the
-    page's content security policy wouldn't run them. review.js ignores what is in there but links."""
-    return f'<div class="markdown">{html}</div>'
+    return f"""<li id="discussion_r{comment.id}"><p class="by"><strong>@{escape(login(comment.author))}</strong> {time_tag(comment.created_at)}</p>{github_html(comment.body_html)}</li>"""
 
 
 def _checks(item: TriagedPR) -> str:

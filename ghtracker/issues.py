@@ -9,7 +9,7 @@ from enum import Enum
 from typing import Any
 
 from .model import Actor, Comment, Label, PullRequestState, parse_actor, parse_comments, parse_labels
-from .triage import Badge, Tone, review_path
+from .triage import Badge, Tone, issue_path, review_path
 
 
 class TriageLabel(Enum):
@@ -150,20 +150,21 @@ def parse_issue(node: dict[str, Any]) -> Issue:
         author=parse_actor(node["author"]),
         labels=parse_labels(node["labels"]),
         assignees=tuple(assignee["login"] for assignee in node["assignees"]["nodes"] if assignee),
-        parent=_linked(node["parent"]) if node["parent"] else None,
+        parent=parse_linked(node["parent"]) if node["parent"] else None,
         sub_issues=SubIssues(node["subIssuesSummary"]["total"], node["subIssuesSummary"]["completed"]),
-        blockers=tuple(Blocker(_linked(blocker), blocker["state"] == "OPEN") for blocker in node["blockedBy"]["nodes"] if blocker),
+        blockers=tuple(Blocker(parse_linked(blocker), blocker["state"] == "OPEN") for blocker in node["blockedBy"]["nodes"] if blocker),
         open_blockers=node["issueDependenciesSummary"]["blockedBy"],
-        closing_pulls=tuple(
-            ClosingPull(pull["number"], pull["title"], pull["url"], pull["repository"]["nameWithOwner"], PullRequestState(pull["state"]))
-            for pull in node["closedByPullRequestsReferences"]["nodes"] if pull
-        ),
+        closing_pulls=tuple(parse_closing_pull(pull) for pull in node["closedByPullRequestsReferences"]["nodes"] if pull),
         comments=parse_comments(node["comments"]),
     )
 
 
-def _linked(node: dict[str, Any]) -> LinkedIssue:
+def parse_linked(node: dict[str, Any]) -> LinkedIssue:
     return LinkedIssue(node["number"], node["title"], node["url"], node["repository"]["nameWithOwner"])
+
+
+def parse_closing_pull(node: dict[str, Any]) -> ClosingPull:
+    return ClosingPull(node["number"], node["title"], node["url"], node["repository"]["nameWithOwner"], PullRequestState(node["state"]))
 
 
 def triage_issues(issues: Iterable[Issue]) -> list[TriagedIssue]:
@@ -216,4 +217,4 @@ def _blocked_badge(issue: Issue, blockers: tuple[LinkedIssue, ...]) -> Badge:
     first = blockers[0]
     more = f" and {count - 1} more" if count > 1 else ""
     tip = ", ".join(f"{_name(issue, blocker.repo, blocker.number)} {blocker.title}" for blocker in blockers)
-    return Badge(f"Blocked by {_name(issue, first.repo, first.number)}{more}", Tone.WARNING, first.url, tip)
+    return Badge(f"Blocked by {_name(issue, first.repo, first.number)}{more}", Tone.WARNING, issue_path(first.repo, first.number), tip)

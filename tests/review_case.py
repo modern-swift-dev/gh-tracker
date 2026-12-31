@@ -32,7 +32,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
 
 from .test_server import _answer, _free_port, _pr_node, _search_data, shown_by
-from .test_triage import ME, asking, commit, issue_node, repository, review, reviews_by, user
+from .test_triage import ME, asking, commit, issue_node, issue_page_node, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
 SAML = "Resource protected by organization SAML enforcement."
@@ -142,6 +142,7 @@ class GitHub(Gh):
         self._to_show: list[int] = []  # Runs that are re-run, and don't show it yet.
         self.repositories: dict[str, str] = {}  # What it lists, by name, with your permission there.
         self.issues: dict[str, list[dict[str, Any]]] = {}  # The open ones of each.
+        self.issue_pages: dict[tuple[str, int], dict[str, Any]] = {}  # What queries/issue.graphql finds, by repository and number.
         self.unlisted_repositories: set[str] = set()  # Those the list leaves out: it says why, not which they are.
         self.refused_repositories: dict[str, str] = {}  # Why it refuses the issues of one.
         self.unread_issues: set[int] = set()  # Those it refuses to read.
@@ -169,6 +170,8 @@ class GitHub(Gh):
         variables["query"] = next(path.name for path in (ROOT / "queries").iterdir() if path.read_text() == variables["query"])
         if self.unreadable and variables["query"].endswith(self.unreadable):
             raise FetchError("gh: Bad Gateway (HTTP 502)")
+        if variables["query"].endswith("issue.graphql"):
+            return self._issue_or_pull(f"{variables['owner']}/{variables['name']}", int(variables["number"]))
         if variables["query"].endswith("repositories.graphql"):
             return self._repositories(int(variables.get("endCursor", "0")))
         if variables["query"].endswith("issues.graphql"):
@@ -224,6 +227,14 @@ class GitHub(Gh):
 
     def wait(self, seconds: float) -> None:
         pass
+
+    def _issue_or_pull(self, repo: str, number: int) -> bytes:
+        found = self.issue_pages.get((repo, number))
+        if found:
+            return _answer({"repository": {"issueOrPullRequest": found}})
+        reason = f"Could not resolve to an issue or pull request with the number of {number}."
+        error = {"type": "NOT_FOUND", "path": ["repository", "issueOrPullRequest"], "message": reason}
+        raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": {"issueOrPullRequest": None}}, "errors": [error]}).encode())
 
     def _repositories(self, start: int) -> bytes:
         names = sorted(self.repositories)
@@ -707,6 +718,10 @@ class ReviewCase(RepositoryCase):
         found = issue_node(number, *labels, repo=repo, **node)
         self.github.issues.setdefault(repo, []).append(found)
         return found
+
+    def add_issue_page(self, number: int, repo: str = "acme/app", **node: Any) -> None:
+        """Makes GitHub able to show one issue, on the list or not."""
+        self.github.issue_pages[(repo, number)] = issue_page_node(number, repo, **node)
 
     def refresh(self) -> None:
         """Fetches the list, then the code and descriptions of its pull requests."""

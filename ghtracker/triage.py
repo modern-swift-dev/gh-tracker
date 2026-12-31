@@ -38,6 +38,11 @@ def review_path(repo: str, number: int) -> str:
     return f"/review/{quote(repo)}/{number}"
 
 
+def issue_path(repo: str, number: int) -> str:
+    """The address of an issue's page."""
+    return f"/issue/{quote(repo)}/{number}"
+
+
 class Role(Enum):
     AUTHOR = "author"  # You opened the pull request.
     REVIEWER = "reviewer"  # Your review (or your team's) is requested.

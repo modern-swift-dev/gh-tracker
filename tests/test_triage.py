@@ -967,6 +967,21 @@ def issue_node(number: int = 1, *labels: str, repo: str = "acme/app", updated: s
     } | more
 
 
+def issue_page_node(number: int = 1, repo: str = "acme/app", **more: Any) -> dict[str, Any]:
+    """An open issue, by bob, without anything else, as queries/issue.graphql reads it."""
+    return {
+        "__typename": "Issue", "number": number, "title": f"Issue {number}", "url": f"https://github.com/{repo}/issues/{number}", "repository": {"nameWithOwner": repo},
+        "state": "OPEN", "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-02T10:00:00Z", "author": user("bob"), "labels": {"nodes": []}, "assignees": {"nodes": []},
+        "bodyHTML": "<p>What is wrong</p>", "comments": {"totalCount": 0, "nodes": []}, "parent": None, "subIssues": connection(), "blockedBy": connection(),
+        "closedByPullRequestsReferences": connection(),
+    } | more
+
+
+def connection(*nodes: dict[str, Any], total: int | None = None) -> dict[str, Any]:
+    """A list GitHub reads the start of; `total` is how many it has."""
+    return {"totalCount": len(nodes) if total is None else total, "nodes": list(nodes)}
+
+
 def linked(number: int, state: str = "OPEN", repo: str = "acme/app", kind: str = "issues") -> dict[str, Any]:
     """An issue or pull request that another one names."""
     return {"number": number, "title": f"Work {number}", "url": f"https://github.com/{repo}/{kind}/{number}", "state": state, "repository": {"nameWithOwner": repo}}
@@ -1025,7 +1040,7 @@ class IssueTests(unittest.TestCase):
 
     def test_a_blocked_issue_says_what_blocks_it(self) -> None:
         one = blocked_by(linked(12))
-        self.assertEqual(self.badges_of("ready-for-agent", **one), [("Blocked by #12", "https://github.com/acme/app/issues/12", "#12 Work 12")])
+        self.assertEqual(self.badges_of("ready-for-agent", **one), [("Blocked by #12", "/issue/acme/app/12", "#12 Work 12")])
         self.assertIs(self.section_of("ready-for-agent", **one), IssueSection.BLOCKED)
         self.assertIs(self.section_of("ready-for-human", **one), IssueSection.READY_FOR_YOU)
         self.assertIs(self.section_of("needs-triage", **one), IssueSection.TO_TRIAGE)
@@ -1033,7 +1048,7 @@ class IssueTests(unittest.TestCase):
 
     def test_one_blocked_by_several_says_how_many_more(self) -> None:
         several = blocked_by(linked(9, "CLOSED"), linked(12), linked(3, repo="acme/lib"), linked(14))
-        self.assertEqual(self.badges_of(**several), [("Blocked by #12 and 2 more", "https://github.com/acme/app/issues/12", "#12 Work 12, acme/lib#3 Work 3, #14 Work 14")])
+        self.assertEqual(self.badges_of(**several), [("Blocked by #12 and 2 more", "/issue/acme/app/12", "#12 Work 12, acme/lib#3 Work 3, #14 Work 14")])
         self.assertEqual(self.badges_of(**blocked_by(linked(12, repo="acme/lib")))[0][0], "Blocked by acme/lib#12")
 
     def test_closed_blockers_block_nothing(self) -> None:

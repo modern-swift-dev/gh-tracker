@@ -1,0 +1,36 @@
+# What the page of one issue needs. Asked for by number alone, an address can turn out to be a pull request's.
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      __typename
+      ... on PullRequest {
+        number
+        repository { nameWithOwner }
+      }
+      ... on Issue {
+        number
+        title
+        url
+        repository { nameWithOwner }
+        state
+        createdAt
+        updatedAt
+        author { __typename login }
+        # GitHub allows no more of either on an issue.
+        labels(first: 100) { nodes { name color } }
+        assignees(first: 10) { nodes { login } }
+        # Rendered from Markdown and made safe by GitHub. Addresses of images in private repositories expire.
+        bodyHTML
+        comments(last: 100) {
+          totalCount
+          nodes { author { __typename login } bodyHTML createdAt url }
+        }
+        parent { number title url state repository { nameWithOwner } }
+        subIssues(first: 100) { totalCount nodes { number title url state repository { nameWithOwner } } }
+        blockedBy(first: 50) { totalCount nodes { number title url state repository { nameWithOwner } } }
+        # Merged and closed ones too.
+        closedByPullRequestsReferences(first: 50, includeClosedPrs: true) { totalCount nodes { number title url state repository { nameWithOwner } } }
+      }
+    }
+  }
+}

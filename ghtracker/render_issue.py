@@ -1,0 +1,138 @@
+"""Renders the page of one issue, whole.
+
+Everything in an issue is untrusted: it is escaped, except the HTML GitHub made safe (see render_conversation)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from html import escape
+
+from .github.issue import IssueDetails, IssueLink
+from .issues import ClosingPull, LinkedIssue
+from .model import Label, PullRequestState
+from .render_conversation import conversation, description, login
+from .render_list import plural, time_tag
+from .triage import issue_path, review_path
+
+
+def render_issue_page(issue: IssueDetails, is_listed: bool | None) -> str:
+    """`is_listed` is None until your issues were fetched."""
+    name = f"{issue.repo}#{issue.number}"
+    state = "open" if issue.is_open else "closed"
+    header = f"""<div class="heading">
+    <h1><span>{escape(issue.title)}</span></h1>
+    <p class="line2"><span class="state state-{state}">{state.title()}</span><span class="ref">{escape(name)}</span><span class="author">@{escape(login(issue.author))}</span><span>opened {time_tag(issue.created_at)}</span><span>updated {time_tag(issue.updated_at)}</span></p>
+  </div>
+  <a class="on-github" href="{escape(issue.url)}" target="_blank" rel="noopener">On GitHub ↗</a>"""
+    note = '<p class="unlisted">This issue isn’t on your list.</p>' if is_listed is False else ""
+    older = ""
+    if issue.older_comments:
+        unread = f"{plural(issue.older_comments, 'older comment')} {'isn’t' if issue.older_comments == 1 else 'aren’t'} shown"
+        older = f'<p class="none">{unread}: <a href="{escape(issue.url)}" target="_blank" rel="noopener">see them all on GitHub ↗</a></p>'
+    assignees = "".join(f'<span class="author">@{escape(assignee)}</span>' for assignee in issue.assignees)
+    links = "".join((
+        _section("Parent", _issue_items((issue.parent,), issue) if issue.parent else "", 0, issue),
+        _section("Sub-issues", _issue_items(issue.sub_issues.read, issue), issue.sub_issues.unread, issue),
+        _section("Blocked by", _issue_items(issue.blockers.read, issue), issue.blockers.unread, issue),
+        _section("Pull requests", "".join(_pull_item(pull, issue) for pull in issue.pulls.read), issue.pulls.unread, issue),
+    ))
+    body = f"""<div class="columns-issue">
+  <main>{note}
+{description(issue.body_html)}
+{conversation(issue.comments, older)}
+  </main>
+  <aside class="about" aria-label="About the issue">
+    <section><h2>Labels</h2>{f'<p class="tags">{"".join(map(_label, issue.labels))}</p>' if issue.labels else '<p class="none">No labels.</p>'}</section>
+    <section><h2>Assignees</h2>{f'<p class="tags">{assignees}</p>' if assignees else '<p class="none">Nobody is assigned.</p>'}</section>
+    {links}
+  </aside>
+</div>"""
+    return _page(f"{issue.title} · {name}", header, body)
+
+
+def render_issue_problem(repo: str, number: int, reason: str) -> str:
+    """The page when the issue can't be read."""
+    url = escape(f"https://github.com/{repo}/issues/{number}")
+    name = escape(f"{repo}#{number}")
+    header = f'<div class="heading"><h1>{name}</h1></div>\n  <a class="on-github" href="{url}" target="_blank" rel="noopener">On GitHub ↗</a>'
+    body = f"""<main class="unreadable">
+  <div class="problem" role="alert"><p><strong>The issue can’t be shown.</strong></p><p class="reason">{escape(reason)}</p>
+  <p><a href="{escape(issue_path(repo, number))}">Try again</a> · <a href="{url}" target="_blank" rel="noopener">Read it on GitHub ↗</a></p></div>
+</main>"""
+    return _page(f"{repo}#{number}", header, body)
+
+
+def _page(title: str, header: str, body: str) -> str:
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(title)}</title>
+<link rel="stylesheet" href="/assets/style.css">
+<link rel="stylesheet" href="/assets/review.css">
+</head>
+<body class="review one-issue">
+<header id="header"><a class="back" href="/?view=issues" title="Back to the list">← Issues</a>
+  {header}</header>
+{body}
+<script src="/assets/reading.js"></script>
+<script src="/assets/issue.js"></script>
+</body>
+</html>
+"""
+
+
+@dataclass(frozen=True)
+class _Icon:
+    """What stands before a link to an issue or a pull request, for its state."""
+
+    label: str
+    colour: str  # A class of review.css.
+    shape: str
+
+
+_OPEN_ISSUE = '<circle cx="8" cy="8" r="6.3"/><circle class="dot" cx="8" cy="8" r="1.8"/>'
+_CLOSED_ISSUE = '<circle cx="8" cy="8" r="6.3"/><path d="m5 8.2 2.1 2.1L11 6.2"/>'
+_PULL = '<circle cx="4.5" cy="3.8" r="1.8"/><circle cx="4.5" cy="12.2" r="1.8"/><circle cx="11.5" cy="12.2" r="1.8"/><path d="M4.5 5.6v4.8M11.5 10.4V6.5c0-1.5-1-2.5-2.5-2.5H8"/>'
+_ISSUE_ICONS: dict[bool, _Icon] = {  # By whether it is open.
+    True: _Icon("Open issue", "is-open", _OPEN_ISSUE),
+    False: _Icon("Closed issue", "is-done", _CLOSED_ISSUE),
+}
+_PULL_ICONS: dict[PullRequestState, _Icon] = {
+    PullRequestState.OPEN: _Icon("Open pull request", "is-open", _PULL),
+    PullRequestState.MERGED: _Icon("Merged pull request", "is-done", _PULL),
+    PullRequestState.CLOSED: _Icon("Closed pull request", "is-dropped", _PULL),
+    PullRequestState.UNRECOGNIZED: _Icon("Pull request in an unknown state", "is-unknown", _PULL),
+}
+
+
+def _label(label: Label) -> str:
+    """As on the list, but its colour is set by issue.js: the page's content security policy allows no `style` attribute."""
+    return f'<span class="label" data-color="{escape(label.color)}">{escape(label.name)}</span>'
+
+
+def _section(title: str, items: str, unread: int, issue: IssueDetails) -> str:
+    """Nothing when there is nothing to link to. `unread` are those GitHub has besides `items`."""
+    if not items and not unread:
+        return ""
+    more = f'<p class="none"><a href="{escape(issue.url)}" target="_blank" rel="noopener">{unread} more on GitHub ↗</a></p>' if unread else ""
+    return f'<section><h2>{title}</h2><ul class="links">{items}</ul>{more}</section>'
+
+
+def _issue_items(links: Sequence[IssueLink], issue: IssueDetails) -> str:
+    return "".join(_item(_ISSUE_ICONS[link.is_open], issue_path(link.issue.repo, link.issue.number), link.issue, issue) for link in links)
+
+
+def _pull_item(pull: ClosingPull, issue: IssueDetails) -> str:
+    return _item(_PULL_ICONS[pull.state], review_path(pull.repo, pull.number), pull, issue)
+
+
+def _item(icon: _Icon, address: str, linked: LinkedIssue | ClosingPull, issue: IssueDetails) -> str:
+    """A link to `linked`, named as GitHub would on `issue`, after its icon."""
+    number = f"{'' if linked.repo == issue.repo else linked.repo}#{linked.number}"
+    return (
+        f'<li><span class="status {icon.colour}" role="img" aria-label="{icon.label}" title="{icon.label}"><svg viewBox="0 0 16 16" aria-hidden="true">{icon.shape}</svg></span>'
+        f'<a href="{escape(address)}"><span class="ref">{escape(number)}</span> {escape(linked.title)}</a></li>'
+    )

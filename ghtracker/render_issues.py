@@ -7,6 +7,7 @@ from html import escape
 
 from .issues import IssueSection, TriagedIssue
 from .render_list import Controls, Listing, Section, badge_tag, label_tags, render_list, time_tag
+from .triage import issue_path
 
 _ICON_ISSUE = '<span class="status status-issue" role="img" aria-label="Open issue" title="Open issue"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><circle class="mark" cx="8" cy="8" r="1.8"/></svg></span>'
 
@@ -50,7 +51,7 @@ def _row(item: TriagedIssue, show_repo: bool) -> str:
         <li class="issue" data-search="{escape(search_text.lower())}" data-url="{escape(issue.url)}" data-ref="{escape(name)}">
           {_ICON_ISSUE}
           <div class="main">
-            <div class="line1"><a class="title" href="{escape(issue.url)}" target="_blank" rel="noopener" title="Open it on GitHub">{escape(issue.title)}</a></div>
+            <div class="line1"><a class="title" href="{escape(issue_path(issue.repo, issue.number))}" title="Read it here">{escape(issue.title)}</a></div>
             <div class="line2"><a class="ref" href="{escape(issue.url)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub">{escape(name if show_repo else f"#{issue.number}")}</a><span class="sep">·</span><span class="author">@{escape(issue.author_login)}</span><span class="sep">·</span><span>updated {time_tag(issue.updated_at)}</span></div>
             {f'<div class="line3">{line3}</div>' if line3 else ""}
           </div>

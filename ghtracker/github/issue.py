@@ -1,0 +1,115 @@
+"""One issue, read from GitHub each time its page is asked for, whether it is on the list or not."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from ..issues import ClosingPull, LinkedIssue, parse_closing_pull, parse_linked
+from ..model import Actor, Label, Remark, parse_actor, parse_labels
+from .command import UNREADABLE, FetchError, Gh, joined, unreadable
+
+_NOT_THERE = "Could not resolve to"  # How GitHub's GraphQL API says that there is nothing by that name, or that you can't see it.
+
+
+@dataclass(frozen=True)
+class IssueLink:
+    issue: LinkedIssue
+    is_open: bool
+
+
+@dataclass(frozen=True)
+class Links[T]:
+    """Those of one kind that an issue names."""
+
+    read: tuple[T, ...]
+    total: int  # How many GitHub has.
+
+    @property
+    def unread(self) -> int:
+        return self.total - len(self.read)
+
+
+@dataclass(frozen=True)
+class IssueDetails:
+    repo: str
+    number: int
+    title: str
+    url: str
+    is_open: bool
+    created_at: datetime
+    updated_at: datetime
+    author: Actor | None
+    labels: tuple[Label, ...]
+    assignees: tuple[str, ...]
+    body_html: str  # Made safe by GitHub.
+    comments: tuple[Remark, ...]  # The last 100, oldest first.
+    older_comments: int  # How many weren't read.
+    parent: IssueLink | None
+    sub_issues: Links[IssueLink]
+    blockers: Links[IssueLink]
+    pulls: Links[ClosingPull]  # Those that close it once merged, or did.
+
+
+@dataclass(frozen=True)
+class IsPullRequest:
+    """The number is a pull request's, not an issue's."""
+
+    repo: str
+    number: int
+
+
+def read_issue(gh: Gh, repo: str, number: int) -> IssueDetails | IsPullRequest:
+    """Raises FetchError, with status 404 when GitHub finds nothing there."""
+    owner, name = repo.split("/")
+    try:
+        data, problems = gh.graphql("issue.graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}")
+        node = data["repository"]["issueOrPullRequest"]
+        if node is None:
+            raise FetchError(joined([problem.message for problem in problems]) or "GitHub did not say anything about it")
+        if node["__typename"] == "PullRequest":
+            return IsPullRequest(node["repository"]["nameWithOwner"], node["number"])
+        return _details(node)
+    except FetchError as error:
+        if _NOT_THERE in str(error):
+            raise FetchError(str(error), error.output, 404) from error
+        raise
+    except UNREADABLE as error:
+        raise unreadable(error) from error
+
+
+def _details(node: dict[str, Any]) -> IssueDetails:
+    comments = tuple(
+        Remark(parse_actor(comment["author"]), None, comment["bodyHTML"], datetime.fromisoformat(comment["createdAt"]), comment["url"])
+        for comment in node["comments"]["nodes"] if comment
+    )
+    return IssueDetails(
+        repo=node["repository"]["nameWithOwner"],
+        number=node["number"],
+        title=node["title"],
+        url=node["url"],
+        is_open=node["state"] == "OPEN",
+        created_at=datetime.fromisoformat(node["createdAt"]),
+        updated_at=datetime.fromisoformat(node["updatedAt"]),
+        author=parse_actor(node["author"]),
+        labels=parse_labels(node["labels"]),
+        assignees=tuple(assignee["login"] for assignee in node["assignees"]["nodes"] if assignee),
+        body_html=node["bodyHTML"],
+        comments=comments,
+        older_comments=node["comments"]["totalCount"] - len(comments),
+        parent=_issue_link(node["parent"]) if node["parent"] else None,
+        sub_issues=_links(node["subIssues"], _issue_link),
+        blockers=_links(node["blockedBy"], _issue_link),
+        pulls=_links(node["closedByPullRequestsReferences"], parse_closing_pull),
+    )
+
+
+def _issue_link(node: dict[str, Any]) -> IssueLink:
+    return IssueLink(parse_linked(node), node["state"] == "OPEN")
+
+
+def _links[T](connection: dict[str, Any], parse: Callable[[dict[str, Any]], T]) -> Links[T]:
+    """GitHub leaves null in place of those it refuses: they count as not read."""
+    return Links(tuple(parse(node) for node in connection["nodes"] if node), connection["totalCount"])

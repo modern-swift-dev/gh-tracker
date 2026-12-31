@@ -3,36 +3,9 @@
 (() => {
   const review = document.body.dataset.review;
   const { SILENT } = server;
+  const { relative, updateTimes, remember, recall, listAddress } = reading;
   const $ = (id) => document.getElementById(id);
 
-  const relative = (() => {
-    const format = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-    const units = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
-    return (date) => {
-      const seconds = (Date.now() - date) / 1000;
-      for (const [unit, size] of units) if (seconds >= size) return format.format(-Math.floor(seconds / size), unit);
-      return "just now";
-    };
-  })();
-  const updateTimes = () => {
-    for (const el of document.querySelectorAll("time.rel")) {
-      el.title = new Date(el.dateTime).toLocaleString();
-      el.textContent = relative(new Date(el.dateTime));
-    }
-  };
-  setInterval(updateTimes, 60 * 1000);
-
-  // Links GitHub rendered in descriptions and comments: some are relative to GitHub, and all open in a new tab.
-  document.addEventListener("click", (event) => {
-    const link = event.target.closest(".markdown a[href]");
-    if (!link) return;
-    event.preventDefault();
-    const url = new URL(link.getAttribute("href"), "https://github.com/");
-    if (url.protocol === "https:" || url.protocol === "http:") open(url, "_blank", "noopener");
-  });
-
-  // Remembered by this browser, or by this tab only. Works without storage too.
-  const remember = (storage, key, value) => { try { value === null ? storage.removeItem(key) : storage.setItem(key, value); } catch {} };
   const make = (tag, properties, ...children) => {
     const el = Object.assign(document.createElement(tag), properties);
     el.append(...children);
@@ -56,15 +29,7 @@
   // For what has no place of its own to say it.
   addEventListener("unhandledrejection", ({ reason }) => reason instanceof server.NoAnswer && say(reason.message));
 
-  const recall = (storage, key) => { try { return storage.getItem(key); } catch { return null; } };
-
-  // The list you came from, as you left it, also by way of other reviews. Null when you opened this one directly.
-  const listAddress = (() => {
-    const from = document.referrer ? new URL(document.referrer) : null;
-    if (from?.origin !== location.origin) remember(sessionStorage, "ght-list", null);
-    else if (from.pathname === "/") remember(sessionStorage, "ght-list", from.pathname + from.search);
-    return recall(sessionStorage, "ght-list");
-  })();
+  // It is drawn again as the pull request changes.
   const linkBack = () => ($("header").querySelector(".back").href = listAddress ?? "/");
   linkBack();
 
@@ -1642,12 +1607,6 @@
     event.preventDefault();
     sendGeneral();
   });
-  const hideBots = (hidden) => document.body.classList.toggle("without-bots", hidden);
-  hideBots(recall(localStorage, "ght-review-bots") === "hidden");
-  document.addEventListener("click", (event) => {
-    if (event.target.closest("#toggle-bots")) remember(localStorage, "ght-review-bots", hideBots(!document.body.classList.contains("without-bots")) ? "hidden" : null);
-  });
-
   // What agents found: only you see it, until you keep one, which makes it a comment of yours.
   const findings = new Map(); // By id.
   const handledHere = new Set(); // Their ids: an answer asked for before can still have them.

@@ -5,11 +5,12 @@ from __future__ import annotations
 import os
 import re
 import threading
+from typing import Any
 
 from ghtracker.github.issues import YOUR_ISSUES, parse
 
 from .review_case import SAML, ReviewCase, user
-from .test_triage import blocked_by, closed_by, linked
+from .test_triage import blocked_by, closed_by, connection, linked
 
 
 class IssueCase(ReviewCase):
@@ -184,13 +185,13 @@ class IssuePageTests(IssueCase):
         (row,) = [part.split("</li>")[0] for part in self.page().split('<li class="issue"')[1:] if 'data-ref="acme/app#7"' in part]
         self.assertIn('data-url="https://github.com/acme/app/issues/7"', row)
         self.assertIn('data-search="fix &lt;b&gt; acme/app#7 @alice ready-for-human"', row)
-        self.assertIn('href="https://github.com/acme/app/issues/7" target="_blank" rel="noopener" title="Open it on GitHub">Fix &lt;b&gt;</a>', row)
-        self.assertIn(">acme/app#7</a>", row)
+        self.assertIn('href="/issue/acme/app/7" title="Read it here">Fix &lt;b&gt;</a>', row)
+        self.assertIn('href="https://github.com/acme/app/issues/7" target="_blank" rel="noopener" title="Open acme/app#7 on GitHub">acme/app#7</a>', row)
         self.assertIn(">@alice</span>", row)
         self.assertIn('datetime="2026-12-02T10:00:00+00:00"', row)
         self.assertIn(">ready-for-human</span>", row)
         self.assertIn('title="Work 34" href="/review/acme/app/34">#34 will close it</a>', row)
-        self.assertIn('title="acme/lib#12 Work 12" href="https://github.com/acme/lib/issues/12" target="_blank" rel="noopener">Blocked by acme/lib#12</a>', row)
+        self.assertIn('title="acme/lib#12 Work 12" href="/issue/acme/lib/12">Blocked by acme/lib#12</a>', row)
         for absent in ("merge-button", 'class="size', "snooze", 'class="action run"', "status-pending"):
             self.assertNotIn(absent, row)
 
@@ -257,3 +258,135 @@ class IssuePageTests(IssueCase):
         page = self.page("/?view=issues&repo=acme%2Flib")
         self.assertIn('<p class="empty">No issues match this filter.</p>', page)
         self.assertNotIn("You have no open issues", page)
+
+
+def said(login: str, body: str, id: int = 1, kind: str = "User") -> dict[str, Any]:
+    """A comment on #7, as GitHub renders it."""
+    return {"author": user(login, kind), "bodyHTML": f"<p>{body}</p>", "createdAt": f"2026-12-20T10:{id:02}:00Z", "url": f"https://github.com/acme/app/issues/7#issuecomment-{id}"}
+
+
+class OneIssueTests(IssueCase):
+    def issue_page(self, address: str = "/issue/acme/app/7") -> str:
+        status, body = self.get(address)
+        self.assertEqual(status, 200, body)
+        return body
+
+    def test_it_shows_the_issue(self) -> None:
+        self.add_issue_page(
+            7, title="Fix <b>", author=user("alice"), labels={"nodes": [{"name": "bug <i>", "color": "d73a4a"}]}, assignees={"nodes": [{"login": "carol"}]},
+            bodyHTML="<h2>Steps</h2>", comments=connection(said("dan", "Same here")),
+        )
+        page = self.issue_page()
+        self.assertIn("<title>Fix &lt;b&gt; · acme/app#7</title>", page)
+        self.assertIn("<span>Fix &lt;b&gt;</span></h1>", page)
+        self.assertIn('<span class="state state-open">Open</span><span class="ref">acme/app#7</span>', page)
+        self.assertIn("@alice", page)
+        self.assertIn(">bug &lt;i&gt;</span>", page)
+        self.assertIn("@carol", page)
+        self.assertIn('<h2>Description</h2><div class="markdown"><h2>Steps</h2></div>', page)
+        self.assertIn('<li id="issuecomment-1"><p class="by"><strong>@dan</strong>', page)
+        self.assertIn('<div class="markdown"><p>Same here</p></div>', page)
+        self.assertIn('<a class="on-github" href="https://github.com/acme/app/issues/7" target="_blank" rel="noopener">On GitHub ↗</a>', page)
+
+    def test_an_empty_one_says_so(self) -> None:
+        self.add_issue_page(7, bodyHTML="", author=None)
+        page = self.issue_page()
+        for text in ("@ghost", "No description.", "Nobody said anything yet.", "No labels.", "Nobody is assigned."):
+            self.assertIn(text, page)
+        for heading in ("Parent", "Sub-issues", "Blocked by", "Pull requests"):
+            self.assertNotIn(f"<h2>{heading}</h2>", page)
+
+    def test_only_its_own_scripts_run_as_on_a_review(self) -> None:
+        self.add_issue_page(7)
+        status, body, headers = self.fetch("GET", "/issue/acme/app/7")
+        policy = headers["Content-Security-Policy"]
+        self.assertIn(f"script-src http://localhost:{self.port}/assets/;", policy)
+        self.assertIn("default-src 'none'", policy)
+        self.assertEqual(policy, self.fetch("GET", "/review/acme/app/7")[2]["Content-Security-Policy"])
+        self.assertNotIn(b"<script>", body)
+        for script in re.findall(rb'src="(/assets/[^"]+)"', body):
+            self.assertEqual(self.fetch("GET", script.decode())[0], 200)
+
+    def test_it_links_what_it_names_and_says_which_are_closed(self) -> None:
+        self.add_issue_page(
+            7, parent=linked(1), subIssues=connection(linked(8), linked(9, "CLOSED")), blockedBy=connection(linked(12, repo="acme/lib")),
+            closedByPullRequestsReferences=connection(linked(34, kind="pull"), linked(35, "MERGED", kind="pull"), linked(36, "CLOSED", repo="acme/lib", kind="pull")),
+        )
+        page = self.issue_page()
+        self.assertEqual(self.links(page), {
+            "Parent": [("Open issue", "/issue/acme/app/1", "#1 Work 1")],
+            "Sub-issues": [("Open issue", "/issue/acme/app/8", "#8 Work 8"), ("Closed issue", "/issue/acme/app/9", "#9 Work 9")],
+            "Blocked by": [("Open issue", "/issue/acme/lib/12", "acme/lib#12 Work 12")],
+            "Pull requests": [("Open pull request", "/review/acme/app/34", "#34 Work 34"), ("Merged pull request", "/review/acme/app/35", "#35 Work 35"), ("Closed pull request", "/review/acme/lib/36", "acme/lib#36 Work 36")],
+        })
+        self.assertNotIn("more on GitHub", page)
+
+    def test_it_says_when_github_has_more_than_were_read(self) -> None:
+        self.add_issue_page(
+            7, comments=connection(said("dan", "Last"), total=38), subIssues=connection(linked(8), total=5), closedByPullRequestsReferences=connection(total=2),
+        )
+        page = self.issue_page()
+        github = 'href="https://github.com/acme/app/issues/7" target="_blank" rel="noopener">'
+        self.assertIn(f"37 older comments aren’t shown: <a {github}see them all on GitHub ↗</a>", page)
+        self.assertIn(f"<a {github}4 more on GitHub ↗</a>", page)
+        self.assertIn(f"<a {github}2 more on GitHub ↗</a>", page)
+
+    def test_bots_comments_are_marked_and_can_be_hidden(self) -> None:
+        self.add_issue_page(7, comments=connection(said("dan", "Hi"), said("ci", "Built", 2, kind="Bot")))
+        page = self.issue_page()
+        self.assertIn('<span class="when-hidden">Show</span> 1 from a bot</button>', page)
+        self.assertIn('<li id="issuecomment-2" class="by-bot">', page)
+        self.assertIn('<span class="tag">Bot</span>', page)
+
+    def test_a_closed_one_and_one_that_is_not_on_the_list(self) -> None:
+        self.add_issue(1)
+        self.add_issue_page(1)
+        self.add_issue_page(7, state="CLOSED")
+        self.assertNotIn("on your list", self.issue_page())  # Nothing to tell it by yet.
+        self.refresh()
+        self.assertNotIn("on your list", self.issue_page("/issue/acme/app/1"))
+        page = self.issue_page()
+        self.assertIn('<span class="state state-closed">Closed</span>', page)
+        self.assertIn("This issue isn’t on your list.", page)
+
+    def test_each_visit_reads_it_again(self) -> None:
+        self.add_issue_page(7, title="Before")
+        self.issue_page()
+        self.add_issue_page(7, title="After")
+        self.assertIn("After", self.issue_page())
+
+    def test_the_address_of_a_pull_request_goes_to_its_review(self) -> None:
+        self.github.issue_pages[("acme/app", 7)] = {"__typename": "PullRequest", "number": 7, "repository": {"nameWithOwner": "acme/app"}}
+        status, _, headers = self.fetch("GET", "/issue/acme/app/7")
+        self.assertEqual((status, headers["Location"]), (302, "/review/acme/app/7"))
+
+    def test_one_that_cannot_be_read_says_why(self) -> None:
+        for status, reason, down in (
+            (404, "Could not resolve to an issue or pull request with the number of 7.", None),
+            (502, "gh: Bad Gateway &lt;x&gt; (HTTP 502)", "gh: Bad Gateway <x> (HTTP 502)"),
+        ):
+            with self.subTest(status):
+                self.github.down = down
+                found, page = self.get("/issue/acme/app/7")
+                self.assertEqual(found, status)
+                self.assertIn("The issue can’t be shown.", page)
+                self.assertIn(reason, page)
+                self.assertIn('<a href="/issue/acme/app/7">Try again</a>', page)
+                self.assertIn('href="https://github.com/acme/app/issues/7" target="_blank" rel="noopener">Read it on GitHub ↗</a>', page)
+                self.assertIn('href="/?view=issues"', page)
+
+    def test_another_site_cannot_make_it_ask_github_by_embedding_it(self) -> None:
+        self.add_issue_page(7)
+        embedded = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "image"}
+        self.assertEqual(self.get("/issue/acme/app/7", embedded)[0], 403)
+        self.assertEqual(self.get("/issue/acme/app/7", embedded | {"Sec-Fetch-Dest": "document"})[0], 200)
+
+    def links(self, page: str) -> dict[str, list[tuple[str, str, str]]]:
+        """Under each heading of what the issue names: the state, address and name of each link."""
+        found: dict[str, list[tuple[str, str, str]]] = {}
+        for heading, items in re.findall(r'<h2>([^<]+)</h2><ul class="links">(.*?)</ul>', page):
+            found[heading] = [
+                (state, address, re.sub("<[^>]+>", "", name))
+                for state, address, name in re.findall(r'aria-label="([^"]+)".*?<a href="([^"]+)">(.*?)</a></li>', items)
+            ]
+        return found

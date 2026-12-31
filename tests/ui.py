@@ -35,7 +35,7 @@ from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
-from .test_triage import actions_check, asking, check_run, repository, review, rollup
+from .test_triage import actions_check, asking, check_run, connection, linked, repository, review, rollup
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -887,6 +887,80 @@ class IssuesViewTests(UiCase):
             expect(page.locator(".issue .tip-target, .issue.tip-target")).to_have_count(0)
             page.locator("#tip-next").click()
         self.assertEqual(titles, ["Three views", "Most urgent first", "Find one quickly", "Narrow it down", "How fresh the data is", "More as you go"])
+
+
+class OneIssueTests(UiCase):
+    """The page of one issue, from the list and back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(7, "ready-for-human", title="Fix it")
+        self.add_issue_page(7, title="Fix it", bodyHTML='<p>See <a href="/acme/app/wiki">the wiki</a></p>', closedByPullRequestsReferences=connection(linked(7, kind="pull")), comments=connection(
+            {"author": user("ci", "Bot"), "bodyHTML": "<p>Built</p>", "createdAt": "2026-12-02T10:00:00Z", "url": "https://github.com/acme/app/issues/7#issuecomment-1"},
+        ))
+        self.origin.git("switch", "-q", "-c", "feature")
+        head = self.origin.commit({"app.py": "new\n"})
+        self.origin.open_pull(7, head)
+        self.origin.git("switch", "-q", "main")
+        self.add_pull(7, head)
+        self.github.converse(7, "ci", "Built", is_bot=True)
+        self.refresh()
+
+    def test_a_title_opens_it_and_going_back_returns_to_the_list_as_left(self) -> None:
+        page = self.open("/?view=issues&repo=acme%2Fapp")
+        page.locator("#q").fill("fix")
+        page.locator(".issue .title").click()
+        expect(page.locator("#header h1")).to_have_text("Fix it")
+        self.assertEqual(len(page.context.pages), 1)
+        page.get_by_role("link", name="← Issues").click()
+        expect(page.locator("#q")).to_have_value("fix")
+        for kept in ("view=issues", "repo=acme%2Fapp", "q=fix"):
+            self.assertIn(kept, page.url)
+
+    def test_by_way_of_its_pull_request_too(self) -> None:
+        page = self.open("/?view=issues&repo=acme%2Fapp")
+        page.locator(".issue .title").click()
+        page.get_by_role("link", name="#7 Work 7").click()
+        back = page.locator("#header .back")
+        expect(page.locator("#header h1")).to_contain_text("Add feature")
+        expect(back).to_have_attribute("href", "/?view=issues&repo=acme%2Fapp")
+        page.go_back()
+        expect(page.locator("#header .back")).to_have_attribute("href", "/?view=issues&repo=acme%2Fapp")
+
+    def test_labels_have_their_colours_though_no_inline_style_is_allowed(self) -> None:
+        self.add_issue_page(8, labels={"nodes": [{"name": "bug", "color": "d73a4a"}]})
+        page = self.open("about:blank")
+        errors: list[str] = []
+        page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+        page.goto("/issue/acme/app/8")
+        self.assertEqual(page.locator(".label").evaluate("(label) => getComputedStyle(label, '::before').backgroundColor"), "rgb(215, 58, 74)")
+        self.assertEqual(errors, [])
+
+    def test_opened_by_itself_it_goes_back_to_the_issues(self) -> None:
+        page = self.open("/issue/acme/app/7")
+        expect(page.locator("#header .back")).to_have_attribute("href", "/?view=issues")
+
+    def test_bots_hidden_here_are_hidden_in_reviews_too(self) -> None:
+        page = self.open("/issue/acme/app/7")
+        comment = page.locator(".by-bot")
+        expect(comment).to_be_visible()
+        page.locator("#toggle-bots").click()
+        expect(comment).to_be_hidden()
+        page.goto("/review/acme/app/7")
+        expect(page.locator("#toggle-bots")).to_have_text("Show 1 from a bot", use_inner_text=True)
+        expect(comment).to_be_hidden()
+        page.locator("#toggle-bots").click()
+        expect(comment).to_be_visible()
+        page.goto("/issue/acme/app/7")
+        expect(comment).to_be_visible()
+
+    def test_its_links_open_github_in_a_new_tab(self) -> None:
+        page = self.open("/issue/acme/app/7")
+        page.context.route("https://github.com/**", lambda route: route.fulfill(body="GitHub", content_type="text/html"))
+        with page.context.expect_page() as opened:
+            page.get_by_role("link", name="the wiki").click()
+        self.assertEqual(opened.value.url, "https://github.com/acme/app/wiki")
+        self.assertIn("/issue/acme/app/7", page.url)
 
 
 class FilterTests(UiCase, MergeCase):
