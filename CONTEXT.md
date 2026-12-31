@@ -1,15 +1,15 @@
 # gh-tracker
 
-Shows one person the open GitHub pull requests that need their attention, and lets them act on them.
+Shows one person the open GitHub pull requests and issues that need their attention, and lets them act on them.
 
 ## Language
 
 **Needs you**:
-A pull request in a section that asks something of you, such as Review requested or Checks failing. One that is waiting on others, a draft or snoozed doesn't.
+A pull request or an issue in a section that asks something of you, such as Review requested or Checks failing. One that is waiting on others, a draft or snoozed doesn't.
 _Avoid_: Pending, actionable
 
 **Newly needs you**:
-A pull request that started to **need you**, or that already did and got a comment waiting for you, a review or a review request, or whose checks now fail or that became ready to merge. More commits alone don't count.
+A pull request or an issue that started to **need you**, or that already did and got a comment waiting for you. So is a pull request that got a review or a review request, whose checks now fail or that became ready to merge, and an issue that is no longer **blocked**. More commits alone don't count.
 _Avoid_: Updated, unread
 
 **Stack**:
@@ -19,3 +19,19 @@ _Avoid_: Chain, train
 **Registered stack**:
 A **stack** that GitHub itself knows as one, and merges in one operation. gh-tracker works out the others from the branches, and registers one when you merge it.
 _Avoid_: GitHub stack, native stack
+
+**Your repository**:
+One you administer on GitHub. Every open issue there is on the page. Elsewhere, only the issues that involve you are.
+_Avoid_: Owned repository, watched repository
+
+**Triage label**:
+The label that says who an issue waits for: `needs-triage`, `needs-info`, `ready-for-human`, `ready-for-agent`, `wontfix` or `delayed`. An issue without one hasn't been triaged.
+_Avoid_: Status, state
+
+**Blocked**:
+An issue that GitHub says another open issue blocks. A pull request that can't be merged isn't called that.
+_Avoid_: Stuck, on hold
+
+**Parent issue**:
+An issue with sub-issues on GitHub. While one of them is open, it is only the header of their group.
+_Avoid_: Epic, spec
