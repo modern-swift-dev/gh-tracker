@@ -83,6 +83,15 @@ class IssueDetails:
 
 
 @dataclass(frozen=True)
+class RepositoryLabel:
+    """A label that a repository has, to pick from."""
+
+    name: str
+    color: str
+    description: str  # Empty without one.
+
+
+@dataclass(frozen=True)
 class IsPullRequest:
     """The number is a pull request's, not an issue's."""
 
@@ -116,6 +125,26 @@ def read_triage_labels(gh: Gh, repo: str) -> dict[TriageLabel, Label]:
         data, _ = gh.graphql("triage-labels.graphql", "-f", f"owner={owner}", "-f", f"name={name}")
         repository = data["repository"]
         return parse_triage_labels(repository) if repository["viewerPermission"] in _TRIAGE_OR_MORE else {}
+    except UNREADABLE as error:
+        raise unreadable(error) from error
+
+
+def read_labels(gh: Gh, repo: str) -> tuple[RepositoryLabel, ...]:
+    """Every label a repository has, by name; none when you may not label issues there. Raises FetchError."""
+    owner, name = repo.split("/")
+    labels: list[RepositoryLabel] = []
+    cursor: tuple[str, ...] = ()
+    try:
+        while True:
+            data, _ = gh.graphql("labels.graphql", "-f", f"owner={owner}", "-f", f"name={name}", *cursor)
+            repository = data["repository"]
+            if repository["viewerPermission"] not in _TRIAGE_OR_MORE:
+                return ()
+            page = repository["labels"]
+            labels += [RepositoryLabel(node["name"], node["color"], node["description"] or "") for node in page["nodes"] if node]
+            if not page["pageInfo"]["hasNextPage"]:
+                return tuple(labels)
+            cursor = ("-f", f"endCursor={page['pageInfo']['endCursor']}")
     except UNREADABLE as error:
         raise unreadable(error) from error
 

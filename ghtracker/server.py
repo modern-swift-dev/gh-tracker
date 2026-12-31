@@ -33,7 +33,7 @@ from .drafts import DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, edit_
 from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
-from .github.issue import IsPullRequest, read_issue, read_triage_labels
+from .github.issue import IsPullRequest, read_issue, read_labels, read_triage_labels
 from .github.issue_writes import CloseReason, IssueWrites
 from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues, parse_repositories
 from .github.merging import Merging
@@ -82,7 +82,7 @@ _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "labels.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -402,6 +402,16 @@ def _has_new_issue(app: App) -> bool:
         return False
 
 
+def _triage_labels(gh: Gh, repo: str) -> list[dict[str, str]]:
+    """For the list's bar. Raises FetchError."""
+    return [{"value": label.value, "name": found.name} for label, found in read_triage_labels(gh, repo).items()]
+
+
+def _labels(gh: Gh, repo: str) -> list[dict[str, str]]:
+    """All of them, for the picker. Raises FetchError."""
+    return [{"name": label.name, "color": label.color, "description": label.description} for label in read_labels(gh, repo)]
+
+
 def _offered_repositories(store: Store, viewer: str, kept: str) -> list[str]:
     """Those a new issue is offered for: yours, also without an open issue, any other with an issue on the page, and the
     one `kept` with an issue you started, if any, as it was saved."""
@@ -429,6 +439,15 @@ def _edited(value: object) -> Edited:
 def _edit(value: str, about: Edited) -> Edit | None:
     """As the forms of an issue's page send one: empty, or JSON. Raises ValueError, KeyError or TypeError when it isn't one."""
     return edit_from(json.loads(value), about) if value else None
+
+
+def _names(value: object) -> tuple[str, ...]:
+    """Those of labels, as a page sends them. Raises TypeError or ValueError when they aren't."""
+    if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
+        raise TypeError(value)
+    if "" in value:  # No label is called that, and the address to remove it is the one that removes them all.
+        raise ValueError(value)
+    return tuple(value)
 
 
 def _view_drafts(all_drafts: Sequence[ItemDrafts], kind: DraftKind, listed: Sequence[str]) -> tuple[dict[str, ItemDrafts], tuple[ItemDrafts, ...]]:
@@ -507,7 +526,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if url.path == "/status":
                 self._status()
             elif url.path == "/triage-labels":
-                self._triage_labels(parse_qs(url.query).get("repo", [""])[0])
+                self._labels_of(parse_qs(url.query).get("repo", [""])[0], _triage_labels)
+            elif url.path == "/labels":
+                self._labels_of(parse_qs(url.query).get("repo", [""])[0], _labels)
             elif url.path == "/":
                 if self._cache_ready():
                     self._serve_page(PageQuery.parse(url.query))
@@ -633,8 +654,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             picked = next((name for name in repositories if name.lower() == picked.lower()), "")
             self._page_of_github(HTTPStatus.OK, render_new_issue_page(app.token, repositories, picked, written, drafts_problem))
 
-        def _triage_labels(self, repo: str) -> None:
-            """Those you can put on issues of a repository, for the list's bar and the form for a new issue."""
+        def _labels_of(self, repo: str, read: Callable[[Gh, str], list[dict[str, str]]]) -> None:
+            """Those you can put on issues of a repository, as `read` gives them."""
             # Each time asks GitHub: only for gh-tracker's own pages.
             if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
@@ -642,11 +663,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
             else:
                 try:
-                    labels = read_triage_labels(app.store.gh, repo)
+                    labels = read(app.store.gh, repo)
                 except FetchError as error:
                     self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
                 else:
-                    self._json(HTTPStatus.OK, {"labels": [{"value": label.value, "name": found.name} for label, found in labels.items()]})
+                    self._json(HTTPStatus.OK, {"labels": labels})
 
         def _page_of_github(self, status: HTTPStatus, html: str) -> None:
             """A page that shows what GitHub rendered: only gh-tracker's own scripts run there, and images only come from
@@ -799,6 +820,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._change, partial(app.issues.reopen, key))
                 case "triage":
                     return partial(self._change, partial(app.issues.set_triage_label, key, TriageLabel(request["label"])))
+                case "labels":
+                    return partial(self._change, partial(app.issues.change_labels, key, _names(request["add"]), _names(request["remove"])))
                 case "assign":
                     return partial(self._change, partial(app.issues.assign_yourself, key, request["assigned"] is True))
                 case _:
@@ -809,7 +832,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             try:
                 request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
                 issue, was = _new_issue(str(request["body"])), [_new_issue(text) for text in _was(request)]
-                label = None if part == "text" or request["label"] is None else TriageLabel(request["label"])
+                labels = () if part == "text" else _names(request["labels"])
             except (ValueError, KeyError, TypeError):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 return
@@ -821,7 +844,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._change(partial(app.issues.save_new_issue, issue, was))
                     return
                 try:
-                    created = app.issues.create(issue, was, label)
+                    created = app.issues.create(issue, was, labels)
                 except NotSent as error:
                     self._json(HTTPStatus.CONFLICT, {"error": error.reason})
                 else:

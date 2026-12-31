@@ -1,0 +1,10 @@
+# Every label of one repository, by name, for the picker of an issue's page and of the form for a new one.
+query($owner: String!, $name: String!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    viewerPermission
+    labels(first: 100, after: $endCursor, orderBy: {field: NAME, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { name color description }
+    }
+  }
+}

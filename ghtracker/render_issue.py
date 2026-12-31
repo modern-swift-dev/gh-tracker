@@ -69,15 +69,16 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
 {_answer(issue, drafts.texts.get(GENERAL_COMMENT, ""))}
   </main>
   <aside class="about" aria-label="About the issue">
-    <section><h2>Labels</h2>{f'<p class="tags">{"".join(map(_label, issue.labels))}</p>' if issue.labels else '<p class="none">No labels.</p>'}{_triage_menu(issue)}{_refusal("triage")}</section>
+    <section><h2>Labels</h2>{f'<p class="tags">{"".join(map(_label, issue.labels))}</p>' if issue.labels else '<p class="none">No labels.</p>'}{_labels_button(issue)}{_refusal("labels")}</section>
     <section><h2>Assignees</h2>{f'<p class="tags">{assignees}</p>' if assignees else '<p class="none">Nobody is assigned.</p>'}{_assign_button(issue)}{_refusal("assign")}</section>
     {links}
   </aside>
 </div>
 {run_menu(Target.ISSUE, controls.actions, controls.agents, controls.default_agent)}
+{_label_picker(applies=True)}
 <div class="toast" id="toast" role="status" hidden></div>"""
     return _page(
-        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "issue.js"),
+        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "labels.js", "issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(controls.token)}">', header_attrs=f' data-url="{escape(issue.url)}" data-ref="{escape(name)}"',
     )
 
@@ -167,16 +168,22 @@ def _refusal(of: str) -> str:
     return f'<div class="refusal" role="alert" data-of="{of}" hidden></div>'
 
 
-def _triage_menu(issue: IssueDetails) -> str:
-    """Sets the triage label: nothing when GitHub doesn't let you, or the repository has none of them."""
-    if not issue.can_label or not issue.triage_labels:
+def _labels_button(issue: IssueDetails) -> str:
+    """Opens the picker: nothing when GitHub doesn't let you label it."""
+    if not issue.can_label:
         return ""
-    current = TriageLabel.of(issue.labels)
-    none = "" if current else '<option value="" selected disabled>No triage label</option>'
-    options = "".join(
-        f'<option value="{label.value}"{" selected" if label is current else ""}>{escape(found.name)}</option>' for label, found in issue.triage_labels.items()
-    )
-    return f'<p><select class="triage" aria-label="Triage label" autocomplete="off">{none}{options}</select></p>'
+    return '<p><button type="button" class="action labels-edit" popovertarget="label-menu">Edit labels</button></p>'
+
+
+def _label_picker(*, applies: bool) -> str:
+    """What labels.js fills with a repository's labels. With `applies`, your ticks are sent with a button; otherwise each
+    counts at once."""
+    button = '\n  <button type="button" class="label-apply" disabled>Apply</button>' if applies else ""
+    return f"""<div class="menu pick-menu labels-menu" id="label-menu" popover role="dialog" aria-label="Labels">
+  <input type="text" aria-label="Filter labels" placeholder="Filter labels" autocomplete="off" spellcheck="false" autofocus>
+  <p class="none" role="status"></p>
+  <div class="pick-list"></div>{button}
+</div>"""
 
 
 def _assign_button(issue: IssueDetails) -> str:
@@ -192,26 +199,27 @@ def render_new_issue_page(token: str, repositories: list[str], picked: str, writ
     yet, and `drafts_problem` why it can't be read, if it can't. new-issue.js reads the labels of the repository."""
     choose = "" if picked else '<option value="" selected disabled>Choose a repository</option>'
     options = "".join(f'<option value="{escape(name)}"{" selected" if name == picked else ""}>{escape(name)}</option>' for name in repositories)
-    # The label to pick once they are read.
-    label = (written.label.value if written.label else "") if written else TriageLabel.NEEDS_TRIAGE.value
+    # The labels to tick among those of the repository, once they are read.
+    labels = written.labels if written else (TriageLabel.NEEDS_TRIAGE.value,)
     title, body = (written.title, written.body) if written else ("", "")
     unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t created can’t be read, and nothing you write here is saved.</strong> Repair or delete the file, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
     none = "" if repositories else '<p class="none">No repository to choose yet: your issues haven’t been fetched, or you have none.</p>'
     # A line break right after the tag isn't part of the text, so that one that starts it is.
     content = f"""<main class="new-issue">{unreadable}
-<form id="new-issue" autocomplete="off" data-label="{escape(label)}">
+<form id="new-issue" autocomplete="off" data-labels="{escape(json.dumps(labels))}">
 <label class="field">Repository <select name="repository">{choose}{options}</select></label>{none}
 <label class="field">Title <input name="title" type="text" value="{escape(title)}"></label>
 <label class="field">Description <textarea name="description" rows="12" placeholder="Describe the issue, in Markdown">\n{escape(body)}</textarea></label>
 <p class="saved" role="status"></p>
-<label class="field">Triage label <select name="label" disabled><option value="">No triage label</option></select></label>
+<div class="field labels-field">Labels<div class="labels-row"><button type="button" class="action labels-edit" popovertarget="label-menu" disabled>Choose labels</button></div></div>
 <p class="none labels-status" role="status" hidden></p>
 <div class="refusal" role="alert" hidden></div>
 <p class="buttons"><button type="button" class="button discard">Discard</button><button type="button" class="button primary create">Create issue</button></p>
 </form>
-</main>"""
+</main>
+{_label_picker(applies=False)}"""
     return _page(
-        "New issue", '<div class="heading"><h1>New issue</h1></div>', content, scripts=("requests.js", "reading.js", "composing.js", "new-issue.js"),
+        "New issue", '<div class="heading"><h1>New issue</h1></div>', content, scripts=("requests.js", "reading.js", "composing.js", "labels.js", "new-issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(token)}">',
     )
 

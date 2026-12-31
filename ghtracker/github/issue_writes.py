@@ -4,7 +4,7 @@ was then read again and put in the list. None of it is news to you."""
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -14,7 +14,7 @@ from urllib.parse import quote
 from ..drafts import Edit, Edited, Field, Wording, same_text
 from ..issues import TriageLabel
 from .command import UNREADABLE, FetchError, Gh, unreadable
-from .issue import IssueDetails, IsPullRequest, read_issue, read_triage_labels
+from .issue import IssueDetails, IsPullRequest, read_issue, read_labels
 from .issues import IssueRead, putting, read_one
 from .posting import NotDone, Poster, Refused, Unanswered, find_said, look_for, newly_said, reading_after, same_words
 from .store import Store
@@ -28,10 +28,10 @@ class CloseReason(Enum):
 
 
 class NoSuchLabel(Exception):
-    """The repository doesn't have it: nothing was done."""
+    """The repository doesn't have them: nothing was done."""
 
-    def __init__(self, label: TriageLabel) -> None:
-        super().__init__(f"This repository has no {label.value} label.")
+    def __init__(self, *names: str) -> None:
+        super().__init__(f"This repository has no {' and '.join(names)} label{'s' if len(names) > 1 else ''}.")
 
 
 class CantEdit(Exception):
@@ -63,6 +63,14 @@ class LabelsKept(Exception):
     kept: dict[str, NotDone]  # Why, by name.
 
 
+@dataclass
+class LabelsUnchanged(Exception):
+    """What was asked about these labels isn't done, as far as can be told. The rest is."""
+
+    not_added: dict[str, NotDone]  # Why, by name.
+    not_removed: dict[str, NotDone]
+
+
 class NotAssigned(Exception):
     """GitHub took the request and left the assignees as they were."""
 
@@ -86,14 +94,9 @@ class IssueWrites:
         self._acted: set[str] = set()  # The ids of those something was done to here: they're on the list once open.
         self._commented: set[str] = set()  # And of those you commented on here, which a search can take a while to say.
 
-    def create(self, repo: str, title: str, body: str, label: TriageLabel | None) -> int:
+    def create(self, repo: str, title: str, body: str, labels: Sequence[str]) -> int:
         """Returns its number. Creates no label: raises NoSuchLabel."""
-        names = []
-        if label:
-            found = read_triage_labels(self._gh, repo)
-            if label not in found:
-                raise NoSuchLabel(label)
-            names = [found[label].name]
+        names = _spelled(labels, self._labels_of(repo)) if labels else []
         before = {issue.id for issue in self._latest(repo)}
 
         def is_it(issue: _Opened) -> bool:
@@ -153,25 +156,34 @@ class IssueWrites:
         NoSuchLabel. Raises LabelsKept when it was added and others stayed."""
         found = self._details(repo, number)
         if label not in found.triage_labels:
-            raise NoSuchLabel(label)
+            raise NoSuchLabel(label.value)
         name = found.triage_labels[label].name
-        kept: dict[str, NotDone] = {}
         with self._writing(repo, number) as (github, issue):
-            address = f"repos/{repo}/issues/{number}/labels"
-            try:
-                github.post(address, {"labels": [name]})  # It would create one that the repository hasn't.
-            except Unanswered:
-                look_for(self._gh, lambda: self._found_with_label(repo, number, name, True))
+            self._add_labels(github, repo, number, [name])
             self._acted.add(issue.id)
-            # Removed one by one: replacing the whole list would undo what somebody does to another label meanwhile.
-            for other in found.labels:
-                if TriageLabel.of((other,)) not in (None, label):
-                    try:
-                        self._remove_label(github, repo, number, other.name)
-                    except NotDone as error:
-                        kept[other.name] = error
+            others = [other.name for other in found.labels if TriageLabel.of((other,)) not in (None, label)]
+            kept = self._remove_labels(github, repo, number, others)
         if kept:
             raise LabelsKept(name, kept)
+
+    def change_labels(self, repo: str, number: int, add: Sequence[str], remove: Sequence[str]) -> None:
+        """Adds and removes those, by name in whichever capitals, and leaves the other labels. Creates none: raises
+        NoSuchLabel, and changes nothing, when the repository hasn't one to add. Raises LabelsUnchanged."""
+        own = self._labels_of(repo)
+        added = _spelled(add, own)
+        removed = list(dict.fromkeys(own.get(name.lower(), name) for name in remove))
+        not_added: dict[str, NotDone] = {}
+        with self._writing(repo, number) as (github, issue):
+            if added:
+                try:
+                    self._add_labels(github, repo, number, added)
+                except NotDone as error:
+                    not_added = dict.fromkeys(added, error)
+            not_removed = self._remove_labels(github, repo, number, removed)
+            if len(not_added) < len(added) or len(not_removed) < len(removed):
+                self._acted.add(issue.id)
+        if not_added or not_removed:
+            raise LabelsUnchanged(not_added, not_removed)
 
     def assign_yourself(self, repo: str, number: int, assigned: bool) -> None:
         """Adds you to its assignees, or removes you. Raises NotAssigned."""
@@ -198,12 +210,34 @@ class IssueWrites:
         except UNREADABLE as error:
             raise unreadable(error) from error
 
+    def _labels_of(self, repo: str) -> dict[str, str]:
+        """The names of the repository's labels, as it writes them, by their lower case. Raises FetchError."""
+        return {label.name.lower(): label.name for label in read_labels(self._gh, repo)}
+
+    def _add_labels(self, github: Poster, repo: str, number: int, names: list[str]) -> None:
+        """All at once. GitHub would create one that the repository hasn't. Raises NotDone."""
+        try:
+            github.post(f"repos/{repo}/issues/{number}/labels", {"labels": names})
+        except Unanswered:
+            look_for(self._gh, lambda: self._found_with_labels(repo, number, names, True))
+
+    def _remove_labels(self, github: Poster, repo: str, number: int, names: list[str]) -> dict[str, NotDone]:
+        """One by one: replacing the whole list would undo what somebody does to another label meanwhile. Returns why
+        each of those that stayed did."""
+        kept: dict[str, NotDone] = {}
+        for name in names:
+            try:
+                self._remove_label(github, repo, number, name)
+            except NotDone as error:
+                kept[name] = error
+        return kept
+
     def _remove_label(self, github: Poster, repo: str, number: int, name: str) -> None:
         """Raises NotDone."""
         try:
             github.post(f"repos/{repo}/issues/{number}/labels/{quote(name, safe='')}", {}, "DELETE")
         except Unanswered:
-            look_for(self._gh, lambda: self._found_with_label(repo, number, name, False))
+            look_for(self._gh, lambda: self._found_with_labels(repo, number, [name], False))
         except Refused as error:
             if error.status != HTTPStatus.NOT_FOUND:  # It was gone already.
                 raise
@@ -227,10 +261,11 @@ class IssueWrites:
         there = self._wording(repo, number, about)
         return there if there and all(same_text(there.fields[field], text) for field, text in texts.items()) else None
 
-    def _found_with_label(self, repo: str, number: int, name: str, there: bool) -> IssueDetails | None:
-        """The issue, when it has that label or, unless `there`, hasn't. Raises FetchError."""
+    def _found_with_labels(self, repo: str, number: int, names: list[str], there: bool) -> IssueDetails | None:
+        """The issue, when it has all of those labels or, unless `there`, none. Raises FetchError."""
         issue = self._details(repo, number)
-        return issue if (name in (label.name for label in issue.labels)) == there else None
+        on_it = {label.name.lower() for label in issue.labels}
+        return issue if all((name.lower() in on_it) == there for name in names) else None
 
     def _found_assigned(self, repo: str, number: int, login: str, assigned: bool) -> IssueDetails | None:
         """The issue, when that person is assigned to it or, unless `assigned`, isn't. Raises FetchError."""
@@ -278,3 +313,11 @@ class IssueWrites:
         except FetchError:
             return False
         return True
+
+
+def _spelled(names: Sequence[str], own: dict[str, str]) -> list[str]:
+    """Those as the repository writes them, each once; `own` are its labels by their lower case. Raises NoSuchLabel for
+    those it hasn't."""
+    if missing := [name for name in names if name.lower() not in own]:
+        raise NoSuchLabel(*missing)
+    return list(dict.fromkeys(own[name.lower()] for name in names))

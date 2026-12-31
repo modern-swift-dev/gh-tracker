@@ -6,6 +6,7 @@ import json
 import os
 import re
 import threading
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from html import unescape
 from pathlib import Path
@@ -1253,34 +1254,69 @@ class OfferedTests(AnswerCase):
         self.assertIn('<meta name="ght-token" content="secret">', self.get("/issue/acme/app/7")[1])
 
 
-class TriageOfferedTests(AnswerCase):
-    """What the page of an issue offers to decide who it waits for."""
+class LabelsOfferedTests(AnswerCase):
+    """What the page of an issue offers to label and assign it."""
 
-    def about(self, **node: Any) -> tuple[list[str], str | None]:
-        """What the triage menu offers, the selected one marked, and what the button says."""
+    def about(self, **node: Any) -> tuple[str | None, str | None]:
+        """What the buttons under its labels and its assignees say."""
         self.add_issue_page(7, **node)
         page = self.get("/issue/acme/app/7")[1]
-        menu = re.search(r'<select class="triage"[^>]*>(.*?)</select>', page)
-        options = [("*" if "selected" in more else "") + name for more, name in re.findall(r"<option([^>]*)>([^<]*)</option>", menu[1] if menu else "")]
-        button = re.search(r'<button type="button" class="button assign"[^>]*>([^<]*)</button>', page)
-        return options, button[1] if button else None
+        labels = re.search(r'<button type="button" class="action labels-edit"[^>]*>([^<]*)</button>', page)
+        assign = re.search(r'<button type="button" class="button assign"[^>]*>([^<]*)</button>', page)
+        return labels[1] if labels else None, assign[1] if assign else None
 
-    def test_every_triage_label_of_the_repository_and_none_set(self) -> None:
-        self.assertEqual(self.about(), (
-            ["*No triage label", "needs-triage", "delayed", "needs-info", "wontfix", "ready-for-human", "ready-for-agent"], "Assign to me",
-        ))
+    def test_its_labels_can_be_edited(self) -> None:
+        self.assertEqual(self.about(), ("Edit labels", "Assign to me"))
 
-    def test_only_those_it_has_as_it_writes_them_with_the_one_that_counts(self) -> None:
-        self.github.repository_labels["acme/app"] = ["Ready-For-Agent", "bug", "needs-info", "not-wontfix"]
-        labels = {"nodes": [{"name": name, "color": "0e8a16"} for name in ("Ready-For-Agent", "needs-info")]}
-        self.assertEqual(self.about(labels=labels, **assigned(ME, "alice")), (["*needs-info", "Ready-For-Agent"], "Unassign me"))
-
-    def test_no_menu_without_any_triage_label_there(self) -> None:
+    def test_also_in_a_repository_without_any_triage_label(self) -> None:
         self.github.repository_labels["acme/app"] = ["bug"]
-        self.assertEqual(self.about(), ([], "Assign to me"))
+        self.assertEqual(self.about(**assigned(ME, "alice")), ("Edit labels", "Unassign me"))
 
     def test_nothing_that_github_says_you_cannot_do(self) -> None:
-        self.assertEqual(self.about(viewerCanLabel=False, viewerCanAssign=False), ([], None))
+        self.assertEqual(self.about(viewerCanLabel=False, viewerCanAssign=False), (None, None))
+
+
+class LabelListTests(IssueCase):
+    """What the picker asks, to offer every label of a repository."""
+
+    def labels(self, repo: str = "acme/app") -> tuple[int, Any]:
+        status, body, _ = self.fetch("GET", f"/labels?repo={repo}")
+        return status, json.loads(body)
+
+    def test_each_by_name_with_its_colour_and_description(self) -> None:
+        self.github.repositories["acme/app"] = "TRIAGE"
+        self.github.repository_labels["acme/app"] = ["needs-info", "Bug", "area: sync"]
+        self.github.label_looks = {"Bug": ("d73a4a", "Something isn't working"), "area: sync": ("bfd4f2", "")}
+        self.assertEqual(self.labels(), (200, {"labels": [
+            {"name": "area: sync", "color": "bfd4f2", "description": ""},
+            {"name": "Bug", "color": "d73a4a", "description": "Something isn't working"},
+            {"name": "needs-info", "color": "0e8a16", "description": ""},
+        ]}))
+
+    def test_all_of_them_however_many(self) -> None:
+        self.github.repositories["acme/app"] = "ADMIN"
+        self.github.repository_labels["acme/app"] = [f"label {number:03}" for number in range(230)]
+        status, answer = self.labels()
+        names = [label["name"] for label in answer["labels"]]
+        self.assertEqual((status, len(names), names[0], names[100], names[229]), (200, 230, "label 000", "label 100", "label 229"))
+        self.assertEqual(self.github.label_lists, ["acme/app"] * 3)
+
+    def test_none_when_you_may_not_label_issues_there(self) -> None:
+        self.github.repositories["acme/app"] = "READ"
+        self.assertEqual(self.labels(), (200, {"labels": []}))
+
+    def test_why_when_they_cannot_be_read(self) -> None:
+        status, answer = self.labels("acme/gone")
+        self.assertEqual(status, 502)
+        self.assertIn("Could not resolve to a Repository with the name 'acme/gone'.", answer["error"])
+
+    def test_only_a_repository_can_be_asked_about(self) -> None:
+        for repo in ("", "acme", "acme/..", "acme/app/1"):
+            with self.subTest(repo):
+                self.assertEqual(self.labels(repo), (400, {"error": "Malformed request"}))
+
+    def test_another_site_cannot_make_it_ask_github(self) -> None:
+        self.assertEqual(self.fetch("GET", "/labels?repo=acme/app", {"Sec-Fetch-Site": "cross-site"})[0], 403)
 
 
 class TriageLabelsTests(IssueCase):
@@ -1419,6 +1455,98 @@ class TriageTests(TriageCase):
         self.assertEqual(self.triage("bug"), (400, {"error": "Malformed request"}))
 
 
+class ChangeLabelsTests(TriageCase):
+    """What Apply sends from an issue's page."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.repository_labels["acme/app"] = ["Docs", "Needs-Info", "area: sync", "bug", "needs-triage", "ready-for-human"]
+
+    def change(self, add: Sequence[str] = (), remove: Sequence[str] = ()) -> tuple[int, dict[str, Any]]:
+        return self.act("labels", 7, add=list(add), remove=list(remove))
+
+    def test_those_added_go_at_once_and_those_removed_one_by_one(self) -> None:
+        self.assertEqual(self.change(["Docs", "area: sync"], ["bug", "ready-for-human"]), (200, {}))
+        self.assertEqual(self.labels(), ["Docs", "area: sync"])
+        self.assertEqual(self.sent(), ["labels", "DELETE labels/bug", "DELETE labels/ready-for-human"])
+        self.assertEqual(self.github.sent[0]["labels"], ["Docs", "area: sync"])
+
+    def test_what_somebody_else_changes_meanwhile_stays(self) -> None:
+        self.github.label_issue("acme/app", 7, "Docs")  # Added there since the page was read.
+        self.github.unlabel_issue("acme/app", 7, "bug")
+        self.assertEqual(self.change(["area: sync"]), (200, {}))
+        self.assertEqual(self.labels(), ["ready-for-human", "Docs", "area: sync"])
+
+    def test_names_are_sent_as_the_repository_writes_them(self) -> None:
+        self.assertEqual(self.change(["docs", "needs-info"], ["BUG"]), (200, {}))
+        self.assertEqual(self.github.sent[0]["labels"], ["Docs", "Needs-Info"])
+        self.assertEqual(self.labels(), ["ready-for-human", "Docs", "Needs-Info"])
+
+    def test_no_label_is_created(self) -> None:
+        self.assertEqual(self.change(["Docs", "gone", "old"], ["bug"]), (409, {"error": "This repository has no gone and old labels."}))
+        self.assertEqual((self.sent(), self.labels()), ([], ["ready-for-human", "bug"]))
+
+    def test_several_triage_labels_and_the_first_of_them_counts(self) -> None:
+        self.assertEqual(self.change(["needs-triage"]), (200, {}))
+        self.assertEqual(self.labels(), ["ready-for-human", "bug", "needs-triage"])
+        self.assertEqual(self.sections(), {"To triage": ["acme/app#7"]})
+
+    def test_it_says_which_labels_github_refused_and_why(self) -> None:
+        self.github.refusal = "Not allowed"
+        self.assertEqual(self.change(["Docs", "area: sync"]), (409, {"error": "GitHub refused to add Docs and area: sync: Not allowed"}))
+        self.assertEqual(self.labels(), ["ready-for-human", "bug"])
+
+    def test_what_github_takes_is_done_though_it_refuses_the_rest(self) -> None:
+        self.github.label_issue("acme/app", 7, "area: sync")
+        self.github.kept_labels = {"bug": "Not yours", "ready-for-human": "Forbidden"}
+        self.assertEqual(self.change(["Docs"], ["bug", "area: sync", "ready-for-human"]), (409, {"error": "GitHub refused to remove bug: Not yours GitHub refused to remove ready-for-human: Forbidden"}))
+        self.assertEqual(self.labels(), ["ready-for-human", "bug", "Docs"])
+
+    def test_a_lost_answer_counts_as_done_once_it_is_there(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"labels", "bug"}
+        self.assertEqual(self.change(["Docs", "area: sync"], ["bug"]), (200, {}))
+        self.assertEqual(self.labels(), ["ready-for-human", "Docs", "area: sync"])
+        self.assertEqual(self.sent(), ["labels", "DELETE labels/bug"])
+
+    def test_one_that_cannot_be_found_there_is_named_and_not_sent_again(self) -> None:
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"labels", "bug"}, False
+        self.assertEqual(self.change(["Docs"], ["bug", "ready-for-human"]), (409, {"error": "GitHub didn’t answer about adding Docs: look there before you try again. GitHub didn’t answer about removing bug: look there before you try again."}))
+        self.assertEqual((self.sent(), self.labels()), (["DELETE labels/ready-for-human"], ["bug"]))
+
+    def test_nothing_is_sent_when_the_labels_cannot_be_read(self) -> None:
+        self.github.unreadable = "/labels.graphql"
+        self.github.repositories.pop("acme/app")
+        status, answer = self.change(["Docs"])
+        self.assertEqual((status, self.sent()), (409, []))
+        self.assertIn("GitHub can’t be reached", answer["error"])
+
+    def test_they_are_not_changed_twice_at_the_same_time(self) -> None:
+        sending, may_answer = threading.Event(), threading.Event()
+        self.addCleanup(may_answer.set)
+
+        def hold() -> None:
+            self.github.on_write = lambda: None
+            sending.set()
+            may_answer.wait(30)
+
+        self.github.on_write = hold
+        first: list[tuple[int, dict[str, Any]]] = []
+        thread = threading.Thread(target=lambda: first.append(self.change(["Docs"])))
+        thread.start()
+        self.assertTrue(sending.wait(30))
+        self.assertEqual(self.change(["area: sync"]), (409, {"error": BEING_SENT}))
+        may_answer.set()
+        thread.join(30)
+        self.assertEqual(first, [(200, {})])
+
+    def test_a_malformed_request(self) -> None:
+        requests: list[dict[str, Any]] = [{"add": "Docs", "remove": []}, {"add": [1], "remove": []}, {"add": [], "remove": [""]}, {"add": []}]
+        for request in requests:
+            with self.subTest(request=request):
+                self.assertEqual(self.act("labels", 7, **request), (400, {"error": "Malformed request"}))
+        self.assertEqual(self.sent(), [])
+
+
 class AssignTests(TriageCase):
     def assignees(self) -> list[str]:
         return [assignee["login"] for assignee in self.github.issue_pages[("acme/app", 7)]["assignees"]["nodes"]]
@@ -1495,6 +1623,11 @@ class SnoozedChangeTests(AnswerCase, SnoozeCase):
         since = {"title": "Issue 8", "body": "What is wrong"}
         edit = json.dumps({"title": "Issue 8", "body": f"@{ME} look", "since": since})
         self.assertEqual(self.act("save", 8, comment=None, body=edit, was=[""], title="Issue 8"), (200, {}))
+        self.assertEqual(self.later(), "Snoozed")
+
+    def test_labels_changed_at_once(self) -> None:
+        self.mine(8, "needs-triage")
+        self.assertEqual(self.act("labels", 8, add=["ready-for-human"], remove=["needs-triage"]), (200, {}))
         self.assertEqual(self.later(), "Snoozed")
 
     def test_assigning_it_to_you(self) -> None:
@@ -1878,9 +2011,9 @@ class ReadAgainTests(AnswerCase):
 UNFOUND_ISSUE = "GitHub didn’t answer, and the issue can’t be found there. It may be there all the same: look there before you create it again."
 
 
-def written(repository: str = "acme/app", title: str = "It breaks", description: str = "When I click.", label: str | None = None) -> str:
+def written(repository: str = "acme/app", title: str = "It breaks", description: str = "When I click.", labels: Sequence[str] = ()) -> str:
     """A new issue, as its form saves it."""
-    return json.dumps({"repository": repository, "title": title, "description": description, "label": label})
+    return json.dumps({"repository": repository, "title": title, "description": description, "labels": list(labels)})
 
 
 class NewIssueCase(IssueCase):
@@ -1899,26 +2032,26 @@ class NewIssueCase(IssueCase):
         self.assertEqual(status, 200, page)
         return page
 
-    def filled(self, query: str = "") -> tuple[list[str], str, str, str]:
-        """What the form offers, the picked repository marked, then its title, description and the label it wants."""
+    def filled(self, query: str = "") -> tuple[list[str], str, str, list[str]]:
+        """What the form offers, the picked repository marked, then its title, description and the labels it wants."""
         page = self.form(query)
         menu = page.split('<select name="repository"', 1)[1].split("</select>")[0]
         offered = [("*" if "selected" in more else "") + name for more, name in re.findall(r'<option value="[^"]+"([^>]*)>([^<]*)</option>', menu)]
         title = re.findall(r'<input name="title"[^>]*value="([^"]*)"', page)[0]
         description = page.split('<textarea name="description"', 1)[1].split(">\n", 1)[1].split("</textarea>")[0]
-        label = re.findall(r'<form id="new-issue"[^>]*data-label="([^"]*)"', page)[0]
-        return offered, unescape(title), unescape(description), label
+        labels = re.findall(r'<form id="new-issue"[^>]*data-labels="([^"]*)"', page)[0]
+        return offered, unescape(title), unescape(description), json.loads(unescape(labels))
 
     def save(self, text: str, was: str = "") -> tuple[int, dict[str, Any]]:
         return self.post("/new-issue/text", {"body": text, "was": [was]})
 
-    def create(self, text: str | None = None, was: str = "", label: str | None = None) -> tuple[int, dict[str, Any]]:
-        return self.post("/new-issue/create", {"body": written() if text is None else text, "was": [was], "label": label})
+    def create(self, text: str | None = None, was: str = "", labels: Sequence[str] = ()) -> tuple[int, dict[str, Any]]:
+        return self.post("/new-issue/create", {"body": written() if text is None else text, "was": [was], "labels": list(labels)})
 
 
 class NewIssueFormTests(NewIssueCase):
     def test_it_offers_your_repositories_and_those_with_an_issue_on_the_page(self) -> None:
-        self.assertEqual(self.filled(), (["acme/app", "acme/empty", "other/tool"], "", "", "needs-triage"))
+        self.assertEqual(self.filled(), (["acme/app", "acme/empty", "other/tool"], "", "", ["needs-triage"]))
 
     def test_the_one_in_the_address_is_picked(self) -> None:
         self.assertEqual(self.filled("?repo=Acme%2FEmpty")[0], ["acme/app", "*acme/empty", "other/tool"])
@@ -1937,19 +2070,26 @@ class NewIssueFormTests(NewIssueCase):
 
     def test_what_you_wrote_is_kept_after_a_restart_and_the_list_offers_to_go_on(self) -> None:
         before = self.app.store.stamp
-        self.assertEqual(self.save(written("other/tool", 'A "quoted" <title>', "\nLines & more", "delayed")), (200, {}))
+        self.assertEqual(self.save(written("other/tool", 'A "quoted" <title>', "\nLines & more", ["delayed", 'a <b> "c"'])), (200, {}))
         self.assertNotEqual(self.app.store.stamp, before)  # Other tabs reload.
         self.serve()
         self.assertEqual(
             self.filled("?repo=acme%2Fapp"),
-            (["acme/app", "acme/empty", "*other/tool"], 'A "quoted" <title>', "\nLines & more", "delayed"),
+            (["acme/app", "acme/empty", "*other/tool"], 'A "quoted" <title>', "\nLines & more", ["delayed", 'a <b> "c"']),
         )
-        self.assertEqual(json.loads(self.draft.read_text()), {"repository": "other/tool", "title": 'A "quoted" <title>', "description": "\nLines & more", "label": "delayed"})
+        self.assertEqual(json.loads(self.draft.read_text()), {"repository": "other/tool", "title": 'A "quoted" <title>', "description": "\nLines & more", "labels": ["delayed", 'a <b> "c"']})
         self.assertIn(">Continue your new issue</a>", self.get("/?view=issues")[1])
 
     def test_no_label_picked_stays_so(self) -> None:
         self.save(written())
-        self.assertEqual(self.filled()[3], "")
+        self.assertEqual(self.filled()[3], [])
+
+    def test_one_saved_with_a_single_label_is_still_read(self) -> None:
+        self.draft.parent.mkdir(parents=True, exist_ok=True)
+        for label, labels in (("delayed", ["delayed"]), (None, [])):
+            with self.subTest(label):
+                self.draft.write_text(json.dumps({"repository": "acme/app", "title": "Old", "description": "", "label": label}))
+                self.assertEqual(self.filled()[1:], ("Old", "", labels))
 
     def test_the_address_picks_the_repository_when_none_is_kept(self) -> None:
         self.save(written(""))
@@ -1989,11 +2129,11 @@ class NewIssueFormTests(NewIssueCase):
         self.assertIn(">New issue</a>", page)
 
     def test_a_malformed_request(self) -> None:
-        for text in ("x", written("acme/app/../x"), written(label="bug"), "[]"):
+        for text in ("x", written("acme/app/../x"), json.dumps({"repository": "acme/app", "title": "T", "description": "", "labels": "bug"}), "[]"):
             with self.subTest(text):
                 self.assertEqual(self.save(text), (400, {"error": "Malformed request"}))
-        self.assertEqual(self.post("/new-issue/create", {"body": written(), "was": [""], "label": "bug"})[0], 400)
-        self.assertEqual(self.fetch("POST", "/new-issue/create", body={"body": written(), "was": [""], "label": None})[0], 403)
+        self.assertEqual(self.post("/new-issue/create", {"body": written(), "was": [""], "labels": "bug"})[0], 400)
+        self.assertEqual(self.fetch("POST", "/new-issue/create", body={"body": written(), "was": [""], "labels": []})[0], 403)
         self.assertEqual(self.github.sent, [])
 
 
@@ -2007,13 +2147,18 @@ class CreateIssueTests(NewIssueCase):
 
     def test_it_is_created_forgotten_and_on_the_list(self) -> None:
         self.github.repository_labels["acme/empty"] = ["Ready-For-Agent"]
-        text = written("acme/empty", "It breaks", "When I **click**.", "needs-triage")
+        text = written("acme/empty", "It breaks", "When I **click**.", ["needs-triage"])
         self.save(text)
-        self.assertEqual(self.create(text, was=text, label="ready-for-agent"), (200, {"address": "/issue/acme/empty/1"}))
+        self.assertEqual(self.create(text, was=text, labels=["ready-for-agent"]), (200, {"address": "/issue/acme/empty/1"}))
         self.assertEqual(self.github.sent, [{"path": "repos/acme/empty/issues", "title": "It breaks", "body": "When I **click**.", "labels": ["Ready-For-Agent"]}])
         self.assertFalse(self.draft.exists())
         self.assertEqual(self.sections()["Ready for agents"], ["acme/empty#1"])
         self.assertIn("It breaks", self.get("/issue/acme/empty/1")[1])
+
+    def test_with_several_labels_as_the_repository_writes_them(self) -> None:
+        self.github.repository_labels["acme/app"] = ["Bug", "area: sync", "Needs-Triage"]
+        self.assertEqual(self.create(labels=["needs-triage", "bug", "area: sync"])[0], 200)
+        self.assertEqual(self.github.sent[0]["labels"], ["Needs-Triage", "Bug", "area: sync"])
 
     def test_without_a_label(self) -> None:
         self.assertEqual(self.create()[0], 200)
@@ -2032,7 +2177,8 @@ class CreateIssueTests(NewIssueCase):
 
     def test_no_label_is_created(self) -> None:
         self.github.repository_labels["acme/app"] = ["bug"]
-        self.assertEqual(self.create(label="needs-triage"), (409, {"error": "This repository has no needs-triage label."}))
+        self.assertEqual(self.create(labels=["needs-triage"]), (409, {"error": "This repository has no needs-triage label."}))
+        self.assertEqual(self.create(labels=["needs-triage", "BUG", "gone"]), (409, {"error": "This repository has no needs-triage and gone labels."}))
         self.assertEqual(self.github.sent, [])
 
     def test_a_refusal_says_why_and_keeps_everything(self) -> None:

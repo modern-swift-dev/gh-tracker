@@ -12,7 +12,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from .issues import TriageLabel
 from .model import Place, Side, Span
 from .unreadable import Unreadable, reason_of
 
@@ -118,16 +117,21 @@ class NewIssue:
     repo: str  # `owner/name`, or empty until you pick one.
     title: str
     body: str
-    label: TriageLabel | None
+    labels: tuple[str, ...]  # Their names. Those of another repository are kept, in case you go back to it.
 
 
 def new_issue_from(content: object) -> NewIssue | None:
     """As its file and its form have it. Raises ValueError, KeyError or TypeError when it isn't one."""
     if not isinstance(content, dict):
         raise TypeError(content)
-    label = content["label"]
+    if "labels" in content:
+        labels = content["labels"]
+    else:  # One saved when you could pick a single label.
+        labels = [] if content["label"] is None else [content["label"]]
+    if not isinstance(labels, list):
+        raise TypeError(labels)
     repo, title, body = (_text(content[name]) for name in ("repository", "title", "description"))
-    return NewIssue(repo, title, body, None if label is None else TriageLabel(label)) if title.strip() or body.strip() else None
+    return NewIssue(repo, title, body, tuple(map(_text, labels))) if title.strip() or body.strip() else None
 
 
 class Drafts:
@@ -175,8 +179,7 @@ class Drafts:
             if issue is None:
                 self._new_issue_path.unlink(missing_ok=True)
             else:
-                label = issue.label.value if issue.label else None
-                _write_json(self._new_issue_path, {"repository": issue.repo, "title": issue.title, "description": issue.body, "label": label})
+                _write_json(self._new_issue_path, {"repository": issue.repo, "title": issue.title, "description": issue.body, "labels": issue.labels})
             if (saved is None) != (issue is None):
                 self.on_changed()
             return True

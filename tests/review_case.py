@@ -171,6 +171,8 @@ class GitHub(Gh):
         self.refused_state: str | None = None  # Why it refuses to close or reopen an issue, if it does.
         self.repository_labels: dict[str, list[str]] = {}  # Those of one, when it hasn't every triage label.
         self.kept_labels: dict[str, str] = {}  # Why it refuses to remove one from an issue, by name.
+        self.label_looks: dict[str, tuple[str, str | None]] = {}  # The colour and description of a label, when not the usual ones.
+        self.label_lists: list[str] = []  # The repositories asked for all their labels, once per page.
         self.ignores_assignees = False  # As it silently does with an assignment you may not make.
         self.opened: dict[str, list[dict[str, Any]]] = {}  # Your latest issues in each, newest first, as queries/opened.graphql reads them.
         self._issues_lock = threading.Lock()  # Pages are read at the same time.
@@ -195,6 +197,8 @@ class GitHub(Gh):
         variables["query"] = next(path.name for path in (ROOT / "queries").iterdir() if path.read_text() == variables["query"])
         if self.unreadable and variables["query"].endswith(self.unreadable):
             raise FetchError("gh: Bad Gateway (HTTP 502)")
+        if variables["query"] == "labels.graphql":
+            return self._labels(f"{variables['owner']}/{variables['name']}", int(variables.get("endCursor", "0")))
         if variables["query"].endswith("triage-labels.graphql"):
             return self._repository_triage_labels(f"{variables['owner']}/{variables['name']}")
         if variables["query"].endswith("issue.graphql"):
@@ -285,6 +289,17 @@ class GitHub(Gh):
             reason = f"Could not resolve to a Repository with the name '{repo}'."
             raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "path": ["repository"], "message": reason}]}).encode())
         return _answer({"repository": {"viewerPermission": self.repositories[repo]} | self._triage_labels(repo)})
+
+    def _labels(self, repo: str, start: int) -> bytes:
+        """A page of 100, by name."""
+        self.label_lists.append(repo)
+        if repo not in self.repositories:
+            reason = f"Could not resolve to a Repository with the name '{repo}'."
+            raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "path": ["repository"], "message": reason}]}).encode())
+        names = sorted(self.repository_labels.get(repo, [label.value for label in TriageLabel]), key=str.lower)
+        nodes = [dict(zip(("name", "color", "description"), (name, *self.label_looks.get(name, ("0e8a16", None))))) for name in names[start : start + 100]]
+        page = {"hasNextPage": start + 100 < len(names), "endCursor": str(start + 100)}
+        return _answer({"repository": {"viewerPermission": self.repositories[repo], "labels": {"pageInfo": page, "nodes": nodes}}})
 
     def _triage_labels(self, repo: str) -> dict[str, Any]:
         """The repository's labels that each search of queries/issue.graphql finds: whatever the capitals, and more than
@@ -389,7 +404,7 @@ class GitHub(Gh):
     def label_issue(self, repo: str, number: int, name: str) -> None:
         for node in self._copies(repo, number):
             if name not in (label["name"] for label in node["labels"]["nodes"]):
-                node["labels"] = {"nodes": [*node["labels"]["nodes"], {"name": name, "color": "0e8a16"}]}
+                node["labels"] = {"nodes": [*node["labels"]["nodes"], {"name": name, "color": self.label_looks.get(name, ("0e8a16", None))[0]}]}
 
     def unlabel_issue(self, repo: str, number: int, name: str) -> None:
         for node in self._copies(repo, number):

@@ -158,28 +158,46 @@
   runs.setUp({ buttons: document.querySelectorAll("#header .run"), ask: server.change, started: () => setTimeout(show, 6000, "#runs") });
 
   // All that changes the issue on GitHub. While one of them is sent, none can be used.
-  const controls = () => [...document.querySelectorAll(".about .triage, .about .assign, #answer [type=submit]")];
+  const controls = () => [...document.querySelectorAll(".about .labels-edit, .about .assign, #answer [type=submit]")];
   const showIssue = () => show("#header .heading", "#thread", ".about", "#answer .buttons");
 
-  // The triage label and who is assigned. Their column is replaced once it changed, so it is listened to from above.
-  const change = async (control, part, body) => {
+  // Its labels and who is assigned. Their column is replaced once it changed, so it is listened to from above.
+  const change = async (control, part, body, pending) => {
     const locked = controls();
     if (locked.some((other) => other.disabled)) return;
     for (const other of locked) other.disabled = true;
-    const label = control.matches(".assign") && control.textContent;
-    if (label) control.textContent = body.assigned ? "Assigning…" : "Unassigning…";
+    const label = control.textContent;
+    control.textContent = pending;
     const { error } = await server.post(`${location.pathname}/${part}`, body).catch(() => ({ error: server.SILENT }));
     await showIssue(); // Something may have been done all the same.
     // What follows matters when the issue couldn't be read again: otherwise all of it was replaced.
     for (const other of locked) other.disabled = false;
-    if (label) control.textContent = label;
-    if (error) for (const option of control.options ?? []) option.selected = option.defaultSelected;
+    control.textContent = label;
     const refusal = document.querySelector(`.about [data-of="${part}"]`);
     refusal.textContent = error ?? "";
     refusal.hidden = !error;
   };
-  document.addEventListener("change", ({ target }) => target.matches(".about .triage") && change(target, "triage", { label: target.value }));
-  document.addEventListener("click", ({ target }) => target.matches(".about .assign") && change(target, "assign", { assigned: target.dataset.assigned === "true" }));
+  document.addEventListener("click", ({ target }) => {
+    if (!target.matches(".about .assign")) return;
+    const assigned = target.dataset.assigned === "true";
+    change(target, "assign", { assigned }, assigned ? "Assigning…" : "Unassigning…");
+  });
+
+  // The repository's labels are read when the picker is first opened, and again after what you applied.
+  const [, , owner, name] = location.pathname.split("/");
+  let listed = null;
+  labelPicker({
+    labels: () => (listed ??= server.read(`/labels?${new URLSearchParams({ repo: `${owner}/${name}` })}`).then(
+      (answer) => answer.labels,
+      (error) => { listed = null; throw error; },
+    )),
+    ticked: () => [...document.querySelectorAll(".about .tags .label")].map((label) => label.textContent),
+    apply: async (changes) => {
+      listed = null;
+      await change(document.querySelector(".about .labels-edit"), "labels", changes, "Applying…");
+      if (document.activeElement === document.body) document.querySelector(".about .labels-edit")?.focus();
+    },
+  });
 
   for (const form of document.querySelectorAll(".edit-form")) setUpEdit(form);
   document.addEventListener("click", ({ target }) => {

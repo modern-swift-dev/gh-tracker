@@ -1444,9 +1444,9 @@ class IssueOpenedHereNotificationTests(IssueNotificationCase):
 
     def create(self) -> int:
         """acme/app#2, without a label: it is to triage. Returns the answer's status."""
-        written = json.dumps({"repository": "acme/app", "title": "It breaks", "description": "", "label": None})
+        written = json.dumps({"repository": "acme/app", "title": "It breaks", "description": "", "labels": []})
         self.notified.clear()
-        return self.post("/new-issue/create", {"body": written, "was": [""], "label": None})[0]
+        return self.post("/new-issue/create", {"body": written, "was": [""], "labels": []})[0]
 
     def fetch_meanwhile(self) -> None:
         self.github.on_write = lambda: None
