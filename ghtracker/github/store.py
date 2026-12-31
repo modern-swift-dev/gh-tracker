@@ -412,7 +412,7 @@ class Store:
                 if result is not None:
                     write(download.path, result.content)
                     if digest is not None:
-                        _digest_path(download.path).write_text(digest)
+                        write(_digest_path(download.path), digest.encode())
                 elif self._outdated(download.path):
                     download.path.unlink()  # Can't be read anymore: better shown as missing, with the error.
             if fetch := self._running:
