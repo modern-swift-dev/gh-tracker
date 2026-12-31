@@ -352,6 +352,32 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .family ul .issue { border-top: 1px dashed var(--border); padding-left: 34px; }
 .family ul .issue::before { left: 16px; }
 
+/* The boxes that tick issues to triage. Only their rows make room for one. */
+.issue:has(> .tick) { grid-template-columns: 16px 20px minmax(0, 1fr) auto; }
+.issue:has(> .tick) .panel { grid-column: 3 / -1; }
+.tick, .tick-group { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--focus); cursor: pointer; }
+.tick:disabled, .tick-group:disabled { cursor: default; }
+/* Over the group's header rather than in it: clicking it doesn't fold the group. */
+.family { position: relative; }
+.tick-group { position: absolute; top: 10px; left: 18px; }
+.tick-group + details > .family-head { padding-left: 46px; }
+
+/* What to do with the ticked issues. Under the sections, so it covers none of the last rows. */
+.dock { position: sticky; bottom: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); }
+.dock > section { margin: 0 0 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgb(0 0 0 / .18); }
+.dock > section[hidden] { display: none; }
+.dock > .ticked { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-color: color-mix(in srgb, var(--focus) 50%, var(--border)); }
+.ticked select { max-width: 100%; font: inherit; font-weight: 600; color: var(--text); background: var(--bg); border: 1px solid var(--focus); border-radius: 7px; padding: 4px 6px; cursor: pointer; }
+.ticked select[hidden], #ticked-note:empty { display: none; }
+.ticked select:disabled { cursor: progress; }
+.ticked span { color: var(--muted); overflow-wrap: anywhere; }
+.ticked .action { margin-left: auto; }
+.dock > .not-labelled { border-left: 3px solid var(--danger); }
+.not-labelled h2 { margin: 0 0 6px; font-size: 14px; }
+.not-labelled ul { max-height: 30vh; margin: 0 0 8px; padding: 0; overflow-y: auto; list-style: none; }
+.not-labelled li { padding: 2px 0; overflow-wrap: anywhere; }
+.not-labelled a { color: var(--info); }
+
 /* Stacks: pull requests stacked on one another, bottom first, under a header with their merge order. */
 .stack { border-top: 1px solid var(--border); }
 .stack:first-child { border-top: 0; }
@@ -612,8 +638,10 @@ footer .link:hover { text-decoration: underline; }
 @media (max-width: 720px) {
   .wrap { padding-top: 20px; }
   .pr, .issue { grid-template-columns: 20px minmax(0, 1fr); }
+  .issue:has(> .tick) { grid-template-columns: 16px 20px minmax(0, 1fr); }
   .line1 { flex-wrap: wrap; gap: 0 8px; }
   .actions { grid-column: 2; justify-self: start; }
+  .issue:has(> .tick) .actions { grid-column: 3; }
   .hint { flex-basis: 100%; order: 5; }
   .charts { grid-template-columns: minmax(0, 1fr); }
 }

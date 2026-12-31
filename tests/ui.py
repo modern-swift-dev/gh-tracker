@@ -22,7 +22,7 @@ from typing import Any
 from unittest import mock
 from uuid import uuid4
 
-from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
+from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect, sync_playwright
 
 from ghtracker.config import Agent
 from ghtracker.github.store import Store
@@ -1119,6 +1119,238 @@ class IssueTriageTests(UiCase):
             expect(control).to_be_disabled()
         may_answer.set()
         expect(page.get_by_role("button", name="Unassign me")).to_be_enabled()
+
+
+class TickTests(UiCase):
+    """Giving several issues one triage label, from the list."""
+
+    def issue(self, number: int, *labels: str, repo: str = "acme/app", **more: Any) -> None:
+        """An open issue of yours, on the list and with a page."""
+        node = self.add_issue(number, *labels, repo=repo, **{"title": f"Issue {number}"} | more)
+        self.add_issue_page(number, repo, title=node["title"], labels=node["labels"])
+
+    def open_list(self) -> Page:
+        """In a browser that has never been there. Its questions are left to the test."""
+        self.refresh()
+        context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}")
+        self.addCleanup(context.close)
+        page = context.new_page()
+        errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(errors, []))
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto("/?view=issues")
+        return page
+
+    def tick(self, page: Page, *titles: str) -> None:
+        for title in titles:
+            page.get_by_role("checkbox", name=title, exact=True).check()
+
+    def bar(self, page: Page) -> Locator:
+        return page.get_by_role("region", name="Ticked issues")
+
+    def menu(self, page: Page) -> Locator:
+        return self.bar(page).get_by_role("combobox", name="Triage label")
+
+    def test_issues_to_triage_can_be_ticked_and_a_group_at_once(self) -> None:
+        plan = part_of(100, total=2, title="The plan")
+        self.issue(1, **plan)
+        self.issue(2, **plan)
+        self.issue(3, "needs-triage")
+        self.issue(4, "ready-for-human")
+        page = self.open_list()
+        expect(page.locator('.lane[data-lane="issue-triage"] .issue input[type=checkbox]')).to_have_count(3)
+        expect(page.locator('.lane:not([data-lane="issue-triage"]) input[type=checkbox]')).to_have_count(0)
+        expect(self.bar(page)).to_be_hidden()
+        group = page.get_by_role("checkbox", name="The plan")
+        first, second = (page.get_by_role("checkbox", name=f"Issue {number}") for number in (1, 2))
+        first.check()
+        expect(group).to_be_checked(indeterminate=True)
+        expect(self.bar(page)).to_contain_text("1 ticked")
+        group.click()
+        expect(group).to_be_checked()
+        expect(second).to_be_checked()
+        expect(self.bar(page)).to_contain_text("2 ticked")
+        expect(page.locator(".family details")).to_have_attribute("open", "")
+        group.click()
+        expect(first).not_to_be_checked()
+        expect(self.bar(page)).to_be_hidden()
+        page.locator(".family-head .progress").click()  # Folds the group.
+        group.check()
+        expect(self.bar(page)).to_contain_text("2 ticked")
+        expect(page.locator(".family details:not([open])")).to_have_count(1)
+
+    def test_only_the_labels_that_all_their_repositories_have_are_offered(self) -> None:
+        self.issue(1)
+        self.issue(2, repo="acme/lib")
+        self.issue(3, repo="acme/docs")
+        self.github.repository_labels = {"acme/lib": ["wontfix", "bug", "needs-info"], "acme/docs": ["delayed"]}
+        page = self.open_list()
+        self.tick(page, "Issue 1")
+        expect(self.menu(page).locator("option")).to_have_text(["Label 1 issue…", "needs-triage", "delayed", "needs-info", "wontfix", "ready-for-human", "ready-for-agent"])
+        self.tick(page, "Issue 2")
+        expect(self.menu(page).locator("option")).to_have_text(["Label 2 issues…", "needs-info", "wontfix"])
+        self.tick(page, "Issue 3")
+        expect(self.bar(page)).to_contain_text("Their repositories have no triage label in common.")
+        expect(self.menu(page)).to_have_count(0)
+        self.bar(page).get_by_role("button", name="Untick all").click()
+        expect(self.bar(page)).to_be_hidden()
+        expect(page.locator("input.tick:checked")).to_have_count(0)
+        self.tick(page, "Issue 1", "Issue 2")
+        expect(self.menu(page)).to_be_visible()
+        self.assertEqual(sorted(self.github.label_reads), ["acme/app", "acme/docs", "acme/lib"])
+
+    def test_it_says_when_the_labels_cannot_be_read(self) -> None:
+        self.issue(1)
+        page = self.open_list()
+        self.github.unreadable = "triage-labels.graphql"
+        self.tick(page, "Issue 1")
+        expect(self.bar(page)).to_contain_text("The labels of acme/app couldn’t be read: gh: Bad Gateway (HTTP 502)")
+        expect(self.menu(page)).to_have_count(0)
+
+
+    def rows(self, page: Page, lane: str) -> Locator:
+        return page.locator(f'.lane[data-lane="{lane}"] .issue')
+
+    def names(self, locator: Locator) -> list[str]:
+        return [str(ref) for ref in locator.evaluate_all("(rows) => rows.map((row) => row.dataset.ref)")]
+
+    def test_the_label_picked_is_given_to_those_ticked(self) -> None:
+        self.issue(1, "needs-triage", "bug")
+        self.issue(2, repo="acme/lib")
+        self.issue(3)
+        page = self.open_list()
+        self.tick(page, "Issue 1", "Issue 2")
+        self.menu(page).select_option("ready-for-agent")
+        expect(self.rows(page, "issue-agents")).to_have_count(2)
+        self.assertEqual(sorted(self.names(self.rows(page, "issue-agents"))), ["acme/app#1", "acme/lib#2"])
+        self.assertEqual(self.names(self.rows(page, "issue-triage")), ["acme/app#3"])
+        expect(page.locator("input.tick:checked")).to_have_count(0)
+        expect(self.bar(page)).to_be_hidden()
+        expect(page.get_by_role("heading", name="Not labelled as you asked")).to_be_hidden()
+        self.assertEqual([label["name"] for label in self.github.issue_pages[("acme/app", 1)]["labels"]["nodes"]], ["bug", "ready-for-agent"])
+
+    def test_four_are_sent_at_a_time_and_nothing_else_can_be_done_meanwhile(self) -> None:
+        for number in range(1, 7):
+            self.issue(number)
+        may_answer = threading.Semaphore(0)
+        self.addCleanup(may_answer.release, 20)
+        self.github.on_write = lambda: may_answer.acquire(timeout=30)
+        page = self.open_list()
+        sent: list[str] = []
+        page.on("request", lambda request: sent.append(request.url) if request.url.endswith("/triage") else None)
+        asked: list[str] = []
+
+        def stay(dialog: Dialog) -> None:
+            asked.append(dialog.type)
+            dialog.dismiss()
+
+        page.on("dialog", stay)
+        self.tick(page, *(f"Issue {number}" for number in range(1, 7)))
+        self.mark(page)
+        self.menu(page).select_option("needs-info")
+        expect(self.bar(page)).to_contain_text("Labelling… 0 of 6 done")
+        for control in [*page.locator("input.tick").all(), self.menu(page), self.bar(page).get_by_role("button", name="Untick all")]:
+            expect(control).to_be_disabled()
+        page.locator("#q").fill("Issue 1")  # Those hidden are still sent.
+        page.locator("#q").fill("")
+        self.assertEqual(len(sent), 4)
+        may_answer.release()
+        expect(self.bar(page)).to_contain_text("Labelling… 1 of 6 done")
+        page.get_by_role("link", name="My PRs").click(no_wait_after=True)
+        page.wait_for_timeout(500)
+        self.assertEqual(asked, ["beforeunload"])
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        may_answer.release(5)
+        expect(self.rows(page, "issue-waiting")).to_have_count(6)
+        self.assertEqual(len(sent), 6)
+
+    def test_those_that_failed_are_named_until_you_dismiss_it(self) -> None:
+        self.issue(1)
+        self.issue(2)
+        self.issue(3, "needs-triage", "wontfix")
+        self.github.lost, self.github.lost_answer, self.github.arrives = {"repos/acme/app/issues/2/labels"}, "timed out", False
+        self.github.kept_labels = {"wontfix": "Not yours"}
+        page = self.open_list()
+        self.tick(page, "Issue 1", "Issue 2", "Issue 3")
+        self.mark(page)
+        self.menu(page).select_option("needs-info")
+        expect(page.locator("body[data-is-same]")).to_have_count(0)  # The list was brought up to date.
+        failed = page.get_by_role("region", name="Not labelled as you asked")
+        said = [
+            "acme/app#2 GitHub didn’t answer. What you see now is what it has: try again if that isn’t what you asked for.",
+            "acme/app#3 needs-info was added. GitHub refused to remove wontfix: Not yours",
+        ]
+        expect(failed.get_by_role("listitem")).to_have_text(said)
+        expect(failed.get_by_role("link", name="acme/app#2")).to_have_attribute("href", "/issue/acme/app/2")
+        self.assertEqual(sorted(self.names(self.rows(page, "issue-waiting"))), ["acme/app#1", "acme/app#3"])
+        self.assertEqual(self.names(self.rows(page, "issue-triage")), ["acme/app#2"])
+        expect(page.locator("input.tick:checked")).to_have_count(0)
+        page.reload()
+        expect(failed.get_by_role("listitem")).to_have_text(said)
+        failed.get_by_role("button", name="Dismiss").click()
+        expect(failed).to_be_hidden()
+        page.reload()
+        expect(self.rows(page, "issue-triage")).to_have_count(1)
+        expect(failed).to_be_hidden()
+
+    def test_without_gh_tracker_the_page_stays_and_says_so(self) -> None:
+        self.issue(1)
+        page = self.open_list()
+        self.tick(page, "Issue 1")
+        expect(self.menu(page)).to_be_visible()
+        self.stop()
+        self.menu(page).select_option("needs-info")
+        failed = page.get_by_role("region", name="Not labelled as you asked")
+        expect(failed.get_by_role("listitem")).to_have_text([f"acme/app#1 {SILENT}"])
+        expect(self.bar(page)).to_be_hidden()
+
+    def test_only_those_the_filter_shows_stay_ticked(self) -> None:
+        plan = part_of(100, total=2, title="The plan")
+        self.issue(1, title="Parse the file", **plan)
+        self.issue(2, title="Write the file", **plan)
+        self.issue(3, "ready-for-human")
+        page = self.open_list()
+        self.tick(page, "Parse the file", "Write the file")
+        page.locator("#q").fill("parse")
+        expect(self.bar(page)).to_contain_text("1 ticked")
+        expect(page.get_by_role("checkbox", name="The plan")).to_be_checked()
+        page.locator("#q").fill("")
+        expect(page.get_by_role("checkbox", name="Write the file")).not_to_be_checked()
+        expect(page.get_by_role("checkbox", name="The plan")).to_be_checked(indeterminate=True)
+        page.locator('.tile[data-lane="issue-you"]').click()
+        expect(self.bar(page)).to_be_hidden()
+        expect(page.locator("input.tick:checked")).to_have_count(0)
+
+    def test_ticked_issues_hold_back_a_reload(self) -> None:
+        self.issue(1)
+        page = self.open_list()
+        self.tick(page, "Issue 1")
+        self.mark(page)
+        self.add_issue(2)
+        self.refresh()
+        self.come_back(page)
+        expect(page.get_by_role("button", name="Show new data")).to_be_visible()
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        self.bar(page).get_by_role("button", name="Untick all").click()
+        self.come_back(page)
+        expect(self.rows(page, "issue-triage")).to_have_count(2)
+
+    def test_the_bar_stays_in_view_and_covers_none_of_the_last_rows(self) -> None:
+        for number in range(1, 16):
+            self.issue(number)
+        page = self.open_list()
+        for width in (1200, 390):
+            with self.subTest(width):
+                page.set_viewport_size({"width": width, "height": 700})
+                page.evaluate("scrollTo(0, 0)")
+                self.tick(page, "Issue 1")
+                expect(self.bar(page)).to_be_in_viewport(ratio=1)
+                page.evaluate("scrollTo(0, document.body.scrollHeight)")
+                expect(self.bar(page)).to_be_in_viewport(ratio=1)
+                last, bar = self.rows(page, "issue-triage").last.bounding_box(), self.bar(page).bounding_box()
+                assert last and bar
+                self.assertLessEqual(last["y"] + last["height"], bar["y"])
+                self.assertLessEqual(page.evaluate("document.body.scrollWidth"), width)
 
 
 class IssueAgentTests(UiCase):

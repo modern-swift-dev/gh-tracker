@@ -13,7 +13,7 @@ from ..model import Actor, Label, Remark, parse_actor, parse_labels
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
 
 _NOT_THERE = "Could not resolve to"  # How GitHub's GraphQL API says that there is nothing by that name, or that you can't see it.
-_WHO_COMMENTS_WHEN_LOCKED = frozenset({"ADMIN", "MAINTAIN", "WRITE", "TRIAGE"})  # Your permission on the repository.
+_TRIAGE_OR_MORE = frozenset({"ADMIN", "MAINTAIN", "WRITE", "TRIAGE"})  # Your permission on the repository.
 
 
 class CommentObstacle(Enum):
@@ -96,6 +96,17 @@ def read_issue(gh: Gh, repo: str, number: int) -> IssueDetails | IsPullRequest:
         raise unreadable(error) from error
 
 
+def read_triage_labels(gh: Gh, repo: str) -> dict[TriageLabel, Label]:
+    """Those a repository has, as it writes them; none when you may not label issues there. Raises FetchError."""
+    owner, name = repo.split("/")
+    try:
+        data, _ = gh.graphql("triage-labels.graphql", "-f", f"owner={owner}", "-f", f"name={name}")
+        repository = data["repository"]
+        return parse_triage_labels(repository) if repository["viewerPermission"] in _TRIAGE_OR_MORE else {}
+    except UNREADABLE as error:
+        raise unreadable(error) from error
+
+
 def _details(node: dict[str, Any], viewer: str) -> IssueDetails:
     comments = tuple(
         Remark(parse_actor(comment["author"]), None, comment["bodyHTML"], datetime.fromisoformat(comment["createdAt"]), comment["url"])
@@ -139,7 +150,7 @@ def _obstacle(node: dict[str, Any]) -> CommentObstacle | None:
     repository = node["repository"]
     if repository["isArchived"]:
         return CommentObstacle.ARCHIVED
-    return CommentObstacle.LOCKED if node["locked"] and repository["viewerPermission"] not in _WHO_COMMENTS_WHEN_LOCKED else None
+    return CommentObstacle.LOCKED if node["locked"] and repository["viewerPermission"] not in _TRIAGE_OR_MORE else None
 
 
 def _issue_link(node: dict[str, Any]) -> IssueLink:

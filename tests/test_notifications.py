@@ -1219,6 +1219,15 @@ class IssueNotificationTests(IssueNotificationCase):
         self.told()
         self.assertEqual(self.now(parent, **split_into(1, done=1)), [])  # GitHub's count is ahead of the sub-issue.
 
+    def test_the_labels_you_give_several_issues_are_silent(self) -> None:
+        for number in (1, 2):
+            self.add_issue(number, "needs-info")
+            self.add_issue_page(number, labels={"nodes": [{"name": "needs-info", "color": "0e8a16"}]})
+        self.told()
+        for number in (1, 2):
+            self.assertEqual(self.post(f"/issue/acme/app/{number}/triage", {"label": "ready-for-human"}), (200, {}))
+        self.assertEqual(self.now(), [])
+
 
 class IssueSnoozeNotificationTests(IssueNotificationCase):
     def press_on_issue(self, name: str, number: int = 1) -> None:

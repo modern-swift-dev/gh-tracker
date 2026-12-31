@@ -111,6 +111,7 @@
     }
     empty.hidden = anyVisible || lanes.length === 0;
     for (const tile of tiles) tile.setAttribute("aria-pressed", String(tile.dataset.lane === focusedLane));
+    ticking.sync(); // What the filter hides isn't ticked anymore.
     keepInAddress();
   };
   if (input.value || focusedLane) apply();
@@ -304,11 +305,12 @@
     event.preventDefault();
     reload();
   });
+  ticking.setUp({ ask, reload }); // From ticking.js.
   // The page only reloads by itself when nothing you are doing would be lost: a filter, a section you focused, a menu, a
-  // dialog, comments, checks or a log you opened, something you asked for, or a message you are reading. An open tip
-  // doesn't count: it shows again after the reload.
+  // dialog, comments, checks or a log you opened, issues you ticked, something you asked for, or a message you are
+  // reading. An open tip doesn't count: it shows again after the reload.
   const isIdle = () =>
-    !input.value && document.activeElement !== input && !focusedLane && !asked && toast.hidden &&
+    !input.value && document.activeElement !== input && !focusedLane && !asked && toast.hidden && !ticking.holds() &&
     !document.querySelector(":popover-open:not(#tip), dialog[open], .panel:not([hidden])");
   // Newer data, or a failed fetch to report. The button offers it until you're done.
   const showNewData = () => {

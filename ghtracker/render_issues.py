@@ -28,6 +28,22 @@ from .render_list import (
 from .snooze import SnoozedIssue
 from .triage import PendingComment, issue_path
 
+# Both stay at the bottom of the window: what couldn't be labelled, and what to do with the ticked issues (see ticking.js).
+_TICKED = """
+  <div class="dock">
+    <section class="not-labelled" id="not-labelled" aria-labelledby="not-labelled-title" hidden>
+      <h2 id="not-labelled-title">Not labelled as you asked</h2>
+      <ul></ul>
+      <button type="button" class="action">Dismiss</button>
+    </section>
+    <section class="ticked" id="ticked" aria-label="Ticked issues" hidden>
+      <strong id="ticked-count" role="status"></strong>
+      <select id="ticked-label" aria-label="Triage label"></select>
+      <span id="ticked-note" role="status"></span>
+      <button type="button" class="action" id="untick">Untick all</button>
+    </section>
+  </div>"""
+
 _ICON_ISSUE = '<span class="status status-issue" role="img" aria-label="Open issue" title="Open issue"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><circle class="mark" cx="8" cy="8" r="1.8"/></svg></span>'
 
 
@@ -49,7 +65,7 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
         sections=() if issues is None else tuple(_section(section, [item for item in issues if item.section is section], controls) for section in IssueSection),
         filter_hint="Filter by title, repo, author, label…",
         note=note,
-        after=left_with_drafts(controls.left_with_drafts),
+        after=left_with_drafts(controls.left_with_drafts) + _TICKED,
     )
     return render_list(listing, viewer, fetched_at, controls)
 
@@ -88,7 +104,7 @@ def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, control
     folds = section is IssueSection.BLOCKED
     rows = "".join(_row(item, show_repo, controls) for item in group.issues)
     return f"""
-        <li class="family{" folds" if folds else ""}" data-parent="{escape(name)}" data-search="{escape(parent.title.lower())}"><details{"" if folds else " open"}>
+        <li class="family{" folds" if folds else ""}" data-parent="{escape(name)}" data-search="{escape(parent.title.lower())}">{_tick("tick-group", parent.title, section)}<details{"" if folds else " open"}>
           <summary class="family-head">
             <a class="title" href="{escape(issue_path(parent.repo, parent.number))}" title="Read it here">{escape(parent.title)}</a>
             <a class="ref" href="{escape(parent.url)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub">{escape(ref)}</a>
@@ -109,7 +125,7 @@ def _row(item: TriagedIssue, show_repo: bool, controls: Controls) -> str:
     toggle, panel = _waiting(item, escape(f"issue-{issue.repo}-{issue.number}"))
     line3 = toggle + _unsent(controls.drafts.get(issue.url)) + label_tags(issue.labels) + run_badges(issue.url, controls.runs) + "".join(map(badge_tag, item.badges))
     return f"""
-        <li class="issue" data-search="{escape(search_text.lower())}" data-url="{escape(issue.url)}" data-ref="{escape(name)}">
+        <li class="issue" data-search="{escape(search_text.lower())}" data-url="{escape(issue.url)}" data-ref="{escape(name)}">{_tick("tick", issue.title, item.section)}
           {_ICON_ISSUE}
           <div class="main">
             <div class="line1"><a class="title" href="{escape(issue_path(issue.repo, issue.number))}" title="Read it here">{escape(issue.title)}</a></div>
@@ -118,6 +134,14 @@ def _row(item: TriagedIssue, show_repo: bool, controls: Controls) -> str:
           </div>
           <div class="actions">{_snooze(item)}{run_button(issue.number)}</div>{panel}
         </li>"""
+
+
+def _tick(kind: str, title: str, section: IssueSection) -> str:
+    """The box that ticks an issue to triage, or a parent's sub-issues there; nothing in another section. It isn't kept
+    when you come back to the page."""
+    if section is not IssueSection.TO_TRIAGE:
+        return ""
+    return f'<input type="checkbox" class="{kind}" aria-label="{escape(title)}" autocomplete="off">'
 
 
 def _unsent(drafts: ItemDrafts | None) -> str:

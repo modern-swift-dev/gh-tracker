@@ -33,7 +33,7 @@ from .drafts import DraftKind, Drafts, ItemDrafts, span_from
 from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
-from .github.issue import IsPullRequest, read_issue
+from .github.issue import IsPullRequest, read_issue, read_triage_labels
 from .github.issue_writes import CloseReason, IssueWrites
 from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues
 from .github.merging import Merging
@@ -71,6 +71,7 @@ _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 _PATIENCE_SECONDS = 1.0  # What stopping waits for.
 # <owner>/<name>/<number>, of a pull request or an issue.
 _NUMBERED = r"(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})"
+_REPOSITORY = re.compile(r"[A-Za-z0-9][\w-]*/(?!\.\.?$)[\w.-]+")  # <owner>/<name>
 # /review/<owner>/<name>/<number>, /issue/<owner>/<name>/<number>, and the parts of those pages.
 _REVIEW_PATH = re.compile(rf"/review/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
 _ISSUE_PATH = re.compile(rf"/issue/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
@@ -467,6 +468,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             url = urlsplit(self.path)
             if url.path == "/status":
                 self._status()
+            elif url.path == "/triage-labels":
+                self._triage_labels(parse_qs(url.query).get("repo", [""])[0])
             elif url.path == "/":
                 if self._cache_ready():
                     self._serve_page(PageQuery.parse(url.query))
@@ -575,6 +578,21 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except Unreadable as error:
                 written, drafts_problem = "", str(error)
             self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls, written, drafts_problem))
+
+        def _triage_labels(self, repo: str) -> None:
+            """Those you can put on issues of a repository, for the list's bar."""
+            # Each time asks GitHub: only for gh-tracker's own pages.
+            if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
+                self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
+            elif not _REPOSITORY.fullmatch(repo):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+            else:
+                try:
+                    labels = read_triage_labels(app.store.gh, repo)
+                except FetchError as error:
+                    self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+                else:
+                    self._json(HTTPStatus.OK, {"labels": [{"value": label.value, "name": found.name} for label, found in labels.items()]})
 
         def _page_of_github(self, status: HTTPStatus, html: str) -> None:
             """A page that shows what GitHub rendered: only gh-tracker's own scripts run there, and images only come from

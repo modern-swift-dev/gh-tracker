@@ -159,6 +159,7 @@ class GitHub(Gh):
         self.unlisted_repositories: set[str] = set()  # Those the list leaves out: it says why, not which they are.
         self.refused_repositories: dict[str, str] = {}  # Why it refuses the issues of one.
         self.unread_issues: set[int] = set()  # Those it refuses to read.
+        self.label_reads: list[str] = []  # The repositories asked for their triage labels alone.
         self.issue_reads: list[tuple[str, str]] = []  # The repository and direction of each page of issues read.
         self.on_issues_read: Callable[[], object] = lambda: None  # What happens there once a page was read.
         self.involving: list[dict[str, Any]] = []  # The open issues elsewhere that involve you.
@@ -193,6 +194,8 @@ class GitHub(Gh):
         variables["query"] = next(path.name for path in (ROOT / "queries").iterdir() if path.read_text() == variables["query"])
         if self.unreadable and variables["query"].endswith(self.unreadable):
             raise FetchError("gh: Bad Gateway (HTTP 502)")
+        if variables["query"].endswith("triage-labels.graphql"):
+            return self._repository_triage_labels(f"{variables['owner']}/{variables['name']}")
         if variables["query"].endswith("issue.graphql"):
             return self._issue_or_pull(f"{variables['owner']}/{variables['name']}", int(variables["number"]))
         if variables["query"].endswith("repositories.graphql"):
@@ -263,6 +266,13 @@ class GitHub(Gh):
         reason = f"Could not resolve to an issue or pull request with the number of {number}."
         error = {"type": "NOT_FOUND", "path": ["repository", "issueOrPullRequest"], "message": reason}
         raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": {"issueOrPullRequest": None}}, "errors": [error]}).encode())
+
+    def _repository_triage_labels(self, repo: str) -> bytes:
+        self.label_reads.append(repo)
+        if repo not in self.repositories:
+            reason = f"Could not resolve to a Repository with the name '{repo}'."
+            raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "path": ["repository"], "message": reason}]}).encode())
+        return _answer({"repository": {"viewerPermission": self.repositories[repo]} | self._triage_labels(repo)})
 
     def _triage_labels(self, repo: str) -> dict[str, Any]:
         """The repository's labels that each search of queries/issue.graphql finds: whatever the capitals, and more than

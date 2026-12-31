@@ -143,6 +143,7 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
 <script>{(ASSETS / "run.js").read_text()}</script>
 <script>{(ASSETS / "check-logs.js").read_text()}</script>
 <script>{(ASSETS / "merge.js").read_text()}</script>
+<script>{(ASSETS / "ticking.js").read_text()}</script>
 <script>{(ASSETS / "app.js").read_text()}</script>
 </body>
 </html>

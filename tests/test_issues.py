@@ -1263,6 +1263,36 @@ class TriageOfferedTests(AnswerCase):
         self.assertEqual(self.about(viewerCanLabel=False, viewerCanAssign=False), ([], None))
 
 
+class TriageLabelsTests(IssueCase):
+    """What the list asks, to offer the labels for the issues you ticked."""
+
+    def labels(self, repo: str = "acme/app") -> tuple[int, Any]:
+        status, body, _ = self.fetch("GET", f"/triage-labels?repo={repo}")
+        return status, json.loads(body)
+
+    def test_those_the_repository_has_as_it_writes_them_in_the_order_of_the_triage_labels(self) -> None:
+        self.github.repositories["acme/app"] = "TRIAGE"
+        self.github.repository_labels["acme/app"] = ["Ready-For-Agent", "bug", "needs-info", "not-wontfix"]
+        self.assertEqual(self.labels(), (200, {"labels": [{"value": "needs-info", "name": "needs-info"}, {"value": "ready-for-agent", "name": "Ready-For-Agent"}]}))
+
+    def test_none_when_you_may_not_label_issues_there(self) -> None:
+        self.github.repositories["acme/app"] = "READ"
+        self.assertEqual(self.labels(), (200, {"labels": []}))
+
+    def test_why_when_they_cannot_be_read(self) -> None:
+        status, answer = self.labels("acme/gone")
+        self.assertEqual(status, 502)
+        self.assertIn("Could not resolve to a Repository with the name 'acme/gone'.", answer["error"])
+
+    def test_only_a_repository_can_be_asked_about(self) -> None:
+        for repo in ("", "acme", "acme/..", "acme/app/1"):
+            with self.subTest(repo):
+                self.assertEqual(self.labels(repo), (400, {"error": "Malformed request"}))
+
+    def test_another_site_cannot_make_it_ask_github(self) -> None:
+        self.assertEqual(self.fetch("GET", "/triage-labels?repo=acme/app", {"Sec-Fetch-Site": "cross-site"})[0], 403)
+
+
 class TriageCase(AnswerCase):
     """acme/app#7 is for you to do, and has a label of another kind."""
 

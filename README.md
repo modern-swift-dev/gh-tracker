@@ -29,7 +29,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 
 - **Data from…** under the title is the age of the oldest data on the page, kept current every minute. On [Issues](#issues) it's the age of the issues, and elsewhere that of the pull requests and statistics. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
 - **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't. It then shows whatever changed since: what a fetch brought or failed to, whoever started it, and what you did in another tab.
-- **It never reloads under your hands:** with text in the filter, a section you focused, a menu or a dialog open, comments, failing checks or a log open, an agent that is starting, or a message on screen, new data waits behind **Show new data**, also after **Refresh**. Once you're done, the page reloads at its next check. A reload you ask for waits only for an agent that is starting, or anything else that hasn't answered yet. The filter's text and the section you focused stay in the address (`?q=` and `?section=`), so they are still there after any reload.
+- **It never reloads under your hands:** with text in the filter, a section you focused, a menu or a dialog open, comments, failing checks or a log open, issues you ticked, an agent that is starting, or a message on screen, new data waits behind **Show new data**, also after **Refresh**. Once you're done, the page reloads at its next check. A reload you ask for waits only for an agent that is starting, or anything else that hasn't answered yet. The filter's text and the section you focused stay in the address (`?q=` and `?section=`), so they are still there after any reload.
 - **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well. An error there is printed in its terminal, and the next minute it checks again.
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own.
 - **Issues are kept by repository:** when GitHub refuses one of yours, or some issues in it, those stay as last fetched and the banner names the repository. One that isn't yours anymore, or has no open issue left, disappears. Without the list of your repositories, or with all of them refused, your issues stay as last fetched. Those elsewhere are a download of their own: when GitHub refuses some of them, or all, they stay as last fetched.
@@ -204,6 +204,15 @@ In every section, sub-issues are under their **parent issue**'s title, with its 
 While it has an open sub-issue on the page, the parent has no row of its own, only that header: nobody starts work on it. It has one all the same when a comment there waits for you, in **Awaiting your reply**. When none of its open sub-issues is on the page, because you didn't pick their repositories for instance, it has one in **Waiting on others**. Once they are all closed, it is in **Ready for you**, even assigned to you, whatever its labels. A sub-issue with sub-issues of its own is only their header: groups aren't nested. Sections, tiles and the headline count issues, not headers.
 
 The filter shows the sub-issues that match under their parent, unfolded. When the parent's title matches, or you give its address, its whole group shows.
+
+#### Triaging several at once
+
+Under **To triage**, tick issues to give them all one [triage label](#triaging-and-taking-it). The box on a parent's title ticks its sub-issues of that section. A bar at the bottom of the window then says how many are ticked, and picking a label there applies it at once, to each as on its page.
+
+- **Only labels that all their repositories have are offered,** among those you may set. When there are none, the bar says so.
+- **Only what the filter shows stays ticked.** A folded group keeps its ticks.
+- **They are sent four at a time,** and the bar says how far it is. Leaving the page meanwhile asks you first, as those not sent yet would be lost.
+- **Those that failed are named,** each with why: GitHub refused it, or didn't answer, or a label was added while another one stayed. The others move to their section, and the message stays until you dismiss it.
 
 #### Comments that wait for you
 
@@ -514,7 +523,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - your replies to threads, and marking them as resolved or not
 - your general comments
 - your comments on issues, and closing or reopening them, from [an issue's page](#answering-and-closing-it)
-- the triage label of an issue, and whether you're assigned to it, also from [its page](#triaging-and-taking-it)
+- the triage label of an issue, and whether you're assigned to it, from [its page](#triaging-and-taking-it). The label also from the list, for [several issues at once](#triaging-several-at-once)
 - marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
 - [re-running failed checks](#re-run-failed-checks)
@@ -631,6 +640,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/repositories.graphql`: the query of the repositories you may administer, with how many issues are open in each
 - `queries/issues.graphql`: the queries of a page of one repository's open issues, of the issues that involve you, of those you commented on, and of one issue read again after something was done to it
 - `queries/issue.graphql`: the query of what an issue's page shows, or of which pull request its number is
+- `queries/triage-labels.graphql`: the query of one repository's triage labels, for those you ticked on the list
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
 - `queries/history.graphql`: the query of the review statistics' history
 - `queries/review.graphql`: the query of what the review page needs besides code, for one pull request
@@ -645,7 +655,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `command.py`: runs `gh`
   - `store.py`: runs the searches, and caches your pull requests and what else a fetch downloads
   - `issues.py`: reads the open issues of your repositories, and those elsewhere that involve you, and one of them again
-  - `issue.py`: reads one issue for its page
+  - `issue.py`: reads one issue for its page, and the triage labels of a repository
   - `details.py`: what a review page needs of a pull request besides code, cached too
   - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches
   - `issue_writes.py`: what you do to issues there: comments, closes and reopens them, sets their triage label and assigns them to you
@@ -687,7 +697,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `reading.js` is what a review's page and an issue's share, and `composing.js` saves what you write on either as you type, and sends it. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
+- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `reading.js` is what a review's page and an issue's share, and `composing.js` saves what you write on either as you type, and sends it. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs only Python and Git
 - `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands
