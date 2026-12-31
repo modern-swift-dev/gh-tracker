@@ -1432,3 +1432,62 @@ class IssueNewsWhileYouActTests(IssueNotificationCase):
         self.assertEqual(self.now(), [])
         self.github.issues["acme/app"].append(running)
         self.assertEqual(self.now(), [])
+
+
+class IssueOpenedHereNotificationTests(IssueNotificationCase):
+    """An issue you create here is silent, though it needs you. What others do isn't."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(1, "needs-info")
+        self.told()
+
+    def create(self) -> int:
+        """acme/app#2, without a label: it is to triage. Returns the answer's status."""
+        written = json.dumps({"repository": "acme/app", "title": "It breaks", "description": "", "label": None})
+        self.notified.clear()
+        return self.post("/new-issue/create", {"body": written, "was": [""], "label": None})[0]
+
+    def fetch_meanwhile(self) -> None:
+        self.github.on_write = lambda: None
+        self.store.refresh()
+
+    def test_it_is_silent(self) -> None:
+        self.assertEqual(self.create(), 200)
+        self.assertEqual(self.now(), [])
+
+    def test_a_fetch_that_runs_before_github_answers_says_nothing_of_it(self) -> None:
+        self.github.on_write = self.fetch_meanwhile
+        self.assertEqual(self.create(), 200)
+        self.assertEqual(self.notified, [])
+        self.assertEqual(self.now(), [])
+
+    def test_so_does_one_while_it_is_looked_for(self) -> None:
+        self.github.lost_answer, self.github.lost, self.github.meanwhile = "gh: timeout", {"issues"}, self.fetch_meanwhile
+        self.assertEqual(self.create(), 200)
+        self.assertEqual(self.notified, [])
+        self.assertEqual(self.now(), [])
+
+    def test_it_is_silent_when_it_cannot_be_read_again(self) -> None:
+        self.github.on_write = lambda: setattr(self.github, "unreadable", "issues.graphql")
+        self.assertEqual(self.create(), 200)
+        self.github.unreadable = None
+        self.assertEqual(self.now(), [])
+
+    def test_what_somebody_says_on_it_before_it_is_first_read_is_told(self) -> None:
+        self.github.on_write = lambda: setattr(self.github, "unreadable", "issues.graphql")
+        self.create()
+        self.github.unreadable = None
+        self.said("alice", number=2)
+        self.assertEqual(self.now(), ["Comment by @alice\nacme/app#2"])
+
+    def test_what_is_opened_meanwhile_is_still_told(self) -> None:
+        def others_open() -> None:
+            self.add_issue(3, "ready-for-human")  # By bob.
+            self.github.open_issue("acme/app", "From an agent", "")  # With your login: acme/app#4.
+            self.fetch_meanwhile()
+
+        self.github.on_write = others_open
+        self.create()
+        self.assertEqual([notification.body for notification in self.notified], ["Ready for you\nacme/app#3"])
+        self.assertEqual(self.now(), ["To triage\nacme/app#4"])  # Held back until yours had its number.

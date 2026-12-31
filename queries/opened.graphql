@@ -1,0 +1,8 @@
+# Your latest issues in one repository: to find the one just created there, when GitHub's answer is lost.
+query($owner: String!, $name: String!, $viewer: String!) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 20, filterBy: {createdBy: $viewer}, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { id number title body }
+    }
+  }
+}

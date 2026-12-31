@@ -11,7 +11,7 @@ from html import unescape
 from typing import Any
 from unittest import mock
 
-from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse
+from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse, parse_repositories
 from ghtracker.github.store import Download
 
 from .review_case import ME, SAML, ReviewCase, user
@@ -146,6 +146,25 @@ class FetchIssueTests(IssueCase):
         self.store.refresh()
         self.assertEqual(self.cached(), [("acme/app", 1)])
         self.assertIn("Could not fetch your issues: gh: Bad Gateway", self.banner())
+
+
+    def administered(self) -> list[str]:
+        saved = self.store.saved(YOUR_ISSUES)
+        assert saved is not None
+        return sorted(parse_repositories(saved.content))
+
+    def test_the_repositories_you_administer_are_saved_with_or_without_open_issues(self) -> None:
+        self.add_issue(1)
+        self.github.repositories |= {"acme/empty": "ADMIN", "acme/theirs": "WRITE"}
+        self.refresh()
+        self.assertEqual(self.administered(), ["acme/app", "acme/empty"])
+
+    def test_one_left_out_of_the_list_stays_among_them(self) -> None:
+        self.github.repositories |= {"acme/app": "ADMIN", "acme/empty": "ADMIN"}
+        self.refresh()
+        self.github.unlisted_repositories = {"acme/empty"}
+        self.store.refresh()
+        self.assertEqual(self.administered(), ["acme/app", "acme/empty"])
 
 
 class FetchElsewhereTests(IssueCase):
@@ -1557,6 +1576,12 @@ class SnoozedChangeTests(AnswerCase, SnoozeCase):
 class ReadAgainTests(AnswerCase):
     """What is read again after something was done, and put in the list."""
 
+    def test_the_repositories_you_administer_stay_saved(self) -> None:
+        self.comment("On it")
+        saved = self.store.saved(YOUR_ISSUES)
+        assert saved is not None
+        self.assertEqual(parse_repositories(saved.content), ("acme/app",))
+
     def test_an_open_one_elsewhere_that_was_not_saved_is_added_once_you_commented(self) -> None:
         self.add_involving_issue(2)
         found = self.github.involving.pop()
@@ -1609,3 +1634,223 @@ class ReadAgainTests(AnswerCase):
         may_answer.set()
         fetch.join(30)
         self.assertEqual(self.sections()["Waiting on others"], ["other/tool#2"])
+
+
+UNFOUND_ISSUE = "GitHub didn’t answer, and the issue can’t be found there. It may be there all the same: look there before you create it again."
+
+
+def written(repository: str = "acme/app", title: str = "It breaks", description: str = "When I click.", label: str | None = None) -> str:
+    """A new issue, as its form saves it."""
+    return json.dumps({"repository": repository, "title": title, "description": description, "label": label})
+
+
+class NewIssueCase(IssueCase):
+    """acme/app has one issue, acme/empty none, and other/tool has one that involves you."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(1, title="Old")
+        self.github.repositories["acme/empty"] = "ADMIN"
+        self.add_involving_issue(2)
+        self.refresh()
+        self.draft = self.tmp / "drafts" / "new-issue.json"
+
+    def form(self, query: str = "") -> str:
+        status, page = self.get(f"/new-issue{query}")
+        self.assertEqual(status, 200, page)
+        return page
+
+    def filled(self, query: str = "") -> tuple[list[str], str, str, str]:
+        """What the form offers, the picked repository marked, then its title, description and the label it wants."""
+        page = self.form(query)
+        menu = page.split('<select name="repository"', 1)[1].split("</select>")[0]
+        offered = [("*" if "selected" in more else "") + name for more, name in re.findall(r'<option value="[^"]+"([^>]*)>([^<]*)</option>', menu)]
+        title = re.findall(r'<input name="title"[^>]*value="([^"]*)"', page)[0]
+        description = page.split('<textarea name="description"', 1)[1].split(">\n", 1)[1].split("</textarea>")[0]
+        label = re.findall(r'<form id="new-issue"[^>]*data-label="([^"]*)"', page)[0]
+        return offered, unescape(title), unescape(description), label
+
+    def save(self, text: str, was: str = "") -> tuple[int, dict[str, Any]]:
+        return self.post("/new-issue/text", {"body": text, "was": [was]})
+
+    def create(self, text: str | None = None, was: str = "", label: str | None = None) -> tuple[int, dict[str, Any]]:
+        return self.post("/new-issue/create", {"body": written() if text is None else text, "was": [was], "label": label})
+
+
+class NewIssueFormTests(NewIssueCase):
+    def test_it_offers_your_repositories_and_those_with_an_issue_on_the_page(self) -> None:
+        self.assertEqual(self.filled(), (["acme/app", "acme/empty", "other/tool"], "", "", "needs-triage"))
+
+    def test_the_one_in_the_address_is_picked(self) -> None:
+        self.assertEqual(self.filled("?repo=Acme%2FEmpty")[0], ["acme/app", "*acme/empty", "other/tool"])
+        self.assertEqual(self.filled("?repo=not%2Foffered")[0], ["acme/app", "acme/empty", "other/tool"])
+
+    def test_one_fetched_before_your_repositories_were_saved_offers_those_with_issues(self) -> None:
+        saved = self.build / "your-issues.json"
+        saved.write_text(json.dumps({"issues": json.loads(saved.read_text())["issues"]}))
+        self.assertEqual(self.filled()[0], ["acme/app", "other/tool"])
+
+    def test_the_list_links_to_it_with_the_one_repository_picked(self) -> None:
+        for query, address in (("", "/new-issue"), ("&repo=acme%2Fapp", "/new-issue?repo=acme%2Fapp"), ("&repo=acme%2Fapp&repo=other%2Ftool", "/new-issue")):
+            with self.subTest(query):
+                self.assertIn(f'<a class="button" href="{address}">New issue</a>', self.get(f"/?view=issues{query}")[1])
+        self.assertNotIn("/new-issue", self.get("/")[1])
+
+    def test_what_you_wrote_is_kept_after_a_restart_and_the_list_offers_to_go_on(self) -> None:
+        before = self.app.store.stamp
+        self.assertEqual(self.save(written("other/tool", 'A "quoted" <title>', "\nLines & more", "delayed")), (200, {}))
+        self.assertNotEqual(self.app.store.stamp, before)  # Other tabs reload.
+        self.serve()
+        self.assertEqual(
+            self.filled("?repo=acme%2Fapp"),
+            (["acme/app", "acme/empty", "*other/tool"], 'A "quoted" <title>', "\nLines & more", "delayed"),
+        )
+        self.assertEqual(json.loads(self.draft.read_text()), {"repository": "other/tool", "title": 'A "quoted" <title>', "description": "\nLines & more", "label": "delayed"})
+        self.assertIn(">Continue your new issue</a>", self.get("/?view=issues")[1])
+
+    def test_no_label_picked_stays_so(self) -> None:
+        self.save(written())
+        self.assertEqual(self.filled()[3], "")
+
+    def test_the_address_picks_the_repository_when_none_is_kept(self) -> None:
+        self.save(written(""))
+        self.assertEqual(self.filled("?repo=acme%2Fapp")[0], ["*acme/app", "acme/empty", "other/tool"])
+
+    def test_the_repository_kept_is_offered_even_without_being_yours_anymore(self) -> None:
+        self.save(written("gone/repo"))
+        self.assertIn("*gone/repo", self.filled()[0])
+
+    def test_the_repository_kept_stays_as_it_was_saved(self) -> None:
+        self.save(written("Acme/App"))  # Its capitals changed on GitHub since.
+        self.assertEqual(self.filled()[0], ["*Acme/App", "acme/empty", "other/tool"])
+
+    def test_an_empty_one_is_not_kept(self) -> None:
+        self.save(written())
+        self.assertEqual(self.save("", was=written()), (200, {}))
+        self.assertFalse(self.draft.exists())
+        self.assertIn(">New issue</a>", self.get("/?view=issues")[1])
+        self.save(written(title=" ", description="\n"))
+        self.assertFalse(self.draft.exists())
+
+    def test_one_changed_in_another_tab_stays(self) -> None:
+        self.save(written(title="One"))
+        self.assertEqual(self.save(written(title="Two")), (409, {"error": OTHER_TAB}))
+        self.assertEqual(self.create(written(title="Two")), (409, {"error": OTHER_TAB}))
+        self.assertEqual((self.filled()[1], self.github.sent), ("One", []))
+
+    def test_a_damaged_file_is_said_and_left_as_it_is(self) -> None:
+        self.save(written())
+        self.draft.write_text("{")
+        self.assertIn("can’t be read, and nothing you write here is saved.", self.form())
+        status, answer = self.create()
+        self.assertEqual((status, self.draft.read_text(), self.github.sent), (409, "{", []))
+        self.assertIn(str(self.draft), answer["error"])
+        page = self.get("/?view=issues")[1]
+        self.assertIn(str(self.draft), page.split('<strong>Some files are left out.</strong>')[1].split("</p>")[0])
+        self.assertIn(">New issue</a>", page)
+
+    def test_a_malformed_request(self) -> None:
+        for text in ("x", written("acme/app/../x"), written(label="bug"), "[]"):
+            with self.subTest(text):
+                self.assertEqual(self.save(text), (400, {"error": "Malformed request"}))
+        self.assertEqual(self.post("/new-issue/create", {"body": written(), "was": [""], "label": "bug"})[0], 400)
+        self.assertEqual(self.fetch("POST", "/new-issue/create", body={"body": written(), "was": [""], "label": None})[0], 403)
+        self.assertEqual(self.github.sent, [])
+
+
+class CreateIssueTests(NewIssueCase):
+    def sections(self) -> dict[str, list[str]]:
+        page = self.get("/?view=issues")[1]
+        return {
+            part.split("<h2>")[1].split("</h2>")[0]: re.findall(r'<li class="issue"[^>]*data-ref="([^"]+)"', part)
+            for part in page.split('<details class="lane"')[1:]
+        }
+
+    def test_it_is_created_forgotten_and_on_the_list(self) -> None:
+        self.github.repository_labels["acme/empty"] = ["Ready-For-Agent"]
+        text = written("acme/empty", "It breaks", "When I **click**.", "needs-triage")
+        self.save(text)
+        self.assertEqual(self.create(text, was=text, label="ready-for-agent"), (200, {"address": "/issue/acme/empty/1"}))
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/empty/issues", "title": "It breaks", "body": "When I **click**.", "labels": ["Ready-For-Agent"]}])
+        self.assertFalse(self.draft.exists())
+        self.assertEqual(self.sections()["Ready for agents"], ["acme/empty#1"])
+        self.assertIn("It breaks", self.get("/issue/acme/empty/1")[1])
+
+    def test_without_a_label(self) -> None:
+        self.assertEqual(self.create()[0], 200)
+        self.assertEqual(self.github.sent[0]["labels"], [])
+
+    def test_one_elsewhere_is_listed_with_those_elsewhere(self) -> None:
+        self.assertEqual(self.create(written("other/tool"))[0], 200)
+        self.assertEqual(self.cached(ISSUES_ELSEWHERE), [("other/tool", 2), ("other/tool", 3)])
+
+    def test_nothing_is_created_without_a_title_or_a_repository(self) -> None:
+        self.assertEqual(self.create(written(title=" ")), (409, {"error": "Write a title first."}))
+        self.assertEqual(self.create("", was=written(title=" ")), (409, {"error": "Write a title first."}))
+        self.assertEqual(self.create(written("")), (409, {"error": "Choose a repository."}))
+        self.assertEqual(self.github.sent, [])
+        self.assertEqual(self.filled()[1], "It breaks")  # What you wrote is kept.
+
+    def test_no_label_is_created(self) -> None:
+        self.github.repository_labels["acme/app"] = ["bug"]
+        self.assertEqual(self.create(label="needs-triage"), (409, {"error": "This repository has no needs-triage label."}))
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_refusal_says_why_and_keeps_everything(self) -> None:
+        self.github.refusal = "title is too long (maximum is 256 characters)"
+        self.assertEqual(self.create(), (409, {"error": "GitHub refused it: title is too long (maximum is 256 characters)"}))
+        self.assertEqual((self.filled()[1], self.github.sent), ("It breaks", []))
+
+    def test_a_lost_answer_counts_as_created_once_it_is_found(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"issues"}
+        self.github.reads_before_sent_shows = 2
+        self.assertEqual(self.create(), (200, {"address": "/issue/acme/app/2"}))
+        self.assertEqual((len(self.github.sent), self.draft.exists()), (1, False))
+        self.assertIn("acme/app#2", self.sections()["To triage"])
+
+    def test_one_that_cannot_be_found_is_kept_and_never_sent_again_by_itself(self) -> None:
+        self.github.open_issue("acme/app", "It breaks", "When I click.")  # The same, from before.
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"issues"}, False
+        self.assertEqual(self.create(), (409, {"error": UNFOUND_ISSUE}))
+        self.assertEqual((self.filled()[1], self.github.sent), ("It breaks", []))
+
+    def test_one_with_other_words_is_not_it(self) -> None:
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"issues"}, False
+        self.github.meanwhile = lambda: self.github.open_issue("acme/app", "It breaks", "Something else.")
+        self.assertEqual(self.create()[0], 409)
+
+    def test_nothing_is_posted_when_what_was_there_cannot_be_read(self) -> None:
+        self.github.unreadable = "opened.graphql"
+        status, answer = self.create()
+        self.assertEqual(status, 409)
+        self.assertIn("GitHub can’t be reached: ", answer["error"])
+        self.assertEqual((self.github.sent, self.filled()[1]), ([], "It breaks"))
+
+    def test_one_that_cannot_be_read_again_is_created_all_the_same(self) -> None:
+        self.github.on_write = lambda: setattr(self.github, "unreadable", "issues.graphql")
+        self.assertEqual(self.create(), (200, {"address": "/issue/acme/app/2"}))
+        self.assertFalse(self.draft.exists())
+
+    def test_it_is_not_created_twice_at_the_same_time(self) -> None:
+        sending, may_answer = threading.Event(), threading.Event()
+        self.addCleanup(may_answer.set)
+
+        def hold() -> None:
+            sending.set()
+            may_answer.wait(30)
+
+        self.github.on_write = hold
+        first: list[tuple[int, dict[str, Any]]] = []
+        thread = threading.Thread(target=lambda: first.append(self.create()))
+        thread.start()
+        self.assertTrue(sending.wait(30))
+        self.assertEqual(self.create(was=written()), (409, {"error": BEING_SENT}))
+        may_answer.set()
+        thread.join(30)
+        self.assertEqual((first, len(self.github.sent)), ([(200, {"address": "/issue/acme/app/2"})], 1))
+
+    def test_one_created_cannot_be_created_again_from_another_tab(self) -> None:
+        self.save(written())
+        self.create(was=written())
+        self.assertEqual(self.create(was=written()), (409, {"error": OTHER_TAB}))
+        self.assertEqual(len(self.github.sent), 1)

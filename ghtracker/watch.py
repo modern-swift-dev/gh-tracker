@@ -175,6 +175,24 @@ class Watch:
                     self._settle(snapshot, ids, decides_merging)
                     self._issues.settle(snapshot.viewer, ids)
 
+    @contextmanager
+    def opening(self, repo: str) -> Iterator[Callable[[str], None]]:
+        """Around creating an issue there, which has no id until GitHub answers: a fetch that brings it before that holds
+        back what you opened there, until the next one. Call what it yields with the id: that it is there is never news."""
+
+        def opened(id: str) -> None:
+            with self._lock:
+                self._issues.opened(id)
+
+        with self.acting_on([]):  # What is posted meanwhile is yours.
+            with self._lock:
+                self._issues.begin_opening(repo)
+            try:
+                yield opened
+            finally:
+                with self._lock:
+                    self._issues.end_opening(repo)
+
     def _settle(self, snapshot: Snapshot, ids: Collection[str], decides_merging: bool) -> None:
         """Knows of what changed since you began, but of nothing that had changed before."""
         for item, is_shown in self._shown(snapshot):

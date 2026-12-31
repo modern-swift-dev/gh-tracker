@@ -29,13 +29,13 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from . import commands
 from .config import PROMPTS_DIR, ROOT, Config, NotCreated, Target, create_action, load_actions
 from .diff import ReviewError
-from .drafts import DraftKind, Drafts, ItemDrafts, span_from
+from .drafts import DraftKind, Drafts, ItemDrafts, NewIssue, new_issue_from, span_from
 from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
 from .github.issue import IsPullRequest, read_issue, read_triage_labels
 from .github.issue_writes import CloseReason, IssueWrites
-from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues
+from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues, parse_repositories
 from .github.merging import Merging
 from .github.store import Snapshot, Store
 from .github.writes import Writes
@@ -50,7 +50,7 @@ from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
 from .notifier import Notifier
 from .render import render_page
-from .render_issue import AgentControls, render_issue_page, render_issue_problem
+from .render_issue import AgentControls, render_issue_page, render_issue_problem, render_new_issue_page
 from .render_issues import render_issues_page
 from .render_list import ASSETS, Controls
 from .review import Arrangement, Shown, image_type
@@ -59,7 +59,7 @@ from .runs import recent_runs
 from .sending import NotSent
 from .snooze import IssueSnoozes, Snoozed, SnoozedIssue, Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
-from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, merges_by_url, review_path, within_window, without_authors, without_failing_checks
+from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, issue_path, merges_by_url, review_path, within_window, without_authors, without_failing_checks
 from .unreadable import Unreadable
 from .watch import Watch
 from .whitespace import WhitespaceView
@@ -75,13 +75,14 @@ _REPOSITORY = re.compile(r"[A-Za-z0-9][\w-]*/(?!\.\.?$)[\w.-]+")  # <owner>/<nam
 # /review/<owner>/<name>/<number>, /issue/<owner>/<name>/<number>, and the parts of those pages.
 _REVIEW_PATH = re.compile(rf"/review/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
 _ISSUE_PATH = re.compile(rf"/issue/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
+_NEW_ISSUE_PATH = re.compile(r"/new-issue/(?P<part>text|create)")
 # An issue's address on GitHub, as its row and its page give it.
 _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/issues/(?P<number>[1-9]\d{0,9})")
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -129,7 +130,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
         snoozes=snoozes,
         issue_snoozes=issue_snoozes,
         reviews=reviews,
-        issues=Issues(IssueWrites(store.gh, store, watch.acting_on, partial(_keeping_snoozed, store, issue_snoozes)), drafts),
+        issues=Issues(IssueWrites(store.gh, store, watch.acting_on, partial(_keeping_snoozed, store, issue_snoozes), watch.opening), drafts),
         merges=Merges(store, merging, writes, drafts, build_dir / "runs"),
         drafts=drafts,
         worktrees=worktrees,
@@ -388,9 +389,34 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         left_with_drafts=() if kind is DraftKind.ISSUE and issues is None else left,  # Until then, none can have left.
     )
     if query.view is View.ISSUES:
-        return render_issues_page(picked_issues, snapshot.viewer, fetched.fetched_at if fetched else None, controls)
+        return render_issues_page(picked_issues, snapshot.viewer, fetched.fetched_at if fetched else None, controls, _has_new_issue(app))
     items = [item for item in picked if item.lane.view is query.view]
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
+
+
+def _has_new_issue(app: App) -> bool:
+    """A damaged file is named on the list with the other drafts, and offers nothing to go on with."""
+    try:
+        return app.issues.new_issue() is not None
+    except Unreadable:
+        return False
+
+
+def _offered_repositories(store: Store, viewer: str, kept: str) -> list[str]:
+    """Those a new issue is offered for: yours, also without an open issue, any other with an issue on the page, and the
+    one `kept` with an issue you started, if any, as it was saved."""
+    saved = store.saved(YOUR_ISSUES)
+    yours = parse_repositories(saved.content) if saved else ()
+    listed = (item.issue.repo for item in fetched_issues(store, viewer).issues)
+    return sorted({name.lower(): name for name in (*listed, *yours, *([kept] if kept else []))}.values(), key=str.lower)
+
+
+def _new_issue(value: str) -> NewIssue | None:
+    """As the form of a new issue sends it: empty, or JSON. Raises ValueError, KeyError or TypeError when it isn't one."""
+    issue = new_issue_from(json.loads(value)) if value else None
+    if issue and issue.repo and not _REPOSITORY.fullmatch(issue.repo):
+        raise ValueError(value)
+    return issue
 
 
 def _view_drafts(all_drafts: Sequence[ItemDrafts], kind: DraftKind, listed: Sequence[str]) -> tuple[dict[str, ItemDrafts], tuple[ItemDrafts, ...]]:
@@ -479,6 +505,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._review(PullKey(match["repo"], int(match["number"])), match["part"], parse_qs(url.query, errors="surrogateescape"))
             elif (match := _ISSUE_PATH.fullmatch(url.path)) and match["part"] is None:
                 self._issue(match["repo"], int(match["number"]))
+            elif url.path == "/new-issue":
+                self._new_issue_page(parse_qs(url.query).get("repo", [""])[0])
             else:
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 
@@ -579,8 +607,22 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 written, drafts_problem = "", str(error)
             self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls, written, drafts_problem))
 
+        def _new_issue_page(self, picked: str) -> None:
+            """`picked` is the repository the address names, which doesn't replace the one of an issue you started."""
+            if not self._cache_ready():
+                return
+            try:
+                written, drafts_problem = app.issues.new_issue(), ""
+            except Unreadable as error:
+                written, drafts_problem = None, str(error)
+            kept = written.repo if written else ""
+            repositories = _offered_repositories(app.store, app.store.snapshot().viewer, kept)
+            picked = kept or picked
+            picked = next((name for name in repositories if name.lower() == picked.lower()), "")
+            self._page_of_github(HTTPStatus.OK, render_new_issue_page(app.token, repositories, picked, written, drafts_problem))
+
         def _triage_labels(self, repo: str) -> None:
-            """Those you can put on issues of a repository, for the list's bar."""
+            """Those you can put on issues of a repository, for the list's bar and the form for a new issue."""
             # Each time asks GitHub: only for gh-tracker's own pages.
             if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
@@ -656,6 +698,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/new-action":
                 self._new_action()
+                return
+            if match := _NEW_ISSUE_PATH.fullmatch(self.path):
+                self._new_issue_action(match["part"])
                 return
             review, issue = _REVIEW_PATH.fullmatch(self.path), _ISSUE_PATH.fullmatch(self.path)
             if match := review or issue:
@@ -741,6 +786,31 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._change, partial(app.issues.assign_yourself, key, request["assigned"] is True))
                 case _:
                     return partial(self._json, HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+        def _new_issue_action(self, part: str) -> None:
+            """What the form of a new issue asks to do."""
+            try:
+                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                issue, was = _new_issue(str(request["body"])), [_new_issue(text) for text in _was(request)]
+                label = None if part == "text" or request["label"] is None else TriageLabel(request["label"])
+            except (ValueError, KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            if not app.store.has_cache():
+                self._json(HTTPStatus.CONFLICT, {"error": "Reload the page."})
+                return
+            try:
+                if part == "text":
+                    self._change(partial(app.issues.save_new_issue, issue, was))
+                    return
+                try:
+                    created = app.issues.create(issue, was, label)
+                except NotSent as error:
+                    self._json(HTTPStatus.CONFLICT, {"error": error.reason})
+                else:
+                    self._json(HTTPStatus.OK, {"address": issue_path(created.repo, created.number)})
+            except Unreadable as error:
+                self._json(HTTPStatus.CONFLICT, {"error": str(error)})
 
         def _close_issue(self, close: Callable[[], None]) -> None:
             """Like _change, and says when your comment was sent all the same: the page then empties it."""

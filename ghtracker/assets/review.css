@@ -344,6 +344,20 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 .links .is-done { color: var(--review); }
 .links .is-dropped { color: var(--danger); }
 .links .is-unknown { color: var(--muted); }
+/* The form for a new issue, on a page like an issue's. */
+.one-issue:has(.new-issue) #header { padding-inline: max(20px, (100% - 860px) / 2 + 20px); }
+.new-issue { max-width: 860px; margin: 0 auto; padding: 16px 20px 48px; }
+.new-issue .error { margin: 0 0 16px; }
+.new-issue .field { display: grid; justify-items: start; gap: 4px; margin: 0 0 14px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.new-issue input, .new-issue select, .new-issue textarea { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.new-issue input { justify-self: stretch; padding: 8px 10px; font: 14px/1.5 system-ui, sans-serif; font-weight: 400; }
+.new-issue textarea { font-weight: 400; }
+.new-issue select { max-width: 100%; padding: 4px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.new-issue select:disabled { cursor: default; color: var(--muted); }
+.new-issue .saved { margin: -10px 0 14px; }
+.new-issue > form > .none { margin: -8px 0 14px; font-size: 13px; }
+.new-issue .refusal { margin: 8px 0 0; }
+.new-issue .primary:disabled { color: #fff; opacity: .7; }
 @media (max-width: 900px) {
   .columns-issue { grid-template-columns: minmax(0, 1fr); }
 }

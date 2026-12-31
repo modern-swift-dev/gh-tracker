@@ -1,4 +1,4 @@
-"""Comments you wrote on pull requests and issues and haven't sent yet."""
+"""Comments you wrote on pull requests and issues and haven't sent yet, and the issue you haven't created yet."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from .issues import TriageLabel
 from .model import Place, Side, Span
 from .unreadable import Unreadable, reason_of
 
@@ -57,12 +58,33 @@ class ItemDrafts:
         return not self.comments and not self.texts
 
 
+@dataclass(frozen=True)
+class NewIssue:
+    """The issue you wrote and haven't created yet: one at a time. One without a title and a description isn't kept:
+    None stands for it."""
+
+    repo: str  # `owner/name`, or empty until you pick one.
+    title: str
+    body: str
+    label: TriageLabel | None
+
+
+def new_issue_from(content: object) -> NewIssue | None:
+    """As its file and its form have it. Raises ValueError, KeyError or TypeError when it isn't one."""
+    if not isinstance(content, dict):
+        raise TypeError(content)
+    label = content["label"]
+    repo, title, body = (_text(content[name]) for name in ("repository", "title", "description"))
+    return NewIssue(repo, title, body, None if label is None else TriageLabel(label)) if title.strip() or body.strip() else None
+
+
 class Drafts:
-    """Kept in a JSON file for each pull request and issue, until you delete or send them. Everything but `all` raises Unreadable when
-    that file is damaged, and leaves it as it is."""
+    """Kept in a JSON file for each pull request and issue, and one for the new issue, until you delete or send them.
+    Everything but `all` raises Unreadable when that file is damaged, and leaves it as it is."""
 
     def __init__(self, folder: Path) -> None:
         self._folder = folder
+        self._new_issue_path = folder / "new-issue.json"
         self._lock = threading.Lock()
         self.on_changed: Callable[[], None] = lambda: None  # Called when what the list says of them changed.
 
@@ -82,7 +104,38 @@ class Drafts:
                     found.append(self._read(f"{path.parts[-3]}/{path.parts[-2]}", int(path.stem)))
                 except Unreadable as problem:
                     problems.append(problem)
+            try:
+                self._read_new_issue()
+            except Unreadable as problem:
+                problems.append(problem)
         return found, problems
+
+    def new_issue(self) -> NewIssue | None:
+        with self._lock:
+            return self._read_new_issue()
+
+    def save_new_issue(self, issue: NewIssue | None, was: Collection[NewIssue | None]) -> bool:
+        """None deletes it. Only when what is there is one of `was`, or that one. Returns whether it is there now."""
+        with self._lock:
+            saved = self._read_new_issue()
+            if saved != issue and saved not in was:
+                return False
+            if issue is None:
+                self._new_issue_path.unlink(missing_ok=True)
+            else:
+                label = issue.label.value if issue.label else None
+                _write_json(self._new_issue_path, {"repository": issue.repo, "title": issue.title, "description": issue.body, "label": label})
+            if (saved is None) != (issue is None):
+                self.on_changed()
+            return True
+
+    def _read_new_issue(self) -> NewIssue | None:
+        try:
+            return new_issue_from(json.loads(self._new_issue_path.read_text()))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+            raise Unreadable(self._new_issue_path, reason_of(error)) from error
 
     def save(self, repo: str, number: int, title: str, draft: Draft) -> None:
         """In the place of the one with the same id, if there is one."""
@@ -140,10 +193,15 @@ class Drafts:
         if drafts.is_empty:
             path.unlink(missing_ok=True)
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"kind": drafts.kind.value, "title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments]}, indent=1))
-        tmp.replace(path)
+        _write_json(path, {"kind": drafts.kind.value, "title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments]})
+
+
+def _write_json(path: Path, content: dict[str, Any]) -> None:
+    """Replaces the file at once, so it's never seen half-written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(content, indent=1))
+    tmp.replace(path)
 
 
 def is_known_text(saved: str, was: Collection[str], text: str) -> bool:

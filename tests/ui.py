@@ -1562,6 +1562,159 @@ class AnswerTests(UiCase):
         self.assertEqual(self.github.sent, [])
 
 
+class NewIssueTests(UiCase):
+    """The form for a new issue, from the list and to the issue it creates."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(1, title="Old")
+        self.add_issue(1, repo="acme/lib", title="Older")
+        self.github.repository_labels["acme/lib"] = ["ready-for-human"]
+        self.refresh()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def form(self, address: str = "/new-issue?repo=acme%2Fapp") -> Page:
+        page = self.open("about:blank")
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.goto(address)
+        return page
+
+    def fields(self, page: Page) -> tuple[Locator, Locator, Locator, Locator]:
+        return tuple(page.locator(f"#new-issue [name={name}]") for name in ("repository", "title", "description", "label"))  # type: ignore[return-value]
+
+    def button(self, page: Page, name: str) -> Locator:
+        return page.locator("#new-issue").get_by_role("button", name=name, exact=True)
+
+    def test_from_the_list_to_the_new_issue_and_back(self) -> None:
+        page = self.open("/?view=issues&repo=acme%2Fapp")
+        page.get_by_role("link", name="New issue").click()
+        repository, title, description, label = self.fields(page)
+        expect(repository).to_have_value("acme/app")
+        expect(label).to_have_value("needs-triage")
+        title.fill("It breaks")
+        description.fill("When I click.")
+        self.button(page, "Create issue").click()
+        expect(page.locator("#header h1")).to_have_text("It breaks")
+        self.assertIn("/issue/acme/app/2", page.url)
+        self.assertEqual(self.github.sent[0]["labels"], ["needs-triage"])
+        page.get_by_role("link", name="← Issues").click()
+        expect(page.locator(".issue .title")).to_have_text(["It breaks", "Old"])
+        expect(page.get_by_role("link", name="New issue")).to_be_visible()
+
+    def test_the_labels_are_those_of_the_repository_picked(self) -> None:
+        page = self.form("/new-issue")
+        repository, title, _, label = self.fields(page)
+        expect(repository).to_have_value("")
+        expect(label).to_be_disabled()
+        repository.select_option("acme/lib")
+        expect(label.locator("option")).to_have_text(["No triage label", "ready-for-human"])
+        expect(label).to_have_value("")
+        label.select_option("ready-for-human")
+        repository.select_option("acme/app")
+        expect(label.locator("option")).to_have_count(7)
+        expect(label).to_have_value("ready-for-human")  # Your choice stays where it can.
+
+    def test_without_the_labels_it_can_still_be_created(self) -> None:
+        self.github.unreadable = "triage-labels.graphql"
+        page = self.form()
+        _, title, _, label = self.fields(page)
+        expect(page.locator(".labels-status")).to_contain_text("The labels couldn’t be read. You can create the issue without one.")
+        expect(label).to_be_disabled()
+        title.fill("It breaks")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(page.locator("#header h1")).to_have_text("It breaks")
+        self.assertEqual(self.github.sent[0]["labels"], [])
+
+    def test_what_you_write_is_saved_until_you_discard_it(self) -> None:
+        page = self.form()
+        repository, title, description, label = self.fields(page)
+        expect(label).to_have_value("needs-triage")
+        label.select_option("delayed")
+        title.fill("Half a thought")
+        description.fill("More")
+        expect(page.locator("#new-issue .saved")).to_have_text(SAVED)
+        repository.select_option("acme/lib")
+        title.fill("Typed right before leaving")
+        page.goto("/?view=issues")
+        page.get_by_role("link", name="Continue your new issue").click()
+        expect(repository).to_have_value("acme/lib")
+        expect(title).to_have_value("Typed right before leaving")
+        expect(description).to_have_value("More")
+        expect(label).to_have_value("")  # acme/lib has none by that name.
+        repository.select_option("acme/app")
+        expect(label).to_have_value("delayed")
+        self.button(page, "Discard").click()
+        expect(page.get_by_role("link", name="New issue")).to_be_visible()
+        self.assertFalse((self.tmp / "drafts" / "new-issue.json").exists())
+
+    def test_enter_in_the_title_creates_nothing(self) -> None:
+        page = self.form()
+        title = self.fields(page)[1]
+        title.fill("It breaks")
+        title.press("Enter")
+        expect(page.locator("#new-issue .saved")).to_have_text(SAVED)
+        self.assertEqual(self.github.sent, [])
+
+    def test_while_it_is_created_nothing_can_be_pressed_or_written(self) -> None:
+        page = self.form()
+        held: list[Route] = []
+        page.route(re.compile(r"/new-issue/create$"), held.append)
+        _, title, _, label = self.fields(page)
+        expect(label).to_have_value("needs-triage")
+        title.fill("It breaks")
+        with page.expect_request(re.compile(r"/new-issue/create$")):
+            self.button(page, "Create issue").click()
+        for control in (self.button(page, "Creating…"), self.button(page, "Discard"), *self.fields(page)):
+            expect(control).to_be_disabled()
+        while not held:
+            page.wait_for_timeout(10)
+        held[0].continue_()
+        expect(page.locator("#header h1")).to_have_text("It breaks")
+
+    def test_a_refusal_says_why_and_keeps_everything(self) -> None:
+        self.github.refusal = "Issues has been disabled in this repository."
+        page = self.form()
+        _, title, _, label = self.fields(page)
+        expect(label).to_have_value("needs-triage")
+        title.fill("It breaks")
+        self.button(page, "Create issue").click()
+        expect(page.locator("#new-issue .refusal")).to_have_text("GitHub refused it: Issues has been disabled in this repository.")
+        expect(title).to_have_value("It breaks")
+        expect(title).to_be_editable()
+        expect(label).to_have_value("needs-triage")
+        self.github.refusal = None
+        self.button(page, "Create issue").click()
+        expect(page.locator("#header h1")).to_have_text("It breaks")
+
+    def test_after_a_restart(self) -> None:
+        page = self.form()
+        self.restart()
+        self.fields(page)[1].fill("It breaks")
+        self.button(page, "Create issue").click()
+        expect(page.locator("#header h1")).to_have_text("It breaks")
+
+    def test_without_gh_tracker(self) -> None:
+        page = self.form()
+        title = self.fields(page)[1]
+        title.fill("It breaks")
+        expect(page.locator("#new-issue .saved")).to_have_text(SAVED)
+        self.stop()
+        self.button(page, "Create issue").click()
+        expect(page.locator("#new-issue .refusal")).to_have_text(SILENT)
+        expect(title).to_have_value("It breaks")
+
+    def test_a_text_changed_in_another_tab_is_not_created(self) -> None:
+        one, other = self.form(), self.form()
+        self.fields(one)[1].fill("From the first tab")
+        expect(one.locator("#new-issue .saved")).to_have_text(SAVED)
+        self.fields(other)[1].fill("From the other")
+        expect(other.locator("#new-issue .saved")).to_have_text(f"Not saved. {OTHER_TAB}")
+        self.button(other, "Create issue").click()
+        expect(other.locator("#new-issue .refusal")).to_have_text(OTHER_TAB)
+        self.assertEqual(self.github.sent, [])
+
+
 class FilterTests(UiCase, MergeCase):
     def numbers(self, page: Page) -> list[str]:
         return [str(ref).rpartition("#")[2] for ref in page.locator(".pr:visible").evaluate_all("(rows) => rows.map((row) => row.dataset.ref)")]

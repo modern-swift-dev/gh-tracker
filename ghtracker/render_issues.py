@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from html import escape
+from urllib.parse import urlencode
 
 from .drafts import ItemDrafts
 from .issues import Issue, IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues
@@ -47,9 +48,9 @@ _TICKED = """
 _ICON_ISSUE = '<span class="status status-issue" role="img" aria-label="Open issue" title="Open issue"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><circle class="mark" cx="8" cy="8" r="1.8"/></svg></span>'
 
 
-def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_at: datetime | None, controls: Controls) -> str:
+def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_at: datetime | None, controls: Controls, has_new_issue: bool) -> str:
     """The Issues view. `issues` are those of the picked repositories; None, like `fetched_at`, until a fetch of them
-    succeeds."""
+    succeeds. `has_new_issue` when you started one and haven't created it."""
     if issues is None:
         note = "Fetching your issues…" if controls.refreshing else "Your issues could not be fetched."
     elif issues:
@@ -64,10 +65,17 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
         needs_you=None if issues is None else sum(item.section.needs_you for item in issues),
         sections=() if issues is None else tuple(_section(section, [item for item in issues if item.section is section], controls) for section in IssueSection),
         filter_hint="Filter by title, repo, author, label…",
+        tools=_new_issue_link(controls.selected_repos, has_new_issue),
         note=note,
         after=left_with_drafts(controls.left_with_drafts) + _TICKED,
     )
     return render_list(listing, viewer, fetched_at, controls)
+
+
+def _new_issue_link(selected_repos: frozenset[str], is_started: bool) -> str:
+    """To the form, for the repository picked when there is just one."""
+    address = "/new-issue" + (f"?{urlencode({'repo': next(iter(selected_repos))})}" if len(selected_repos) == 1 else "")
+    return f'<a class="button" href="{escape(address)}">{"Continue your new issue" if is_started else "New issue"}</a>'
 
 
 def _section(section: IssueSection, issues: list[TriagedIssue], controls: Controls) -> Section:

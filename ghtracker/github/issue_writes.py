@@ -12,8 +12,8 @@ from http import HTTPStatus
 from urllib.parse import quote
 
 from ..issues import TriageLabel
-from .command import UNREADABLE, FetchError, Gh
-from .issue import IssueDetails, IsPullRequest, read_issue
+from .command import UNREADABLE, FetchError, Gh, unreadable
+from .issue import IssueDetails, IsPullRequest, read_issue, read_triage_labels
 from .issues import IssueRead, putting, read_one
 from .posting import NotDone, Poster, Refused, Unanswered, find_said, look_for, newly_said, reading_after, same_words
 from .store import Store
@@ -28,6 +28,19 @@ class CloseReason(Enum):
 
 class NoSuchLabel(Exception):
     """The repository doesn't have it: nothing was done."""
+
+    def __init__(self, label: TriageLabel) -> None:
+        super().__init__(f"This repository has no {label.value} label.")
+
+
+@dataclass(frozen=True)
+class _Opened:
+    """One of your latest issues in a repository."""
+
+    id: str
+    number: int
+    title: str
+    body: str
 
 
 @dataclass
@@ -48,16 +61,44 @@ class IssueWrites:
     def __init__(
         self, gh: Gh, store: Store, acting_on: Callable[[Collection[str], bool], AbstractContextManager[None]],
         keeping_snoozed: Callable[[str, Callable[[], IssueRead]], AbstractContextManager[None]],
+        opening: Callable[[str], AbstractContextManager[Callable[[str], None]]],
     ) -> None:
         """`acting_on` as for Writes. `keeping_snoozed` is put around each write, with the issue's id and what gives it as it
-        was read last."""
+        was read last. `opening` is put around creating one, as Watch.opening."""
         self._gh = gh
         self._store = store
         self._acting_on = acting_on
         self._keeping_snoozed = keeping_snoozed
+        self._opening = opening
         self._last_read: dict[str, IssueRead] = {}  # By id.
         self._acted: set[str] = set()  # The ids of those something was done to here: they're on the list once open.
         self._commented: set[str] = set()  # And of those you commented on here, which a search can take a while to say.
+
+    def create(self, repo: str, title: str, body: str, label: TriageLabel | None) -> int:
+        """Returns its number. Creates no label: raises NoSuchLabel."""
+        names = []
+        if label:
+            found = read_triage_labels(self._gh, repo)
+            if label not in found:
+                raise NoSuchLabel(label)
+            names = [found[label].name]
+        before = {issue.id for issue in self._latest(repo)}
+
+        def is_it(issue: _Opened) -> bool:
+            return issue.id not in before and same_words(issue.title, title) and same_words(issue.body, body)
+
+        with self._opening(repo) as opened:
+            try:
+                answer = json.loads(Poster(self._gh).post(f"repos/{repo}/issues", {"title": title, "body": body, "labels": names}))
+                id, number = str(answer["node_id"]), int(answer["number"])
+            except (Unanswered, *UNREADABLE):
+                found_there = look_for(self._gh, lambda: next(filter(is_it, self._latest(repo)), None))
+                id, number = found_there.id, found_there.number
+            opened(id)
+            self._acted.add(id)
+            with self._acting_on([id], False):
+                self._try_reread(repo, number)
+        return number
 
     def comment(self, repo: str, number: int, body: str) -> None:
         with self._writing(repo, number) as (github, issue):
@@ -80,7 +121,7 @@ class IssueWrites:
         NoSuchLabel. Raises LabelsKept when it was added and others stayed."""
         found = self._details(repo, number)
         if label not in found.triage_labels:
-            raise NoSuchLabel(f"This repository has no {label.value} label.")
+            raise NoSuchLabel(label)
         name = found.triage_labels[label].name
         kept: dict[str, NotDone] = {}
         with self._writing(repo, number) as (github, issue):
@@ -114,6 +155,16 @@ class IssueWrites:
                 if is_assigned != assigned:
                     raise NotAssigned(f"GitHub didn’t {'assign' if assigned else 'unassign'} you. You may not be allowed to in this repository.")
             self._acted.add(issue.id)
+
+    def _latest(self, repo: str) -> tuple[_Opened, ...]:
+        """Your last 20 issues there, newest first. Raises FetchError."""
+        owner, name = repo.split("/")
+        viewer = self._store.snapshot().viewer
+        data, _ = self._gh.graphql("opened.graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"viewer={viewer}")
+        try:
+            return tuple(_Opened(node["id"], node["number"], node["title"], node["body"]) for node in data["repository"]["issues"]["nodes"] if node)
+        except UNREADABLE as error:
+            raise unreadable(error) from error
 
     def _remove_label(self, github: Poster, repo: str, number: int, name: str) -> None:
         """Raises NotDone."""

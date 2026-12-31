@@ -134,8 +134,14 @@ def fetched_issues(store: Store, viewer: str) -> FetchedIssues:
     return FetchedIssues(tuple(issues), fetched_at, bool(yours and elsewhere))
 
 
+def parse_repositories(content: bytes) -> tuple[str, ...]:
+    """The repositories you administer, as the fetch of your issues saves them; none in a file saved before it did."""
+    return tuple(json.loads(content).get("repositories", ()))
+
+
 def _fetch(gh: Gh, before: bytes | None) -> Fetched:
-    """Every open issue of your repositories. What GitHub refuses, of one or of the list of them, is kept as last fetched.
+    """Every open issue of your repositories, and which those are. What GitHub refuses, of one or of the list of them, is
+    kept as last fetched.
     Raises FetchError when the list can't be read at all, or none of your repositories."""
     kept: dict[str, list[dict[str, Any]]] = {}
     for node in _saved(before):
@@ -167,16 +173,18 @@ def _fetch(gh: Gh, before: bytes | None) -> Fetched:
         for reason in dict.fromkeys(problems):
             refused.setdefault(reason, []).append(name)
         nodes += read
+    administered = [repository.name for repository in repositories if repository.is_yours]
     if list_problems:  # Nor which repositories.
         listed = {repository.name for repository in repositories}
         nodes += [node for name, cached in kept.items() if name not in listed for node in cached]
+        administered += [name for name in (parse_repositories(before) if before else ()) if name not in listed]
     messages = [f"{_named(names)}: {reason}" for reason, names in refused.items()] + list_problems
     unread = (previous.unread | nothing_of) - has_read
     # With nothing read, the file is saved again only to record one more unread repository.
     if yours and failed == len(yours) and (before is None or unread <= previous.unread):
         raise FetchError(joined(messages) or "")
     now = Coverage(has_read, unread, len(list_problems))
-    return Fetched(json.dumps({"issues": nodes} | now.saved()).encode(), joined(messages))
+    return Fetched(json.dumps({"issues": nodes, "repositories": administered} | now.saved()).encode(), joined(messages))
 
 
 def _fetch_elsewhere(gh: Gh, before: bytes | None) -> Fetched:

@@ -1,4 +1,4 @@
-# The triage labels of one repository, to offer them for several issues at once.
+# The triage labels of one repository, to offer them for several issues at once, or for a new one.
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     viewerPermission

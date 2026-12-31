@@ -1,24 +1,28 @@
 """Answers the requests of an issue's page that change something: what you write, closing and reopening it, its triage
-label, and assigning it to you."""
+label, and assigning it to you. And those of the form for a new issue."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Collection
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 
-from .drafts import GENERAL_COMMENT, DraftKind, Drafts
+from .drafts import GENERAL_COMMENT, DraftKind, Drafts, NewIssue
 from .github.command import FetchError
 from .github.issue_writes import CloseReason, IssueWrites, LabelsKept, NoSuchLabel, NotAssigned
 from .github.posting import NotDone, Refused, Unread
 from .issues import TriageLabel
 from .sending import OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent
+from .unreadable import Unreadable
 
 _UNREAD = "GitHub didn’t answer, and the issue couldn’t be read again. Look there before you try again."
 _UNREACHED = "GitHub can’t be reached: {}"
 _STATE = "state"  # Closing and reopening, for Sending: the comment is GENERAL_COMMENT.
 _TRIAGE = "triage"
 _ASSIGNMENT = "assignment"
+_NEW_ISSUE = "new-issue"  # In the place of an address, for Sending: there is one new issue at a time.
+_NOT_CREATED = "GitHub didn’t answer, and the issue can’t be found there. It may be there all the same: look there before you create it again."
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,36 @@ class Issues:
         self._writes = writes
         self._drafts = drafts
         self._sending = Sending()
+
+    def new_issue(self) -> NewIssue | None:
+        """The one you haven't created yet. Raises Unreadable."""
+        return self._drafts.new_issue()
+
+    def save_new_issue(self, issue: NewIssue | None, was: Collection[NewIssue | None]) -> None:
+        """Keeps it, in the place of one of `was`. Raises NotSent when there is another."""
+        if not self._drafts.save_new_issue(issue, was):
+            raise NotSent(OTHER_TAB)
+
+    def create(self, issue: NewIssue | None, was: Collection[NewIssue | None], label: TriageLabel | None) -> IssueKey:
+        """Creates it with that label, saved in the place of one of `was`, and forgets it once it is created. Raises
+        NotSent, and keeps it."""
+        with self._sending.once_at_a_time(_NEW_ISSUE, _NEW_ISSUE):
+            self.save_new_issue(issue, was)
+            if issue is None or not issue.title.strip():
+                raise NotSent("Write a title first.")
+            if not issue.repo:
+                raise NotSent("Choose a repository.")
+            try:
+                number = self._writes.create(issue.repo, issue.title, issue.body, label)
+            except NoSuchLabel as error:
+                raise NotSent(str(error)) from error
+            except FetchError as error:
+                raise NotSent(_UNREACHED.format(error)) from error
+            except NotDone as error:
+                raise not_sent(error, _NOT_CREATED) from error
+            with suppress(Unreadable):  # It was created: only what is saved got damaged meanwhile, and the page says so.
+                self._drafts.save_new_issue(None, (issue,))
+            return IssueKey(issue.repo, number)
 
     def written(self, key: IssueKey) -> str:
         """The comment you haven't sent yet, or empty. Raises Unreadable, as does everything here that saves or sends

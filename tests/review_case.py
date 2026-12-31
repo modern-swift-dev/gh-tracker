@@ -172,6 +172,7 @@ class GitHub(Gh):
         self.repository_labels: dict[str, list[str]] = {}  # Those of one, when it hasn't every triage label.
         self.kept_labels: dict[str, str] = {}  # Why it refuses to remove one from an issue, by name.
         self.ignores_assignees = False  # As it silently does with an assignment you may not make.
+        self.opened: dict[str, list[dict[str, Any]]] = {}  # Your latest issues in each, newest first, as queries/opened.graphql reads them.
         self._issues_lock = threading.Lock()  # Pages are read at the same time.
 
     def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
@@ -198,6 +199,9 @@ class GitHub(Gh):
             return self._repository_triage_labels(f"{variables['owner']}/{variables['name']}")
         if variables["query"].endswith("issue.graphql"):
             return self._issue_or_pull(f"{variables['owner']}/{variables['name']}", int(variables["number"]))
+        if variables["query"].endswith("opened.graphql"):
+            assert variables["viewer"] == ME
+            return self._opened(f"{variables['owner']}/{variables['name']}")
         if variables["query"].endswith("repositories.graphql"):
             return self._repositories(int(variables.get("endCursor", "0")))
         if variables["query"].endswith("issues.graphql"):
@@ -279,6 +283,23 @@ class GitHub(Gh):
         that name."""
         names = self.repository_labels.get(repo, [label.value for label in TriageLabel])
         return {label.name: {"nodes": [{"name": name, "color": "0e8a16"} for name in names if label.value in name.lower()]} for label in TriageLabel}
+
+    def _opened(self, repo: str) -> bytes:
+        """What was opened last can take a while to show."""
+        nodes = self.opened.get(repo, [])
+        if self.reads_before_sent_shows > 0 and self.sent:
+            self.reads_before_sent_shows -= 1
+            nodes = nodes[1:]
+        return _answer({"repository": {"issues": {"nodes": nodes[:20]}}})
+
+    def open_issue(self, repo: str, title: str, body: str, labels: Sequence[str] = ()) -> int:
+        """One that you opened there, on the list and with a page. Returns its number."""
+        number = 1 + max((node["number"] for node in [*self.issues.get(repo, []), *self.involving] if node["repository"]["nameWithOwner"] == repo), default=0)
+        node = issue_node(number, *labels, repo=repo, title=title, bodyText=body, author=user(ME), createdAt="2026-12-30T10:00:00Z", updated="2026-12-30T10:00:00Z")
+        (self.issues.setdefault(repo, []) if self.repositories.get(repo) == "ADMIN" else self.involving).append(node)
+        self.issue_pages[(repo, number)] = issue_page_node(number, repo, title=title, bodyHTML=f"<p>{body}</p>", author=user(ME), labels=deepcopy(node["labels"]))
+        self.opened.setdefault(repo, []).insert(0, {"id": node["id"], "number": number, "title": title, "body": body})
+        return number
 
     def find_issue(self, repo: str, number: int) -> dict[str, Any] | None:
         """Open or closed, as it was added."""
@@ -465,6 +486,10 @@ class GitHub(Gh):
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)", path):
             return self._change_issue(match[1], int(match[2]), body["state"], body["state_reason"])
         method = command[command.index("--method") + 1]
+        if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues", path):
+            self.sent.append({"path": path} | body)
+            number = self.open_issue(match[1], body["title"].strip(), body["body"], body["labels"])
+            return json.dumps({"number": number, "node_id": f"I_{match[1]}_{number}"}).encode()
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/labels(?:/([^/]+))?", path):
             return self._label(path, match[1], int(match[2]), None if match[3] is None else unquote(match[3]), body)
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/assignees", path):

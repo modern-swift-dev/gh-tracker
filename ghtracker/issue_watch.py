@@ -3,6 +3,7 @@ meanwhile."""
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -77,6 +78,8 @@ class IssueWatch:
         self._known: dict[str, _Known] = {}  # By GitHub's id.
         self._covered: dict[Download, Coverage] = {}  # Those that answered, with what they were refused then.
         self._began: dict[str, _Known] = {}  # What each asked of you when you began, if it was on the list.
+        self._opening: Counter[str] = Counter()  # The repositories you are creating an issue in now, in lowercase.
+        self._opened: set[str] = set()  # The ids of those you created: that they are there is never news.
 
     def begin(self, viewer: str, ids: Collection[str]) -> None:
         """Call it before you do something to those issues."""
@@ -97,6 +100,17 @@ class IssueWatch:
             else:
                 self._known[id] = known.acted_on(began, now)
 
+    def begin_opening(self, repo: str) -> None:
+        """Call it before you create an issue there."""
+        self._opening[repo.lower()] += 1
+
+    def end_opening(self, repo: str) -> None:
+        self._opening[repo.lower()] -= 1
+
+    def opened(self, id: str) -> None:
+        """You created that one."""
+        self._opened.add(id)
+
     def news(self, viewer: str, left_out: Collection[str]) -> list[News]:
         """What newly needs you since the last time. Those `left_out` aren't compared: they may have been read before what
         you did to them."""
@@ -110,7 +124,12 @@ class IssueWatch:
                 if before:
                     known[id] = before
                 continue
+            # It may be the one you are creating, whose id isn't known yet: it is compared the next time.
+            if before is None and self._opening[item.issue.repo.lower()] and item.issue.author_login == viewer:
+                continue
             now = _Known.of(item, is_shown)
+            if before is None and id in self._opened:  # It couldn't be read again: as if it had been, without a comment.
+                before = replace(now, seen=Seen.of(()), waited=frozenset())
             known[id] = now.after(before) if before else now
             last = self._covered.get(now.download)
             if last is None or before is None and last.hid(item.issue.repo, answered[now.download]):

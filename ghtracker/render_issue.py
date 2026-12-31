@@ -1,4 +1,4 @@
-"""Renders the page of one issue, whole.
+"""Renders the page of one issue, whole, and the form for a new one.
 
 Everything in an issue is untrusted: it is escaped, except the HTML GitHub made safe (see render_conversation)."""
 
@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from html import escape
 
 from .config import Action, Target
+from .drafts import NewIssue
 from .github.issue import IssueDetails, IssueLink
 from .issues import ClosingPull, LinkedIssue, TriageLabel
 from .model import Label, PullRequestState
@@ -132,6 +133,35 @@ def _assign_button(issue: IssueDetails) -> str:
         return ""
     mine = issue.viewer in issue.assignees
     return f'<p><button type="button" class="button assign" data-assigned="{"false" if mine else "true"}">{"Unassign me" if mine else "Assign to me"}</button></p>'
+
+
+def render_new_issue_page(token: str, repositories: list[str], picked: str, written: NewIssue | None, drafts_problem: str) -> str:
+    """The form for a new issue. `picked` is one of the `repositories`, or empty. `written` is what you haven't created
+    yet, and `drafts_problem` why it can't be read, if it can't. new-issue.js reads the labels of the repository."""
+    choose = "" if picked else '<option value="" selected disabled>Choose a repository</option>'
+    options = "".join(f'<option value="{escape(name)}"{" selected" if name == picked else ""}>{escape(name)}</option>' for name in repositories)
+    # The label to pick once they are read.
+    label = (written.label.value if written.label else "") if written else TriageLabel.NEEDS_TRIAGE.value
+    title, body = (written.title, written.body) if written else ("", "")
+    unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t created can’t be read, and nothing you write here is saved.</strong> Repair or delete the file, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
+    none = "" if repositories else '<p class="none">No repository to choose yet: your issues haven’t been fetched, or you have none.</p>'
+    # A line break right after the tag isn't part of the text, so that one that starts it is.
+    content = f"""<main class="new-issue">{unreadable}
+<form id="new-issue" autocomplete="off" data-label="{escape(label)}">
+<label class="field">Repository <select name="repository">{choose}{options}</select></label>{none}
+<label class="field">Title <input name="title" type="text" value="{escape(title)}"></label>
+<label class="field">Description <textarea name="description" rows="12" placeholder="Describe the issue, in Markdown">\n{escape(body)}</textarea></label>
+<p class="saved" role="status"></p>
+<label class="field">Triage label <select name="label" disabled><option value="">No triage label</option></select></label>
+<p class="none labels-status" role="status" hidden></p>
+<div class="refusal" role="alert" hidden></div>
+<p class="buttons"><button type="button" class="button discard">Discard</button><button type="button" class="button primary create">Create issue</button></p>
+</form>
+</main>"""
+    return _page(
+        "New issue", '<div class="heading"><h1>New issue</h1></div>', content, scripts=("requests.js", "reading.js", "composing.js", "new-issue.js"),
+        head=f'\n<meta name="ght-token" content="{escape(token)}">',
+    )
 
 
 def render_issue_problem(repo: str, number: int, reason: str) -> str:
