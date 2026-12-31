@@ -14,12 +14,13 @@
 
   // The data's age: amber once older than the refresh interval (with a little time to fetch),
   // red once much older, or when the last fetch failed and some of it couldn't be updated.
-  const generated = document.querySelector("[data-generated]");
-  const ttl = Number(generated.dataset.ttl) * 1000;
+  const generated = document.querySelector("[data-generated]"); // None on Issues until they are fetched.
+  const ttl = Number(generated?.dataset.ttl) * 1000;
   const minutes = Math.round(ttl / 60000);
-  generated.title = `Fetched ${new Date(generated.dateTime).toLocaleString()}. Fetched again every ${minutes} minute${minutes === 1 ? "" : "s"} while this page is open.`;
+  if (generated) generated.title = `Fetched ${new Date(generated.dateTime).toLocaleString()}. Fetched again every ${minutes} minute${minutes === 1 ? "" : "s"} while this page is open.`;
   const updateTimes = () => {
     for (const el of times) el.textContent = relative(new Date(el.dateTime));
+    if (!generated) return;
     const age = Date.now() - new Date(generated.dateTime);
     const stale = "failed" in generated.dataset || age > Math.max(60 * 60 * 1000, 2 * ttl);
     generated.classList.toggle("age-stale", stale);
@@ -64,8 +65,8 @@
 
   const apply = () => {
     const term = input.value.trim().toLowerCase();
-    // A pull request's address on GitHub, whichever of its pages it is, finds that one only.
-    const [, repo, number] = term.match(/^(?:https?:\/\/)?[^/\s]+\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/) ?? [];
+    // A pull request's or an issue's address on GitHub, whichever of its pages it is, finds that one only.
+    const [, repo, number] = term.match(/^(?:https?:\/\/)?[^/\s]+\/([^/\s]+\/[^/\s]+)\/(?:pull|issues)\/(\d+)/) ?? [];
     const matches = (row) => (repo ? row.dataset.ref.toLowerCase() === `${repo}#${number}` : row.dataset.search.includes(term));
     let anyVisible = false;
     for (const lane of lanes) {
@@ -121,8 +122,9 @@
     }
   });
 
-  // The period is applied by the server, so picking one reloads the page with it.
-  document.getElementById("days").addEventListener("change", (event) => {
+  // The period is applied by the server, so picking one reloads the page with it. Issues has no menu for it.
+  const days = document.getElementById("days");
+  days?.addEventListener("change", (event) => {
     const url = new URL(location.href);
     url.searchParams.set("days", event.target.value);
     location.assign(url);
@@ -139,7 +141,7 @@
   // Going back to the list, the browser puts the controls as you left it, not as the page uses them.
   addEventListener("pageshow", () => {
     for (const box of document.querySelectorAll('.tools input[type="checkbox"]')) box.checked = box.defaultChecked;
-    for (const option of document.getElementById("days").options) option.selected = option.defaultSelected;
+    for (const option of days?.options ?? []) option.selected = option.defaultSelected;
   });
 
   // The statistics stay folded or unfolded across reloads.

@@ -1,0 +1,13 @@
+# The repositories you may administer that can have issues, with how many are open. Yours are those where
+# viewerPermission is ADMIN. Both affiliations: the second alone decides whose repositories are listed.
+query($endCursor: String) {
+  viewer {
+    repositories(
+      first: 100, after: $endCursor, isArchived: false, hasIssuesEnabled: true,
+      affiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR], ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]
+    ) {
+      pageInfo { hasNextPage endCursor }
+      nodes { nameWithOwner viewerPermission issues(states: OPEN) { totalCount } }
+    }
+  }
+}

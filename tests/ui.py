@@ -813,6 +813,82 @@ class PickTests(UiCase, FetchCase):
         expect(other.locator(".stack details:not([open])")).to_have_count(1)
 
 
+class IssuesViewTests(UiCase):
+    """The Issues view, which leaves out the Period and the statistics that app.js looks for."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def open_issues(self, address: str = "/?view=issues") -> Page:
+        context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}")
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.goto(address)
+        return page
+
+    def shown(self, page: Page) -> list[str]:
+        return [str(ref) for ref in page.locator(".issue:visible").evaluate_all("(rows) => rows.map((row) => row.dataset.ref)")]
+
+    def test_the_filter_and_the_tiles(self) -> None:
+        self.add_issue(1, "ready-for-human", title="Fix the login")
+        self.add_issue(12, "ready-for-agent", "area: api", title="Speed up")
+        self.add_issue(3, "needs-info", repo="acme/lib", author=user("alice"))
+        self.refresh()
+        page = self.open_issues()
+        for text, found in {
+            "login": ["acme/app#1"], "area: api": ["acme/app#12"], "@alice": ["acme/lib#3"], "https://github.com/acme/app/issues/1": ["acme/app#1"],
+            " github.com/acme/app/issues/12#issuecomment-1 ": ["acme/app#12"],
+        }.items():
+            with self.subTest(text):
+                page.locator("#q").fill(text)
+                self.assertEqual(self.shown(page), found)
+        page.locator("#q").fill("nothing like it")
+        expect(page.locator("#empty")).to_have_text("No issues match this filter.")
+        expect(page.locator("#empty")).to_be_visible()
+        page.locator("#q").fill("")
+        page.locator('.tile[data-lane="issue-waiting"]').click()
+        self.assertEqual(self.shown(page), ["acme/lib#3"])
+        self.assertIn("section=issue-waiting", page.url)
+        page.reload()
+        self.assertEqual(self.shown(page), ["acme/lib#3"])
+
+    def test_a_repository_is_picked_from_the_menu(self) -> None:
+        self.add_issue(1)
+        self.add_issue(3, repo="acme/lib")
+        self.refresh()
+        page = self.open_issues("/?view=issues&days=7")
+        page.locator("#repos").click()
+        page.locator('#repo-menu input[value="acme/lib"]').check()
+        page.locator("#repo-done").click()
+        expect(page.locator(".issue")).to_have_count(1)
+        self.assertIn("repo=acme%2Flib", page.url)
+        self.assertIn("days=7", page.url)
+
+    def test_it_shows_the_issues_once_they_are_fetched(self) -> None:
+        self.add_issue(1)
+        may_answer = threading.Event()
+        self.addCleanup(may_answer.set)
+        self.github.on_issues_read = lambda: may_answer.wait(30)
+        page = self.open_issues()
+        expect(page.locator("main")).to_contain_text("Fetching your issues…")
+        may_answer.set()
+        expect(page.locator(".issue")).to_have_count(1)
+
+    def test_no_tip_points_at_a_row_as_at_a_pull_request(self) -> None:
+        self.add_issue(1)
+        self.refresh()
+        page = self.open_issues()
+        titles = []
+        while page.locator("#tip").is_visible():
+            titles.append(page.locator("#tip-title").inner_text())
+            expect(page.locator(".issue .tip-target, .issue.tip-target")).to_have_count(0)
+            page.locator("#tip-next").click()
+        self.assertEqual(titles, ["Three views", "Most urgent first", "Find one quickly", "Narrow it down", "How fresh the data is", "More as you go"])
+
+
 class FilterTests(UiCase, MergeCase):
     def numbers(self, page: Page) -> list[str]:
         return [str(ref).rpartition("#")[2] for ref in page.locator(".pr:visible").evaluate_all("(rows) => rows.map((row) => row.dataset.ref)")]

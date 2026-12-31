@@ -48,15 +48,17 @@ class Tip(Enum):
 _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.VIEWS: (
         ".views",
-        "Two views",
+        "Three views",
         "<strong>My PRs</strong> lists the pull requests you opened; <strong>My Reviews</strong>, others' that ask "
-        "for your review or that you're involved in. The number on each is how many need you there.",
+        "for your review or that you're involved in; <strong>Issues</strong>, the open issues of the repositories you "
+        "administer. The number on each is how many need you there.",
     ),
     Tip.SECTIONS: (
         ".tiles",
         "Most urgent first",
-        "Each pull request sits in one section only: the first that matches. Click a tile to see just that section, "
-        "unfolded, and again to see them all, the others folded. Sections with a gray count don't need you, and start folded.",
+        "Each pull request or issue sits in one section only: the first that matches. Click a tile to see just that "
+        "section, unfolded, and again to see them all, the others folded. Sections with a gray count don't need you, "
+        "and most of them start folded.",
     ),
     Tip.REVIEW: (
         ".pr .title",
@@ -125,7 +127,8 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.FILTER: (
         ".search",
         "Find one quickly",
-        "Press <kbd>/</kbd> anywhere to filter by title, repository, author or branch. <kbd>Esc</kbd> clears it.",
+        "Press <kbd>/</kbd> anywhere to filter by title, repository or author, and by a pull request's branch or "
+        "an issue's labels. <kbd>Esc</kbd> clears it.",
     ),
     Tip.REPOSITORIES: (
         "#repos",

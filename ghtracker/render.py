@@ -7,15 +7,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from html import escape
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 from .drafts import PullDrafts
-from .render_list import Controls, Listing, Section, badge_tag, plural, render_list, time_tag
+from .render_list import Controls, Listing, Section, badge_tag, label_tags, plural, render_list, time_tag
 from .render_merge import merge_button, move_button
 from .runs import Run
 from .snooze import Snoozed
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
-from .triage import Lane, Merge, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle
+from .triage import Lane, Merge, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle, review_path
 
 
 def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats | None) -> str:
@@ -279,7 +279,7 @@ def _section(lane: Lane, groups: list[TriagedPR | Stack], rows: _RowContext) -> 
         _stack(group, rows) if isinstance(group, Stack) else _row(group, rows, _stacked_on_badge(group))
         for group in groups
     )
-    return Section(id=lane.value, title=lane.title, summary=lane.summary, needs_you=lane.needs_you, rows=items, count=_row_count(groups))
+    return Section(id=lane.value, title=lane.title, summary=lane.summary, needs_you=lane.needs_you, is_open=lane.needs_you, rows=items, count=_row_count(groups))
 
 
 def _row_count(groups: list[TriagedPR | Stack]) -> int:
@@ -366,16 +366,13 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
     author = pr.author_login
     search_text = " ".join([pr.title, f"{pr.repo}#{pr.number}", f"@{author}", pr.head_ref, *(lbl.name for lbl in pr.labels)])
     panel_id = escape(f"pr-{pr.repo}-{pr.number}")
-    labels = "".join(
-        f'<span class="label" style="--c:#{escape(lbl.color)}">{escape(lbl.name)}</span>' for lbl in pr.labels
-    )
     mine = item.role is Role.AUTHOR
     line3 = "".join(
         [
             _comments_stat(item, panel_id),
             "" if mine else _commits_stat(item),
             _unsent_link(drafts) if (drafts := rows.drafts.get(pr.url)) else "",
-            labels,
+            label_tags(pr.labels),
             _checks_toggle(item, panel_id) + rerun_button(item) if mine else "",
             _ask_again(item),
             _run_badges(item, rows),
@@ -398,11 +395,6 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
           </div>
           <div class="actions">{merge_button(rows.merges.get(pr.url), "action")}{move_button(item, "action")}{_snooze(item)}{run}</div>{_panels(item, panel_id)}
         </li>"""
-
-
-def review_path(repo: str, number: int) -> str:
-    """The address of a pull request's review page."""
-    return f"/review/{quote(repo)}/{number}"
 
 
 _CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>'

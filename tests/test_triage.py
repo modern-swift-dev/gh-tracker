@@ -5,6 +5,7 @@ from html import escape
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from ghtracker.issues import IssueSection, TriagedIssue, parse_issue, triage_issues
 from ghtracker.model import MergeState, PullRequest, StackedOn, parse_pull_request
 from ghtracker.render import render_page
 from ghtracker.render_list import Controls
@@ -17,6 +18,7 @@ from ghtracker.triage import (
     Role,
     Size,
     Stack,
+    Tone,
     TriagedPR,
     UnseenCommits,
     Wait,
@@ -955,8 +957,135 @@ class RenderTests(unittest.TestCase):
         self.assertIn('id="repo-all" checked', page)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def issue_node(number: int = 1, *labels: str, repo: str = "acme/app", updated: str = "2026-12-02T10:00:00Z", **more: Any) -> dict[str, Any]:
+    """An open issue, by bob, as queries/issues.graphql reads it."""
+    return {
+        "id": f"I_{repo}_{number}", "number": number, "title": f"Issue {number}", "url": f"https://github.com/{repo}/issues/{number}", "repository": {"nameWithOwner": repo},
+        "createdAt": "2026-12-01T10:00:00Z", "updatedAt": updated, "author": user("bob"), "labels": {"nodes": [{"name": name, "color": "0e8a16"} for name in labels]},
+        "assignees": {"nodes": []}, "parent": None, "subIssuesSummary": {"total": 0, "completed": 0}, "blockedBy": {"nodes": []},
+        "issueDependenciesSummary": {"blockedBy": 0}, "closedByPullRequestsReferences": {"nodes": []}, "comments": {"nodes": []},
+    } | more
+
+
+def linked(number: int, state: str = "OPEN", repo: str = "acme/app", kind: str = "issues") -> dict[str, Any]:
+    """An issue or pull request that another one names."""
+    return {"number": number, "title": f"Work {number}", "url": f"https://github.com/{repo}/{kind}/{number}", "state": state, "repository": {"nameWithOwner": repo}}
+
+
+def blocked_by(*blockers: dict[str, Any]) -> dict[str, Any]:
+    """What GitHub says of an issue that these block: it counts the open ones."""
+    return {"blockedBy": {"nodes": list(blockers)}, "issueDependenciesSummary": {"blockedBy": sum(blocker["state"] == "OPEN" for blocker in blockers)}}
+
+
+def closed_by(*pulls: dict[str, Any]) -> dict[str, Any]:
+    return {"closedByPullRequestsReferences": {"nodes": list(pulls)}}
+
+
+class IssueTests(unittest.TestCase):
+    def sorted_issues(self, *nodes: dict[str, Any]) -> list[TriagedIssue]:
+        return triage_issues([parse_issue(node) for node in nodes])
+
+    def section_of(self, *labels: str, **more: Any) -> IssueSection:
+        (found,) = self.sorted_issues(issue_node(1, *labels, **more))
+        return found.section
+
+    def badges_of(self, *labels: str, **more: Any) -> list[tuple[str, str | None, str | None]]:
+        (found,) = self.sorted_issues(issue_node(1, *labels, **more))
+        return [(badge.label, badge.url, badge.tip) for badge in found.badges]
+
+    def test_the_sections(self) -> None:
+        self.assertEqual(
+            [(section.title, section.needs_you, section.is_open) for section in IssueSection],
+            [("To triage", True, True), ("Ready for you", True, True), ("Ready for agents", False, True), ("Blocked", False, False), ("Waiting on others", False, False)],
+        )
+        self.assertFalse({section.value for section in IssueSection} & {lane.value for lane in Lane})
+
+    def test_the_triage_label_decides(self) -> None:
+        for labels, section in (
+            ((), IssueSection.TO_TRIAGE),
+            (("bug",), IssueSection.TO_TRIAGE),
+            (("needs-triage",), IssueSection.TO_TRIAGE),
+            (("ready-for-human",), IssueSection.READY_FOR_YOU),
+            (("ready-for-agent",), IssueSection.READY_FOR_AGENTS),
+            (("delayed",), IssueSection.BLOCKED),
+            (("needs-info",), IssueSection.WAITING),
+            (("wontfix",), IssueSection.WAITING),
+            (("Ready-For-Agent",), IssueSection.READY_FOR_AGENTS),
+            (("ready-for-agents",), IssueSection.TO_TRIAGE),
+        ):
+            with self.subTest(labels=labels):
+                self.assertIs(self.section_of(*labels), section)
+
+    def test_with_several_triage_labels_the_first_of_these_counts(self) -> None:
+        order = ["needs-triage", "delayed", "needs-info", "wontfix", "ready-for-human", "ready-for-agent"]
+        sections = [IssueSection.TO_TRIAGE, IssueSection.BLOCKED, IssueSection.WAITING, IssueSection.WAITING, IssueSection.READY_FOR_YOU, IssueSection.READY_FOR_AGENTS]
+        for at, section in enumerate(sections):
+            with self.subTest(order[at]):
+                self.assertIs(self.section_of(*reversed(order[at:])), section)
+
+    def test_a_blocked_issue_says_what_blocks_it(self) -> None:
+        one = blocked_by(linked(12))
+        self.assertEqual(self.badges_of("ready-for-agent", **one), [("Blocked by #12", "https://github.com/acme/app/issues/12", "#12 Work 12")])
+        self.assertIs(self.section_of("ready-for-agent", **one), IssueSection.BLOCKED)
+        self.assertIs(self.section_of("ready-for-human", **one), IssueSection.READY_FOR_YOU)
+        self.assertIs(self.section_of("needs-triage", **one), IssueSection.TO_TRIAGE)
+        self.assertIs(self.section_of(**one), IssueSection.TO_TRIAGE)
+
+    def test_one_blocked_by_several_says_how_many_more(self) -> None:
+        several = blocked_by(linked(9, "CLOSED"), linked(12), linked(3, repo="acme/lib"), linked(14))
+        self.assertEqual(self.badges_of(**several), [("Blocked by #12 and 2 more", "https://github.com/acme/app/issues/12", "#12 Work 12, acme/lib#3 Work 3, #14 Work 14")])
+        self.assertEqual(self.badges_of(**blocked_by(linked(12, repo="acme/lib")))[0][0], "Blocked by acme/lib#12")
+
+    def test_closed_blockers_block_nothing(self) -> None:
+        closed = blocked_by(linked(12, "CLOSED"))
+        self.assertEqual(self.badges_of("ready-for-agent", **closed), [])
+        self.assertIs(self.section_of("ready-for-agent", **closed), IssueSection.READY_FOR_AGENTS)
+
+    def test_one_blocked_by_issues_that_were_not_read_still_says_so(self) -> None:
+        unread = blocked_by(linked(12, "CLOSED")) | {"issueDependenciesSummary": {"blockedBy": 2}}
+        self.assertEqual(self.badges_of(**unread), [("Blocked by 2 issues", "https://github.com/acme/app/issues/1", None)])
+
+    def test_an_issue_that_an_open_pull_request_will_close_waits_on_others(self) -> None:
+        closing = closed_by(linked(34, kind="pull"))
+        for labels in ((), ("needs-triage",), ("ready-for-human",), ("ready-for-agent",), ("delayed",)):
+            with self.subTest(labels=labels):
+                self.assertIs(self.section_of(*labels, **closing), IssueSection.WAITING)
+        self.assertEqual(self.badges_of(**closing), [("#34 will close it", "/review/acme/app/34", "Work 34")])
+        self.assertEqual(self.badges_of(**closed_by(linked(34, repo="acme/lib", kind="pull")))[0][:2], ("acme/lib#34 will close it", "/review/acme/lib/34"))
+
+    def test_a_pull_request_that_was_closed_or_merged_closes_nothing(self) -> None:
+        over = closed_by(linked(34, "CLOSED", kind="pull"), linked(35, "MERGED", kind="pull"))
+        self.assertIs(self.section_of("ready-for-human", **over), IssueSection.READY_FOR_YOU)
+        self.assertEqual(self.badges_of(**over), [])
+
+    def test_sections_come_in_order_and_their_issues_by_last_update(self) -> None:
+        def day(number: int) -> str:
+            return f"2026-12-{number:02}T10:00:00Z"
+
+        found = self.sorted_issues(
+            issue_node(1, "needs-info", updated=day(20)),
+            issue_node(2, "ready-for-human", updated=day(9), **blocked_by(linked(99))),
+            issue_node(3, "ready-for-human", updated=day(2)),
+            issue_node(4, "needs-triage", updated=day(3)),
+            issue_node(5, "ready-for-human", updated=day(5)),
+            issue_node(6, updated=day(8)),
+            issue_node(7, "ready-for-human", updated=day(4), **blocked_by(linked(99))),
+            issue_node(8, "ready-for-agent", updated=day(1)),
+            issue_node(9, "delayed", updated=day(30)),
+        )
+        self.assertEqual([item.issue.number for item in found], [6, 4, 5, 3, 2, 7, 8, 9, 1])
+
+    def test_what_later_views_need_is_read(self) -> None:
+        issue = parse_issue(issue_node(
+            5, author={"__typename": "Bot", "login": "robot"}, assignees={"nodes": [{"login": "alice"}]}, subIssuesSummary={"total": 3, "completed": 1},
+            parent={"id": "I_2", "number": 2, "title": "The plan", "url": "https://github.com/acme/lib/issues/2", "repository": {"nameWithOwner": "acme/lib"}},
+            comments={"nodes": [{"author": user("alice"), "bodyText": "Why?", "createdAt": "2026-12-03T10:00:00Z", "url": "https://github.com/acme/app/issues/5#issuecomment-1"}]},
+        ))
+        assert issue.author is not None and issue.parent is not None
+        self.assertEqual((issue.author.login, issue.author.is_bot, issue.assignees), ("robot", True, ("alice",)))
+        self.assertEqual((issue.parent.number, issue.parent.repo, issue.sub_issues.total, issue.sub_issues.completed), (2, "acme/lib", 3, 1))
+        self.assertEqual([(comment.body, comment.created_at) for comment in issue.comments], [("Why?", datetime(2026, 12, 3, 10, tzinfo=UTC))])
+        self.assertIsNone(parse_issue(issue_node(6, author=None)).author)
 
 
 class TipTests(unittest.TestCase):
@@ -967,3 +1096,7 @@ class TipTests(unittest.TestCase):
         places = [page.index(f'data-id="{tip.value}" data-anchor="{escape(tip.anchor)}"') for tip in Tip]
         self.assertEqual(places, sorted(places))
         self.assertIn('id="tips-replay"', page)  # Tip.MORE points at it.
+
+
+if __name__ == "__main__":
+    unittest.main()

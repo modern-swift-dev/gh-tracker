@@ -656,7 +656,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         auto_merge=node["autoMergeRequest"] is not None,
         review_decision=ReviewDecision(node["reviewDecision"]) if node["reviewDecision"] else None,
         author=_actor(node["author"]),
-        labels=tuple(Label(name=n["name"], color=n["color"]) for n in _nodes(node["labels"])),
+        labels=parse_labels(node["labels"]),
         review_requests=tuple(
             _review_request(n["requestedReviewer"])
             for n in _nodes(node["reviewRequests"])
@@ -677,6 +677,19 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
             e for e in (_event(n) for n in _nodes(node["timelineItems"])) if isinstance(e, ReviewRequested | ReadyForReview)
         ),
     )
+
+
+def parse_actor(node: dict[str, Any] | None) -> Actor | None:
+    """Reads an author; None for a deleted account."""
+    return _actor(node)
+
+
+def parse_labels(connection: dict[str, Any]) -> tuple[Label, ...]:
+    return tuple(Label(name=n["name"], color=n["color"]) for n in _nodes(connection))
+
+
+def parse_comments(connection: dict[str, Any]) -> tuple[Comment, ...]:
+    return tuple(map(_comment, _nodes(connection)))
 
 
 def parse_checks(node: dict[str, Any]) -> tuple[Check, ...]:

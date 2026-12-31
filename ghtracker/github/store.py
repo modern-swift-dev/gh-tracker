@@ -290,8 +290,10 @@ class Store:
         return _oldest([path for path in (*self._paths, *self._history_paths()) if self._usable(path)])
 
     def saved(self, download: Download) -> Saved | None:
-        """What one of `others` last brought; None until it succeeds with its current queries."""
-        path = next(path for path, other in self._others.items() if other == download)
+        """What one of `others` last brought; None until it succeeds with its current queries, and for one not among them."""
+        path = next((path for path, other in self._others.items() if other == download), None)
+        if path is None:
+            return None
         with self._files_lock:
             fetched_at = _oldest([path] if self._usable(path) else [])
             return Saved(path.read_bytes(), fetched_at) if fetched_at else None

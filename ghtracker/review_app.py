@@ -29,11 +29,10 @@ from .github.store import Store
 from .github.writes import NotDone, Refused, Unread, Writes
 from .model import MergedPull, PullRequest, PullRequestState, Side, Span, Thread, Verdict, ViewedState, failed_jobs, runs_of
 from .placing import Placing
-from .render import review_path
 from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import Arrangement, CommitStrip, Layout, Shown, became
 from .runs import recent_runs, runs_on
-from .triage import Merge, Role, TriagedPR, merges_by_url, rerun_obstacle
+from .triage import Merge, Role, TriagedPR, merges_by_url, rerun_obstacle, review_path
 from .unreadable import Unreadable
 from .whitespace import WhitespaceView
 

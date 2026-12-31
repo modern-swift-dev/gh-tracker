@@ -12,9 +12,8 @@ from datetime import UTC, datetime
 from .github.store import Snapshot, Store
 from .model import Job, ReviewDecision, ReviewRequest, ReviewState, RollupState, StackedOn, failed_jobs
 from .news import Seen
-from .render import review_path
 from .snooze import Snoozes
-from .triage import Event, EventKind, FollowWindow, Lane, Reasons, Role, TriagedPR, View, within_window
+from .triage import Event, EventKind, FollowWindow, Lane, Reasons, Role, TriagedPR, View, review_path, within_window
 
 _OUTCOMES = (Lane.CHECKS_FAILING, Lane.READY_TO_MERGE)  # Of a push or a re-run: news even about one that already needed you.
 

@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum, IntEnum
+from urllib.parse import quote
 
 from .model import (
     Check,
@@ -30,6 +31,11 @@ from .model import (
     failed_jobs,
     runs_of,
 )
+
+
+def review_path(repo: str, number: int) -> str:
+    """The address of a pull request's review page."""
+    return f"/review/{quote(repo)}/{number}"
 
 
 class Role(Enum):
@@ -61,14 +67,18 @@ class View(Enum):
 
     MY_PRS = "mine"  # Pull requests you opened.
     MY_REVIEWS = "reviews"  # Others' pull requests: review requests, and ones you commented on or were mentioned in.
+    ISSUES = "issues"  # Issues, not pull requests: no Lane belongs to it (see issues.IssueSection).
 
     @property
     def title(self) -> str:
-        return "My PRs" if self is View.MY_PRS else "My Reviews"
+        return _VIEW_TITLES[self]
 
     @classmethod
     def default(cls) -> View:
         return cls.MY_PRS
+
+
+_VIEW_TITLES: dict[View, str] = {View.MY_PRS: "My PRs", View.MY_REVIEWS: "My Reviews", View.ISSUES: "Issues"}
 
 
 class Lane(Enum):

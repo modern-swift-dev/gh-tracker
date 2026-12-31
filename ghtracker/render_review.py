@@ -18,11 +18,11 @@ from .git.diffs import ChangeKind, FileChange, Hunk, Line, LineKind, Whitespace
 from .github.details import DetailedPR
 from .model import Actor, CheckOutcome, Place, PullRequestDetails, PullRequestState, Remark, ReviewState, Side, Span, Thread, ThreadComment
 from .moved import Move, Moves
-from .render import failed_checks, rerun_button, review_path, size_chip, status_icon, status_text
+from .render import failed_checks, rerun_button, size_chip, status_icon, status_text
 from .render_list import plural, time_tag
 from .render_merge import merge_button, move_button
 from .review import Arrangement, Became, CommitStrip, FileDiff, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
-from .triage import Merge, Role, TriagedPR
+from .triage import Merge, Role, TriagedPR, review_path
 from .whitespace import Language, WhitespaceView
 
 

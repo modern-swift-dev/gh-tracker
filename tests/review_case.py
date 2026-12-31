@@ -25,13 +25,14 @@ from urllib.parse import quote
 
 from ghtracker.config import ROOT, Config
 from ghtracker.github.command import FetchError, Gh
+from ghtracker.github.issues import YOUR_ISSUES
 from ghtracker.github.store import Store
 from ghtracker.notifier import Notifier, NotifierError
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
 
 from .test_server import _answer, _free_port, _pr_node, _search_data, shown_by
-from .test_triage import ME, asking, commit, repository, review, reviews_by, user
+from .test_triage import ME, asking, commit, issue_node, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
 SAML = "Resource protected by organization SAML enforcement."
@@ -139,6 +140,14 @@ class GitHub(Gh):
         self.settles: dict[int, dict[str, Any]] = {}  # What it says of a pull request after it was read once more.
         self.pushed_last: str | None = None  # The commit somebody pushes to the pull request right before it is merged.
         self._to_show: list[int] = []  # Runs that are re-run, and don't show it yet.
+        self.repositories: dict[str, str] = {}  # What it lists, by name, with your permission there.
+        self.issues: dict[str, list[dict[str, Any]]] = {}  # The open ones of each.
+        self.unlisted_repositories: set[str] = set()  # Those the list leaves out: it says why, not which they are.
+        self.refused_repositories: dict[str, str] = {}  # Why it refuses the issues of one.
+        self.unread_issues: set[int] = set()  # Those it refuses to read.
+        self.issue_reads: list[tuple[str, str]] = []  # The repository and direction of each page of issues read.
+        self.on_issues_read: Callable[[], object] = lambda: None  # What happens there once a page was read.
+        self._issues_lock = threading.Lock()  # Pages are read at the same time.
 
     def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
         if self.down:
@@ -160,6 +169,11 @@ class GitHub(Gh):
         variables["query"] = next(path.name for path in (ROOT / "queries").iterdir() if path.read_text() == variables["query"])
         if self.unreadable and variables["query"].endswith(self.unreadable):
             raise FetchError("gh: Bad Gateway (HTTP 502)")
+        if variables["query"].endswith("repositories.graphql"):
+            return self._repositories(int(variables.get("endCursor", "0")))
+        if variables["query"].endswith("issues.graphql"):
+            with self._issues_lock:
+                return self._issues(f"{variables['owner']}/{variables['name']}", variables["direction"], variables.get("endCursor"))
         if variables["query"].endswith("viewed.graphql"):
             start, files = int(variables.get("after", "0")), list(self.viewed_files.items())
             page = {"hasNextPage": start + 2 < len(files), "endCursor": str(start + 2)}
@@ -210,6 +224,34 @@ class GitHub(Gh):
 
     def wait(self, seconds: float) -> None:
         pass
+
+    def _repositories(self, start: int) -> bytes:
+        names = sorted(self.repositories)
+        shown = names[start : start + 100]
+        nodes = [{"nameWithOwner": name, "viewerPermission": self.repositories[name], "issues": {"totalCount": len(self.issues.get(name, []))}} for name in shown]
+        page = {"hasNextPage": start + 100 < len(names), "endCursor": str(start + 100)}
+        refused = [() if name in self.unlisted_repositories else None for name in shown]
+        return _without({"viewer": {"repositories": {"pageInfo": page, "nodes": nodes}}}, ("viewer", "repositories", "nodes"), refused)
+
+    def _issues(self, repo: str, direction: str, after: str | None) -> bytes:
+        """A page of 100, as GitHub cuts them: after the last one of the page before, however many opened or closed since."""
+        self.issue_reads.append((repo, direction))
+        if reason := self.refused_repositories.get(repo):
+            raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"message": reason, "path": ["repository"]}]}).encode())
+
+        def key(node: dict[str, Any]) -> tuple[str, int]:
+            return node["createdAt"], node["number"]
+
+        is_ascending = direction == "ASC"
+        ordered = sorted(self.issues.get(repo, []), key=key, reverse=not is_ascending)
+        if after:
+            created, number = after.split("|")
+            ordered = [node for node in ordered if (key(node) > (created, int(number)) if is_ascending else key(node) < (created, int(number)))]
+        nodes = ordered[:100]
+        page = {"hasNextPage": len(ordered) > 100, "endCursor": f"{nodes[-1]['createdAt']}|{nodes[-1]['number']}" if nodes else None}
+        data = {"repository": {"issues": {"pageInfo": page, "nodes": deepcopy(nodes)}}}
+        self.on_issues_read()
+        return _without(data, ("repository", "issues", "nodes"), [() if node["number"] in self.unread_issues else None for node in nodes])
 
     def _post_or_lose(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
@@ -614,7 +656,7 @@ class ReviewCase(RepositoryCase):
         self.port = _free_port()
         self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=self.workdir_template, agents=(), default_agent="claude",
                              daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset({"develop"}), notifications=True)
-        self.store = Store(self.github, self.build, self.config.cache_ttl_seconds, self.config.long_lived_branches)
+        self.store = Store(self.github, self.build, self.config.cache_ttl_seconds, self.config.long_lived_branches, others=(YOUR_ISSUES,))
         self.server: LocalServer | None = None
         self.token = "secret"
         self.serve()
@@ -658,6 +700,13 @@ class ReviewCase(RepositoryCase):
         } | (details or {})
         if search:
             self.github.listed[search].append(number)
+
+    def add_issue(self, number: int, *labels: str, repo: str = "acme/app", **node: Any) -> dict[str, Any]:
+        """Makes GitHub know an open issue of one of your repositories."""
+        self.github.repositories.setdefault(repo, "ADMIN")
+        found = issue_node(number, *labels, repo=repo, **node)
+        self.github.issues.setdefault(repo, []).append(found)
+        return found
 
     def refresh(self) -> None:
         """Fetches the list, then the code and descriptions of its pull requests."""

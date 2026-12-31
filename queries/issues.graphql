@@ -1,0 +1,29 @@
+# A page of a repository's open issues, oldest or newest first. It costs 5 points: each connection inside `issues` adds
+# one, whatever it reads, and `first: 100` of a nested one would multiply that.
+query($owner: String!, $name: String!, $direction: OrderDirection!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $endCursor, states: OPEN, orderBy: {field: CREATED_AT, direction: $direction}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id
+        number
+        title
+        url
+        repository { nameWithOwner }
+        createdAt
+        updatedAt
+        author { __typename login }
+        labels(first: 10) { nodes { name color } }
+        assignees(first: 10) { nodes { login } }
+        parent { id number title url repository { nameWithOwner } }
+        subIssuesSummary { total completed }
+        # Closed ones too: only `issueDependenciesSummary.blockedBy` counts the open ones alone.
+        blockedBy(first: 5) { nodes { number title url state repository { nameWithOwner } } }
+        issueDependenciesSummary { blockedBy }
+        closedByPullRequestsReferences(first: 5) { nodes { number title url state repository { nameWithOwner } } }
+        # Several, to find the last one by a person: bots often comment after them.
+        comments(last: 5) { nodes { author { __typename login } bodyText createdAt url } }
+      }
+    }
+  }
+}

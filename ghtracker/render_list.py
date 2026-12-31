@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 from .config import Action
 from .drafts import PullDrafts
+from .model import Label
 from .runs import Run
 from .tips import Tip
 from .triage import Badge, FollowWindow, Merge, View
@@ -32,14 +33,14 @@ class Controls:
     refreshing: bool  # A fetch runs in the background; the page reloads itself when it ends (see app.js).
     cache_ttl_seconds: int  # How old the data may get before it is fetched again.
     follow_window: FollowWindow
-    repositories: tuple[tuple[str, int], ...]  # Each `owner/name` and its pull request count, sorted.
+    repositories: tuple[tuple[str, int], ...]  # Each `owner/name` and how many the view has there, sorted.
     selected_repos: frozenset[str]  # Empty means all repositories.
     authors: tuple[tuple[str, int], ...]  # On My Reviews, each author's login and pull request count, sorted.
     hidden_authors: frozenset[str]
     view: View
     review_target: timedelta  # Working time a review should wait at most: waits past it are coloured.
     now: datetime  # What waits are measured to.
-    needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
+    needs_you: dict[View, int]  # How many pull requests or issues need you in each view, for the switch.
     hide_failing: bool = False  # Leaves My Reviews' pull requests with failing checks out.
     runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request, oldest first.
     drafts: Mapping[str, PullDrafts] = field(default_factory=dict)  # What you haven't sent yet, by the pull request's URL.
@@ -58,7 +59,8 @@ class Section:
     id: str
     title: str
     summary: str
-    needs_you: bool  # Those that do are unfolded.
+    needs_you: bool  # Those that don't have a gray count.
+    is_open: bool  # Whether it is unfolded.
     rows: str
     count: int  # Of rows. A section without any only has a tile.
 
@@ -69,21 +71,21 @@ class Listing:
 
     title: str
     noun: str  # What it lists, for "2 pull requests need you".
-    needs_you: int
+    needs_you: int | None  # None when it isn't known: there is no headline then.
     sections: tuple[Section, ...]
     filter_hint: str
     tools: str = ""  # HTML after the Repositories menu.
     before: str = ""  # HTML above the switch between views.
     after: str = ""  # HTML under the sections.
+    note: str = ""  # Said under the sections, or in their place when there are none.
+    has_period: bool = True  # Whether the Period's menu applies to it.
 
 
-def render_list(listing: Listing, viewer: str, generated_at: datetime, controls: Controls) -> str:
-    """The page for controls.view. `generated_at` is when the oldest data it shows was fetched."""
-    headline = (
-        f"<strong>{listing.needs_you}</strong> {listing.noun}{'s' if listing.needs_you != 1 else ''} need{'s' if listing.needs_you == 1 else ''} you"
-        if listing.needs_you
-        else "<strong>You're all caught up.</strong> Nothing needs you right now"
-    )
+def render_list(listing: Listing, viewer: str, generated_at: datetime | None, controls: Controls) -> str:
+    """The page for controls.view. `generated_at` is when the oldest data it shows was fetched; None without any."""
+    headline = "" if listing.needs_you is None else f'\n  <p class="headline">{_headline(listing.needs_you, listing.noun)}.</p>'
+    note = f'\n    <p class="empty">{escape(listing.note)}</p>' if listing.note else ""
+    age = "" if generated_at is None else f" · data from {time_tag(generated_at, _freshness_attrs(controls))}"
     tiles = "".join(map(_tile, listing.sections))
     sections = "".join(_section(section) for section in listing.sections if section.count)
     error = (
@@ -110,12 +112,12 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime, controls:
   <header class="top">
     <div>
       <h1>{escape(listing.title)}</h1>
-      <p class="sub">@{escape(viewer)} · data from {time_tag(generated_at, _freshness_attrs(controls))}</p>
+      <p class="sub">@{escape(viewer)}{age}</p>
     </div>
     <div class="tools">
     {_repo_picker(controls.repositories, controls.selected_repos)}
     {listing.tools}
-    {_window_picker(controls.follow_window)}
+    {_window_picker(controls.follow_window) if listing.has_period else ""}
     <button class="button" id="refresh" type="button">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
       <span>Refresh</span>
@@ -128,10 +130,9 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime, controls:
     </div>
   </header>{error}
   {listing.before}
-  {_view_switch(controls)}
-  <p class="headline">{headline}.</p>
+  {_view_switch(controls)}{headline}
   <nav class="tiles" aria-label="Lanes">{tiles}</nav>
-  <main>{sections}
+  <main>{sections}{note}
     <p class="empty" id="empty" hidden>No {escape(listing.noun)}s match this filter.</p>
   </main>{listing.after}
   <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Each Markdown file in <code>~/.config/ghtracker/prompts/</code> is an action that starts an agent. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
@@ -146,6 +147,12 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime, controls:
 </body>
 </html>
 """
+
+
+def _headline(needs_you: int, noun: str) -> str:
+    if not needs_you:
+        return "<strong>You're all caught up.</strong> Nothing needs you right now"
+    return f"<strong>{needs_you}</strong> {noun}{'s' if needs_you != 1 else ''} need{'s' if needs_you == 1 else ''} you"
 
 
 def _freshness_attrs(controls: Controls) -> str:
@@ -253,7 +260,7 @@ def _tips() -> str:
 
 
 def _section(section: Section) -> str:
-    is_open = " open" if section.needs_you else ""
+    is_open = " open" if section.is_open else ""
     return f"""
     <details class="lane" data-lane="{section.id}" id="lane-{section.id}"{is_open}>
       <summary>
@@ -277,8 +284,14 @@ def time_tag(value: datetime, extra_attr: str = "") -> str:
     return f'<time class="rel" datetime="{iso}"{attr}>{value:%Y-%m-%d %H:%M}</time>'
 
 
+def label_tags(labels: tuple[Label, ...]) -> str:
+    return "".join(f'<span class="label" style="--c:#{escape(label.color)}">{escape(label.name)}</span>' for label in labels)
+
+
 def badge_tag(badge: Badge) -> str:
+    """A link to GitHub opens in a tab of its own, one to a page of gh-tracker's doesn't."""
     attrs = f'class="badge tone-{badge.tone.value}" title="{escape(badge.tip or badge.label)}"'
     if badge.url:
-        return f'<a {attrs} href="{escape(badge.url)}" target="_blank" rel="noopener">{escape(badge.label)}</a>'
+        tab = "" if badge.url.startswith("/") else ' target="_blank" rel="noopener"'
+        return f'<a {attrs} href="{escape(badge.url)}"{tab}>{escape(badge.label)}</a>'
     return f"<span {attrs}>{escape(badge.label)}</span>"

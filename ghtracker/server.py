@@ -32,6 +32,7 @@ from .drafts import Drafts, PullDrafts, span_from
 from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
+from .github.issues import YOUR_ISSUES, parse as parse_issues
 from .github.merging import Merging
 from .github.store import Snapshot, Store
 from .github.writes import Writes
@@ -39,18 +40,20 @@ from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
+from .issues import TriagedIssue, triage_issues
 from .launch import LaunchError, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
 from .notifier import Notifier
-from .render import render_page, review_path
+from .render import render_page
+from .render_issues import render_issues_page
 from .render_list import ASSETS, Controls
 from .review import Arrangement, Shown, image_type
 from .review_app import NotSent, PullKey, Reviews
 from .runs import recent_runs
 from .snooze import Snoozed, Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
-from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, merges_by_url, within_window, without_authors, without_failing_checks
+from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, merges_by_url, review_path, within_window, without_authors, without_failing_checks
 from .unreadable import Unreadable
 from .watch import Watch
 from .whitespace import WhitespaceView
@@ -166,7 +169,7 @@ def _interrupt_when_asked_to_end() -> None:
 def serve(config: Config) -> None:
     """Until you stop it, which ends the process. Raises NotStarted."""
     _claim(ROOT)
-    store = Store(Gh(ROOT / "queries"), BUILD_DIR, config.cache_ttl_seconds, config.long_lived_branches)
+    store = Store(Gh(ROOT / "queries"), BUILD_DIR, config.cache_ttl_seconds, config.long_lived_branches, others=(YOUR_ISSUES,))
     address = f"http://127.0.0.1:{config.port}"
     notifier = Notifier(BUILD_DIR, address) if config.notifications else None
     app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, PROMPTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
@@ -317,6 +320,8 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     """The page, from the cache. Requires app.store.has_cache()."""
     stamp = app.store.stamp
     snapshot = app.snoozes.apply(app.store.snapshot)
+    issues, issues_fetched_at = _issues(app)
+    picked_issues = None if issues is None else [item for item in issues if not query.repos or item.issue.repo in query.repos]
     now = datetime.now(UTC)
     listed = windowed = within_window(snapshot.items, query.window, now)
     if query.hide_failing:
@@ -324,7 +329,10 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     in_view = [item for item in windowed if item.lane.view is query.view]
     picked = without_authors(in_repositories(windowed, query.repos), query.hidden_authors)
     # Each menu counts what the other one leaves.
-    repositories = _counts((item.pr.repo for item in without_authors(in_view, query.hidden_authors)), query.repos)
+    repositories = _counts(
+        (item.issue.repo for item in issues or ()) if query.view is View.ISSUES else (item.pr.repo for item in without_authors(in_view, query.hidden_authors)),
+        query.repos,
+    )
     authors = _counts((item.pr.author_login for item in in_repositories(in_view, query.repos)), query.hidden_authors)
     all_drafts, damaged_drafts = app.drafts.all()
     urls = {item.pr.url.lower(): item.pr.url for item in listed}  # Drafts can be under other capitals.
@@ -333,6 +341,9 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         url = PullKey(its_drafts.repo, its_drafts.number).url
         drafts[urls.get(url.lower(), url)] = its_drafts
     actions, unreadable_prompts = load_actions(app.prompts_dir)
+    needs_you: dict[View, int] = Counter(item.lane.view for item in picked if item.lane.needs_you)
+    if picked_issues is not None:
+        needs_you[View.ISSUES] = sum(item.section.needs_you for item in picked_issues)
     controls = Controls(
         token=app.token,
         stamp=stamp,
@@ -353,14 +364,22 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         view=query.view,
         review_target=timedelta(hours=app.config.review_target_hours),
         now=now,
-        needs_you=dict(Counter(item.lane.view for item in picked if item.lane.needs_you)),
+        needs_you=needs_you,
         runs=recent_runs(app.runs_dir, now),
         drafts=drafts,
         merges=merges_by_url(snapshot.items),
         left_with_drafts=tuple(drafts[url] for url in drafts.keys() - urls.values()),
     )
+    if query.view is View.ISSUES:
+        return render_issues_page(picked_issues, snapshot.viewer, issues_fetched_at, controls)
     items = [item for item in picked if item.lane.view is query.view]
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
+
+
+def _issues(app: App) -> tuple[list[TriagedIssue] | None, datetime | None]:
+    """Your issues as last fetched, and when; None until a fetch of them succeeds."""
+    saved = app.store.saved(YOUR_ISSUES)
+    return (None, None) if saved is None else (triage_issues(parse_issues(saved.content)), saved.fetched_at)
 
 
 def _notifications_problem(app: App) -> str:
