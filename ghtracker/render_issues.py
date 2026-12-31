@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from html import escape
 
@@ -22,6 +23,7 @@ from .render_list import (
     time_tag,
 )
 from .runs import Run
+from .snooze import SnoozedIssue
 from .triage import PendingComment, issue_path
 
 _ICON_ISSUE = '<span class="status status-issue" role="img" aria-label="Open issue" title="Open issue"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><circle class="mark" cx="8" cy="8" r="1.8"/></svg></span>'
@@ -111,5 +113,14 @@ def _row(item: TriagedIssue, show_repo: bool, runs: tuple[Run, ...]) -> str:
             <div class="line2"><a class="ref" href="{escape(issue.url)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub">{escape(name if show_repo else f"#{issue.number}")}</a><span class="sep">·</span><span class="author">@{escape(issue.author_login)}</span><span class="sep">·</span><span>updated {time_tag(issue.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
-          <div class="actions">{run_button(issue.number)}</div>{panel}
+          <div class="actions">{_snooze(item)}{run_button(issue.number)}</div>{panel}
         </li>"""
+
+
+def _snooze(item: TriagedIssue) -> str:
+    if item.section is IssueSection.SNOOZED:
+        return '<button class="action wake" type="button" title="Put it back in its section">Unsnooze</button>'
+    if not item.section.needs_you:
+        return ""
+    tip = "Set it aside until there is something new for you: a comment, another section, or its last blocker closing"
+    return f'<button class="action snooze" type="button" data-shown="{escape(json.dumps(SnoozedIssue.of(item).saved()))}" title="{tip}">Snooze</button>'

@@ -869,6 +869,23 @@ class IssuesViewTests(UiCase):
         self.assertIn("repo=acme%2Flib", page.url)
         self.assertIn("days=7", page.url)
 
+    def test_an_issue_is_snoozed_and_unsnoozed_from_its_row(self) -> None:
+        self.add_issue(1, "ready-for-human")
+        self.add_issue(2, "needs-info")
+        self.refresh()
+        page = self.open_issues()
+        waiting = page.locator('.lane[data-lane="issue-waiting"]')
+        waiting.locator("> summary").click()
+        expect(waiting.locator(".snooze")).to_have_count(0)
+        page.locator(".issue .snooze").click()
+        snoozed = page.locator('.lane[data-lane="issue-snoozed"]')
+        expect(page.locator('.tile[data-lane="issue-snoozed"] .count')).to_have_text("1")
+        expect(page.locator(".headline")).to_contain_text("Nothing needs you")
+        snoozed.locator("> summary").click()
+        snoozed.locator(".wake").click()
+        expect(page.locator('.lane[data-lane="issue-you"] .snooze')).to_be_visible()
+        expect(snoozed).to_have_count(0)
+
     def test_it_shows_the_issues_once_they_are_fetched(self) -> None:
         self.add_issue(1)
         may_answer = threading.Event()

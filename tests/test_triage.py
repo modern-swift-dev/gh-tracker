@@ -1038,7 +1038,7 @@ class IssueTests(unittest.TestCase):
             [(section.title, section.needs_you, section.is_open) for section in IssueSection],
             [
                 ("Awaiting your reply", True, True), ("Assigned to you", True, True), ("To triage", True, True), ("Ready for you", True, True),
-                ("Ready for agents", False, True), ("Blocked", False, False), ("Waiting on others", False, False),
+                ("Ready for agents", False, True), ("Blocked", False, False), ("Waiting on others", False, False), ("Snoozed", False, False),
             ],
         )
         self.assertFalse({section.value for section in IssueSection} & {lane.value for lane in Lane})

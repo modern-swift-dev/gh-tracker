@@ -185,6 +185,7 @@ Each goes into the first section that matches. A **triage label** says who it wa
 | Ready for agents | it has `ready-for-agent`, and nothing blocks it | no |
 | Blocked | it has `ready-for-agent` and is blocked, or it has `delayed`. Collapsed | no |
 | Waiting on others | it has `needs-info` or `wontfix`, or no triage label and is elsewhere. Also a parent issue with no open sub-issue on the page. Collapsed | no |
+| Snoozed | you [snoozed](#snooze) it. Collapsed | no |
 
 Except in **Awaiting your reply**, two things come before the labels and the sub-issues: an issue that an open pull request will close is in **Waiting on others**, and so is one assigned to other people and not to you. With several triage labels, the first of these counts: `needs-triage`, `delayed`, `needs-info`, `wontfix`, `ready-for-human`, `ready-for-agent`. Rows are sorted by last update, newest first, and **Ready for you** lists those you can start before the blocked ones.
 
@@ -216,7 +217,17 @@ The issues are read with their own [queries](#layout). Those of your repositorie
 
 ### Snooze
 
-**Snooze** sets a PR that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you: a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed, nor renaming the repository. What came since the page was loaded, and isn't on it yet, is new too. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. Snoozes are kept in `build/snoozed.json`, so `make clean` forgets them.
+**Snooze** sets a PR or an issue that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. What came since the page was loaded, and isn't on it yet, is new too. `make clean` forgets snoozes.
+
+A PR comes back for a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed, nor renaming the repository. Snoozes of PRs are kept in `build/snoozed.json`.
+
+An issue comes back when:
+
+- a comment [waits for you](#comments-that-wait-for-you) that wasn't there, or didn't wait then. So does a description that mentions you and didn't wait then.
+- it has a reason to be in another section that needs you.
+- it was blocked and its last open blocker closes. This counts too when it got blocked after you snoozed it.
+
+Bots' comments don't bring it back, nor do your own, nor a comment that was answered or deleted. Neither does leaving a section and coming back to it. Snoozes of issues are kept in `build/snoozed-issues.json`.
 
 ### Notifications
 
@@ -624,7 +635,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/findings.py`: reads what review agents found
 - `ghtracker/unreadable.py`: why one of your files can't be read
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
-- `ghtracker/snooze.py`: the PRs you snoozed
+- `ghtracker/snooze.py`: the PRs and issues you snoozed
 - `ghtracker/news.py`: what was said and asked on a PR already, to tell what is new
 - `ghtracker/watch.py`: notices the PRs that newly need you after a fetch
 - `ghtracker/notifier.py` and `ghtracker/notifier/`: the app that shows notifications, and what compiles and starts it

@@ -13,7 +13,8 @@ from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse
 from ghtracker.github.store import Download
 
 from .review_case import ME, SAML, ReviewCase, user
-from .test_triage import blocked_by, closed_by, comments, connection, linked, part_of, split_into
+from .test_server import shown_by
+from .test_triage import assigned, blocked_by, closed_by, comments, connection, linked, part_of, split_into
 
 
 class IssueCase(ReviewCase):
@@ -652,3 +653,194 @@ The issue is {{url}}, and you are in {{workdir}}.
         self.assertNotIn("for:", (self.tmp / "prompts" / "fix-it.md").read_text())
         self.assertEqual(self.menu("/"), ["fix-it", "review-pr"])
         self.assertEqual(self.post("/new-action", {"name": "Other", "for": "nothing"})[0], 400)
+
+
+class SnoozeIssueTests(IssueCase):
+    def issues_page(self, query: str = "") -> str:
+        status, page = self.get(f"/?view=issues{query}")
+        self.assertEqual(status, 200, page)
+        return page
+
+    def section_of(self, number: int, repo: str = "acme/app", page: str | None = None) -> str:
+        """The title of the section the issue's row is in."""
+        lanes = (page or self.issues_page()).split('<details class="lane"')[1:]
+        (title,) = [re.findall("<h2>(.*?)</h2>", lane)[0] for lane in lanes if f'data-url="https://github.com/{repo}/issues/{number}"' in lane]
+        return str(title)
+
+    def press_on_issue(self, name: str, number: int = 1, page: str | None = None, repo: str = "acme/app") -> tuple[int, dict[str, Any]]:
+        """What a button of the issue's row sends, on that page or on the list as it is now."""
+        url = f"https://github.com/{repo}/issues/{number}"
+        shown = shown_by(name, url, page or self.issues_page()) if name == "snooze" else None
+        return self.post(f"/{name}", {"url": url} | ({"shown": shown} if shown else {}))
+
+    def snooze(self, number: int = 1) -> None:
+        self.assertEqual(self.press_on_issue("snooze", number), (200, {}))
+        self.assertEqual(self.section_of(number), "Snoozed")
+
+    def now(self, node: dict[str, Any], **changes: Any) -> str:
+        """The section of the issue once GitHub says that of it, and it was fetched."""
+        node |= changes
+        self.store.refresh()
+        self.assertIsNone(self.store.last_error)
+        return self.section_of(node["number"])
+
+    def test_snoozing_sets_an_issue_aside_until_unsnoozed(self) -> None:
+        self.add_issue(1)
+        self.add_issue(2, "needs-info")
+        self.refresh()
+        page = self.issues_page()
+        self.assertEqual(page.count('class="action snooze"'), 1)  # One that waits on others has nothing to set aside.
+        self.assertIn("<strong>1</strong> issue needs you", page)
+        self.snooze(1)
+        page = self.issues_page()
+        self.assertIn("Nothing needs you right now", page)
+        self.assertIn('<a class="view" href="?view=issues" aria-current="page">Issues</a>', page)
+        self.assertIn('<details class="lane" data-lane="issue-snoozed" id="lane-issue-snoozed">', page)  # Folded.
+        self.assertIn('class="action wake"', page)
+        self.assertNotIn('class="action snooze"', page)
+        self.assertEqual(self.press_on_issue("wake"), (200, {}))
+        self.assertEqual(self.section_of(1), "To triage")
+
+    def test_it_comes_back_for_a_new_comment_and_stays_back(self) -> None:
+        said = comments(("alice", "Why?"), ("alice", "And?"))["comments"]["nodes"]
+        befores: tuple[list[dict[str, Any]], ...] = ([], said[:1])  # Nothing waited, or something did already.
+        for before in befores:
+            with self.subTest(before=len(before)):
+                node = self.add_issue(len(before) + 1, "ready-for-human", comments={"nodes": before})
+                self.refresh()
+                self.snooze(node["number"])
+                self.assertEqual(self.now(node, comments={"nodes": said}), "Awaiting your reply")
+                self.assertEqual(self.now(node, comments={"nodes": before}), "Awaiting your reply" if before else "Ready for you")
+
+    def test_old_comments_bots_and_what_you_did_leave_it_snoozed(self) -> None:
+        said = comments(("alice", "Why?"), ("alice", "And?"), (ME, "Because."), ("ci[bot]", "Done."))["comments"]["nodes"]
+        why, and_, answer, bot = said
+        node = self.add_issue(1, "ready-for-human", comments={"nodes": [why, and_]})
+        self.refresh()
+        self.snooze()
+        for what, there in (
+            ("nothing new", [why, and_]),
+            ("a bot's", [why, and_, bot]),
+            ("yours", [why, and_, answer]),
+            ("the last one deleted", [why]),
+            ("the first one deleted", [and_]),
+        ):
+            with self.subTest(what):
+                self.assertEqual(self.now(node, comments={"nodes": there}), "Snoozed")
+
+    def test_a_comment_that_comes_into_view_when_a_bot_s_is_deleted_was_there(self) -> None:
+        said = comments(("alice", "Why?"), *(("ci[bot]", "Done."),) * 5)["comments"]["nodes"]  # Only the last 5 are read.
+        node = self.add_issue(1, "ready-for-human", comments={"nodes": said})
+        self.refresh()
+        self.snooze()
+        self.assertEqual(self.now(node, comments={"nodes": said[:-1]}), "Snoozed")
+
+    def test_it_comes_back_with_a_reason_to_be_in_another_section(self) -> None:
+        node = self.add_issue(1, "ready-for-human")
+        self.refresh()
+        self.snooze()
+
+        def labelled(name: str) -> dict[str, Any]:
+            return {"nodes": [{"name": name, "color": "0e8a16"}]}
+
+        self.assertEqual(self.now(node, labels=labelled("needs-info")), "Waiting on others")  # One that doesn't need you.
+        self.assertEqual(self.now(node, labels=labelled("ready-for-human")), "Snoozed")
+        self.assertEqual(self.now(node, labels=labelled("needs-triage")), "To triage")
+        self.assertEqual(self.now(node, labels=labelled("ready-for-human")), "Ready for you")  # Once back, it stays.
+
+    def test_a_comment_you_answered_does_not_bring_it_back(self) -> None:
+        said = comments(("alice", "Why?"), (ME, "Because."))["comments"]["nodes"]
+        node = self.add_issue(1, "ready-for-human", comments={"nodes": said[:1]})
+        self.refresh()
+        self.assertEqual(self.section_of(1), "Awaiting your reply")
+        self.snooze()
+        self.assertEqual(self.now(node, comments={"nodes": said}), "Snoozed")
+
+    def test_a_comment_that_was_there_and_waits_only_now_brings_it_back(self) -> None:
+        node = self.add_involving_issue(1, "ready-for-human", **comments(("alice", "Why?")))
+        self.refresh()
+        self.assertEqual(self.press_on_issue("snooze", 1, repo="other/tool"), (200, {}))
+        node |= assigned(ME)
+        self.store.refresh()
+        self.assertEqual(self.section_of(1, "other/tool"), "Awaiting your reply")
+
+    def test_it_comes_back_when_its_last_open_blocker_closes(self) -> None:
+        both = blocked_by(linked(12), linked(13))
+        one = blocked_by(linked(12, "CLOSED"), linked(13))
+        none = blocked_by(linked(12, "CLOSED"), linked(13, "CLOSED"))
+        for number, at_first in ((1, both), (2, blocked_by())):  # Blocked when you snooze it, or only later.
+            with self.subTest(number=number):
+                node = self.add_issue(number, "ready-for-human", **at_first)
+                self.refresh()
+                self.snooze(number)
+                self.assertEqual(self.now(node, **both), "Snoozed")
+                self.assertEqual(self.now(node, **one), "Snoozed")
+                self.assertEqual(self.now(node, **none), "Ready for you")
+
+    def test_a_description_that_starts_to_mention_you_brings_it_back(self) -> None:
+        node = self.add_involving_issue(1, "ready-for-human")
+        self.refresh()
+        self.assertEqual(self.press_on_issue("snooze", 1, repo="other/tool"), (200, {}))
+        node["bodyText"] = f"@{ME} what do you think?"
+        self.store.refresh()
+        self.assertEqual(self.section_of(1, "other/tool"), "Awaiting your reply")
+
+    def test_what_came_since_the_page_was_loaded_is_new(self) -> None:
+        node = self.add_issue(1, "ready-for-human")
+        self.refresh()
+        page = self.issues_page()
+        node |= comments(("alice", "Wait."))
+        self.store.refresh()
+        self.assertEqual(self.press_on_issue("snooze", page=page), (200, {}))
+        self.assertEqual(self.section_of(1), "Awaiting your reply")
+
+    def test_snoozes_are_kept_until_their_issue_is_not_open_anymore(self) -> None:
+        self.add_issue(1)
+        self.add_issue(2)
+        self.add_issue(3)
+        self.refresh()
+        self.snooze(1)
+        self.serve()  # A restart.
+        self.assertEqual(self.section_of(1), "Snoozed")
+        closed = self.github.issues["acme/app"].pop(0)
+        self.store.refresh()
+        self.snooze(2)
+        self.github.issues["acme/app"].append(closed)  # Opened again.
+        self.store.refresh()
+        self.assertEqual(self.section_of(1), "To triage")
+        self.assertEqual(self.section_of(2), "Snoozed")
+
+    def test_none_is_forgotten_without_the_data_of_both_downloads(self) -> None:
+        self.add_issue(1)
+        self.add_involving_issue(2, "ready-for-human")
+        self.refresh()
+        self.assertEqual(self.press_on_issue("snooze", 2, repo="other/tool"), (200, {}))
+        self.github.failing_issue_search = "gh: Bad Gateway (HTTP 502)"  # A page would fetch it again.
+        cached = self.build / ISSUES_ELSEWHERE.file
+        data = cached.read_bytes()
+        cached.unlink()
+        self.snooze(1)
+        cached.write_bytes(data)
+        self.assertEqual(self.section_of(2, "other/tool"), "Snoozed")
+
+    def test_only_what_the_page_shows_can_be_snoozed(self) -> None:
+        self.add_issue(1)
+        self.refresh()
+        url = "https://github.com/acme/app/issues/1"
+        for path in ("/snooze", "/wake"):
+            with self.subTest(path):
+                self.assertEqual(self.post(path, {"url": "https://github.com/acme/app/issues/404"}), (404, {"error": "Unknown pull request: reload the page."}))
+        for shown in (None, "nonsense", "{}", '{"sections": ["ready"], "names": [], "last": {}, "blocked": false}', '{"sections": [], "names": [], "last": {}, "blocked": "no"}'):
+            with self.subTest(shown=shown):
+                self.assertEqual(self.post("/snooze", {"url": url} | ({"shown": shown} if shown else {})), (400, {"error": "Stale page: reload it and try again."}))
+        self.assertEqual(self.section_of(1), "To triage")
+
+    def test_a_snoozed_parent_has_a_row_only_when_it_would_have_one(self) -> None:
+        said = comments(("alice", "Why?"), (ME, "Because."))["comments"]["nodes"]
+        parent = self.add_issue(1, comments={"nodes": said[:1]}, **split_into(1))
+        self.add_issue(2, "ready-for-agent", **part_of(1))
+        self.refresh()
+        self.snooze(1)
+        parent["comments"] = {"nodes": said}
+        self.store.refresh()
+        self.assertNotIn('data-url="https://github.com/acme/app/issues/1"', self.issues_page())

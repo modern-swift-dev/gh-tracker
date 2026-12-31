@@ -40,6 +40,7 @@ class IssueSection(Enum):
     READY_FOR_AGENTS = "issue-agents"
     BLOCKED = "issue-blocked"
     WAITING = "issue-waiting"
+    SNOOZED = "issue-snoozed"
 
     @property
     def title(self) -> str:
@@ -67,6 +68,7 @@ _SECTION_TEXT: dict[IssueSection, tuple[str, str]] = {
     IssueSection.READY_FOR_AGENTS: ("Ready for agents", "An agent can start on these."),
     IssueSection.BLOCKED: ("Blocked", "Waiting for another issue, or delayed."),
     IssueSection.WAITING: ("Waiting on others", "A pull request, sub-issues or somebody else has them, they need information, or won’t be done."),
+    IssueSection.SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
 }
 
 
@@ -152,6 +154,7 @@ class TriagedIssue:
     blockers: tuple[LinkedIssue, ...]  # The open ones that were read: `issue.open_blockers` counts them all.
     in_your_repository: bool  # One you administer.
     pending_comments: tuple[PendingComment, ...]  # What waits for you, oldest first. The description can be one.
+    section_without_comments: IssueSection  # Where it would be if nothing waited.
 
     @property
     def is_blocked(self) -> bool:
@@ -161,6 +164,15 @@ class TriagedIssue:
     def comes_last(self) -> bool:
         """In Ready for you, those you can't start yet come after the others."""
         return self.section is IssueSection.READY_FOR_YOU and self.is_blocked
+
+
+@dataclass(frozen=True)
+class FetchedIssues:
+    """Your repositories' issues and those elsewhere, as last fetched."""
+
+    issues: tuple[TriagedIssue, ...]
+    fetched_at: datetime | None  # When the oldest of the two downloads was; None without any.
+    is_complete: bool  # Both have data, so an issue that isn't here isn't open.
 
 
 @dataclass(frozen=True)
@@ -217,11 +229,13 @@ def triage_issues(yours: Iterable[Issue], viewer: str, elsewhere: Iterable[Issue
     found = {issue.id for issue in yours}
     triaged = [_triage(issue, viewer, True) for issue in yours]
     triaged += [_triage(issue, viewer, False) for issue in elsewhere if issue.id not in found]
+    return in_page_order(triaged)
+
+
+def in_page_order(issues: Iterable[TriagedIssue]) -> list[TriagedIssue]:
+    """By section, then by last update, newest first. Ready for you has those you can start first."""
     order = list(IssueSection)
-    return sorted(
-        triaged,
-        key=lambda item: (order.index(item.section), item.comes_last, -item.issue.updated_at.timestamp()),
-    )
+    return sorted(issues, key=lambda item: (order.index(item.section), item.comes_last, -item.issue.updated_at.timestamp()))
 
 
 def within_period(issues: Iterable[TriagedIssue], window: FollowWindow, now: datetime) -> list[TriagedIssue]:
@@ -256,13 +270,12 @@ def _triage(issue: Issue, viewer: str, in_your_repository: bool) -> TriagedIssue
     if issue.open_blockers:
         badges.append(_blocked_badge(issue, blockers))
     waiting = _pending_comments(issue, viewer, in_your_repository)
-    if waiting:
-        section = IssueSection.AWAITING_REPLY
-    elif closing or issue.assignees and viewer not in issue.assignees:
-        section = IssueSection.WAITING
+    if closing or issue.assignees and viewer not in issue.assignees:
+        without_comments = IssueSection.WAITING
     else:
-        section = _section(issue, viewer, in_your_repository)
-    return TriagedIssue(issue, section, tuple(badges), blockers, in_your_repository, waiting)
+        without_comments = _section(issue, viewer, in_your_repository)
+    section = IssueSection.AWAITING_REPLY if waiting else without_comments
+    return TriagedIssue(issue, section, tuple(badges), blockers, in_your_repository, waiting, without_comments)
 
 
 def _pending_comments(issue: Issue, viewer: str, in_your_repository: bool) -> tuple[PendingComment, ...]:

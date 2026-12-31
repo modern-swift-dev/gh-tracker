@@ -41,7 +41,7 @@ from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
-from .issues import TriagedIssue, triage_issues, within_period, without_headers
+from .issues import FetchedIssues, TriagedIssue, triage_issues, within_period, without_headers
 from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
@@ -53,7 +53,7 @@ from .render_list import ASSETS, Controls
 from .review import Arrangement, Shown, image_type
 from .review_app import NotSent, PullKey, Reviews
 from .runs import recent_runs
-from .snooze import Snoozed, Snoozes
+from .snooze import IssueSnoozes, Snoozed, SnoozedIssue, Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, merges_by_url, review_path, within_window, without_authors, without_failing_checks
 from .unreadable import Unreadable
@@ -87,6 +87,7 @@ class App:
     config: Config
     store: Store
     snoozes: Snoozes
+    issue_snoozes: IssueSnoozes
     reviews: Reviews
     merges: Merges
     drafts: Drafts
@@ -119,6 +120,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
         config=config,
         store=store,
         snoozes=snoozes,
+        issue_snoozes=IssueSnoozes(build_dir / "snoozed-issues.json"),
         reviews=reviews,
         merges=Merges(store, merging, writes, drafts, build_dir / "runs"),
         drafts=drafts,
@@ -330,9 +332,8 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     stamp = app.store.stamp
     snapshot = app.snoozes.apply(app.store.snapshot)
     now = datetime.now(UTC)
-    issues, issues_fetched_at = _issues(app, snapshot.viewer)
-    if issues is not None:
-        issues = within_period(issues, query.window, now)
+    fetched = _issues(app, snapshot.viewer)
+    issues = None if fetched is None else within_period(fetched.issues, query.window, now)
     picked_issues = None if issues is None else without_headers(item for item in issues if not query.repos or item.issue.repo in query.repos)
     listed = windowed = within_window(snapshot.items, query.window, now)
     if query.hide_failing:
@@ -382,19 +383,23 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         left_with_drafts=tuple(drafts[url] for url in drafts.keys() - urls.values()),
     )
     if query.view is View.ISSUES:
-        return render_issues_page(picked_issues, snapshot.viewer, issues_fetched_at, controls)
+        return render_issues_page(picked_issues, snapshot.viewer, fetched.fetched_at if fetched else None, controls)
     items = [item for item in picked if item.lane.view is query.view]
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
 
 
-def _issues(app: App, viewer: str) -> tuple[list[TriagedIssue] | None, datetime | None]:
-    """Your repositories' issues and those elsewhere as last fetched, and when the oldest of the two was. None until a
-    fetch of both succeeds, unless the one that did found some: nothing can't be said to be all there is."""
+def _issues(app: App, viewer: str) -> FetchedIssues | None:
+    """The issues as last fetched, with the snoozed ones set aside. None until a fetch of both downloads succeeds, unless
+    the one that did found some: nothing can't be said to be all there is."""
+    fetched = app.issue_snoozes.apply(partial(_fetched_issues, app, viewer))
+    return fetched if fetched.issues or fetched.is_complete else None
+
+
+def _fetched_issues(app: App, viewer: str) -> FetchedIssues:
     yours, elsewhere = app.store.saved(YOUR_ISSUES), app.store.saved(ISSUES_ELSEWHERE)
     issues = triage_issues(parse_issues(yours.content) if yours else (), viewer, parse_issues(elsewhere.content) if elsewhere else ())
-    if not issues and not (yours and elsewhere):
-        return None, None
-    return issues, min(saved.fetched_at for saved in (yours, elsewhere) if saved)
+    fetched_at = min((saved.fetched_at for saved in (yours, elsewhere) if saved), default=None)
+    return FetchedIssues(tuple(issues), fetched_at, bool(yours and elsewhere))
 
 
 def _notifications_problem(app: App) -> str:
@@ -532,8 +537,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if isinstance(found, IsPullRequest):
                 self._send(HTTPStatus.FOUND, "text/plain", b"", {"Location": review_path(found.repo, found.number)})
                 return
-            listed = _issues(app, app.store.snapshot().viewer)[0] if app.store.has_cache() else None
-            is_listed = None if listed is None else any(item.issue.url == found.url for item in listed)
+            listed = _issues(app, app.store.snapshot().viewer) if app.store.has_cache() else None
+            is_listed = None if listed is None else any(item.issue.url == found.url for item in listed.issues)
             actions, unreadable_prompts = load_actions(app.prompts_dir)
             controls = AgentControls(
                 token=app.token,
@@ -634,10 +639,16 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._launch_on_issue(url, issue["repo"], int(issue["number"]), request)
                 return
             item = app.store.snapshot().find(url) if app.store.has_cache() else None
-            if item is None:
-                self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown pull request: reload the page."})
+            if item is not None:
+                handle(item, request)
                 return
-            handle(item, request)
+            of_issue = {"/snooze": self._snooze_issue, "/wake": self._wake_issue}.get(self.path)
+            if of_issue and app.store.has_cache():
+                fetched = _fetched_issues(app, app.store.snapshot().viewer)
+                if fetched_issue := next((one for one in fetched.issues if one.issue.url == url), None):
+                    of_issue(fetched_issue, fetched, request)
+                    return
+            self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown pull request: reload the page."})
 
         def _review_action(self, key: PullKey, part: str | None, request: dict[str, Any]) -> Callable[[], None]:
             """What a review page asks to do. Raises ValueError, KeyError or TypeError when the request is malformed."""
@@ -737,8 +748,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             page."""
 
             def prepare() -> tuple[Subject, Path]:
-                issues = _issues(app, app.store.snapshot().viewer)[0] if app.store.has_cache() else None
-                listed = next((item for item in issues or () if item.issue.url == url), None)
+                issues = _fetched_issues(app, app.store.snapshot().viewer).issues if app.store.has_cache() else ()
+                listed = next((item for item in issues if item.issue.url == url), None)
                 if listed:
                     subject = Subject.of_issue(listed.issue, listed.section.title)
                 else:
@@ -788,6 +799,21 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _wake(self, item: TriagedPR, request: dict[str, Any]) -> None:
             with app.watch.acting_on([item.pr.id]):
                 app.snoozes.wake(item)
+            app.store.mark_changed()
+            self._json(HTTPStatus.OK, {})
+
+        def _snooze_issue(self, item: TriagedIssue, fetched: FetchedIssues, request: dict[str, Any]) -> None:
+            try:
+                shown = SnoozedIssue.read(self._shown(request))
+            except ValueError:
+                self._stale()
+                return
+            app.issue_snoozes.snooze(item, shown, fetched)
+            app.store.mark_changed()
+            self._json(HTTPStatus.OK, {})
+
+        def _wake_issue(self, item: TriagedIssue, fetched: FetchedIssues, request: dict[str, Any]) -> None:
+            app.issue_snoozes.wake(item)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 
