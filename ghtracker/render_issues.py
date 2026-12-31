@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 from html import escape
 
+from .drafts import ItemDrafts
 from .issues import Issue, IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues
 from .render_list import (
     Controls,
@@ -16,13 +17,14 @@ from .render_list import (
     comments_panel,
     comments_toggle,
     label_tags,
+    left_with_drafts,
     plural,
     render_list,
     run_badges,
     run_button,
     time_tag,
+    unsent_link,
 )
-from .runs import Run
 from .snooze import SnoozedIssue
 from .triage import PendingComment, issue_path
 
@@ -47,6 +49,7 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
         sections=() if issues is None else tuple(_section(section, [item for item in issues if item.section is section], controls) for section in IssueSection),
         filter_hint="Filter by title, repo, author, label…",
         note=note,
+        after=left_with_drafts(controls.left_with_drafts),
     )
     return render_list(listing, viewer, fetched_at, controls)
 
@@ -54,7 +57,7 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
 def _section(section: IssueSection, issues: list[TriagedIssue], controls: Controls) -> Section:
     show_repo = len(controls.selected_repos) != 1  # With one repository picked, every row would repeat it.
     rows = "".join(
-        _group(entry, section, show_repo, controls) if isinstance(entry, SubIssueGroup) else _row(entry, show_repo, controls.runs)
+        _group(entry, section, show_repo, controls) if isinstance(entry, SubIssueGroup) else _row(entry, show_repo, controls)
         for entry in group_sub_issues(issues)
     )
     return Section(id=section.value, title=section.title, summary=section.summary, needs_you=section.needs_you, is_open=section.is_open, rows=rows, count=len(issues))
@@ -83,13 +86,13 @@ def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, control
     # A number alone would read as one of the picked repository.
     ref = f"#{parent.number}" if not show_repo and parent.repo in controls.selected_repos else name
     folds = section is IssueSection.BLOCKED
-    rows = "".join(_row(item, show_repo, controls.runs) for item in group.issues)
+    rows = "".join(_row(item, show_repo, controls) for item in group.issues)
     return f"""
         <li class="family{" folds" if folds else ""}" data-parent="{escape(name)}" data-search="{escape(parent.title.lower())}"><details{"" if folds else " open"}>
           <summary class="family-head">
             <a class="title" href="{escape(issue_path(parent.repo, parent.number))}" title="Read it here">{escape(parent.title)}</a>
             <a class="ref" href="{escape(parent.url)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub">{escape(ref)}</a>
-            <span class="progress">{parent.sub_issues.completed} of {parent.sub_issues.total} done</span>
+            <span class="progress">{parent.sub_issues.completed} of {parent.sub_issues.total} done</span>{_unsent(controls.drafts.get(parent.url))}
             <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
           </summary>
           <ul>{rows}
@@ -97,14 +100,14 @@ def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, control
         </details></li>"""
 
 
-def _row(item: TriagedIssue, show_repo: bool, runs: tuple[Run, ...]) -> str:
+def _row(item: TriagedIssue, show_repo: bool, controls: Controls) -> str:
     """Line 1: title. Line 2: id (with its repository if `show_repo`), author, last update. Line 3: comments that wait for
-    you, labels, agents and badges."""
+    you, what you haven't sent, labels, agents and badges."""
     issue = item.issue
     name = f"{issue.repo}#{issue.number}"
     search_text = " ".join([issue.title, name, f"@{issue.author_login}", *(label.name for label in issue.labels)])
     toggle, panel = _waiting(item, escape(f"issue-{issue.repo}-{issue.number}"))
-    line3 = toggle + label_tags(issue.labels) + run_badges(issue.url, runs) + "".join(map(badge_tag, item.badges))
+    line3 = toggle + _unsent(controls.drafts.get(issue.url)) + label_tags(issue.labels) + run_badges(issue.url, controls.runs) + "".join(map(badge_tag, item.badges))
     return f"""
         <li class="issue" data-search="{escape(search_text.lower())}" data-url="{escape(issue.url)}" data-ref="{escape(name)}">
           {_ICON_ISSUE}
@@ -115,6 +118,10 @@ def _row(item: TriagedIssue, show_repo: bool, runs: tuple[Run, ...]) -> str:
           </div>
           <div class="actions">{_snooze(item)}{run_button(issue.number)}</div>{panel}
         </li>"""
+
+
+def _unsent(drafts: ItemDrafts | None) -> str:
+    return unsent_link(drafts) if drafts else ""
 
 
 def _snooze(item: TriagedIssue) -> str:

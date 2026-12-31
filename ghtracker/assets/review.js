@@ -930,87 +930,8 @@
 
   const post = (part, ...more) => server.post(`${review}/${part}`, ...more);
 
-  // What you write is saved as you type, by gh-tracker only: one request at a time, so that the last text stays.
-  // `send` answers with why it wasn't saved, if so, and whether trying again can help.
-  const unsaved = new Set();
-  let edits = 0; // Of anything, since the page opened.
-  const saver = (send, status) => {
-    let text, timer;
-    let running = null;
-    const run = async () => {
-      while (unsaved.has(saving)) {
-        const sent = text;
-        const { problem = null, again = false } = await send(sent);
-        saving.problem = problem;
-        status.classList.toggle("failed", problem !== null);
-        if (problem) {
-          status.textContent = `Not saved. ${problem}`;
-          if (!sent.trim() && !again) unsaved.delete(saving);
-          if (again) timer = setTimeout(saving.now, 5000);
-          return;
-        }
-        if (text !== sent) continue;
-        unsaved.delete(saving);
-        status.textContent = sent.trim() ? "Saved, only you see it" : "";
-      }
-    };
-    const saving = {
-      problem: null, // Why the last text isn't saved, if it isn't.
-      change: (value) => {
-        edits++;
-        text = value;
-        unsaved.add(saving);
-        clearTimeout(timer);
-        timer = setTimeout(saving.now, 300);
-      },
-      now: () => {
-        clearTimeout(timer);
-        return (running ??= run().finally(() => (running = null)));
-      },
-      leave: () => send(text, true),
-    };
-    return saving;
-  };
-  // Every save says what it replaces: gh-tracker refuses it when another tab changed that. `save` answers as `post` does.
-  const knowingSaver = (save, status) => {
-    let known = [""]; // What gh-tracker can have, unless another tab changed it: the last text read or saved, and those sent since.
-    const saving = saver(async (body, isLeaving) => {
-      const was = known;
-      known = [...new Set([was[0], ...was.slice(-2), body])];
-      try {
-        const answer = await save({ body, was }, isLeaving);
-        known = answer.ok ? [body] : was;
-        return answer.ok ? {} : { problem: answer.error };
-      } catch {
-        return { problem: SILENT, again: true };
-      }
-    }, status);
-    // Deletes what is saved. Returns whether nothing is anymore.
-    const drop = async () => {
-      saving.change("");
-      await saving.now();
-      const isGone = !saving.problem || !known.some((text) => text.trim());
-      if (!isGone) status.textContent = `Not deleted. ${saving.problem}`;
-      saving.problem = null; // Its text is shown again, as gh-tracker has it.
-      unsaved.delete(saving);
-      return isGone;
-    };
-    const startFrom = (text) => {
-      known = [text];
-      if (!saving.problem) return;
-      saving.problem = null;
-      status.textContent = "";
-      status.classList.remove("failed");
-    };
-    const wasSent = () => {
-      edits++; // What is being read again can still have it.
-      startFrom("");
-    };
-    return Object.assign(saving, { startFrom, wasSent, was: () => known, drop, status });
-  };
+  const { unsaved, knowingSaver, sendingKey } = composing;
   const textSaver = (about, status) => knowingSaver((text, isLeaving) => post("text", { about, ...text }, isLeaving), status);
-  addEventListener("pagehide", () => { for (const saving of unsaved) saving.leave(); });
-  addEventListener("beforeunload", (event) => [...unsaved].some((saving) => saving.problem) && event.preventDefault());
 
   // Your comments, by id. Each has one box, on its line, or at the top of its file when the diff doesn't show that line.
   // Those on lines that new commits changed are lost: they wait for you to place them again.
@@ -1165,10 +1086,10 @@
     let answer, before;
     do {
       await Promise.all([...unsaved].map((saving) => saving.now()));
-      before = edits;
+      before = composing.edits();
       answer = await (await server.get(`${review}/drafts${head ? `?base=${base}&old=${base}&new=${head}` : ""}`)).json();
       if (id !== askedDrafts) return;
-    } while (edits !== before); // You wrote meanwhile: it can lack that.
+    } while (composing.edits() !== before); // You wrote meanwhile: it can lack that.
     if (answer.error) return say(answer.error);
     const { texts, comments } = answer;
     const area = document.activeElement;
@@ -1576,26 +1497,8 @@
   const generalSaving = textSaver("comment", general.querySelector(".saved"));
   const sendGeneral = async () => {
     const [area, submit, refusal] = [general.querySelector("textarea"), general.querySelector("[type=submit]"), general.querySelector(".refusal")];
-    if (submit.disabled || area.readOnly) return;
-    submit.disabled = area.readOnly = true;
-    refusal.hidden = true;
-    await generalSaving.now();
-    let problem = generalSaving.problem;
-    if (!problem) {
-      try {
-        const answer = await post("comment", { body: area.value, was: generalSaving.was() });
-        if (answer.ok) {
-          area.value = general.querySelector(".saved").textContent = "";
-          generalSaving.wasSent();
-        } else problem = answer.error;
-      } catch {
-        problem = SILENT;
-      }
-    }
-    submit.disabled = area.readOnly = false;
-    refusal.textContent = problem ?? "";
-    refusal.hidden = !problem;
-    if (problem !== SILENT) await loadDetails();
+    const answer = await composing.send({ area, saving: generalSaving, buttons: [submit], refusal }, (written) => post("comment", written));
+    if (answer && answer.error !== SILENT) await loadDetails();
   };
   general.addEventListener("input", (event) => generalSaving.change(event.target.value));
   general.addEventListener("submit", (event) => {
@@ -1741,7 +1644,6 @@
 
   // What others see is only ever sent from a button, or ⌘Enter in its form.
   const link = (href, textContent) => Object.assign(document.createElement("a"), { href, textContent });
-  const sendingKey = (event) => event.key === "Enter" && (event.metaKey || event.ctrlKey);
   const finishing = $("finishing");
   const finishForm = finishing.querySelector("form");
   const nameVerdict = () => { finishForm.querySelector("[type=submit]").textContent = `${finishForm.querySelector(":checked").dataset.send} on GitHub`; };

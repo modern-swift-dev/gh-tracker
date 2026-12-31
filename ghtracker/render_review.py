@@ -84,6 +84,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
 <script src="/assets/requests.js"></script>
 <script src="/assets/check-logs.js"></script>
 <script src="/assets/reading.js"></script>
+<script src="/assets/composing.js"></script>
 <script src="/assets/merge.js"></script>
 <script src="/assets/review.js"></script>
 </body>

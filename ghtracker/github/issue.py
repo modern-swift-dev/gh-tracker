@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 from typing import Any
 
 from ..issues import ClosingPull, LinkedIssue, parse_closing_pull, parse_linked
@@ -12,6 +13,14 @@ from ..model import Actor, Label, Remark, parse_actor, parse_labels
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
 
 _NOT_THERE = "Could not resolve to"  # How GitHub's GraphQL API says that there is nothing by that name, or that you can't see it.
+_WHO_COMMENTS_WHEN_LOCKED = frozenset({"ADMIN", "MAINTAIN", "WRITE", "TRIAGE"})  # Your permission on the repository.
+
+
+class CommentObstacle(Enum):
+    """Why GitHub takes no comment of yours on an issue."""
+
+    ARCHIVED = "The repository is archived: nothing can be changed."
+    LOCKED = "This conversation is locked: only people with triage or write access to the repository can comment."
 
 
 @dataclass(frozen=True)
@@ -51,6 +60,9 @@ class IssueDetails:
     sub_issues: Links[IssueLink]
     blockers: Links[IssueLink]
     pulls: Links[ClosingPull]  # Those that close it once merged, or did.
+    obstacle: CommentObstacle | None  # None when you can comment.
+    can_close: bool  # Whether GitHub lets you, when it is open.
+    can_reopen: bool  # And when it is closed.
 
 
 @dataclass(frozen=True)
@@ -103,7 +115,18 @@ def _details(node: dict[str, Any]) -> IssueDetails:
         sub_issues=_links(node["subIssues"], _issue_link),
         blockers=_links(node["blockedBy"], _issue_link),
         pulls=_links(node["closedByPullRequestsReferences"], parse_closing_pull),
+        obstacle=_obstacle(node),
+        can_close=node["viewerCanClose"],
+        can_reopen=node["viewerCanReopen"],
     )
+
+
+def _obstacle(node: dict[str, Any]) -> CommentObstacle | None:
+    """GitHub has no field that says whether you can comment."""
+    repository = node["repository"]
+    if repository["isArchived"]:
+        return CommentObstacle.ARCHIVED
+    return CommentObstacle.LOCKED if node["locked"] and repository["viewerPermission"] not in _WHO_COMMENTS_WHEN_LOCKED else None
 
 
 def _issue_link(node: dict[str, Any]) -> IssueLink:

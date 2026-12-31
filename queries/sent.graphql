@@ -1,10 +1,13 @@
-# What was said last on a pull request, or in a thread: to find what was just sent there, when GitHub's answer is lost.
+# What was said last on a pull request, on an issue, or in a thread: to find what was just sent there, when GitHub's answer is lost.
 query($id: ID!) {
   node(id: $id) {
     ... on PullRequest {
       comments(last: 50) { nodes { id viewerDidAuthor body } }
       # One that isn't submitted is only there for its author.
       reviews(last: 50) { nodes { id viewerDidAuthor body state comments(first: 100) { totalCount nodes { body } } } }
+    }
+    ... on Issue {
+      comments(last: 50) { nodes { id viewerDidAuthor body } }
     }
     ... on PullRequestReviewThread {
       comments(last: 50) { nodes { id viewerDidAuthor body } }

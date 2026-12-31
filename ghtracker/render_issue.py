@@ -21,7 +21,7 @@ from .unreadable import Unreadable
 
 @dataclass(frozen=True)
 class AgentControls:
-    """What an issue's page needs to start agents, and to say which run."""
+    """What an issue's page needs to talk back to the server, to start agents, and to say which run."""
 
     token: str
     actions: tuple[Action, ...]
@@ -31,8 +31,9 @@ class AgentControls:
     runs: tuple[Run, ...]  # Running, or started lately, on anything, oldest first.
 
 
-def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: AgentControls) -> str:
-    """`is_listed` is None until your issues were fetched."""
+def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: AgentControls, written: str, drafts_problem: str) -> str:
+    """`is_listed` is None until your issues were fetched. `written` is the comment you haven't sent, and `drafts_problem`
+    why it can't be read, if it can't."""
     name = f"{issue.repo}#{issue.number}"
     state = "open" if issue.is_open else "closed"
     header = f"""<div class="heading">
@@ -56,10 +57,14 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
         _section("Blocked by", _issue_items(issue.blockers.read, issue), issue.blockers.unread, issue),
         _section("Pull requests", "".join(_pull_item(pull, issue) for pull in issue.pulls.read), issue.pulls.unread, issue),
     ))
+    unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t sent can’t be read, and nothing you write here is saved.</strong> Repair or delete the file, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
     body = f"""<div class="columns-issue">
-  <main>{note}
+  <main>{note}{unreadable}
+<div id="thread">
 {description(issue.body_html)}
 {conversation(issue.comments, older)}
+</div>
+{_answer(issue, written)}
   </main>
   <aside class="about" aria-label="About the issue">
     <section><h2>Labels</h2>{f'<p class="tags">{"".join(map(_label, issue.labels))}</p>' if issue.labels else '<p class="none">No labels.</p>'}</section>
@@ -70,9 +75,38 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
 {run_menu(Target.ISSUE, controls.actions, controls.agents, controls.default_agent)}
 <div class="toast" id="toast" role="status" hidden></div>"""
     return _page(
-        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "issue.js"),
+        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(controls.token)}">', header_attrs=f' data-url="{escape(issue.url)}" data-ref="{escape(name)}"',
     )
+
+
+def _answer(issue: IssueDetails, written: str) -> str:
+    """The form to comment, close and reopen: only with what GitHub lets you do. What you wrote before it stopped taking
+    your comments is kept, and shown so that you can delete it."""
+    buttons = []
+    if issue.is_open and issue.can_close:
+        buttons = [("completed", "Close as completed"), ("not_planned", "Close as not planned")]
+    elif not issue.is_open and issue.can_reopen:
+        buttons = [("reopen", "Reopen")]
+    if issue.obstacle is None:
+        buttons.append(("comment", "Comment"))
+    why = ""
+    if issue.obstacle:
+        kept = " What you wrote is kept until you empty the box." if written else ""
+        why = f'<p class="none obstacle">{escape(issue.obstacle.value)}{kept}</p>'
+    area = ""
+    if issue.obstacle is None or written:
+        # A line break right after the tag isn't part of the text, so that one that starts it is.
+        area = f'<textarea rows="4" placeholder="Comment on the issue, in Markdown" aria-label="Comment">\n{escape(written)}</textarea><p class="saved" role="status"></p>'
+    if not area and not buttons:
+        return why
+    shown = "".join(
+        f'<button type="submit" class="button{" primary" if value == "comment" else ""}" value="{value}">{label}</button>' for value, label in buttons
+    )
+    commentable = " data-commentable" if issue.obstacle is None else ""
+    return f"""{why}<form id="answer" autocomplete="off" data-address="{escape(issue_path(issue.repo, issue.number))}" data-title="{escape(issue.title)}"{commentable}>
+{area}<div class="refusal" role="alert" hidden></div>
+<p class="buttons">{shown}</p></form>"""
 
 
 def render_issue_problem(repo: str, number: int, reason: str) -> str:

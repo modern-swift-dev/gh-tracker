@@ -971,10 +971,10 @@ def issue_node(number: int = 1, *labels: str, repo: str = "acme/app", updated: s
 def issue_page_node(number: int = 1, repo: str = "acme/app", **more: Any) -> dict[str, Any]:
     """An open issue, by bob, without anything else, as queries/issue.graphql reads it."""
     return {
-        "__typename": "Issue", "number": number, "title": f"Issue {number}", "url": f"https://github.com/{repo}/issues/{number}", "repository": {"nameWithOwner": repo},
+        "__typename": "Issue", "number": number, "title": f"Issue {number}", "url": f"https://github.com/{repo}/issues/{number}", "repository": {"nameWithOwner": repo, "viewerPermission": "ADMIN", "isArchived": False},
         "state": "OPEN", "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-02T10:00:00Z", "author": user("bob"), "labels": {"nodes": []}, "assignees": {"nodes": []},
         "bodyHTML": "<p>What is wrong</p>", "comments": {"totalCount": 0, "nodes": []}, "parent": None, "subIssues": connection(), "blockedBy": connection(),
-        "closedByPullRequestsReferences": connection(),
+        "closedByPullRequestsReferences": connection(), "locked": False, "viewerCanClose": True, "viewerCanReopen": True,
     } | more
 
 

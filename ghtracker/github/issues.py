@@ -1,5 +1,5 @@
 """The open issues of the repositories you administer, and those elsewhere that involve you, which a fetch brings, and
-Store caches in build/.
+Store caches in build/. One that something is done to here is read again by itself, and put there.
 
 GitHub's search stops at 1,000 results, so those of your repositories are read repository by repository."""
 
@@ -16,7 +16,7 @@ from typing import Any
 from ..issues import Issue, parse_issue
 from ..triage import FollowWindow
 from .command import UNREADABLE, FetchError, Gh, incomplete, joined, unreadable
-from .store import Download, Fetched
+from .store import Amendment, Download, Fetched
 
 _PAGE = 100  # As queries/issues.graphql reads them.
 _AT_ONCE = 4  # Repositories read at the same time.
@@ -29,6 +29,7 @@ class _Operation(Enum):
     REPOSITORY = "Repository"
     INVOLVED = "Involved"
     COMMENTED = "Commented"
+    ONE = "One"
 
 
 class _Direction(Enum):
@@ -43,6 +44,57 @@ class _Repository:
     name: str  # `owner/name`.
     is_yours: bool  # You administer it.
     open_issues: int
+
+
+@dataclass(frozen=True)
+class IssueRead:
+    """One issue, read again."""
+
+    id: str
+    is_open: bool
+    state_reason: str | None  # Why it is in that state, as GitHub's REST API names it.
+    is_yours: bool  # Its repository is one you administer.
+    node: dict[str, Any]  # As a fetch saves it.
+
+
+def read_one(gh: Gh, repo: str, number: int) -> IssueRead:
+    """Raises FetchError."""
+    owner, name = repo.split("/")
+    try:
+        data, problems = gh.graphql("issues.graphql", "-f", f"operationName={_Operation.ONE.value}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}")
+        node = data["repository"]["issue"]
+        if problems or node is None:  # One read in part would be saved without the rest.
+            raise FetchError(joined([problem.message for problem in problems]) or "GitHub did not say anything about it")
+        permission = node["repository"].pop("viewerPermission")
+        state, reason = node.pop("state"), node.pop("stateReason")
+        parse_issue(node)
+    except UNREADABLE as error:
+        raise unreadable(error) from error
+    return IssueRead(node["id"], state == "OPEN", reason.lower() if reason else None, permission == "ADMIN", node)
+
+
+def putting(issue: IssueRead, *, is_commented: bool, is_added: bool) -> Amendment:
+    """Puts it in place of the saved copies of it, or takes them out once it is closed. When `is_added`, an open one that
+    wasn't saved goes with your issues, or else with those elsewhere. `is_commented` when you commented on it here."""
+
+    def put(files: Mapping[Download, bytes]) -> Mapping[Download, bytes]:
+        def now(before: dict[str, Any]) -> dict[str, Any]:
+            says = "youCommented" in before or is_commented
+            return issue.node | ({"youCommented": is_commented or before["youCommented"]} if says else {})
+
+        saved = {download: _saved(content) for download, content in files.items() if download in (YOUR_ISSUES, ISSUES_ELSEWHERE)}
+        is_found = any(node["id"] == issue.id for nodes in saved.values() for node in nodes)
+        where = YOUR_ISSUES if issue.is_yours else ISSUES_ELSEWHERE
+        after = dict(files)
+        for download, nodes in saved.items():
+            then = [now(node) if node["id"] == issue.id else node for node in nodes if node["id"] != issue.id or issue.is_open]
+            if issue.is_open and is_added and not is_found and download == where:
+                then.append(now({}))
+            if then != nodes:
+                after[download] = json.dumps({"issues": then}).encode()
+        return after
+
+    return put
 
 
 def parse(content: bytes) -> tuple[Issue, ...]:

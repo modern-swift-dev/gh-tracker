@@ -11,7 +11,11 @@ query($owner: String!, $name: String!, $number: Int!) {
         number
         title
         url
-        repository { nameWithOwner }
+        # What you may do to it: a locked conversation, or an archived repository, takes no comment from everybody.
+        repository { nameWithOwner viewerPermission isArchived }
+        locked
+        viewerCanClose
+        viewerCanReopen
         state
         createdAt
         updatedAt

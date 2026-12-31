@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from typing import Any
 from unittest import mock
 
@@ -13,8 +15,11 @@ from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse
 from ghtracker.github.store import Download
 
 from .review_case import ME, SAML, ReviewCase, user
+from .test_conversation import UNANSWERED as NOT_FOUND
+from .test_drafts import BEING_SENT, OTHER_TAB
 from .test_server import shown_by
 from .test_triage import assigned, blocked_by, closed_by, comments, connection, linked, part_of, split_into
+from .test_writes import UNANSWERED
 
 
 class IssueCase(ReviewCase):
@@ -844,3 +849,430 @@ class SnoozeIssueTests(IssueCase):
         parent["comments"] = {"nodes": said}
         self.store.refresh()
         self.assertNotIn('data-url="https://github.com/acme/app/issues/1"', self.issues_page())
+
+
+UNREAD_ISSUE = "GitHub didn’t answer, and the issue couldn’t be read again. Look there before you try again."
+SENT_NOT_CLOSED = "Your comment was sent, but the issue isn’t closed: GitHub refused it: Forbidden"
+SENT_NOT_ANSWERED = "Your comment was sent. GitHub didn’t answer about closing the issue. What you see now is what it has: try again if that isn’t what you asked for."
+
+
+class AnswerCase(IssueCase):
+    """One of your issues, on the list and with a page: acme/app#7, which you have to do."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(7, "ready-for-human", title="Fix it")
+        self.add_issue_page(7, title="Fix it")
+        self.refresh()
+
+    def act(self, part: str, number: int = 7, repo: str = "acme/app", **request: Any) -> tuple[int, dict[str, Any]]:
+        return self.post(f"/issue/{repo}/{number}/{part}", request)
+
+    def save(self, body: str, was: str = "", number: int = 7, repo: str = "acme/app") -> tuple[int, dict[str, Any]]:
+        return self.act("text", number, repo, body=body, was=[was], title="Fix it")
+
+    def comment(self, body: str, was: str = "") -> tuple[int, dict[str, Any]]:
+        return self.act("comment", body=body, was=[was], title="Fix it")
+
+    def close(self, reason: str = "completed", body: str = "", was: str = "") -> tuple[int, dict[str, Any]]:
+        return self.act("close", reason=reason, body=body, was=[was], title="Fix it")
+
+    def area(self, number: int = 7, repo: str = "acme/app") -> str:
+        """What the page of the issue has in its text area."""
+        page = self.get(f"/issue/{repo}/{number}")[1]
+        return unescape(page.split("<textarea", 1)[1].split(">\n", 1)[1].split("</textarea>")[0])
+
+    def sections(self) -> dict[str, list[str]]:
+        page = self.get("/?view=issues")[1]
+        return {
+            part.split("<h2>")[1].split("</h2>")[0]: re.findall(r'<li class="issue"[^>]*data-ref="([^"]+)"', part)
+            for part in page.split('<details class="lane"')[1:]
+        }
+
+
+class WrittenTests(AnswerCase):
+    """What you wrote on an issue and haven't sent."""
+
+    def test_it_is_saved_and_shown_on_its_page_after_a_restart(self) -> None:
+        self.assertEqual(self.save("\nWhy <b>?\nAnd & how"), (200, {}))
+        self.serve()
+        self.assertEqual(self.area(), "\nWhy <b>?\nAnd & how")
+        saved = json.loads((self.tmp / "drafts" / "acme" / "app" / "7.json").read_text())
+        self.assertEqual((saved["kind"], saved["title"], saved["texts"]), ("issue", "Fix it", {"comment": "\nWhy <b>?\nAnd & how"}))
+
+    def test_one_changed_in_another_tab_stays(self) -> None:
+        self.save("One")
+        self.assertEqual(self.save("Two"), (409, {"error": OTHER_TAB}))
+        self.assertEqual(self.area(), "One")
+
+    def test_an_empty_one_is_deleted(self) -> None:
+        self.save("One")
+        self.save("", was="One")
+        self.assertFalse((self.tmp / "drafts" / "acme" / "app" / "7.json").exists())
+
+    def test_a_damaged_file_is_said_and_left_as_it_is(self) -> None:
+        self.save("One")
+        saved = self.tmp / "drafts" / "acme" / "app" / "7.json"
+        saved.write_text("{")
+        page = self.get("/issue/acme/app/7")[1]
+        self.assertIn("What you wrote and haven’t sent can’t be read, and nothing you write here is saved.", page)
+        status, answer = self.comment("Two")
+        self.assertEqual((status, saved.read_text(), self.github.sent), (409, "{", []))
+        self.assertIn(str(saved), answer["error"])
+
+    def test_the_row_says_that_one_is_not_sent(self) -> None:
+        self.save("One")
+        row = self.get("/?view=issues")[1].split('<li class="issue"')[1].split("</li>")[0]
+        self.assertIn('href="/issue/acme/app/7" title="Only you see what you wrote until you send it">', row)
+        self.assertIn("1 unsent comment</a>", row)
+
+    def test_the_title_over_its_sub_issues_says_so_when_it_has_no_row(self) -> None:
+        self.github.issues["acme/app"][0] |= split_into(1)
+        self.add_issue(8, "ready-for-agent", **part_of(7))
+        self.refresh()
+        self.save("One")
+        header = self.get("/?view=issues")[1].split('<summary class="family-head">')[1].split("</summary>")[0]
+        self.assertIn('href="/issue/acme/app/7" title="Only you see what you wrote until you send it">', header)
+
+    def test_one_on_an_issue_that_left_the_list_is_named_at_the_bottom(self) -> None:
+        self.save("One")
+        self.github.issues["acme/app"].clear()
+        self.refresh()
+        page = self.get("/?view=issues")[1]
+        left = page.split('<section class="left-with-drafts">')[1].split("</section>")[0]
+        self.assertIn("Unsent, on issues that left this page", left)
+        self.assertIn('<a class="title" href="/issue/acme/app/7">Fix it</a> <span class="ref">acme/app#7</span>', left)
+        self.assertIn("1 unsent comment</a>", left)
+
+    def test_each_view_shows_only_its_own(self) -> None:
+        self.add_pull(3, self.origin.head)
+        self.refresh()
+        self.save("On the issue", number=9)  # Not on the list.
+        self.post("/review/acme/app/8/text", {"about": "comment", "body": "On a pull request", "was": [""]})
+        for address, shown, hidden in (("/", "/review/acme/app/8", "/issue/acme/app/9"), ("/?view=reviews", "/review/acme/app/8", "/issue/acme/app/9"), ("/?view=issues", "/issue/acme/app/9", "/review/acme/app/8")):
+            with self.subTest(address):
+                page = self.get(address)[1]
+                self.assertIn(f'href="{shown}"', page)
+                self.assertNotIn(f'href="{hidden}"', page)
+
+    def test_one_saved_before_issues_had_any_is_a_pull_requests(self) -> None:
+        saved = self.tmp / "drafts" / "acme" / "app" / "8.json"
+        saved.parent.mkdir(parents=True)
+        saved.write_text('{"title": "Old", "texts": {"comment": "Before"}, "comments": []}')
+        self.assertIn('href="/review/acme/app/8"', self.get("/")[1])
+        self.assertNotIn("/8", self.get("/?view=issues")[1].split('<section class="left-with-drafts">')[-1].split("</section>")[0])
+
+
+class CommentTests(AnswerCase):
+    def test_it_is_sent_and_forgotten_and_the_page_shows_it(self) -> None:
+        self.save("On it")
+        self.assertEqual(self.comment("On it", was="On it"), (200, {}))
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/issues/7/comments", "body": "On it"}])
+        self.assertEqual(self.area(), "")
+        self.assertIn('<div class="markdown"><p>On it</p></div>', self.get("/issue/acme/app/7")[1])
+
+    def test_the_issue_moves_to_its_section_at_once(self) -> None:
+        self.github.comment_on_issue("acme/app", 7, "alice", "Any news?")
+        self.refresh()
+        self.assertEqual(self.sections(), {"Awaiting your reply": ["acme/app#7"]})
+        before = self.app.store.stamp
+        self.comment("Soon")
+        self.assertEqual(self.sections(), {"Ready for you": ["acme/app#7"]})
+        self.assertNotEqual(self.app.store.stamp, before)  # Other tabs reload.
+
+    def test_an_issue_elsewhere_says_that_you_commented(self) -> None:
+        self.add_involving_issue(2, bodyText=f"@{ME} what do you think?")
+        self.refresh()
+        self.assertEqual(self.sections()["Awaiting your reply"], ["other/tool#2"])
+        self.assertEqual(self.act("comment", 2, "other/tool", body="Fine", was=[""], title="")[0], 200)
+        self.assertEqual(self.sections()["Waiting on others"], ["other/tool#2"])
+        saved = self.store.saved(ISSUES_ELSEWHERE)
+        assert saved is not None
+        self.assertEqual([issue.you_commented for issue in parse(saved.content)], [True])
+
+    def test_nothing_is_sent_without_a_text(self) -> None:
+        self.assertEqual(self.comment("  \n"), (409, {"error": "Write something first."}))
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_refusal_says_why_and_keeps_it(self) -> None:
+        self.github.refusal = "Issue is locked"
+        status, answer = self.comment("On it")
+        self.assertEqual(status, 409)
+        self.assertIn("GitHub refused it: ", answer["error"])
+        self.assertEqual((self.area(), self.github.sent), ("On it", []))
+
+    def test_a_lost_answer_counts_as_sent_once_it_is_found(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"comments"}
+        self.github.reads_before_sent_shows = 2
+        self.assertEqual(self.comment("On it"), (200, {}))
+        self.assertEqual((len(self.github.sent), self.area()), (1, ""))
+
+    def test_one_that_cannot_be_found_is_kept_and_never_sent_again_by_itself(self) -> None:
+        self.github.comment_on_issue("acme/app", 7, ME, "On it")  # The same words, said before.
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"comments"}, False
+        self.assertEqual(self.comment("On it"), (409, {"error": NOT_FOUND}))
+        self.assertEqual(self.area(), "On it")
+
+    def test_it_is_not_sent_when_the_issue_cannot_be_read(self) -> None:
+        self.github.unreadable = "issues.graphql"
+        status, answer = self.comment("On it")
+        self.assertEqual(status, 409)
+        self.assertIn("GitHub can’t be reached: ", answer["error"])
+        self.assertEqual((self.github.sent, self.area()), ([], "On it"))
+
+    def test_an_issue_that_cannot_be_read_again_is_not_a_failed_comment(self) -> None:
+        self.github.on_write = lambda: setattr(self.github, "unreadable", "issues.graphql")
+        self.assertEqual(self.comment("On it"), (200, {}))
+
+    def test_it_is_not_sent_twice_at_the_same_time(self) -> None:
+        sending, may_answer = threading.Event(), threading.Event()
+        self.addCleanup(may_answer.set)
+
+        def hold() -> None:
+            sending.set()
+            may_answer.wait(30)
+
+        self.github.on_write = hold
+        first: list[tuple[int, dict[str, Any]]] = []
+        thread = threading.Thread(target=lambda: first.append(self.comment("On it")))
+        thread.start()
+        self.assertTrue(sending.wait(30))
+        self.assertEqual(self.comment("On it", was="On it"), (409, {"error": BEING_SENT}))
+        self.assertEqual(self.close(body="On it", was="On it"), (409, {"error": BEING_SENT}))
+        may_answer.set()
+        thread.join(30)
+        self.assertEqual((first, len(self.github.sent)), ([(200, {})], 1))
+
+    def test_it_is_refused_without_the_token(self) -> None:
+        status, _, _ = self.fetch("POST", "/issue/acme/app/7/comment", body={"body": "On it", "was": [""], "title": ""})
+        self.assertEqual((status, self.github.sent), (403, []))
+
+    def test_a_malformed_request(self) -> None:
+        for part, request in (("comment", {}), ("close", {"reason": "duplicate", "body": "", "was": [""], "title": ""}), ("text", {"body": "x"})):
+            with self.subTest(part):
+                self.assertEqual(self.act(part, **request)[0], 400)
+        self.assertEqual(self.act("merge")[0], 404)
+        self.assertEqual(self.get("/issue/acme/app/7/comment")[0], 404)
+
+
+class CloseTests(AnswerCase):
+    def test_closing_takes_it_off_the_list(self) -> None:
+        for number, reason in ((7, "completed"), (8, "not_planned")):
+            with self.subTest(reason):
+                if number == 8:
+                    self.add_issue(8)
+                    self.add_issue_page(8)
+                    self.refresh()
+                self.assertEqual(self.act("close", number, reason=reason, body="", was=[""], title=""), (200, {}))
+                self.assertEqual(self.github.sent[-1], {"path": f"repos/acme/app/issues/{number}", "state": "closed", "state_reason": reason})
+                self.assertEqual(self.cached(), [])
+
+    def test_reopening_puts_it_back(self) -> None:
+        self.close()
+        self.assertEqual(self.sections(), {})
+        self.assertIn('value="reopen">Reopen</button>', self.get("/issue/acme/app/7")[1])
+        self.assertEqual(self.act("reopen"), (200, {}))
+        self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "state": "open", "state_reason": "reopened"})
+        self.assertEqual(self.sections(), {"Ready for you": ["acme/app#7"]})
+
+    def test_one_elsewhere_is_added_with_those_elsewhere(self) -> None:
+        self.add_involving_issue(2)
+        self.refresh()
+        self.act("close", 2, "other/tool", reason="completed", body="", was=[""], title="")
+        self.assertEqual(self.cached(ISSUES_ELSEWHERE), [])
+        self.act("reopen", 2, "other/tool")
+        self.assertEqual((self.cached(), self.cached(ISSUES_ELSEWHERE)), ([("acme/app", 7)], [("other/tool", 2)]))
+
+    def test_the_cache_keeps_its_age_and_the_list_is_behind_only_when_something_changed(self) -> None:
+        saved = self.build / "your-issues.json"
+        os.utime(saved, (1_000_000, 1_000_000))
+        before = self.app.store.stamp
+        self.github.refused_state = "Forbidden"
+        self.close()
+        self.assertEqual(self.app.store.stamp, before)
+        self.github.refused_state = None
+        self.close()
+        self.assertNotEqual(self.app.store.stamp, before)
+        self.assertEqual(saved.stat().st_mtime, 1_000_000)
+
+    def test_a_fetch_that_runs_meanwhile_does_not_bring_it_back(self) -> None:
+        may_answer, reading = threading.Event(), threading.Event()
+        self.addCleanup(may_answer.set)
+
+        def hold() -> None:  # What this fetch read still has it, open.
+            self.github.on_issues_read = lambda: None
+            reading.set()
+            may_answer.wait(30)
+
+        self.github.on_issues_read = hold
+        fetch = threading.Thread(target=self.store.refresh)
+        fetch.start()
+        self.assertTrue(reading.wait(30))
+        self.assertEqual(self.close(), (200, {}))
+        may_answer.set()
+        fetch.join(30)
+        self.assertEqual(self.cached(), [])
+
+    def test_a_refusal_says_why(self) -> None:
+        self.github.refused_state = "Forbidden"
+        self.assertEqual(self.close(), (409, {"error": "GitHub refused it: Forbidden"}))
+        self.assertEqual(self.sections(), {"Ready for you": ["acme/app#7"]})
+
+    def test_a_lost_answer_counts_as_done_when_it_has_that_state_and_reason(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"state"}
+        self.assertEqual(self.close("not_planned"), (200, {}))
+        self.assertEqual(self.act("reopen"), (200, {}))
+
+    def test_one_that_did_not_arrive_is_not_called_done(self) -> None:
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"state"}, False
+        self.assertEqual(self.close(), (409, {"error": UNANSWERED}))
+
+    def test_one_closed_for_another_reason_is_not_what_you_asked(self) -> None:
+        self.close("completed")
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"state"}, False
+        self.assertEqual(self.close("not_planned"), (409, {"error": UNANSWERED}))
+
+    def test_a_lost_answer_about_an_issue_that_cannot_be_read(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"state"}
+        self.github.on_write = lambda: setattr(self.github, "unreadable", "issues.graphql")
+        self.assertEqual(self.close(), (409, {"error": UNREAD_ISSUE}))
+
+    def test_with_a_comment_it_sends_the_comment_first(self) -> None:
+        self.assertEqual(self.close(body="Done"), (200, {}))
+        self.assertEqual([sent["path"] for sent in self.github.sent], ["repos/acme/app/issues/7/comments", "repos/acme/app/issues/7"])
+        self.assertEqual(self.area(), "")
+
+    def test_a_comment_that_is_refused_or_unanswered_does_not_close(self) -> None:
+        self.github.refusal = "Locked"
+        self.assertEqual(self.close(body="Done")[0], 409)
+        self.github.refusal = None
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"comments"}, False
+        self.assertEqual(self.close(body="Done", was="Done"), (409, {"error": NOT_FOUND}))
+        self.assertEqual((self.github.sent, self.area()), ([], "Done"))
+
+    def test_when_the_comment_was_sent_and_closing_failed_it_says_both(self) -> None:
+        self.github.refused_state = "Forbidden"
+        self.assertEqual(self.close(body="Done"), (409, {"error": SENT_NOT_CLOSED, "isCommentSent": True}))
+        self.assertEqual(self.area(), "")
+        self.assertEqual(self.close(body="Done", was="Done"), (409, {"error": OTHER_TAB}))  # A tab that still has it.
+        self.github.refused_state = None
+        self.assertEqual(self.close(), (200, {}))
+        self.assertEqual([sent["path"] for sent in self.github.sent], ["repos/acme/app/issues/7/comments", "repos/acme/app/issues/7"])
+
+    def test_when_the_comment_was_sent_and_closing_was_not_answered(self) -> None:
+        def then_lose_the_state() -> None:  # Once the comment is there.
+            self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"state"}, False
+
+        self.github.on_write = then_lose_the_state
+        self.assertEqual(self.close(body="Done"), (409, {"error": SENT_NOT_ANSWERED, "isCommentSent": True}))
+
+    def test_it_is_not_closed_twice_at_the_same_time(self) -> None:
+        sending, may_answer = threading.Event(), threading.Event()
+        self.addCleanup(may_answer.set)
+
+        def hold() -> None:
+            sending.set()
+            may_answer.wait(30)
+
+        self.github.on_write = hold
+        first: list[tuple[int, dict[str, Any]]] = []
+        thread = threading.Thread(target=lambda: first.append(self.close()))
+        thread.start()
+        self.assertTrue(sending.wait(30))
+        self.assertEqual(self.close("not_planned"), (409, {"error": BEING_SENT}))
+        self.assertEqual(self.act("reopen"), (409, {"error": BEING_SENT}))
+        may_answer.set()
+        thread.join(30)
+        self.assertEqual((first, len(self.github.sent)), ([(200, {})], 1))
+
+
+class OfferedTests(AnswerCase):
+    """What the page of an issue offers, as GitHub says."""
+
+    def offered(self, **node: Any) -> tuple[bool, list[str], str]:
+        """Whether there is a text area, the buttons, and what it says instead."""
+        self.add_issue_page(7, **node)
+        page = self.get("/issue/acme/app/7")[1]
+        form = page.split('<form id="answer"')[1].split("</form>")[0] if '<form id="answer"' in page else ""
+        why = re.search(r'<p class="none obstacle">([^<]+)</p>', page)
+        return "<textarea" in form, [re.sub("<[^>]+>", "", name) for name in re.findall(r'<button type="submit"[^>]*>(.*?)</button>', form)], why[1] if why else ""
+
+    def test_an_open_one(self) -> None:
+        self.assertEqual(self.offered(), (True, ["Close as completed", "Close as not planned", "Comment"], ""))
+
+    def test_a_closed_one(self) -> None:
+        self.assertEqual(self.offered(state="CLOSED"), (True, ["Reopen", "Comment"], ""))
+
+    def test_one_you_may_not_close_or_reopen(self) -> None:
+        self.assertEqual(self.offered(viewerCanClose=False), (True, ["Comment"], ""))
+        self.assertEqual(self.offered(state="CLOSED", viewerCanReopen=False), (True, ["Comment"], ""))
+
+    def test_a_locked_one(self) -> None:
+        reader = {"repository": {"nameWithOwner": "acme/app", "viewerPermission": "READ", "isArchived": False}}
+        self.assertEqual(
+            self.offered(locked=True, viewerCanClose=False, **reader), (False, [], "This conversation is locked: only people with triage or write access to the repository can comment."),
+        )
+        self.assertEqual(self.offered(locked=True, **reader), (False, ["Close as completed", "Close as not planned"], "This conversation is locked: only people with triage or write access to the repository can comment."))
+        for permission in ("TRIAGE", "WRITE", "MAINTAIN", "ADMIN"):
+            with self.subTest(permission):
+                self.assertTrue(self.offered(locked=True, repository={"nameWithOwner": "acme/app", "viewerPermission": permission, "isArchived": False})[0])
+
+    def test_an_archived_repository(self) -> None:
+        archived = {"repository": {"nameWithOwner": "acme/app", "viewerPermission": "ADMIN", "isArchived": True}}
+        self.assertEqual(self.offered(viewerCanClose=False, **archived), (False, [], "The repository is archived: nothing can be changed."))
+
+    def test_what_was_written_before_it_was_locked_can_still_be_read_and_deleted(self) -> None:
+        self.save("Kept")
+        offered = self.offered(locked=True, repository={"nameWithOwner": "acme/app", "viewerPermission": "READ", "isArchived": False})
+        self.assertEqual(offered[:2], (True, ["Close as completed", "Close as not planned"]))
+
+    def test_the_token_is_on_the_page_as_on_a_review(self) -> None:
+        self.add_issue_page(7)
+        self.assertIn('<meta name="ght-token" content="secret">', self.get("/issue/acme/app/7")[1])
+
+
+class ReadAgainTests(AnswerCase):
+    """What is read again after something was done, and put in the list."""
+
+    def test_an_open_one_elsewhere_that_was_not_saved_is_added_once_you_commented(self) -> None:
+        self.add_involving_issue(2)
+        found = self.github.involving.pop()
+        self.refresh()
+        self.github.involving.append(found)
+        self.assertEqual(self.act("comment", 2, "other/tool", body="Me too", was=[""], title="")[0], 200)
+        self.assertEqual(self.cached(ISSUES_ELSEWHERE), [("other/tool", 2)])
+
+    def test_one_is_not_added_when_nothing_was_done(self) -> None:
+        self.add_involving_issue(2)
+        found = self.github.involving.pop()
+        self.refresh()
+        self.github.involving.append(found)
+        self.github.refusal = "Locked"
+        self.act("comment", 2, "other/tool", body="Me too", was=[""], title="")
+        self.assertEqual(self.cached(ISSUES_ELSEWHERE), [])
+
+    def test_what_happened_there_since_the_last_fetch_is_shown_after_a_refusal(self) -> None:
+        self.github.comment_on_issue("acme/app", 7, "alice", "Any news?")
+        self.github.refused_state = "Forbidden"
+        self.close()
+        self.assertEqual(self.sections(), {"Awaiting your reply": ["acme/app#7"]})
+
+    def test_your_comment_still_counts_after_a_fetch_that_was_running(self) -> None:
+        self.add_involving_issue(2, bodyText=f"@{ME}?")
+        self.refresh()
+        may_answer, reading = threading.Event(), threading.Event()
+        self.addCleanup(may_answer.set)
+
+        def hold() -> None:
+            self.github.on_issues_read = lambda: None
+            reading.set()
+            may_answer.wait(30)
+
+        self.github.on_issues_read = hold
+        fetch = threading.Thread(target=self.store.refresh)
+        fetch.start()
+        self.assertTrue(reading.wait(30))
+        self.act("comment", 2, "other/tool", body="Fine", was=[""], title="")
+        may_answer.set()
+        fetch.join(30)
+        self.assertEqual(self.sections()["Waiting on others"], ["other/tool#2"])

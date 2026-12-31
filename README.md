@@ -1,6 +1,6 @@
 # gh-tracker
 
-A local web page showing the open pull requests and issues that need your attention, built from GitHub data with the `gh` CLI. You [read issues](#reading-an-issue) there too, and [review pull requests](#reviewing-a-pull-request), from your local clones. From each pull request or issue you can start a coding agent (Claude Code, Codex, Copilot or your own command) with a prompt you control.
+A local web page showing the open pull requests and issues that need your attention, built from GitHub data with the `gh` CLI. You [read, answer and close issues](#reading-an-issue) there too, and [review pull requests](#reviewing-a-pull-request), from your local clones. From each pull request or issue you can start a coding agent (Claude Code, Codex, Copilot or your own command) with a prompt you control.
 
 ```sh
 make        # serve http://127.0.0.1:8765
@@ -34,7 +34,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own.
 - **Issues are kept by repository:** when GitHub refuses one of yours, or some issues in it, those stay as last fetched and the banner names the repository. One that isn't yours anymore, or has no open issue left, disappears. Without the list of your repositories, or with all of them refused, your issues stay as last fetched. Those elsewhere are a download of their own: when GitHub refuses some of them, or all, they stay as last fetched.
 - **What could be read is kept:** when GitHub refuses only some PRs of a download, such as one organization's, or a part of a PR, such as its reviews, the others are updated, and those stay as last fetched, on the list and in the statistics. One that was never fetched before is missing until it can be read whole. GitHub doesn't always say which ones it refused: until a search is complete again, PRs it no longer finds stay too, unless they were closed or merged. An answer that can't be read never replaces what's cached.
-- **What you do stays:** when you review or answer a PR while a fetch runs, the fetch doesn't put back what it had read of it before.
+- **What you do stays:** when you review or answer a PR, or comment on, close or reopen an issue, while a fetch runs, the fetch doesn't put back what it had read of it before.
 - **Merge status is asked twice:** GitHub works out whether a PR can be merged only once asked. PRs it didn't know about yet are read again 3 seconds later, at the end of the fetch.
 - **Closed or merged PRs are left out:** GitHub's search can still find a PR for a while after it's closed or merged; each PR's own state is checked.
 - **Cut lists say so:**
@@ -44,7 +44,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you.
+Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue reads it before and after, for 1 point each time.
 
 Issues cost more where there are many. Those elsewhere cost 5 points for each 100 that involve you, or part of 100, and the search for your comments on issues that mention you 1 point. In your repositories, the list of repositories costs 1 point for each 100 of them, then each of yours with open issues costs 5 points for each 100 issues, or part of 100. They are read 4 repositories at a time, and one with more than 100 open issues from both ends at once, oldest and newest first, which halves the time and can read one page twice. So 1,000 open issues in one repository cost about 60 points a fetch and take some 15 seconds, which the page doesn't wait for. At the default `GHT_CACHE_TTL`, that is 240 points an hour with a page open.
 
@@ -195,7 +195,7 @@ A row shows the title, `owner/repo#number`, author, last update and labels, the 
 - **#34 will close it**, linking to that pull request's [review](#reviewing-a-pull-request).
 - **4 of 11 sub-issues done**, on the row of a parent issue with open sub-issues, or **All sub-issues closed**, for you to check and close.
 
-Click a title to [read the issue](#reading-an-issue). Its `owner/repo#number` opens it on GitHub. **Run** starts [an agent](#actions) on it, and the row says which ones run. The **Repositories** menu and the filter work as in the other views. **Your reviews** has no part in it.
+Click a title to [read the issue](#reading-an-issue). Its row, or its title over its sub-issues, says when you have an [unsent comment](#answering-and-closing-it) there. Its `owner/repo#number` opens it on GitHub. **Run** starts [an agent](#actions) on it, and the row says which ones run. The **Repositories** menu and the filter work as in the other views. **Your reviews** has no part in it.
 
 #### Parent issues
 
@@ -214,6 +214,8 @@ The row says how many wait, or that the description mentions you. Click that to 
 #### How they are read
 
 The issues are read with their own [queries](#layout). Those of your repositories are read repository by repository, as GitHub's search stops at 1,000 results. The others come from a search for those that involve you, outside the repositories you own, updated in the last 90 days. That search stops at 1,000 results too. A second search tells which issues mentioning you have a comment of yours, however old. The other views never wait for any of this. Until a first fetch of them succeeds, this view says that it is fetching them, or that they could not be fetched.
+
+What you [do to an issue](#answering-and-closing-it) from here moves its row, or drops it, at once. Other issues may wait for the next fetch: its parent's progress, or what it was blocking.
 
 ### Snooze
 
@@ -496,6 +498,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - your review and its comments, when you send it
 - your replies to threads, and marking them as resolved or not
 - your general comments
+- your comments on issues, and closing or reopening them, from [an issue's page](#answering-and-closing-it)
 - marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
 - [re-running failed checks](#re-run-failed-checks)
@@ -524,7 +527,7 @@ Other sites can't show gh-tracker's pages in a frame, where they could lead your
 
 ## Reading an issue
 
-Click an issue's title to read it: title, state, author, labels, assignees, description and comments, as GitHub renders them. Nothing about it can be changed there. Each issue has its own address, `/issue/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for issues that aren't on the list, and for closed ones, and says so. The address of a pull request goes to its [review](#reviewing-a-pull-request). **← Issues** goes back to the list you came from, with its filters.
+Click an issue's title to read it: title, state, author, labels, assignees, description and comments, as GitHub renders them. Under them, you can [answer and close it](#answering-and-closing-it). Each issue has its own address, `/issue/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for issues that aren't on the list, and for closed ones, and says so. The address of a pull request goes to its [review](#reviewing-a-pull-request). **← Issues** goes back to the list you came from, with its filters.
 
 - **Run starts [an agent](#actions) on it,** and the page says which ones run.
 - **It links what the issue names:** its parent, sub-issues, the issues that block it and the pull requests that close it, with an icon for open, closed or merged. Issues open here, and pull requests their review. Up to 100 sub-issues, 50 blockers and 50 pull requests are read: when there are more, the page says how many and links to GitHub.
@@ -532,6 +535,15 @@ Click an issue's title to read it: title, state, author, labels, assignees, desc
 - **Each visit asks GitHub,** and nothing is cached: the page comes once GitHub answered. When it can't be read, the page says why, with links to try again and to GitHub.
 
 GitHub's HTML is shown under the same rules as in a review: only gh-tracker's own scripts run, and images only come from GitHub's servers.
+
+### Answering and closing it
+
+The box under the conversation comments on the issue, in Markdown, with **Comment** or `⌘Enter`. An open issue can be closed with **Close as completed** or **Close as not planned**, and a closed one reopened with **Reopen**. Closing sends what is in the box as a comment first. Each asks GitHub at once, without asking you to confirm. Once done, the page is read again, and the list moves the issue to its new section, or drops it, in other tabs too.
+
+- **What you haven't sent is kept,** saved as you type in `drafts/`, like [a review's](#commenting): a reload, a restart and `make clean` leave it alone. The issue's row says so. When the issue leaves the page, the list names it at the bottom. Empty the box to delete it.
+- **Only what GitHub lets you do is offered.** An archived repository takes nothing. A locked conversation takes comments only from people with triage or write access. What you wrote before that stays in the box, to copy or delete.
+- **When the comment was sent and the issue couldn't be closed,** the page says both, and the box is empty: trying again only closes.
+- **When GitHub refuses,** the page says why and keeps what you wrote. When its answer is lost, gh-tracker looks on GitHub for your comment, or for the state and the reason you asked for, and counts it as done if it is there. It never sends it again by itself. A comment that is being sent, or an issue being closed or reopened, can't be sent twice, from another tab either.
 
 ## Actions
 
@@ -592,7 +604,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 
 - `queries/search.graphql`: the GraphQL query of the page's three searches, which find the PRs' ids
 - `queries/repositories.graphql`: the query of the repositories you may administer, with how many issues are open in each
-- `queries/issues.graphql`: the queries of a page of one repository's open issues, of the issues that involve you, and of those you commented on
+- `queries/issues.graphql`: the queries of a page of one repository's open issues, of the issues that involve you, of those you commented on, and of one issue read again after something was done to it
 - `queries/issue.graphql`: the query of what an issue's page shows, or of which pull request its number is
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
 - `queries/history.graphql`: the query of the review statistics' history
@@ -602,15 +614,17 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/merged-base.graphql`: the query of the merged PRs that others are still based on, apart because it can be slow
 - `queries/merged-from.graphql`: the query of the last PRs merged from a branch, to tell what a PR that was based on it changed itself
 - `queries/merge.graphql`: the query of how a pull request can be merged
-- `queries/sent.graphql`: the query of what you said last on a pull request, to find what was just sent when GitHub's answer is lost
+- `queries/sent.graphql`: the query of what you said last on a pull request or an issue, to find what was just sent when GitHub's answer is lost
 - `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed and deletes branches
 - `ghtracker/github/`: everything asked of GitHub
   - `command.py`: runs `gh`
   - `store.py`: runs the searches, and caches your pull requests and what else a fetch downloads
-  - `issues.py`: reads the open issues of your repositories, and those elsewhere that involve you
+  - `issues.py`: reads the open issues of your repositories, and those elsewhere that involve you, and one of them again
   - `issue.py`: reads one issue for its page
   - `details.py`: what a review page needs of a pull request besides code, cached too
-  - `writes.py`: what you do there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches. It tells GitHub's refusals from its lost answers
+  - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches
+  - `issue_writes.py`: what you do to issues there: comments, closes and reopens them
+  - `posting.py`: what both need: posting, telling GitHub's refusals from its lost answers, and looking for what was sent
   - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server
@@ -629,6 +643,8 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/diff.py`: reads the diff on screen, its files and their lines, as shown or as GitHub has them
 - `ghtracker/moved.py`: finds the code that only moved
 - `ghtracker/review_app.py`: answers the review page's requests, from the store and the clones
+- `ghtracker/issue_app.py`: answers an issue page's requests
+- `ghtracker/sending.py`: keeps what you wrote until it is sent, and never sends it twice at the same time
 - `ghtracker/merge.py`: merges your pull requests, alone or with those under them in their stack
 - `ghtracker/placing.py`: says where your comments and agents' findings are on the diff on screen, whichever version they were made on
 - `ghtracker/drafts.py`: the comments you wrote and haven't sent
@@ -645,7 +661,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, and `reading.js` is what a review's page and an issue's share. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
+- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `reading.js` is what a review's page and an issue's share, and `composing.js` saves what you write on either as you type, and sends it. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs only Python and Git
 - `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands

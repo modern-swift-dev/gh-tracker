@@ -134,7 +134,7 @@ class GitHub(Gh):
         self.refused_stack: str | None = None  # Why it refuses to change them, if it does.
         self.failed_merge: str | None = None  # Why merging fails, once it was accepted.
         self.lost_answer: str | FetchError | None = None  # What gh says when it loses the answer to what was posted and accepted, if it does.
-        self.lost = {"merge-async", "move"}  # What that is about: REST addresses or their ends, and operations of queries/send.graphql.
+        self.lost = {"merge-async", "move"}  # What that is about: REST addresses or their ends, operations of queries/send.graphql, and "state", of an issue.
         self.arrives = True  # Whether GitHub did it. Otherwise it never got there.
         self.silences = 0  # How many writes say now which pull requests they keep out of notifications.
         self.on_write: Callable[[], object] = lambda: None  # What comes of what is posted, at once.
@@ -163,6 +163,10 @@ class GitHub(Gh):
         self.involving: list[dict[str, Any]] = []  # The open issues elsewhere that involve you.
         self.failing_issue_search: str | None = None  # Why the search for them fails.
         self.issue_searches: list[str] = []  # What each search for issues looked for.
+        self.closed: dict[str, tuple[list[dict[str, Any]], dict[str, Any], str]] = {}  # The issues closed here, by id: where each was, and why.
+        self.reopened: set[str] = set()  # The ids of those reopened.
+        self.issue_comments: dict[str, list[dict[str, Any]]] = {}  # Those of each issue, by its id, as queries/sent.graphql reads them.
+        self.refused_state: str | None = None  # Why it refuses to close or reopen an issue, if it does.
         self._issues_lock = threading.Lock()  # Pages are read at the same time.
 
     def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
@@ -190,6 +194,8 @@ class GitHub(Gh):
         if variables["query"].endswith("repositories.graphql"):
             return self._repositories(int(variables.get("endCursor", "0")))
         if variables["query"].endswith("issues.graphql"):
+            if variables["operationName"] == "One":
+                return self._one_issue(f"{variables['owner']}/{variables['name']}", int(variables["number"]))
             if variables["operationName"] != "Repository":
                 return self._search_issues(variables["operationName"], variables["q"], int(variables.get("endCursor", "0")))
             with self._issues_lock:
@@ -253,6 +259,53 @@ class GitHub(Gh):
         error = {"type": "NOT_FOUND", "path": ["repository", "issueOrPullRequest"], "message": reason}
         raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": {"issueOrPullRequest": None}}, "errors": [error]}).encode())
 
+    def find_issue(self, repo: str, number: int) -> dict[str, Any] | None:
+        """Open or closed, as it was added."""
+        known = [*self.issues.get(repo, []), *self.involving, *(node for _, node, _ in self.closed.values())]
+        return next((node for node in known if (node["repository"]["nameWithOwner"], node["number"]) == (repo, number)), None)
+
+    def _one_issue(self, repo: str, number: int) -> bytes:
+        node = self.find_issue(repo, number)
+        if node is None:
+            raise _refused(f"Could not resolve to an issue or pull request with the number of {number}.")
+        closed = self.closed.get(node["id"])
+        state = {"state": "CLOSED", "stateReason": closed[2]} if closed else {"state": "OPEN", "stateReason": "REOPENED" if node["id"] in self.reopened else None}
+        permission = {"viewerPermission": self.repositories.get(repo, "READ")}
+        return _answer({"repository": {"issue": _last_comments([node])[0] | state | {"repository": node["repository"] | permission}}})
+
+    def comment_on_issue(self, repo: str, number: int, author: str, body: str) -> None:
+        """Adds a comment, on the list and on the issue's page."""
+        node = self.find_issue(repo, number)
+        assert node is not None
+        said = self.issue_comments.setdefault(node["id"], [])
+        id = 700 + len(said)
+        at, url = f"2026-12-20T12:{id % 60:02}:00Z", f"https://github.com/{repo}/issues/{number}#issuecomment-{id}"
+        said.append({"id": f"IC_{id}", "author": user(author), "body": body})
+        node["comments"]["nodes"].append({"author": user(author), "bodyText": body, "createdAt": at, "url": url})
+        node["updatedAt"] = at
+        if page := self.issue_pages.get((repo, number)):
+            page["comments"]["nodes"].append({"author": user(author), "bodyHTML": f"<p>{body}</p>", "createdAt": at, "url": url})
+            page["comments"]["totalCount"] += 1
+
+    def _change_issue(self, repo: str, number: int, state: str, reason: str) -> bytes:
+        if self.refused_state:
+            raise FetchError("gh: Forbidden (HTTP 403)", json.dumps({"message": self.refused_state}).encode())
+        node = self.find_issue(repo, number)
+        assert node is not None
+        self.sent.append({"path": f"repos/{repo}/issues/{number}", "state": state, "state_reason": reason})
+        if state == "closed":
+            where = self.closed[node["id"]][0] if node["id"] in self.closed else next(nodes for nodes in (*self.issues.values(), self.involving) if node in nodes)
+            if node in where:
+                where.remove(node)
+            self.closed[node["id"]] = (where, node, reason.upper())
+        else:
+            if closed := self.closed.pop(node["id"], None):
+                closed[0].append(node)
+            self.reopened.add(node["id"])
+        if page := self.issue_pages.get((repo, number)):
+            page["state"] = state.upper()
+        return b"{}"
+
     def _repositories(self, start: int) -> bytes:
         names = sorted(self.repositories)
         shown = names[start : start + 100]
@@ -297,7 +350,8 @@ class GitHub(Gh):
 
     def _post_or_lose(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
-        name = body["operationName"] if path == "graphql" else "move" if command[command.index("--method") + 1] == "PATCH" else path.rpartition("/")[2]
+        is_patch = command[command.index("--method") + 1] == "PATCH"
+        name = body["operationName"] if path == "graphql" else ("state" if "/issues/" in path else "move") if is_patch else path.rpartition("/")[2]
         lost = self.lost_answer if {name, path} & self.lost else None
         answer = self._posted(command, body) if lost is None or self.arrives else b""
         self.on_write()
@@ -308,6 +362,12 @@ class GitHub(Gh):
 
     def _sent_by_you(self, id: str) -> bytes:
         """What you said on a pull request, or in a thread. What was said last can take a while to show."""
+        if id.startswith("I_"):
+            said_there = self.issue_comments.get(id, [])
+            if self.reads_before_sent_shows > 0 and self.sent:
+                self.reads_before_sent_shows -= 1
+                said_there = said_there[:-1]
+            return _answer({"node": {"comments": {"nodes": [{"viewerDidAuthor": node["author"] == user(ME), "id": node["id"], "body": node["body"]} for node in said_there]}}})
         details = next((details for number, details in self.details.items() if id == f"PR_{number}"), None)
         threads = [thread for details in self.details.values() for thread in details["reviewThreads"]["nodes"] if thread["id"] == id]
         if not details and not threads:
@@ -342,7 +402,12 @@ class GitHub(Gh):
             return self._mutated(body["operationName"], body["variables"])
         if self.refusal and self.refused is None:
             raise FetchError("gh: Unprocessable Entity (HTTP 422)", json.dumps({"message": "Unprocessable Entity", "errors": [self.refusal]}).encode())
+        if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)", path):
+            return self._change_issue(match[1], int(match[2]), body["state"], body["state_reason"])
         self.sent.append({"path": path} | body)
+        if (match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/comments", path)) and self.find_issue(match[1], int(match[2])):
+            self.comment_on_issue(match[1], int(match[2]), ME, body["body"])
+            return b"{}"
         if path.endswith("/replies"):
             self.discuss(int(path.split("/")[4]), int(path.split("/")[-2]), ME, body["body"])
             return b"{}"

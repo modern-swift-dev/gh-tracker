@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -26,21 +26,20 @@ from .github.checks import Checks
 from .github.command import FetchError
 from .github.details import DetailedPR, Details
 from .github.store import Store
-from .github.writes import NotDone, Refused, Unread, Writes
+from .github.posting import NotDone, Refused, Unread
+from .github.writes import Writes
 from .model import MergedPull, PullRequest, PullRequestState, Side, Span, Thread, Verdict, ViewedState, failed_jobs, runs_of
 from .placing import Placing
 from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import Arrangement, CommitStrip, Layout, Shown, became
 from .runs import recent_runs, runs_on
+from .sending import NOT_FOUND, OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent
 from .triage import Merge, Role, TriagedPR, merges_by_url, rerun_obstacle, review_path
 from .unreadable import Unreadable
 from .whitespace import WhitespaceView
 
 
-_UNANSWERED = "GitHub didn’t answer. What you see now is what it has: try again if that isn’t what you asked for."
 _UNREAD = "GitHub didn’t answer, and the pull request couldn’t be read again. Look there before you try again."
-_NOT_FOUND = "GitHub didn’t answer, and {} can’t be found there. It may still show: look there before you send it again."
-_OTHER_TAB = "You changed or sent this text in another tab. Copy what you need from here, then reload the page."
 _AT_ONCE = 4  # Repositories and descriptions fetched ahead at the same time.
 
 
@@ -52,16 +51,6 @@ class PullKey:
     @property
     def url(self) -> str:
         return f"https://github.com/{self.repo}/pull/{self.number}"
-
-
-@dataclass
-class NotSent(Exception):
-    """Why a review wasn't sent to GitHub."""
-
-    reason: str
-    pending_url: str | None = None  # The review you started there.
-    new_head: str | None = None  # The pull request's latest commit, when that is why.
-    is_stale: bool = False  # The page doesn't show all you wrote.
 
 
 class Reviews:
@@ -78,8 +67,7 @@ class Reviews:
         self._runs_dir = runs_dir
         self._saving = threading.Lock()  # A page asks for what you wrote right after the last one saved it, and one sent meanwhile must not be saved again.
         self._handling = threading.Lock()
-        self._sending = threading.Lock()  # Guards the next one.
-        self._being_sent: set[tuple[str, str]] = set()  # The pull request's address, and what it is, as for the drafts: a review is its summary.
+        self._sending = Sending()  # What is sent is named as for the drafts: a review is its summary.
         self._prefetching = threading.Lock()
         self._rerunning = threading.Lock()  # Guards the next one.
         self._reran: set[tuple[int, int]] = set()  # Each workflow run re-run, and its attempt then.
@@ -306,7 +294,7 @@ class Reviews:
             placing = self._placing(key, shown)
             draft = next((draft for draft in self._drafts.of(key.repo, key.number).comments if draft.id == id), None)
             if not is_known_text(draft.body if draft else "", was, body):
-                raise ReviewError(_OTHER_TAB)
+                raise ReviewError(OTHER_TAB)
             draft = replace(placing.now(draft) or draft, body=body) if draft else placing.written(id, path, span, body)
             if body.strip():
                 self._drafts.save(key.repo, key.number, self._title(key), draft)
@@ -349,7 +337,7 @@ class Reviews:
         """Keeps the summary of your review, a general comment, or a reply, in the place of one of `was`. Raises
         ReviewError when there is another."""
         if not self._drafts.save_text(key.repo, key.number, self._title(key), about, text, was):
-            raise ReviewError(_OTHER_TAB)
+            raise ReviewError(OTHER_TAB)
 
     def reply(self, key: PullKey, thread: str, comment: int, body: str, was: Collection[str]) -> None:
         """Sends a reply to the thread that comment started, saved in the place of one of `was`. Raises NotSent, and keeps
@@ -361,33 +349,8 @@ class Reviews:
         self._say(key, GENERAL_COMMENT, body, was, partial(self._writes.comment, self._pull(key)))
 
     def _say(self, key: PullKey, about: str, body: str, was: Collection[str], send: Callable[[str], None]) -> None:
-        """Keeps it until it is sent. When another text is there, or none since it was sent, nothing is."""
-        if not body.strip():
-            raise NotSent("Write something first.")
-        with self._once_at_a_time(key, about):
-            if not self._drafts.save_text(key.repo, key.number, self._title(key), about, body, was):
-                raise NotSent(_OTHER_TAB)
-            try:
-                send(body)
-            except NotDone as error:
-                raise _not_sent(error, _NOT_FOUND.format("what you wrote")) from error
-            with suppress(Unreadable):  # It was sent: only what is saved got damaged meanwhile, and the page says so.
-                self._drafts.save_text(key.repo, key.number, "", about, "", was=(body,))
-
-    @contextmanager
-    def _once_at_a_time(self, key: PullKey, about: str) -> Iterator[None]:
-        """While that is being sent. GitHub can take minutes to answer, and the page has it all meanwhile. Raises NotSent
-        when it is already."""
-        sent = key.url.lower(), about  # GitHub ignores capitals.
-        with self._sending:
-            if sent in self._being_sent:
-                raise NotSent("It is being sent already, maybe from another tab. Wait until that ends.")
-            self._being_sent.add(sent)
-        try:
-            yield
-        finally:
-            with self._sending:
-                self._being_sent.remove(sent)
+        keep: Keep = lambda text, was: self._drafts.save_text(key.repo, key.number, self._title(key), about, text, was)
+        self._sending.say(key.url, about, body, was, keep, send)
 
     def resolve(self, key: PullKey, thread: str, is_resolved: bool) -> None:
         """Raises NotSent."""
@@ -442,7 +405,7 @@ class Reviews:
         """Sends your review to GitHub, with the comments you wrote, on the commit that `shown`, the whole diff, ends at.
         `seen` is the text of those the page shows, by id, and `was` the summaries it can have saved. Raises NotSent, and
         keeps everything you wrote."""
-        with self._once_at_a_time(key, SUMMARY):
+        with self._sending.once_at_a_time(key.url, SUMMARY):
             self._send(key, verdict, summary, seen, was, shown, despite_new_commits)
 
     def _send(self, key: PullKey, verdict: Verdict, summary: str, seen: Mapping[str, str], was: Collection[str], shown: Shown, despite_new_commits: bool) -> None:
@@ -469,7 +432,7 @@ class Reviews:
         try:
             self._writes.review(detailed.item.pr, verdict, summary, shown.new, placed)
         except NotDone as error:
-            raise _not_sent(error, _NOT_FOUND.format("your review")) from error
+            raise not_sent(error, NOT_FOUND.format("your review")) from error
         with self._saving, suppress(Unreadable):  # It was sent, as above.
             self._drafts.forget_sent(key.repo, key.number, summary, comments)
 
@@ -559,14 +522,9 @@ def sentence(text: str) -> str:
     return text if text.endswith(".") else text + "."
 
 
-def _not_sent(error: NotDone, unanswered: str) -> NotSent:
-    """What the page says: GitHub's reason when it refused, or `unanswered`."""
-    return NotSent(f"GitHub refused it: {error}" if isinstance(error, Refused) else unanswered)
-
-
 def _not_done(error: NotDone) -> NotSent:
     """The same, for what the page shows once the pull request was read again."""
-    return _not_sent(error, _UNREAD if isinstance(error, Unread) else _UNANSWERED)
+    return not_sent(error, _UNREAD if isinstance(error, Unread) else UNANSWERED)
 
 
 def _lines_json(span: Span | None, code: Sequence[str]) -> dict[str, Any]:

@@ -1,5 +1,6 @@
-"""What you do on GitHub. Each write is done once it returns; otherwise it raises Refused or Unanswered. When it changes
-what the list shows, the pull request was read again. None of it is news to you: nothing else posts to GitHub."""
+"""What you do to pull requests on GitHub. Each write is done once it returns; otherwise it raises Refused or Unanswered.
+When it changes what the list shows, the pull request was read again. None of it is news to you: nothing else posts to
+GitHub about them."""
 
 from __future__ import annotations
 
@@ -12,66 +13,21 @@ from typing import Any
 from ..drafts import Draft
 from ..git.command import shown_path
 from ..model import (
-    Branch, Job, MergeMethod, MergeProgress, PullRequest, RegisteredStack, ReviewState, Said, Span, Verdict, ViewedState, WorkflowRun, parse_merge_request, parse_said, runs_of,
+    Branch, Job, MergeMethod, MergeProgress, PullRequest, RegisteredStack, ReviewState, Said, Span, Verdict, ViewedState, WorkflowRun, parse_merge_request, runs_of,
 )
 from ..triage import merges_by_url
 from .command import UNREADABLE, FetchError, Gh, unreadable
 from .checks import Checks
 from .details import Details
 from .merging import Merging
+from .posting import NotDone, Poster, Refused, Unanswered, Unread, find_said, newly_said, reading_after, said_on, same_words
 from .store import Store
 
-_SENT_READS = 3  # How many times what was sent is looked for, at most.
-_SENT_WAIT_SECONDS = 1.0  # GitHub can take a moment to show it.
 _MERGE_READS = 180  # How many times the result of a merge is asked for, at most.
 _REBASE_READS = 10  # And whether what is left of a stack was rebased.
 _MERGE_WAIT_SECONDS = 1.0  # A merge takes a few seconds, and GitHub then takes another two to rebase what is left of a stack.
 _RERUN_READS = 6  # How many times checks that are re-run are read, at most, until they show it.
 _RERUN_WAIT_SECONDS = 1.0  # Checks can still show as failed for a moment after they are re-run.
-
-
-class NotDone(Exception):
-    """Why GitHub didn't do something, as far as can be told."""
-
-
-class Refused(NotDone):
-    """GitHub said no, for that reason: nothing was done."""
-
-    def __init__(self, reason: str, status: int | None = None, answer: bytes = b"") -> None:
-        super().__init__(reason)
-        self.status = status  # Of its HTTP answer.
-        self.answer = answer
-
-
-class Unanswered(NotDone):
-    """GitHub's answer was lost, and what was asked for can't be found there. It may be done all the same."""
-
-
-class Unread(Unanswered):
-    """And the pull request couldn't be read again since: the page doesn't show whether it was done."""
-
-
-class _Poster:
-    """Posts to GitHub. Only Writes._silently makes one."""
-
-    def __init__(self, gh: Gh) -> None:
-        self._gh = gh
-
-    def post(self, address: str, body: dict[str, Any], method: str = "POST") -> bytes:
-        """Raises NotDone."""
-        try:
-            return self._gh.post((address,), body, method)
-        except FetchError as error:
-            raise _not_done(error) from error
-
-    def mutate(self, operation: str, **variables: Any) -> dict[str, Any]:
-        """Runs one of the operations of queries/send.graphql. Raises NotDone."""
-        try:
-            return self._gh.mutate(operation, **variables)
-        except FetchError as error:
-            raise _not_done(error) from error
-        except UNREADABLE as error:
-            raise Unanswered(str(unreadable(error))) from error
 
 
 class Writes:
@@ -86,14 +42,14 @@ class Writes:
         self._acting_on = acting_on
 
     @contextmanager
-    def _silently(self, *pulls: PullRequest, decides_merging: bool = False) -> Iterator[_Poster]:
+    def _silently(self, *pulls: PullRequest, decides_merging: bool = False) -> Iterator[Poster]:
         """The way to post anything: `pulls` are all those it changes on the list. They are to be read again before it
         ends, if they are still there. They are read first too, in two tries: what happened to them since the last fetch
         would pass for what you do. `decides_merging` when it can change whether they can be merged."""
         if pulls and not self._reread(*pulls):
             self._reread(*pulls)
         with self._acting_on([pr.id for pr in pulls], decides_merging):
-            yield _Poster(self._gh)
+            yield Poster(self._gh)
 
     def review(self, pr: PullRequest, verdict: Verdict, summary: str, commit: str, comments: Sequence[Draft]) -> None:
         """Reviews that commit of the pull request, with those comments. Raises NotDone."""
@@ -215,7 +171,7 @@ class Writes:
             self._store.forget(merged.values())
             self._reread_settled(*merged.values(), *left)
 
-    def _merge(self, github: _Poster, pr: PullRequest, method: MergeMethod) -> None:
+    def _merge(self, github: Poster, pr: PullRequest, method: MergeMethod) -> None:
         address = f"repos/{pr.repo}/pulls/{pr.number}/merge-async"  # The usual way refuses those that are in a stack, even alone.
         try:
             answer = github.post(address, {"sha": pr.head_oid, "merge_method": method.value.lower(), "merge_action": "direct_merge"}, "PUT")
@@ -288,26 +244,26 @@ class Writes:
 
     def _say(self, pr: PullRequest, where: str, address: str, body: str) -> None:
         """`where` is the pull request, or a thread."""
-        is_new = self._newly_said(where)
+        is_new = newly_said(self._gh, where)
         with self._rereading(pr) as github:
             try:
                 github.post(address, {"body": body})
             except Unanswered:
-                self._find(where, lambda said: is_new(said) and said.state is None and _same_words(said.body, body))
+                find_said(self._gh, where, lambda said: is_new(said) and said.state is None and same_words(said.body, body))
 
-    def _review_at_once(self, github: _Poster, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_lines: Sequence[tuple[Draft, Span]]) -> None:
+    def _review_at_once(self, github: Poster, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_lines: Sequence[tuple[Draft, Span]]) -> None:
         lines = [
             {"path": draft.path, "body": draft.body, "side": span.end.side.value, "line": span.end.line}
             | ({"start_side": span.start.side.value, "start_line": span.start.line} if span.start != span.end else {})
             for draft, span in on_lines
         ]
-        is_new = self._newly_said(pr.id)
+        is_new = newly_said(self._gh, pr.id)
         try:
             github.post(f"repos/{pr.repo}/pulls/{pr.number}/reviews", {"commit_id": commit, "event": verdict.value, "body": summary, "comments": lines})
         except Unanswered:
-            self._find(pr.id, lambda said: is_new(said) and said.state is verdict.state and _same_words(said.body, summary) and _has_comments(said, [draft.body for draft, _ in on_lines]))
+            find_said(self._gh, pr.id, lambda said: is_new(said) and said.state is verdict.state and same_words(said.body, summary) and _has_comments(said, [draft.body for draft, _ in on_lines]))
 
-    def _review_in_steps(self, github: _Poster, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_files: Sequence[Draft], on_lines: Sequence[tuple[Draft, Span]]) -> None:
+    def _review_in_steps(self, github: Poster, pr: PullRequest, verdict: Verdict, summary: str, commit: str, on_files: Sequence[Draft], on_lines: Sequence[tuple[Draft, Span]]) -> None:
         """Through a pending review, which only you see until it is submitted: GitHub takes comments on files no other
         way. It is deleted if a step fails."""
         threads = [
@@ -315,11 +271,11 @@ class Writes:
             | ({"startSide": span.start.side.value, "startLine": span.start.line} if span.start != span.end else {})
             for draft, span in on_lines
         ]
-        is_new = self._newly_said(pr.id)
+        is_new = newly_said(self._gh, pr.id)
         try:
             review = github.mutate("Start", pull=pr.id, commit=commit, threads=threads)["addPullRequestReview"]["pullRequestReview"]["id"]
         except (Unanswered, *UNREADABLE):
-            review = self._find(pr.id, lambda said: is_new(said) and said.state is ReviewState.PENDING).id
+            review = find_said(self._gh, pr.id, lambda said: is_new(said) and said.state is ReviewState.PENDING).id
         try:
             for draft in on_files:
                 added = github.mutate("CommentOnFile", review=review, path=draft.path, body=draft.body)["addPullRequestReviewThread"]
@@ -342,60 +298,22 @@ class Writes:
 
     def _is_submitted(self, pr: PullRequest, review: str) -> bool:
         try:
-            self._find(pr.id, lambda said: said.id == review and said.state is not ReviewState.PENDING)
+            find_said(self._gh, pr.id, lambda said: said.id == review and said.state is not ReviewState.PENDING)
         except Unanswered:
             return False
         return True
 
     def _is_pending(self, pr: PullRequest, review: str) -> bool:
         try:
-            return any(said.id == review and said.state is ReviewState.PENDING for said in self._said(pr.id))
+            return any(said.id == review and said.state is ReviewState.PENDING for said in said_on(self._gh, pr.id))
         except FetchError:
             return False
 
-    def _newly_said(self, about: str) -> Callable[[Said], bool]:
-        """Tells what you say from now on, on that pull request or in that thread, from what you said before. Nothing is
-        new when GitHub can't be read now: it couldn't be told apart."""
-        try:
-            before = {said.id for said in self._said(about)}
-        except FetchError:
-            return lambda said: False
-        return lambda said: said.id not in before
-
-    def _find(self, about: str, fits: Callable[[Said], bool]) -> Said:
-        """What you said there and GitHub's answer was lost about. Raises Unanswered when it can't be found."""
-        for attempt in range(_SENT_READS):
-            if attempt:
-                self._gh.wait(_SENT_WAIT_SECONDS)
-            try:
-                if found := next(filter(fits, self._said(about)), None):
-                    return found
-            except FetchError:
-                pass
-        raise Unanswered("It can't be found there.")
-
-    def _said(self, about: str) -> tuple[Said, ...]:
-        """What you said last on that pull request, or in that thread. Raises FetchError."""
-        data, _ = self._gh.graphql("sent.graphql", "-f", f"id={about}")
-        try:
-            return parse_said(data["node"])
-        except UNREADABLE as error:
-            raise unreadable(error) from error
-
     @contextmanager
-    def _rereading(self, pr: PullRequest) -> Iterator[_Poster]:
+    def _rereading(self, pr: PullRequest) -> Iterator[Poster]:
         """Like _silently, and reads it again whatever GitHub answers. Raises Unread when neither was answered."""
-        with self._silently(pr) as github:
-            try:
-                yield github
-            except Unanswered as error:
-                if self._reread(pr):
-                    raise
-                raise Unread(str(error)) from error
-            except BaseException:
-                self._reread(pr)
-                raise
-            self._reread(pr)
+        with self._silently(pr) as github, reading_after(lambda: self._reread(pr), lambda: self._reread(pr)):
+            yield github
 
     def _reread(self, *pulls: PullRequest) -> bool:
         """Returns whether it could: when that fails, the next fetch does it."""
@@ -413,15 +331,6 @@ class Writes:
             pass
 
 
-def _not_done(error: FetchError) -> NotDone:
-    return Refused(str(error), error.status, error.output) if error.is_refusal else Unanswered(str(error))
-
-
 def _has_comments(review: Said, bodies: Sequence[str]) -> bool:
     """Whether it is the one with those comments. What you answer in a thread is a review too, without a summary."""
-    return review.comment_count == len(bodies) and all(any(_same_words(comment, body) for body in bodies) for comment in review.comments)
-
-
-def _same_words(one: str, other: str) -> bool:
-    """GitHub can change the spaces around a text."""
-    return one.split() == other.split()
+    return review.comment_count == len(bodies) and all(any(same_words(comment, body) for body in bodies) for comment in review.comments)

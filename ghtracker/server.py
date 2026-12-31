@@ -28,11 +28,12 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from . import commands
 from .config import PROMPTS_DIR, ROOT, Config, NotCreated, Target, create_action, load_actions
 from .diff import ReviewError
-from .drafts import Drafts, PullDrafts, span_from
+from .drafts import DraftKind, Drafts, ItemDrafts, span_from
 from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
 from .github.issue import IsPullRequest, read_issue
+from .github.issue_writes import CloseReason, IssueWrites
 from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse as parse_issues
 from .github.merging import Merging
 from .github.store import Snapshot, Store
@@ -41,6 +42,7 @@ from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
+from .issue_app import IssueKey, Issues, NotClosed
 from .issues import FetchedIssues, TriagedIssue, triage_issues, within_period, without_headers
 from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
@@ -51,8 +53,9 @@ from .render_issue import AgentControls, render_issue_page, render_issue_problem
 from .render_issues import render_issues_page
 from .render_list import ASSETS, Controls
 from .review import Arrangement, Shown, image_type
-from .review_app import NotSent, PullKey, Reviews
+from .review_app import PullKey, Reviews
 from .runs import recent_runs
+from .sending import NotSent
 from .snooze import IssueSnoozes, Snoozed, SnoozedIssue, Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, merges_by_url, review_path, within_window, without_authors, without_failing_checks
@@ -67,16 +70,16 @@ _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 _PATIENCE_SECONDS = 1.0  # What stopping waits for.
 # <owner>/<name>/<number>, of a pull request or an issue.
 _NUMBERED = r"(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})"
-# /review/<owner>/<name>/<number>, and the parts of that page.
+# /review/<owner>/<name>/<number>, /issue/<owner>/<name>/<number>, and the parts of those pages.
 _REVIEW_PATH = re.compile(rf"/review/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
-_ISSUE_PATH = re.compile(rf"/issue/{_NUMBERED}")
+_ISSUE_PATH = re.compile(rf"/issue/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
 # An issue's address on GitHub, as its row and its page give it.
 _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/issues/(?P<number>[1-9]\d{0,9})")
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "issue.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -89,6 +92,7 @@ class App:
     snoozes: Snoozes
     issue_snoozes: IssueSnoozes
     reviews: Reviews
+    issues: Issues
     merges: Merges
     drafts: Drafts
     worktrees: Worktrees
@@ -122,6 +126,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
         snoozes=snoozes,
         issue_snoozes=IssueSnoozes(build_dir / "snoozed-issues.json"),
         reviews=reviews,
+        issues=Issues(IssueWrites(store.gh, store, watch.acting_on), drafts),
         merges=Merges(store, merging, writes, drafts, build_dir / "runs"),
         drafts=drafts,
         worktrees=worktrees,
@@ -347,11 +352,8 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     )
     authors = _counts((item.pr.author_login for item in in_repositories(in_view, query.repos)), query.hidden_authors)
     all_drafts, damaged_drafts = app.drafts.all()
-    urls = {item.pr.url.lower(): item.pr.url for item in listed}  # Drafts can be under other capitals.
-    drafts: dict[str, PullDrafts] = {}
-    for its_drafts in all_drafts:
-        url = PullKey(its_drafts.repo, its_drafts.number).url
-        drafts[urls.get(url.lower(), url)] = its_drafts
+    kind = DraftKind.ISSUE if query.view is View.ISSUES else DraftKind.PULL
+    drafts, left = _view_drafts(all_drafts, kind, [item.issue.url for item in issues or ()] if kind is DraftKind.ISSUE else [item.pr.url for item in listed])
     actions, unreadable_prompts = load_actions(app.prompts_dir)
     needs_you: dict[View, int] = Counter(item.lane.view for item in picked if item.lane.needs_you)
     if picked_issues is not None:
@@ -380,12 +382,23 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         runs=recent_runs(app.runs_dir, now),
         drafts=drafts,
         merges=merges_by_url(snapshot.items),
-        left_with_drafts=tuple(drafts[url] for url in drafts.keys() - urls.values()),
+        left_with_drafts=() if kind is DraftKind.ISSUE and issues is None else left,  # Until then, none can have left.
     )
     if query.view is View.ISSUES:
         return render_issues_page(picked_issues, snapshot.viewer, fetched.fetched_at if fetched else None, controls)
     items = [item for item in picked if item.lane.view is query.view]
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
+
+
+def _view_drafts(all_drafts: Sequence[ItemDrafts], kind: DraftKind, listed: Sequence[str]) -> tuple[dict[str, ItemDrafts], tuple[ItemDrafts, ...]]:
+    """What you haven't sent on a view's kind, by URL, and those of them on what isn't among the `listed` URLs."""
+    urls = {url.lower(): url for url in listed}  # Drafts can be under other capitals.
+    drafts: dict[str, ItemDrafts] = {}
+    for its_drafts in all_drafts:
+        if its_drafts.kind is kind:
+            key = (IssueKey if kind is DraftKind.ISSUE else PullKey)(its_drafts.repo, its_drafts.number)
+            drafts[urls.get(key.url.lower(), key.url)] = its_drafts
+    return drafts, tuple(drafts[url] for url in drafts.keys() - urls.values())
 
 
 def _issues(app: App, viewer: str) -> FetchedIssues | None:
@@ -452,7 +465,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._send(HTTPStatus.OK, f"{_ASSET_TYPES[name]}; charset=utf-8", (ASSETS / name).read_bytes())
             elif match := _REVIEW_PATH.fullmatch(url.path):
                 self._review(PullKey(match["repo"], int(match["number"])), match["part"], parse_qs(url.query, errors="surrogateescape"))
-            elif match := _ISSUE_PATH.fullmatch(url.path):
+            elif (match := _ISSUE_PATH.fullmatch(url.path)) and match["part"] is None:
                 self._issue(match["repo"], int(match["number"]))
             else:
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
@@ -548,7 +561,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 default_agent=app.config.default_agent,
                 runs=recent_runs(app.runs_dir, datetime.now(UTC)),
             )
-            self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls))
+            try:
+                written, drafts_problem = app.issues.written(IssueKey(found.repo, found.number)), ""
+            except Unreadable as error:
+                written, drafts_problem = "", str(error)
+            self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls, written, drafts_problem))
 
         def _page_of_github(self, status: HTTPStatus, html: str) -> None:
             """A page that shows what GitHub rendered: only gh-tracker's own scripts run there, and images only come from
@@ -613,10 +630,12 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if self.path == "/new-action":
                 self._new_action()
                 return
-            if match := _REVIEW_PATH.fullmatch(self.path):
+            review, issue = _REVIEW_PATH.fullmatch(self.path), _ISSUE_PATH.fullmatch(self.path)
+            if match := review or issue:
                 try:
                     request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
-                    act = self._review_action(PullKey(match["repo"], int(match["number"])), match["part"], request)
+                    repo, number = match["repo"], int(match["number"])
+                    act = self._review_action(PullKey(repo, number), match["part"], request) if review else self._issue_action(IssueKey(repo, number), match["part"], request)
                 except (ValueError, KeyError, TypeError):
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 else:
@@ -677,6 +696,29 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._send_review, key, Verdict(request["verdict"]), str(request["summary"]), _texts(request["comments"]), _was(request), _whole(request), request.get("despiteNewCommits") is True)
                 case _:
                     return partial(self._json, HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+        def _issue_action(self, key: IssueKey, part: str | None, request: dict[str, Any]) -> Callable[[], None]:
+            """What an issue's page asks to do. Raises ValueError, KeyError or TypeError when the request is malformed."""
+            match part:
+                case "text":
+                    return partial(self._change, partial(app.issues.save_text, key, str(request["title"]), str(request["body"]), _was(request)))
+                case "comment":
+                    return partial(self._change, partial(app.issues.comment, key, str(request["title"]), str(request["body"]), _was(request)))
+                case "close":
+                    return partial(self._close_issue, partial(app.issues.close, key, str(request["title"]), CloseReason(request["reason"]), str(request["body"]), _was(request)))
+                case "reopen":
+                    return partial(self._change, partial(app.issues.reopen, key))
+                case _:
+                    return partial(self._json, HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+        def _close_issue(self, close: Callable[[], None]) -> None:
+            """Like _change, and says when your comment was sent all the same: the page then empties it."""
+            try:
+                close()
+            except NotSent as error:
+                self._json(HTTPStatus.CONFLICT, {"error": error.reason} | ({"isCommentSent": True} if isinstance(error, NotClosed) else {}))
+            else:
+                self._json(HTTPStatus.OK, {})
 
         def _save_draft(self, key: PullKey, id: str, shown: Shown, path: str, span: Span | None, body: str, was: list[str]) -> None:
             try:

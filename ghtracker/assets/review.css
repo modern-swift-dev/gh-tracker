@@ -314,15 +314,19 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 .one-issue #header { padding-inline: max(20px, (100% - 1120px) / 2 + 20px); }
 .one-issue .state-closed { background: #6d4fd8; } /* As GitHub shows a closed issue. */
 .columns-issue { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 24px; align-items: start; }
-.columns-issue main > section > h2, .about h2 { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
+.columns-issue #thread > section > h2, .about h2 { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
 .columns-issue .markdown h1 { font-size: 17px; }
 .columns-issue .markdown h2 { font-size: 16px; }
 .columns-issue .markdown h3 { font-size: 15px; }
 .columns-issue section { margin: 0 0 16px; }
-.columns-issue main > section { padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
-.columns-issue main > section > .none { margin-bottom: 8px; }
-.columns-issue main > section > .markdown > :last-child, .columns-issue .conversation .markdown > :last-child { margin-bottom: 8px; }
+.columns-issue #thread > section { padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.columns-issue #thread > section > .none { margin-bottom: 8px; }
+.columns-issue #thread > section > .markdown > :last-child, .columns-issue .conversation .markdown > :last-child { margin-bottom: 8px; }
 .columns-issue p { margin: 0 0 8px; }
+#answer textarea { background: var(--surface); }
+#answer .primary:disabled { color: #fff; opacity: .7; }
+#answer .refusal { margin: 8px 0 0; }
+#answer .buttons { flex-wrap: wrap; margin: 8px 0 0; }
 .columns-issue .about { font-size: 13px; }
 .columns-issue .tags { display: flex; flex-wrap: wrap; gap: 6px 10px; }
 .unlisted { color: var(--muted); }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from html import escape
@@ -10,11 +10,11 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from .config import Action, Target
-from .drafts import PullDrafts
+from .drafts import DraftKind, ItemDrafts
 from .model import Label
 from .runs import Run
 from .tips import Tip
-from .triage import Badge, FollowWindow, Merge, PendingComment, Tone, View
+from .triage import Badge, FollowWindow, Merge, PendingComment, Tone, View, issue_path, review_path
 from .unreadable import Unreadable
 
 ASSETS = Path(__file__).parent / "assets"
@@ -43,8 +43,8 @@ class Controls:
     needs_you: dict[View, int]  # How many pull requests or issues need you in each view, for the switch.
     hide_failing: bool = False  # Leaves My Reviews' pull requests with failing checks out.
     runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request or issue, oldest first.
-    drafts: Mapping[str, PullDrafts] = field(default_factory=dict)  # What you haven't sent yet, by the pull request's URL.
-    left_with_drafts: tuple[PullDrafts, ...] = ()  # Those on pull requests that aren't on the page anymore.
+    drafts: Mapping[str, ItemDrafts] = field(default_factory=dict)  # What you haven't sent yet on what the view lists, by its URL.
+    left_with_drafts: tuple[ItemDrafts, ...] = ()  # Those on what isn't on the page anymore.
     merges: Mapping[str, Merge] = field(default_factory=dict)  # What merging each pull request takes along, by its URL.
     unreadable: tuple[Unreadable, ...] = ()  # Prompts and drafts left out.
     notifications_problem: str = ""  # Why notifications can't be shown; empty when nothing is to be said.
@@ -306,6 +306,47 @@ def time_tag(value: datetime, extra_attr: str = "") -> str:
 
 def label_tags(labels: tuple[Label, ...]) -> str:
     return "".join(f'<span class="label" style="--c:#{escape(label.color)}">{escape(label.name)}</span>' for label in labels)
+
+
+def unsent_link(drafts: ItemDrafts) -> str:
+    """To where you wrote what you haven't sent."""
+    is_issue = drafts.kind is DraftKind.ISSUE
+    text = plural(drafts.unsent_comments, "unsent comment") if drafts.unsent_comments else "Unsent summary"
+    tip = f"Only you see what you wrote until you send {'it' if is_issue else 'your review'}"
+    return f'<a class="stat" href="{escape(_drafts_address(drafts))}" title="{tip}">{ICON_COMMENT}{text}</a>'
+
+
+@dataclass(frozen=True)
+class _Left:
+    """How the drafts of one kind are named, once what they are on left the page."""
+
+    noun: str
+    untitled: str
+    why: str
+
+
+_LEFT: dict[DraftKind, _Left] = {
+    DraftKind.PULL: _Left("pull requests", "Pull request", "They were merged or closed, or you don’t take part in them anymore."),
+    DraftKind.ISSUE: _Left("issues", "Issue", "They were closed, or nothing involves you in them within the Period anymore."),
+}
+
+
+def left_with_drafts(left: Sequence[ItemDrafts]) -> str:
+    """Names what left the page with something of yours unsent, all of one kind."""
+    if not left:
+        return ""
+    words = _LEFT[left[0].kind]
+    items = "".join(
+        f'<li><a class="title" href="{escape(_drafts_address(drafts))}">{escape(drafts.title or words.untitled)}</a> <span class="ref">{escape(drafts.repo)}#{drafts.number}</span> {unsent_link(drafts)}</li>'
+        for drafts in sorted(left, key=lambda drafts: (drafts.repo, drafts.number))
+    )
+    return f"""
+  <section class="left-with-drafts"><h2>Unsent, on {words.noun} that left this page</h2>
+    <p>{words.why} What you wrote is kept until you send or delete it.</p><ul>{items}</ul></section>"""
+
+
+def _drafts_address(drafts: ItemDrafts) -> str:
+    return (issue_path if drafts.kind is DraftKind.ISSUE else review_path)(drafts.repo, drafts.number)
 
 
 CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>'

@@ -1,4 +1,4 @@
-"""Comments you wrote on pull requests and haven't sent yet."""
+"""Comments you wrote on pull requests and issues and haven't sent yet."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import re
 import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -29,15 +30,23 @@ class Draft:
     code: tuple[str, ...]  # The lines it is on, as they were.
 
 
+class DraftKind(Enum):
+    """What the drafts are written on."""
+
+    PULL = "pull"
+    ISSUE = "issue"
+
+
 @dataclass(frozen=True)
-class PullDrafts:
-    """What you wrote on one pull request."""
+class ItemDrafts:
+    """What you wrote on one pull request, or one issue: a repository never has both under one number."""
 
     repo: str
     number: int
     title: str = ""  # To name it once it left the page.
     comments: tuple[Draft, ...] = ()
     texts: Mapping[str, str] = field(default_factory=dict)  # The rest, by what it is for: SUMMARY, GENERAL_COMMENT, or the id of a thread you reply to.
+    kind: DraftKind = DraftKind.PULL  # An issue only has a GENERAL_COMMENT.
 
     @property
     def unsent_comments(self) -> int:
@@ -49,7 +58,7 @@ class PullDrafts:
 
 
 class Drafts:
-    """Kept in a JSON file for each pull request, until you delete or send them. Everything but `all` raises Unreadable when
+    """Kept in a JSON file for each pull request and issue, until you delete or send them. Everything but `all` raises Unreadable when
     that file is damaged, and leaves it as it is."""
 
     def __init__(self, folder: Path) -> None:
@@ -57,13 +66,13 @@ class Drafts:
         self._lock = threading.Lock()
         self.on_changed: Callable[[], None] = lambda: None  # Called when what the list says of them changed.
 
-    def of(self, repo: str, number: int) -> PullDrafts:
+    def of(self, repo: str, number: int) -> ItemDrafts:
         with self._lock:
             return self._read(repo, number)
 
-    def all(self) -> tuple[list[PullDrafts], list[Unreadable]]:
+    def all(self) -> tuple[list[ItemDrafts], list[Unreadable]]:
         """And the files that can't be read."""
-        found: list[PullDrafts] = []
+        found: list[ItemDrafts] = []
         problems: list[Unreadable] = []
         with self._lock:
             for path in sorted(self._folder.glob("*/*/*.json")):
@@ -82,14 +91,14 @@ class Drafts:
             comments = drafts.comments if any(kept.id == draft.id for kept in drafts.comments) else (*drafts.comments, draft)
             self._write(replace(drafts, title=title or drafts.title, comments=tuple(draft if kept.id == draft.id else kept for kept in comments)))
 
-    def save_text(self, repo: str, number: int, title: str, about: str, text: str, was: Collection[str]) -> bool:
+    def save_text(self, repo: str, number: int, title: str, about: str, text: str, was: Collection[str], kind: DraftKind = DraftKind.PULL) -> bool:
         """An empty one is deleted. Only when what is there is one of `was`, or that text. Returns whether it is there now."""
         with self._lock:
             drafts = self._read(repo, number)
             if not is_known_text(drafts.texts.get(about, ""), was, text):
                 return False
             texts = {kept: other for kept, other in drafts.texts.items() if kept != about} | ({about: text} if text.strip() else {})
-            self._write(replace(drafts, title=title or drafts.title, texts=texts))
+            self._write(replace(drafts, title=title or drafts.title, texts=texts, kind=kind))
             return True
 
     def delete(self, repo: str, number: int, id: str) -> None:
@@ -107,32 +116,33 @@ class Drafts:
         """Where they are, in whichever capitals: GitHub ignores them, and an address can have others than the list."""
         return next(self._folder.glob(f"{repo}/{number}.json", case_sensitive=False), self._folder / repo / f"{number}.json")
 
-    def _read(self, repo: str, number: int) -> PullDrafts:
+    def _read(self, repo: str, number: int) -> ItemDrafts:
         """Raises Unreadable for a damaged file: taken for an empty one, the next save would overwrite what is left of it."""
         path = self._path(repo, number)
         try:
             content = json.loads(path.read_text())
             texts = {about: _text(text) for about, text in content["texts"].items()}
-            return PullDrafts(repo, number, _text(content["title"]), tuple(_draft(comment) for comment in content["comments"]), texts)
+            kind = DraftKind(content.get("kind", DraftKind.PULL.value))  # Those saved before issues had any don't say.
+            return ItemDrafts(repo, number, _text(content["title"]), tuple(_draft(comment) for comment in content["comments"]), texts, kind)
         except FileNotFoundError:
-            return PullDrafts(repo, number)
+            return ItemDrafts(repo, number)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
             raise Unreadable(path, reason_of(error)) from error
 
-    def _write(self, drafts: PullDrafts) -> None:
+    def _write(self, drafts: ItemDrafts) -> None:
         before = self._read(drafts.repo, drafts.number)
         self._write_file(drafts)
         if (before.is_empty, before.unsent_comments) != (drafts.is_empty, drafts.unsent_comments):
             self.on_changed()
 
-    def _write_file(self, drafts: PullDrafts) -> None:
+    def _write_file(self, drafts: ItemDrafts) -> None:
         path = self._path(drafts.repo, drafts.number)
         if drafts.is_empty:
             path.unlink(missing_ok=True)
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments]}, indent=1))
+        tmp.write_text(json.dumps({"kind": drafts.kind.value, "title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments]}, indent=1))
         tmp.replace(path)
 
 

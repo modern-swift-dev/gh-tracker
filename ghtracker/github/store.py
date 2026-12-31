@@ -138,6 +138,24 @@ class _Reread:
     asked_at: float
 
 
+# Puts what was read again in what `others` saved: given what each of them holds, returns what it holds then.
+type Amendment = Callable[[Mapping[Download, bytes]], Mapping[Download, bytes]]
+
+
+@dataclass(frozen=True)
+class Asked:
+    """When something was asked of GitHub, to put in what `others` saved."""
+
+    fetch: _Fetch | None  # The one that ran then, if any.
+    at: float
+
+
+@dataclass(frozen=True)
+class _Amended:
+    change: Amendment
+    asked_at: float
+
+
 @dataclass(frozen=True)
 class _Fetch:
     """A fetch running in the background."""
@@ -147,6 +165,7 @@ class _Fetch:
     # It may have read these before. The files' lock guards both.
     reread: dict[str, _Reread] = field(default_factory=dict)  # The pull requests read again since it started, by id.
     reviewed: set[str] = field(default_factory=set)  # The ids of those among them that you reviewed.
+    amended: dict[str, _Amended] = field(default_factory=dict)  # What `others` may have read before too, by id.
 
 
 class Store:
@@ -398,6 +417,7 @@ class Store:
                     download.path.unlink()  # Can't be read anymore: better shown as missing, with the error.
             if fetch := self._running:
                 self._put({pr_id: reread.node for pr_id, reread in fetch.reread.items()}, fetch.reviewed)
+                self._amend([amended.change for amended in fetch.amended.values()])
         return errors
 
     def _pulls(self, path: Path, search: str) -> Fetched:
@@ -536,6 +556,34 @@ class Store:
                 write(path, json.dumps(data | {"pullRequests": pulls}).encode(), modified_at=path.stat().st_mtime)
                 is_changed = True
         return is_changed
+
+    def ask(self) -> Asked:
+        """Call it before asking GitHub for what goes to put_in_saved."""
+        return Asked(self._running, time.monotonic())
+
+    def put_in_saved(self, about: str, change: Amendment, asked: Asked) -> None:
+        """Puts what was read again, about what has that id, in what `others` saved, as reread does for pull requests: each
+        file's age stays, the list is marked as changed only if something did, and what was asked for last wins over what
+        a fetch that runs brings."""
+        with self._files_lock:
+            if fetch := asked.fetch:
+                if about not in fetch.amended or fetch.amended[about].asked_at <= asked.at:
+                    fetch.amended[about] = _Amended(change, asked.at)
+                change = fetch.amended[about].change
+            if self._amend([change]):
+                self.mark_changed()
+
+    def _amend(self, changes: Sequence[Amendment]) -> bool:
+        """Returns whether anything changed. Requires _files_lock."""
+        paths = {other: path for path, other in self._others.items() if self._usable(path)}
+        before = {other: path.read_bytes() for other, path in paths.items()}
+        after: Mapping[Download, bytes] = before
+        for change in changes:
+            after = change(after)
+        changed = [other for other, content in after.items() if content != before[other]]
+        for other in changed:
+            write(paths[other], after[other], modified_at=paths[other].stat().st_mtime)
+        return bool(changed)
 
     def forget(self, merged: Iterable[PullRequest]) -> None:
         """Takes those that were merged off the list for good."""

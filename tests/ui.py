@@ -27,8 +27,9 @@ from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_play
 from ghtracker.config import Agent
 from ghtracker.github.store import Store
 from ghtracker.launch import LaunchError
-from ghtracker.review_app import NotSent, PullKey
+from ghtracker.review_app import PullKey
 from ghtracker.runs import findings_path, record_run
+from ghtracker.sending import NotSent
 
 from .review_case import ME, Files, ReviewCase, user
 from .test_checks import log, step
@@ -1146,6 +1147,130 @@ class IssueAgentTests(UiCase):
             expect(page.locator("#toast")).to_contain_text("Created ")
         self.assertIn("\nfor: issue\n", (self.tmp / "prompts" / "tidy-up.md").read_text())
         self.assertEqual(self.run_menu(page), ["Fix it", "Tidy up"])
+
+
+class AnswerTests(UiCase):
+    """Commenting on an issue, closing and reopening it, from its page."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(7, "ready-for-human", title="Fix it")
+        self.add_issue_page(7, title="Fix it")
+        self.refresh()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def issue(self) -> Page:
+        page = self.open("about:blank")
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.goto("/issue/acme/app/7")
+        return page
+
+    def button(self, page: Page, name: str) -> Locator:
+        return page.locator("#answer").get_by_role("button", name=name, exact=True)
+
+    def write(self, page: Page, text: str) -> None:
+        page.locator("#answer textarea").fill(text)
+        expect(page.locator("#answer .saved")).to_have_text(SAVED)
+
+    def test_what_you_write_is_saved_as_you_type(self) -> None:
+        page = self.issue()
+        self.write(page, "Half a thought")
+        page.reload()
+        expect(page.locator("#answer textarea")).to_have_value("Half a thought")
+        page.locator("#answer textarea").fill("Typed right before leaving")
+        page.goto("/?view=issues")
+        expect(page.locator(".issue a.stat")).to_have_text("1 unsent comment")
+        page.locator(".issue a.stat").click()
+        expect(page.locator("#answer textarea")).to_have_value("Typed right before leaving")
+
+    def test_a_comment_is_sent_and_shown(self) -> None:
+        page = self.issue()
+        self.write(page, "On it")
+        self.button(page, "Comment").click()
+        expect(page.locator(".conversation .markdown")).to_have_text("On it")
+        expect(page.locator("#answer textarea")).to_have_value("")
+        self.assertEqual(len(self.github.sent), 1)
+
+    def test_it_is_sent_with_the_keys_too(self) -> None:
+        page = self.issue()
+        page.locator("#answer textarea").fill("On it")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(page.locator(".conversation .markdown")).to_have_text("On it")
+
+    def test_while_it_is_sent_nothing_can_be_pressed_again(self) -> None:
+        page = self.issue()
+        held: list[Route] = []
+        page.route(re.compile(r"/comment$"), held.append)
+        self.write(page, "On it")
+        self.button(page, "Comment").click()
+        for name in ("Commenting…", "Close as completed", "Close as not planned"):
+            expect(self.button(page, name)).to_be_disabled()
+        expect(page.locator("#answer textarea")).not_to_be_editable()
+        held[0].continue_()
+        expect(page.locator(".conversation .markdown")).to_have_text("On it")
+
+    def test_closing_and_reopening_move_it_in_other_tabs_too(self) -> None:
+        page = self.issue()
+        listing = self.open("/?view=issues")
+        self.button(page, "Close as not planned").click()
+        expect(page.locator("#header .state")).to_have_text("Closed")
+        self.assertEqual(self.github.sent[0]["state_reason"], "not_planned")
+        self.come_back(listing)
+        expect(listing.locator(".issue")).to_have_count(0)
+        self.button(page, "Reopen").click()
+        expect(page.locator("#header .state")).to_have_text("Open")
+        self.come_back(listing)
+        expect(listing.locator(".issue")).to_have_count(1)
+
+    def test_a_refusal_keeps_what_you_wrote(self) -> None:
+        page = self.issue()
+        self.github.refused_state = "Forbidden"
+        self.button(page, "Close as completed").click()
+        expect(page.locator("#answer .refusal")).to_have_text("GitHub refused it: Forbidden")
+        expect(self.button(page, "Close as completed")).to_be_enabled()
+        self.github.refusal = "Blocked"
+        self.write(page, "Done")
+        self.button(page, "Close as completed").click()
+        expect(page.locator("#answer .refusal")).to_contain_text("GitHub refused it: ")
+        expect(page.locator("#answer textarea")).to_have_value("Done")
+
+    def test_a_comment_sent_without_closing(self) -> None:
+        page = self.issue()
+        self.github.refused_state = "Forbidden"
+        self.write(page, "Done")
+        self.button(page, "Close as completed").click()
+        expect(page.locator("#answer .refusal")).to_have_text("Your comment was sent, but the issue isn’t closed: GitHub refused it: Forbidden")
+        expect(page.locator(".conversation .markdown")).to_have_text("Done")
+        expect(page.locator("#answer textarea")).to_have_value("")
+        self.github.refused_state = None
+        self.button(page, "Close as completed").click()
+        expect(page.locator("#header .state")).to_have_text("Closed")
+        self.assertEqual([sent.get("body", sent.get("state")) for sent in self.github.sent], ["Done", "closed"])
+
+    def test_after_a_restart(self) -> None:
+        page = self.issue()
+        self.restart()
+        self.write(page, "On it")
+        self.button(page, "Comment").click()
+        expect(page.locator(".conversation .markdown")).to_have_text("On it")
+
+    def test_without_gh_tracker(self) -> None:
+        page = self.issue()
+        self.write(page, "On it")
+        self.stop()
+        self.button(page, "Comment").click()
+        expect(page.locator("#answer .refusal")).to_have_text(SILENT)
+        expect(page.locator("#answer textarea")).to_have_value("On it")
+
+    def test_a_text_changed_in_another_tab_is_not_sent(self) -> None:
+        one, other = self.issue(), self.issue()
+        self.write(one, "From the first tab")
+        other.locator("#answer textarea").fill("From the other")
+        expect(other.locator("#answer .saved")).to_have_text(f"Not saved. {OTHER_TAB}")
+        self.button(other, "Comment").click()
+        expect(other.locator("#answer .refusal")).to_have_text(OTHER_TAB)
+        self.assertEqual(self.github.sent, [])
 
 
 class FilterTests(UiCase, MergeCase):

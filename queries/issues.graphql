@@ -1,4 +1,4 @@
-# Three operations, picked with operationName. Charged by point: each connection inside a page of issues adds one,
+# Four operations, picked with operationName. Charged by point: each connection inside a page of issues adds one,
 # whatever it reads, and `first: 100` of a nested one would multiply that.
 
 # A page of a repository's open issues, oldest or newest first. It costs 5 points.
@@ -24,6 +24,14 @@ query Commented($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on Issue { id } }
+  }
+}
+
+# One issue, open or closed, to read it again before and after something is done to it here. It costs 1 point.
+query One($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    # Your permission isn't saved: it says where an issue that wasn't on the list goes.
+    issue(number: $number) { state stateReason repository { viewerPermission } ...issue }
   }
 }
 

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from html import escape
 from urllib.parse import urlsplit
 
-from .drafts import PullDrafts
+from .drafts import ItemDrafts
 from .render_list import (
     CHEVRON,
     ICON_COMMENT,
@@ -21,11 +21,13 @@ from .render_list import (
     comments_panel,
     comments_toggle,
     label_tags,
+    left_with_drafts,
     plural,
     render_list,
     run_badges,
     run_button,
     time_tag,
+    unsent_link,
 )
 from .render_merge import merge_button, move_button
 from .runs import Run
@@ -49,7 +51,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         filter_hint="Filter by title, repo, author, branch…",
         tools=_author_picker(controls.authors, controls.hidden_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else "",
         before=_stats(stats, controls.refreshing) if stats else _stats_missing(controls.refreshing),
-        after=_left_with_drafts(controls.left_with_drafts),
+        after=left_with_drafts(controls.left_with_drafts),
     )
     return render_list(listing, viewer, generated_at, controls)
 
@@ -310,7 +312,7 @@ class _RowContext:
     review_target: timedelta
     now: datetime
     runs: tuple[Run, ...]
-    drafts: Mapping[str, PullDrafts]
+    drafts: Mapping[str, ItemDrafts]
     merges: Mapping[str, Merge]
 
 
@@ -387,7 +389,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
         [
             _comments_stat(item, panel_id),
             "" if mine else _commits_stat(item),
-            _unsent_link(drafts) if (drafts := rows.drafts.get(pr.url)) else "",
+            unsent_link(drafts) if (drafts := rows.drafts.get(pr.url)) else "",
             label_tags(pr.labels),
             _checks_toggle(item, panel_id) + rerun_button(item) if mine else "",
             _ask_again(item),
@@ -481,23 +483,6 @@ def _commits_stat(item: TriagedPR) -> str:
         f'<a class="stat unseen" href="{escape(url)}" title="{escape(unseen.hint)}">'
         f"{_ICON_COMMIT}{text}</a>"
     )
-
-
-def _unsent_link(drafts: PullDrafts) -> str:
-    text = plural(drafts.unsent_comments, "unsent comment") if drafts.unsent_comments else "Unsent summary"
-    return f'<a class="stat" href="{escape(review_path(drafts.repo, drafts.number))}" title="Only you see what you wrote until you send your review">{ICON_COMMENT}{text}</a>'
-
-
-def _left_with_drafts(left: Sequence[PullDrafts]) -> str:
-    if not left:
-        return ""
-    items = "".join(
-        f'<li><a class="title" href="{escape(review_path(drafts.repo, drafts.number))}">{escape(drafts.title or "Pull request")}</a> <span class="ref">{escape(drafts.repo)}#{drafts.number}</span> {_unsent_link(drafts)}</li>'
-        for drafts in sorted(left, key=lambda drafts: (drafts.repo, drafts.number))
-    )
-    return f"""
-  <section class="left-with-drafts"><h2>Unsent, on pull requests that left this page</h2>
-    <p>They were merged or closed, or you don’t take part in them anymore. What you wrote is kept until you send or delete it.</p><ul>{items}</ul></section>"""
 
 
 def _checks_toggle(item: TriagedPR, panel_id: str) -> str:
