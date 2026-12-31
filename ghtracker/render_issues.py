@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from .drafts import ItemDrafts
 from .issues import Issue, IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues
 from .render_list import (
+    OPEN_ISSUE_SHAPE,
     Controls,
     Listing,
     Section,
@@ -45,7 +46,7 @@ _TICKED = """
     </section>
   </div>"""
 
-_ICON_ISSUE = '<span class="status status-issue" role="img" aria-label="Open issue" title="Open issue"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><circle class="mark" cx="8" cy="8" r="1.8"/></svg></span>'
+_ICON_ISSUE = f'<span class="status status-issue" role="img" aria-label="Open issue" title="Open issue"><svg viewBox="0 0 16 16" aria-hidden="true">{OPEN_ISSUE_SHAPE}</svg></span>'
 
 
 def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_at: datetime | None, controls: Controls, has_new_issue: bool) -> str:

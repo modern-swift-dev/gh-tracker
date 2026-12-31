@@ -33,5 +33,5 @@ An issue that GitHub says another open issue blocks. A pull request that can't b
 _Avoid_: Stuck, on hold
 
 **Parent issue**:
-An issue with sub-issues on GitHub. While one of them is open, it is only the header of their group.
+An issue with sub-issues on GitHub. While one of its open sub-issues is on the page, it is only the header of their group, unless it waits for your answer.
 _Avoid_: Epic, spec

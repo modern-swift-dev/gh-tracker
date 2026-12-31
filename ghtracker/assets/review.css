@@ -388,7 +388,7 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .links .status svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .links a { min-width: 0; overflow-wrap: anywhere; }
 .links a:hover { color: var(--focus); text-decoration: underline; text-underline-offset: 2px; }
-.links .dot { fill: currentColor; stroke: none; }
+.links .mark { fill: currentColor; stroke: none; }
 .links .is-open { color: var(--success); }
 .links .is-done { color: var(--review); }
 .links .is-dropped { color: var(--danger); }

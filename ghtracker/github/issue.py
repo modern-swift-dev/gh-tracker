@@ -9,7 +9,7 @@ from enum import Enum
 from typing import Any
 
 from ..drafts import unix_lines
-from ..issues import ClosingPull, LinkedIssue, TriageLabel, parse_closing_pull, parse_linked
+from ..issues import ClosingPull, LinkedIssue, parse_closing_pull, parse_linked
 from ..model import Actor, Label, Remark, parse_actor, parse_labels
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
 
@@ -79,7 +79,6 @@ class IssueDetails:
     can_assign: bool
     can_update: bool  # Whether GitHub lets you edit the title and the description.
     viewer: str  # Your login.
-    triage_labels: dict[TriageLabel, Label]  # Those the repository has, as it writes them.
 
 
 @dataclass(frozen=True)
@@ -114,17 +113,6 @@ def read_issue(gh: Gh, repo: str, number: int) -> IssueDetails | IsPullRequest:
         if _NOT_THERE in str(error):
             raise FetchError(str(error), error.output, 404) from error
         raise
-    except UNREADABLE as error:
-        raise unreadable(error) from error
-
-
-def read_triage_labels(gh: Gh, repo: str) -> dict[TriageLabel, Label]:
-    """Those a repository has, as it writes them; none when you may not label issues there. Raises FetchError."""
-    owner, name = repo.split("/")
-    try:
-        data, _ = gh.graphql("triage-labels.graphql", "-f", f"owner={owner}", "-f", f"name={name}")
-        repository = data["repository"]
-        return parse_triage_labels(repository) if repository["viewerPermission"] in _TRIAGE_OR_MORE else {}
     except UNREADABLE as error:
         raise unreadable(error) from error
 
@@ -184,13 +172,7 @@ def _details(node: dict[str, Any], viewer: str) -> IssueDetails:
         can_assign=node["viewerCanAssign"],
         can_update=node["viewerCanUpdate"],
         viewer=viewer,
-        triage_labels=parse_triage_labels(node["repository"]),
     )
-
-
-def parse_triage_labels(repository: dict[str, Any]) -> dict[TriageLabel, Label]:
-    """From a repository read with one label search for each triage label, under its name in TriageLabel."""
-    return {label: found for label in TriageLabel for found in parse_labels(repository[label.name]) if found.name.lower() == label.value}
 
 
 def _obstacle(node: dict[str, Any]) -> CommentObstacle | None:

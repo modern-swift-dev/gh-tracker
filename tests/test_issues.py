@@ -857,7 +857,8 @@ class SnoozeIssueTests(SnoozeCase):
         url = "https://github.com/acme/app/issues/1"
         for path in ("/snooze", "/wake"):
             with self.subTest(path):
-                self.assertEqual(self.post(path, {"url": "https://github.com/acme/app/issues/404"}), (404, {"error": "Unknown pull request: reload the page."}))
+                self.assertEqual(self.post(path, {"url": "https://github.com/acme/app/issues/404"}), (404, {"error": "Unknown issue: reload the page."}))
+                self.assertEqual(self.post(path, {"url": "https://github.com/acme/app/pull/404"}), (404, {"error": "Unknown pull request: reload the page."}))
         for shown in (None, "nonsense", "{}", '{"sections": ["ready"], "names": [], "last": {}, "blocked": false}', '{"sections": [], "names": [], "last": {}, "blocked": "no"}'):
             with self.subTest(shown=shown):
                 self.assertEqual(self.post("/snooze", {"url": url} | ({"shown": shown} if shown else {})), (400, {"error": "Stale page: reload it and try again."}))

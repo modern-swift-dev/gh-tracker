@@ -142,9 +142,9 @@
     }
   });
 
-  // The period is applied by the server, so picking one reloads the page with it. Issues has no menu for it.
+  // The period is applied by the server, so picking one reloads the page with it.
   const days = document.getElementById("days");
-  days?.addEventListener("change", (event) => {
+  days.addEventListener("change", (event) => {
     const url = new URL(location.href);
     url.searchParams.set("days", event.target.value);
     location.assign(url);
@@ -161,7 +161,7 @@
   // Going back to the list, the browser puts the controls as you left it, not as the page uses them.
   addEventListener("pageshow", () => {
     for (const box of document.querySelectorAll('.tools input[type="checkbox"]')) box.checked = box.defaultChecked;
-    for (const option of days?.options ?? []) option.selected = option.defaultSelected;
+    for (const option of days.options) option.selected = option.defaultSelected;
   });
 
   // The statistics stay folded or unfolded across reloads.

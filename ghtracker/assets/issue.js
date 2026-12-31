@@ -192,10 +192,9 @@
   });
 
   // The repository's labels are read when the picker is first opened, and again after what you applied.
-  const [, , owner, name] = location.pathname.split("/");
   let listed = null;
   labelPicker({
-    labels: () => (listed ??= server.read(`/labels?${new URLSearchParams({ repo: `${owner}/${name}` })}`).then(
+    labels: () => (listed ??= server.read(`/labels?${new URLSearchParams({ repo })}`).then(
       (answer) => answer.labels,
       (error) => { listed = null; throw error; },
     )),

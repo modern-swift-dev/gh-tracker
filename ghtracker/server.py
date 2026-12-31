@@ -34,9 +34,10 @@ from .drafts import DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, edit_
 from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
-from .github.issue import IsPullRequest, read_issue, read_labels, read_triage_labels
+from .github.issue import IsPullRequest, read_issue, read_labels
 from .github.issue_writes import CloseReason, IssueWrites
 from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues, parse_repositories
+from .github.markdown import render_markdown
 from .github.merging import Merging
 from .github.store import Snapshot, Store
 from .github.uploads import TAKEN, MediaKind, MediaType, NotUploaded, label, upload
@@ -408,7 +409,8 @@ def _has_new_issue(app: App) -> bool:
 
 def _triage_labels(gh: Gh, repo: str) -> list[dict[str, str]]:
     """For the list's bar. Raises FetchError."""
-    return [{"value": label.value, "name": found.name} for label, found in read_triage_labels(gh, repo).items()]
+    own = {label.name.lower(): label.name for label in read_labels(gh, repo)}
+    return [{"value": label.value, "name": own[label.value]} for label in TriageLabel if label.value in own]
 
 
 def _labels(gh: Gh, repo: str) -> list[dict[str, str]]:
@@ -570,7 +572,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             return False
 
         def _review(self, key: PullKey, part: str | None, query: dict[str, list[str]]) -> None:
-            if part is not None and self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
+            if part is not None and self._from_another_site():
                 # Its parts are only for its own page: another site's must not make this server fetch code.
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
                 return
@@ -615,7 +617,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
 
         def _issue(self, repo: str, number: int) -> None:
             # Each time asks GitHub: another site may link here, but not make this server ask by embedding it.
-            if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none") and self.headers.get("Sec-Fetch-Dest", "document") != "document":
+            if self._from_another_site() and self.headers.get("Sec-Fetch-Dest", "document") != "document":
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
                 return
             try:
@@ -661,7 +663,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _labels_of(self, repo: str, read: Callable[[Gh, str], list[dict[str, str]]]) -> None:
             """Those you can put on issues of a repository, as `read` gives them."""
             # Each time asks GitHub: only for gh-tracker's own pages.
-            if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
+            if self._from_another_site():
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
             elif not _REPOSITORY.fullmatch(repo):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
@@ -751,7 +753,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             review, issue = _REVIEW_PATH.fullmatch(self.path), _ISSUE_PATH.fullmatch(self.path)
             if match := review or issue:
                 try:
-                    request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                    request = self._request()
                     repo, number = match["repo"], int(match["number"])
                     act = self._review_action(PullKey(repo, number), match["part"], request) if review else self._issue_action(IssueKey(repo, number), match["part"], request)
                 except (ValueError, KeyError, TypeError):
@@ -767,7 +769,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
             try:
-                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                request = self._request()
                 url = str(request["url"])
             except (ValueError, KeyError, TypeError):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
@@ -785,7 +787,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 if fetched_issue := next((one for one in fetched.issues if one.issue.url == url), None):
                     of_issue(fetched_issue, fetched, request)
                     return
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown pull request: reload the page."})
+            kind = "issue" if _ISSUE_URL.fullmatch(url) else "pull request"
+            self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {kind}: reload the page."})
 
         def _review_action(self, key: PullKey, part: str | None, request: dict[str, Any]) -> Callable[[], None]:
             """What a review page asks to do. Raises ValueError, KeyError or TypeError when the request is malformed."""
@@ -843,16 +846,15 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _preview(self) -> None:
             """How GitHub shows a Markdown text of that repository, or of none yet. It posts nothing."""
             try:
-                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                request = self._request()
                 repo, text = str(request["repo"]), str(request["text"])
                 if repo and not _REPOSITORY.fullmatch(repo):
                     raise ValueError(repo)
             except (ValueError, KeyError, TypeError):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 return
-            context = {"context": repo} if repo else {}
             try:
-                html = app.store.gh.post(("markdown",), {"mode": "gfm", "text": text} | context).decode()
+                html = render_markdown(app.store.gh, repo, text)
             except FetchError as error:
                 if error.is_refusal:
                     self._json(HTTPStatus.CONFLICT, {"error": f"GitHub refused it: {error}"})
@@ -882,6 +884,14 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                         status, answer = HTTPStatus.CONFLICT, {"error": str(error)}
                 self._json(status, answer)  # Once the file is gone.
 
+        def _from_another_site(self) -> bool:
+            """Whether the browser says that a page of another site makes the request."""
+            return self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none")
+
+        def _request(self) -> Any:
+            """What the body says, in JSON. Raises ValueError."""
+            return json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+
         def _length(self) -> int:
             """Of the request's body; 0 when it doesn't say."""
             value = self.headers.get("Content-Length", "")
@@ -907,7 +917,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _new_issue_action(self, part: str) -> None:
             """What the form of a new issue asks to do."""
             try:
-                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                request = self._request()
                 issue, was = _new_issue(str(request["body"])), [_new_issue(text) for text in _was(request)]
                 labels = () if part == "text" else _names(request["labels"])
             except (ValueError, KeyError, TypeError):
@@ -982,7 +992,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _new_action(self) -> None:
             """Creates a prompt file, and opens it for you to write the prompt."""
             try:
-                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                request = self._request()
                 name = str(request["name"])
                 target = Target(request.get("for", Target.PULL_REQUEST.value))
             except (ValueError, KeyError, TypeError):

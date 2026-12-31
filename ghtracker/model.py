@@ -516,7 +516,7 @@ def parse_history(content: bytes) -> tuple[PullRequestHistory, ...]:
             url=node["url"],
             created_at=_date(node["createdAt"]),
             merged_at=_date(node["mergedAt"]) if node["mergedAt"] else None,
-            author=_actor(node["author"]),
+            author=parse_actor(node["author"]),
             events=tuple(e for e in (_event(n) for n in _nodes(node["timelineItems"])) if e is not None),
             events_cut=node["timelineItems"]["pageInfo"]["hasNextPage"],
         )
@@ -545,7 +545,7 @@ def _event(node: dict[str, Any]) -> TimelineEvent | None:
         case "ReadyForReviewEvent":
             return ReadyForReview(at=_date(node["createdAt"]))
         case "PullRequestReview" if node["submittedAt"]:  # Not yet submitted: not a review.
-            return SubmittedReview(at=_date(node["submittedAt"]), author=_actor(node["author"]), state=ReviewState(node["state"]))
+            return SubmittedReview(at=_date(node["submittedAt"]), author=parse_actor(node["author"]), state=ReviewState(node["state"]))
         case _:
             return None
 
@@ -655,7 +655,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         has_merge_queue=node["isMergeQueueEnabled"],
         auto_merge=node["autoMergeRequest"] is not None,
         review_decision=ReviewDecision(node["reviewDecision"]) if node["reviewDecision"] else None,
-        author=_actor(node["author"]),
+        author=parse_actor(node["author"]),
         labels=parse_labels(node["labels"]),
         review_requests=tuple(
             _review_request(n["requestedReviewer"])
@@ -677,11 +677,6 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
             e for e in (_event(n) for n in _nodes(node["timelineItems"])) if isinstance(e, ReviewRequested | ReadyForReview)
         ),
     )
-
-
-def parse_actor(node: dict[str, Any] | None) -> Actor | None:
-    """Reads an author; None for a deleted account."""
-    return _actor(node)
 
 
 def parse_labels(connection: dict[str, Any]) -> tuple[Label, ...]:
@@ -751,8 +746,8 @@ def parse_said(node: dict[str, Any]) -> tuple[Said, ...]:
 
 
 def _conversation(node: dict[str, Any]) -> tuple[Remark, ...]:
-    comments = [Remark(_actor(n["author"]), None, n["bodyHTML"], _date(n["createdAt"]), n["url"]) for n in _nodes(node["comments"])]
-    reviews = [Remark(_actor(n["author"]), ReviewState(n["state"]), n["bodyHTML"], _date(n["submittedAt"]), n["url"]) for n in _nodes(node["reviews"])]
+    comments = [Remark(parse_actor(n["author"]), None, n["bodyHTML"], _date(n["createdAt"]), n["url"]) for n in _nodes(node["comments"])]
+    reviews = [Remark(parse_actor(n["author"]), ReviewState(n["state"]), n["bodyHTML"], _date(n["submittedAt"]), n["url"]) for n in _nodes(node["reviews"])]
     # A review without a text or a verdict only holds comments on lines, or a reply to one.
     said = [remark for remark in (*comments, *reviews) if remark.body_html.strip() or remark.verdict in (ReviewState.APPROVED, ReviewState.CHANGES_REQUESTED)]
     return tuple(sorted(said, key=lambda remark: remark.at))
@@ -767,7 +762,7 @@ def _thread(node: dict[str, Any]) -> Thread:
         code=first["diffHunk"] if first else "",
         # Those of a review you haven't sent are on GitHub, where you wrote them.
         comments=tuple(
-            ThreadComment(int(comment["fullDatabaseId"]), _actor(comment["author"]), comment["bodyHTML"], _date(comment["createdAt"]), comment["url"])
+            ThreadComment(int(comment["fullDatabaseId"]), parse_actor(comment["author"]), comment["bodyHTML"], _date(comment["createdAt"]), comment["url"])
             for comment in comments if comment["state"] != "PENDING"
         ),
         comment_count=node["comments"]["totalCount"],
@@ -791,7 +786,8 @@ def _date(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def _actor(node: dict[str, Any] | None) -> Actor | None:
+def parse_actor(node: dict[str, Any] | None) -> Actor | None:
+    """Reads an author; None for a deleted account."""
     if not node:
         return None
     return Actor(
@@ -802,7 +798,7 @@ def _actor(node: dict[str, Any] | None) -> Actor | None:
 
 def _comment(node: dict[str, Any]) -> Comment:
     return Comment(
-        author=_actor(node["author"]), body=node["bodyText"], created_at=_date(node["createdAt"]), url=node["url"]
+        author=parse_actor(node["author"]), body=node["bodyText"], created_at=_date(node["createdAt"]), url=node["url"]
     )
 
 
@@ -823,7 +819,7 @@ def _commit(node: dict[str, Any]) -> Commit:
 
 
 def _review(node: dict[str, Any]) -> Review:
-    author = _actor(node["author"])
+    author = parse_actor(node["author"])
     return Review(
         author=author.login if author else None,
         by_bot=author is not None and author.is_bot,

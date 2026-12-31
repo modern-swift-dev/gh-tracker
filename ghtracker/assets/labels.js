@@ -23,7 +23,6 @@ const labelPicker = ({ labels, ticked, apply, change }) => {
   const row = ({ name, color, description }, isTicked) => {
     const box = element("input", { type: "checkbox", value: name, defaultChecked: isTicked });
     const dot = element("i", {});
-    dot.dataset.color = color;
     dot.style.setProperty("--c", `#${color}`);
     const text = element("span", {});
     text.append(name);

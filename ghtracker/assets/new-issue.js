@@ -38,7 +38,6 @@
     for (const chip of choose.parentElement.querySelectorAll(".label")) chip.remove(); // The button stays, and keeps the focus.
     choose.after(...picked().map(({ name, color }) => {
       const chip = Object.assign(document.createElement("span"), { className: "label", textContent: name });
-      chip.dataset.color = color;
       chip.style.setProperty("--c", `#${color}`);
       return chip;
     }));
@@ -51,19 +50,19 @@
   // Only the answer about the repository picked last counts.
   let asked = 0;
   const readLabels = async () => {
-    const reading = ++asked;
+    const asking = ++asked;
     field.hidden = false;
     offer([]);
     if (!repository.value) return showStatus("");
     showStatus("Reading its labels…");
     try {
       const { labels } = await server.read(`/labels?${new URLSearchParams({ repo: repository.value })}`);
-      if (reading !== asked) return;
+      if (asking !== asked) return;
       offer(labels);
       field.hidden = !labels.length; // None either where you may not label issues.
       showStatus("");
     } catch (error) {
-      if (reading === asked) showStatus(`The labels couldn’t be read. You can create the issue without any. ${error.message}`);
+      if (asking === asked) showStatus(`The labels couldn’t be read. You can create the issue without any. ${error.message}`);
     }
   };
   readLabels();

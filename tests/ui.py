@@ -1321,12 +1321,12 @@ class TickTests(UiCase):
         expect(page.locator("input.tick:checked")).to_have_count(0)
         self.tick(page, "Issue 1", "Issue 2")
         expect(self.menu(page)).to_be_visible()
-        self.assertEqual(sorted(self.github.label_reads), ["acme/app", "acme/docs", "acme/lib"])
+        self.assertEqual(sorted(self.github.label_lists), ["acme/app", "acme/docs", "acme/lib"])
 
     def test_it_says_when_the_labels_cannot_be_read(self) -> None:
         self.issue(1)
         page = self.open_list()
-        self.github.unreadable = "triage-labels.graphql"
+        self.github.unreadable = "labels.graphql"
         self.tick(page, "Issue 1")
         expect(self.bar(page)).to_contain_text("The labels of acme/app couldn’t be read: gh: Bad Gateway (HTTP 502)")
         expect(self.menu(page)).to_have_count(0)

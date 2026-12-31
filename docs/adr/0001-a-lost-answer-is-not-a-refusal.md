@@ -15,3 +15,4 @@ GitHub can accept a write and lose its answer, on a timeout for example. We used
 - **Recognizing what was sent is a comparison**, of what is new there with what you wrote. The same review sent from two tabs can't be told apart. Both say the same, so nothing you wrote is lost.
 - **Nothing is sent twice at the same time.** Until a write ends, in one of the three ways, gh-tracker refuses the same review, reply or general comment, whatever its text. Then you can send again.
 - **gh-tracker's own pages follow the same rule.** They send a request again by themselves only when the token was refused, as nothing was done then.
+- **An upload is the exception.** Nobody sees the file until its address is sent, so after a lost answer nothing is looked for, and adding it again does no harm.

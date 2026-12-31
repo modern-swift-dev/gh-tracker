@@ -159,9 +159,9 @@ class GitHub(Gh):
         self.unlisted_repositories: set[str] = set()  # Those the list leaves out: it says why, not which they are.
         self.refused_repositories: dict[str, str] = {}  # Why it refuses the issues of one.
         self.unread_issues: set[int] = set()  # Those it refuses to read.
-        self.label_reads: list[str] = []  # The repositories asked for their triage labels alone.
         self.rendered: list[dict[str, str]] = []  # The Markdown it was asked to render.
         self.unrendered: str | None = None  # Why it refuses to render it, if it does.
+        self.unrendered_output: bytes | None = None  # What it answers then, if not the usual.
         self.issue_reads: list[tuple[str, str]] = []  # The repository and direction of each page of issues read.
         self.on_issues_read: Callable[[], object] = lambda: None  # What happens there once a page was read.
         self.involving: list[dict[str, Any]] = []  # The open issues elsewhere that involve you.
@@ -213,8 +213,6 @@ class GitHub(Gh):
             return _answer({"repository": {"databaseId": 4321, "viewerPermission": self.upload_permission}})
         if variables["query"] == "labels.graphql":
             return self._labels(f"{variables['owner']}/{variables['name']}", int(variables.get("endCursor", "0")))
-        if variables["query"].endswith("triage-labels.graphql"):
-            return self._repository_triage_labels(f"{variables['owner']}/{variables['name']}")
         if variables["query"].endswith("issue.graphql"):
             return self._issue_or_pull(f"{variables['owner']}/{variables['name']}", int(variables["number"]))
         if variables["query"].endswith("opened.graphql"):
@@ -284,32 +282,26 @@ class GitHub(Gh):
         """Renders a paragraph, as GitHub does of plain text. It posts nothing, so it notifies nobody."""
         self.rendered.append(body)
         if self.unrendered:
-            raise FetchError(f"gh: {self.unrendered} (HTTP 403)", json.dumps({"message": self.unrendered, "status": "403"}).encode())
+            output = json.dumps({"message": self.unrendered, "status": "403"}).encode() if self.unrendered_output is None else self.unrendered_output
+            raise FetchError(f"gh: {self.unrendered} (HTTP 403)", output)
         return f'<p dir="auto">{escape(body["text"])}</p>'.encode()
 
     def _issue_or_pull(self, repo: str, number: int) -> bytes:
         found = self.issue_pages.get((repo, number))
         if found:
-            return _answer({"viewer": {"login": ME}, "repository": {"issueOrPullRequest": found | self._asked_of_an_issue(repo, found)}})
+            return _answer({"viewer": {"login": ME}, "repository": {"issueOrPullRequest": found | self._asked_of_an_issue(found)}})
         reason = f"Could not resolve to an issue or pull request with the number of {number}."
         error = {"type": "NOT_FOUND", "path": ["repository", "issueOrPullRequest"], "message": reason}
         raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": {"issueOrPullRequest": None}}, "errors": [error]}).encode())
 
-    def _asked_of_an_issue(self, repo: str, found: dict[str, Any]) -> dict[str, Any]:
+    def _asked_of_an_issue(self, found: dict[str, Any]) -> dict[str, Any]:
         """What GitHub answers about an issue only. It says of every comment who may edit it: a test that doesn't care gets
         one that nobody here may."""
         if found["__typename"] != "Issue":
             return {}
         unsaid = {"body": "", "viewerCanUpdate": False, "viewerDidAuthor": False}
         said = [comment and {"databaseId": at} | unsaid | comment for at, comment in enumerate(found["comments"]["nodes"], 1)]
-        return {"repository": found["repository"] | self._triage_labels(repo), "comments": found["comments"] | {"nodes": said}}
-
-    def _repository_triage_labels(self, repo: str) -> bytes:
-        self.label_reads.append(repo)
-        if repo not in self.repositories:
-            reason = f"Could not resolve to a Repository with the name '{repo}'."
-            raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "path": ["repository"], "message": reason}]}).encode())
-        return _answer({"repository": {"viewerPermission": self.repositories[repo]} | self._triage_labels(repo)})
+        return {"comments": found["comments"] | {"nodes": said}}
 
     def _labels(self, repo: str, start: int) -> bytes:
         """A page of 100, by name."""
@@ -321,12 +313,6 @@ class GitHub(Gh):
         nodes = [dict(zip(("name", "color", "description"), (name, *self.label_looks.get(name, ("0e8a16", None))))) for name in names[start : start + 100]]
         page = {"hasNextPage": start + 100 < len(names), "endCursor": str(start + 100)}
         return _answer({"repository": {"viewerPermission": self.repositories[repo], "labels": {"pageInfo": page, "nodes": nodes}}})
-
-    def _triage_labels(self, repo: str) -> dict[str, Any]:
-        """The repository's labels that each search of queries/issue.graphql finds: whatever the capitals, and more than
-        that name."""
-        names = self.repository_labels.get(repo, [label.value for label in TriageLabel])
-        return {label.name: {"nodes": [{"name": name, "color": "0e8a16"} for name in names if label.value in name.lower()]} for label in TriageLabel}
 
     def _opened(self, repo: str) -> bytes:
         """What was opened last can take a while to show."""

@@ -518,7 +518,7 @@ Once sent, the pull request is read again, so it moves to its new section on the
 
 ### What it changes on GitHub
 
-Only what you ask for, with a button that says so, `⌘Enter` in a form, `v` for files viewed, or by adding a file to a box:
+Only what you ask for, with a button that says so, `⌘Enter` in a form, `v` for files viewed, picking a label for the issues you ticked on the list, or by adding a file to a box:
 
 - your review and its comments, when you send it
 - your replies to threads, and marking them as resolved or not
@@ -689,8 +689,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/repositories.graphql`: the query of the repositories you may administer, with how many issues are open in each
 - `queries/issues.graphql`: the queries of a page of one repository's open issues, of the issues that involve you, of those you commented on, and of one issue read again after something was done to it
 - `queries/issue.graphql`: the query of what an issue's page shows, or of which pull request its number is
-- `queries/triage-labels.graphql`: the query of one repository's triage labels, for those you ticked on the list
-- `queries/labels.graphql`: the query of all of one repository's labels, for the picker of an issue's page and of a new one
+- `queries/labels.graphql`: the query of all of one repository's labels, for the picker of an issue's page and of a new one, and to find its triage labels
 - `queries/upload.graphql`: the query of a repository's number and your permission there, before a file is added to it
 - `queries/opened.graphql`: the query of your latest issues in a repository, to find the one just created when GitHub's answer is lost
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
@@ -712,6 +711,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches
   - `issue_writes.py`: what you do to issues there: creates them, comments, closes and reopens them, changes their labels and assigns them to you
   - `uploads.py`: uploads the images and videos you add to a box
+  - `markdown.py`: has GitHub render a Markdown text, for the preview of a box
   - `posting.py`: what both need: posting, telling GitHub's refusals from its lost answers, and looking for what was sent
   - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows
@@ -735,7 +735,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/sending.py`: keeps what you wrote until it is sent, and never sends it twice at the same time
 - `ghtracker/merge.py`: merges your pull requests, alone or with those under them in their stack
 - `ghtracker/placing.py`: says where your comments and agents' findings are on the diff on screen, whichever version they were made on
-- `ghtracker/drafts.py`: the comments you wrote and haven't sent, and the issue you haven't created
+- `ghtracker/drafts.py`: the comments you wrote and haven't sent, the edits you haven't saved, and the issue you haven't created
 - `ghtracker/findings.py`: reads what review agents found
 - `ghtracker/unreadable.py`: why one of your files can't be read
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log

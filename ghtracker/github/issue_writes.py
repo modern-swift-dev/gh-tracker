@@ -56,14 +56,6 @@ class _Opened:
 
 
 @dataclass
-class LabelsKept(Exception):
-    """The label was added, and these others are still there, as far as can be told."""
-
-    added: str
-    kept: dict[str, NotDone]  # Why, by name.
-
-
-@dataclass
 class LabelsUnchanged(Exception):
     """What was asked about these labels isn't done, as far as can be told. The rest is."""
 
@@ -146,25 +138,23 @@ class IssueWrites:
             self._acted.add(issue.id)
 
     def close(self, repo: str, number: int, reason: CloseReason) -> None:
-        self._set_state(repo, number, is_open=False, reason=reason.value)
+        self._set_state(repo, number, reason)
 
     def reopen(self, repo: str, number: int) -> None:
-        self._set_state(repo, number, is_open=True, reason="reopened")
+        self._set_state(repo, number, None)
 
     def set_triage_label(self, repo: str, number: int, label: TriageLabel) -> None:
         """Puts it in the place of every other triage label, and leaves the other labels. Creates none: raises
-        NoSuchLabel. Raises LabelsKept when it was added and others stayed."""
+        NoSuchLabel. Raises LabelsUnchanged when it was added and others stayed."""
+        [name] = _spelled([label.value], self._labels_of(repo))
         found = self._details(repo, number)
-        if label not in found.triage_labels:
-            raise NoSuchLabel(label.value)
-        name = found.triage_labels[label].name
         with self._writing(repo, number) as (github, issue):
             self._add_labels(github, repo, number, [name])
             self._acted.add(issue.id)
             others = [other.name for other in found.labels if TriageLabel.of((other,)) not in (None, label)]
             kept = self._remove_labels(github, repo, number, others)
         if kept:
-            raise LabelsKept(name, kept)
+            raise LabelsUnchanged({}, kept)
 
     def change_labels(self, repo: str, number: int, add: Sequence[str], remove: Sequence[str]) -> None:
         """Adds and removes those, by name in whichever capitals, and leaves the other labels. Creates none: raises
@@ -272,18 +262,20 @@ class IssueWrites:
         issue = self._details(repo, number)
         return issue if (login in issue.assignees) == assigned else None
 
-    def _set_state(self, repo: str, number: int, is_open: bool, reason: str) -> None:
+    def _set_state(self, repo: str, number: int, reason: CloseReason | None) -> None:
+        """Closes it for that reason, or reopens it without one."""
+        state = {"state": "closed" if reason else "open", "state_reason": _state_reason(reason)}
         with self._writing(repo, number) as (github, issue):
             try:
-                github.post(f"repos/{repo}/issues/{number}", {"state": "open" if is_open else "closed", "state_reason": reason}, "PATCH")
+                github.post(f"repos/{repo}/issues/{number}", state, "PATCH")
             except Unanswered:
-                look_for(self._gh, lambda: self._found_as(repo, number, is_open, reason))
+                look_for(self._gh, lambda: self._found_as(repo, number, reason))
             self._acted.add(issue.id)
 
-    def _found_as(self, repo: str, number: int, is_open: bool, reason: str) -> IssueRead | None:
-        """The issue, when it has that state for that reason. Raises FetchError."""
+    def _found_as(self, repo: str, number: int, reason: CloseReason | None) -> IssueRead | None:
+        """The issue, when it was closed for that reason, or reopened without one. Raises FetchError."""
         issue = self._reread(repo, number)
-        return issue if (issue.is_open, issue.state_reason) == (is_open, reason) else None
+        return issue if (issue.is_open, issue.state_reason) == (reason is None, _state_reason(reason)) else None
 
     @contextmanager
     def _writing(self, repo: str, number: int) -> Iterator[tuple[Poster, IssueRead]]:
@@ -313,6 +305,11 @@ class IssueWrites:
         except FetchError:
             return False
         return True
+
+
+def _state_reason(reason: CloseReason | None) -> str:
+    """GitHub's word for why an issue is closed, or, without a reason, open again."""
+    return reason.value if reason else "reopened"
 
 
 def _spelled(names: Sequence[str], own: dict[str, str]) -> list[str]:

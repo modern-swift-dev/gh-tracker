@@ -1,4 +1,5 @@
-# Every label of one repository, by name, for the picker of an issue's page and of the form for a new one.
+# Every label of one repository, by name: for the picker of an issue's page and of the form for a new one, and to find
+# its triage labels.
 query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
     viewerPermission

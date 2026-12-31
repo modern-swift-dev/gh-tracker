@@ -114,7 +114,7 @@ def refusal(error: FetchError) -> str:
         reasons = [reason if isinstance(reason, str) else str(reason["message"]) for reason in answer.get("errors", ())]
         return ". ".join(reasons) or str(answer.get("message") or answer["details"]["message"])
     except UNREADABLE:
-        return str(error)
+        return str(error).removeprefix("gh: ") if error.is_refusal else str(error)
 
 
 def unreadable(error: Exception) -> FetchError:

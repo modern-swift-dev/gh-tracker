@@ -354,6 +354,7 @@ def _drafts_address(drafts: ItemDrafts) -> str:
     return (issue_path if drafts.kind is DraftKind.ISSUE else review_path)(drafts.repo, drafts.number)
 
 
+OPEN_ISSUE_SHAPE = '<circle cx="8" cy="8" r="6.3"/><circle class="mark" cx="8" cy="8" r="1.8"/>'  # On the list, and before a link to one.
 CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>'
 ICON_COMMENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>'
 _MAX_COMMENT_CHARS = 600

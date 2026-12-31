@@ -10,7 +10,7 @@ from functools import partial
 
 from .drafts import GENERAL_COMMENT, DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, Wording
 from .github.command import FetchError
-from .github.issue_writes import CantEdit, ChangedThere, CloseReason, IssueWrites, LabelsKept, LabelsUnchanged, NoSuchLabel, NotAssigned
+from .github.issue_writes import CantEdit, ChangedThere, CloseReason, IssueWrites, LabelsUnchanged, NoSuchLabel, NotAssigned
 from .github.posting import NotDone, Refused, Unread
 from .issues import TriageLabel
 from .sending import OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent
@@ -159,8 +159,8 @@ class Issues:
                 self._change(partial(self._writes.set_triage_label, key.repo, key.number, label))
             except NoSuchLabel as error:
                 raise NotSent(str(error)) from error
-            except LabelsKept as error:
-                raise NotSent(_kept(error)) from error
+            except LabelsUnchanged as error:
+                raise NotSent(" ".join([f"{label.value} was added.", *_not_done(error.not_removed, "remove", "removing")])) from error
 
     def change_labels(self, key: IssueKey, add: Sequence[str], remove: Sequence[str]) -> None:
         """Adds and removes those. Raises NotSent."""
@@ -198,11 +198,6 @@ class Issues:
             raise NotSent(_UNREACHED.format(error)) from error
         except NotDone as error:
             raise not_sent(error, _UNREAD if isinstance(error, Unread) else UNANSWERED) from error
-
-
-def _kept(error: LabelsKept) -> str:
-    """Which labels are still there, and whether GitHub refused to remove them or didn't answer."""
-    return " ".join([f"{error.added} was added.", *_not_done(error.kept, "remove", "removing")])
 
 
 def _not_done(failed: dict[str, NotDone], verb: str, doing: str) -> list[str]:

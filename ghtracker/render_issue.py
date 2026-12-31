@@ -12,10 +12,11 @@ from html import escape
 from .config import Action, Target
 from .drafts import GENERAL_COMMENT, Edit, Edited, Field, ItemDrafts, NewIssue, Wording, edit_json, wording_json
 from .github.issue import IssueDetails, IssueLink
+from .github.issue_writes import CloseReason
 from .issues import ClosingPull, LinkedIssue, TriageLabel
 from .model import Label, PullRequestState
 from .render_conversation import EditParts, conversation, description, login
-from .render_list import plural, run_badges, run_button, run_menu, time_tag
+from .render_list import OPEN_ISSUE_SHAPE, plural, run_badges, run_button, run_menu, time_tag
 from .runs import Run
 from .triage import issue_path, review_path
 from .unreadable import Unreadable
@@ -139,7 +140,7 @@ def _answer(issue: IssueDetails, written: str) -> str:
     your comments is kept, and shown so that you can delete it."""
     buttons = []
     if issue.is_open and issue.can_close:
-        buttons = [("completed", "Close as completed"), ("not_planned", "Close as not planned")]
+        buttons = [(CloseReason.COMPLETED.value, "Close as completed"), (CloseReason.NOT_PLANNED.value, "Close as not planned")]
     elif not issue.is_open and issue.can_reopen:
         buttons = [("reopen", "Reopen")]
     if issue.obstacle is None:
@@ -266,11 +267,10 @@ class _Icon:
     shape: str
 
 
-_OPEN_ISSUE = '<circle cx="8" cy="8" r="6.3"/><circle class="dot" cx="8" cy="8" r="1.8"/>'
 _CLOSED_ISSUE = '<circle cx="8" cy="8" r="6.3"/><path d="m5 8.2 2.1 2.1L11 6.2"/>'
 _PULL = '<circle cx="4.5" cy="3.8" r="1.8"/><circle cx="4.5" cy="12.2" r="1.8"/><circle cx="11.5" cy="12.2" r="1.8"/><path d="M4.5 5.6v4.8M11.5 10.4V6.5c0-1.5-1-2.5-2.5-2.5H8"/>'
 _ISSUE_ICONS: dict[bool, _Icon] = {  # By whether it is open.
-    True: _Icon("Open issue", "is-open", _OPEN_ISSUE),
+    True: _Icon("Open issue", "is-open", OPEN_ISSUE_SHAPE),
     False: _Icon("Closed issue", "is-done", _CLOSED_ISSUE),
 }
 _PULL_ICONS: dict[PullRequestState, _Icon] = {

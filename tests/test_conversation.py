@@ -145,6 +145,15 @@ class PreviewTests(ReviewCase):
         self.github.down = "gh: timeout"
         self.assertEqual(self.preview("acme/app", "Hi"), (502, {"error": "GitHub didn’t answer: gh: timeout"}))
 
+    def test_a_refusal_that_only_gh_can_put_in_words_is_said_without_its_prefix(self) -> None:
+        self.github.unrendered = "This API renders Markdown text up to 400 KB in size. The requested text is too large to render via the API."
+        # What GitHub answers to a text that long names errors without a message.
+        too_long = {"message": self.github.unrendered, "errors": [{"resource": "Markdown", "field": "data", "code": "too_large"}], "status": "403"}
+        for output in (b"<html>Too large</html>", json.dumps(too_long).encode()):
+            with self.subTest(output=output):
+                self.github.unrendered_output = output
+                self.assertEqual(self.preview("acme/app", "Hi"), (409, {"error": f"GitHub refused it: {self.github.unrendered} (HTTP 403)"}))
+
     def test_only_gh_trackers_pages_can_ask(self) -> None:
         self.assertEqual(self.fetch("POST", "/preview", {}, {"repo": "acme/app", "text": "Hi"})[0], 403)
         self.assertEqual(self.preview("../app", "Hi")[0], 400)
