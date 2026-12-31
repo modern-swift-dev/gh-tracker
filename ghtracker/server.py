@@ -43,7 +43,8 @@ from .launch import LaunchError, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
 from .notifier import Notifier
-from .render import ASSETS, Controls, render_page, review_path
+from .render import render_page, review_path
+from .render_list import ASSETS, Controls
 from .review import Arrangement, Shown, image_type
 from .review_app import NotSent, PullKey, Reviews
 from .runs import recent_runs

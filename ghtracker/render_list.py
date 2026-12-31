@@ -1,0 +1,284 @@
+"""Renders the list's page around what a view shows: its header, menus and sections, into one self-contained HTML page."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from html import escape
+from pathlib import Path
+from urllib.parse import urlencode
+
+from .config import Action
+from .drafts import PullDrafts
+from .runs import Run
+from .tips import Tip
+from .triage import Badge, FollowWindow, Merge, View
+from .unreadable import Unreadable
+
+ASSETS = Path(__file__).parent / "assets"
+
+
+@dataclass(frozen=True)
+class Controls:
+    """What the page needs to talk back to the server."""
+
+    token: str
+    stamp: str  # Of what the page shows: another one means that it is behind.
+    actions: tuple[Action, ...]
+    agents: tuple[str, ...]
+    default_agent: str
+    error: str | None  # Why the last refresh failed, if it did.
+    refreshing: bool  # A fetch runs in the background; the page reloads itself when it ends (see app.js).
+    cache_ttl_seconds: int  # How old the data may get before it is fetched again.
+    follow_window: FollowWindow
+    repositories: tuple[tuple[str, int], ...]  # Each `owner/name` and its pull request count, sorted.
+    selected_repos: frozenset[str]  # Empty means all repositories.
+    authors: tuple[tuple[str, int], ...]  # On My Reviews, each author's login and pull request count, sorted.
+    hidden_authors: frozenset[str]
+    view: View
+    review_target: timedelta  # Working time a review should wait at most: waits past it are coloured.
+    now: datetime  # What waits are measured to.
+    needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
+    hide_failing: bool = False  # Leaves My Reviews' pull requests with failing checks out.
+    runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request, oldest first.
+    drafts: Mapping[str, PullDrafts] = field(default_factory=dict)  # What you haven't sent yet, by the pull request's URL.
+    left_with_drafts: tuple[PullDrafts, ...] = ()  # Those on pull requests that aren't on the page anymore.
+    merges: Mapping[str, Merge] = field(default_factory=dict)  # What merging each pull request takes along, by its URL.
+    unreadable: tuple[Unreadable, ...] = ()  # Prompts and drafts left out.
+    notifications_problem: str = ""  # Why notifications can't be shown; empty when nothing is to be said.
+
+
+@dataclass(frozen=True)
+class Section:
+    """One of a view's, and its rows. Each row is an `<li>` with its address on GitHub in `data-url`, its name in `data-ref`
+    and what the filter looks for in `data-search`. Rows in a `<details>` of their own, in an `<li>`, are a group: it can be
+    folded, and the filter shows it whole."""
+
+    id: str
+    title: str
+    summary: str
+    needs_you: bool  # Those that do are unfolded.
+    rows: str
+    count: int  # Of rows. A section without any only has a tile.
+
+
+@dataclass(frozen=True)
+class Listing:
+    """What a view puts in the page."""
+
+    title: str
+    noun: str  # What it lists, for "2 pull requests need you".
+    needs_you: int
+    sections: tuple[Section, ...]
+    filter_hint: str
+    tools: str = ""  # HTML after the Repositories menu.
+    before: str = ""  # HTML above the switch between views.
+    after: str = ""  # HTML under the sections.
+
+
+def render_list(listing: Listing, viewer: str, generated_at: datetime, controls: Controls) -> str:
+    """The page for controls.view. `generated_at` is when the oldest data it shows was fetched."""
+    headline = (
+        f"<strong>{listing.needs_you}</strong> {listing.noun}{'s' if listing.needs_you != 1 else ''} need{'s' if listing.needs_you == 1 else ''} you"
+        if listing.needs_you
+        else "<strong>You're all caught up.</strong> Nothing needs you right now"
+    )
+    tiles = "".join(map(_tile, listing.sections))
+    sections = "".join(_section(section) for section in listing.sections if section.count)
+    error = (
+        f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
+        if controls.error
+        else ""
+    )
+    if controls.unreadable:
+        error += f'<p class="error" role="alert"><strong>Some files are left out.</strong> {escape(" ".join(map(str, controls.unreadable)))}</p>'
+    if controls.notifications_problem:
+        error += f'<p class="error" role="alert"><strong>Notifications can&#x27;t be shown.</strong> {escape(controls.notifications_problem)}</p>'
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ght-token" content="{escape(controls.token)}">
+<title>PR tracker</title>
+<style>{(ASSETS / "style.css").read_text()}</style>
+</head>
+<body{" data-refreshing" if controls.refreshing else ""} data-stamp="{controls.stamp}" data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}" data-problem="{escape(controls.notifications_problem)}">
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>{escape(listing.title)}</h1>
+      <p class="sub">@{escape(viewer)} · data from {time_tag(generated_at, _freshness_attrs(controls))}</p>
+    </div>
+    <div class="tools">
+    {_repo_picker(controls.repositories, controls.selected_repos)}
+    {listing.tools}
+    {_window_picker(controls.follow_window)}
+    <button class="button" id="refresh" type="button">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
+      <span>Refresh</span>
+    </button>
+    <label class="search">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+      <input id="q" type="search" placeholder="{escape(listing.filter_hint)}" autocomplete="off" aria-label="Filter {escape(listing.noun)}s">
+      <kbd>/</kbd>
+    </label>
+    </div>
+  </header>{error}
+  {listing.before}
+  {_view_switch(controls)}
+  <p class="headline">{headline}.</p>
+  <nav class="tiles" aria-label="Lanes">{tiles}</nav>
+  <main>{sections}
+    <p class="empty" id="empty" hidden>No {escape(listing.noun)}s match this filter.</p>
+  </main>{listing.after}
+  <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Each Markdown file in <code>~/.config/ghtracker/prompts/</code> is an action that starts an agent. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
+</div>
+{_run_menu(controls)}
+{_tips()}
+<div class="toast" id="toast" role="status" hidden></div>
+<script>{(ASSETS / "requests.js").read_text()}</script>
+<script>{(ASSETS / "check-logs.js").read_text()}</script>
+<script>{(ASSETS / "merge.js").read_text()}</script>
+<script>{(ASSETS / "app.js").read_text()}</script>
+</body>
+</html>
+"""
+
+
+def _freshness_attrs(controls: Controls) -> str:
+    """For app.js, which keeps the data's age current and colours it once it's older than it should be."""
+    failed = " data-failed" if controls.error else ""
+    return f'data-generated data-ttl="{controls.cache_ttl_seconds}"{failed}'
+
+
+def _view_switch(controls: Controls) -> str:
+    """Links to each view, keeping the filters and the window picked; the count is what needs you there."""
+    links = []
+    for view in View:
+        params = [] if view is View.default() else [("view", view.value)]
+        params += [("repo", repo) for repo in sorted(controls.selected_repos)]
+        params += [("hide-author", author) for author in sorted(controls.hidden_authors)]
+        if controls.hide_failing:
+            params.append(("failing", "hide"))
+        if controls.follow_window is not FollowWindow.default():
+            params.append(("days", str(controls.follow_window.value)))
+        href = "?" + urlencode(params) if params else "/"
+        current = ' aria-current="page"' if view is controls.view else ""
+        count = controls.needs_you.get(view, 0)
+        badge = f'<span class="count" title="{count} need you">{count}</span>' if count else ""
+        links.append(f'<a class="view" href="{escape(href)}"{current}>{escape(view.title)}{badge}</a>')
+    return f'<nav class="views" aria-label="View">{"".join(links)}</nav>'
+
+
+def _repo_picker(repositories: tuple[tuple[str, int], ...], selected: frozenset[str]) -> str:
+    """A button showing the current pick, and a menu of checkboxes applied when it closes (see app.js)."""
+    if not selected:
+        current = "All"
+    elif len(selected) == 1:
+        current = next(iter(selected))
+    else:
+        current = f"{len(selected)} repositories"
+    options = "".join(
+        f'<label class="pick-option"><input type="checkbox" name="repo" value="{escape(name)}"'
+        f'{" checked" if name in selected else ""}><span>{escape(name)}</span><span class="n">{count}</span></label>'
+        for name, count in repositories
+    )
+    total = sum(count for _, count in repositories)
+    return f"""<button class="window picker" id="repos" type="button" popovertarget="repo-menu" title="Filter by repository">
+      <span>Repositories</span><strong>{escape(current)}</strong>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+    </button>
+    <div class="menu pick-menu" id="repo-menu" popover aria-label="Filter by repository">
+      <label class="pick-option all"><input type="checkbox" id="repo-all"{"" if selected else " checked"}><span>All repositories</span><span class="n">{total}</span></label>
+      <div class="pick-list">{options}</div>
+      <button type="button" class="pick-done" id="repo-done">Done</button>
+    </div>"""
+
+
+def _window_picker(selected: FollowWindow) -> str:
+    options = "".join(
+        f'<option value="{w.value}"{" selected" if w is selected else ""}>last {w.value} days</option>' for w in FollowWindow
+    )
+    return (
+        '<label class="window" title="Period of the review statistics, and how far back My Reviews lists '
+        'pull requests you only commented on or were mentioned in">'
+        f'<span>Period</span><select id="days">{options}</select></label>'
+    )
+
+
+def _tile(section: Section) -> str:
+    classes = "tile" + ("" if section.needs_you else " quiet")
+    disabled = " disabled" if section.count == 0 else ""
+    return (
+        f'<button class="{classes}" data-lane="{section.id}" aria-pressed="false"{disabled}>'
+        f'<span class="count">{section.count}</span><span class="name">{escape(section.title)}</span></button>'
+    )
+
+
+def _run_menu(controls: Controls) -> str:
+    agents = "".join(
+        f'<option value="{escape(name)}"{" selected" if name == controls.default_agent else ""}>{escape(name)}</option>'
+        for name in controls.agents
+    )
+    actions = "".join(
+        f'<button type="button" data-action="{escape(a.id)}">{escape(a.label)}{f"<small>{escape(a.description)}</small>" if a.description else ""}</button>'
+        for a in controls.actions
+    )
+    return f"""<div class="menu" id="run-menu" popover aria-label="Run an action">
+  <p class="menu-pr" id="run-menu-pr"></p>
+  <label class="menu-agent">Agent <select id="agent">{agents}</select></label>
+  {actions}
+  <div class="menu-new"><button type="button" id="new-action">New action…</button></div>
+</div>"""
+
+
+def _tips() -> str:
+    """The tip popover, and every tip in a template for app.js to pick from, in the order they're shown."""
+    tips = "".join(
+        f'<section data-id="{tip.value}" data-anchor="{escape(tip.anchor)}"><h3>{escape(tip.title)}</h3><p>{tip.body}</p></section>'
+        for tip in Tip
+    )
+    return f"""<div class="tip" id="tip" popover="manual" role="dialog" aria-labelledby="tip-title">
+  <h3 id="tip-title"></h3>
+  <p id="tip-body"></p>
+  <div class="tip-actions">
+    <button type="button" id="tip-off">Hide tips</button>
+    <button type="button" id="tip-next" class="primary">Next tip</button>
+  </div>
+</div>
+<template id="tips">{tips}</template>"""
+
+
+def _section(section: Section) -> str:
+    is_open = " open" if section.needs_you else ""
+    return f"""
+    <details class="lane" data-lane="{section.id}" id="lane-{section.id}"{is_open}>
+      <summary>
+        <span class="dot" aria-hidden="true"></span>
+        <h2>{escape(section.title)}</h2>
+        <span class="pill">{section.count}</span>
+        <span class="hint">{escape(section.summary)}</span>
+        <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      </summary>
+      <ul>{section.rows}</ul>
+    </details>"""
+
+
+def plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def time_tag(value: datetime, extra_attr: str = "") -> str:
+    iso = value.isoformat()
+    attr = f" {extra_attr}" if extra_attr else ""
+    return f'<time class="rel" datetime="{iso}"{attr}>{value:%Y-%m-%d %H:%M}</time>'
+
+
+def badge_tag(badge: Badge) -> str:
+    attrs = f'class="badge tone-{badge.tone.value}" title="{escape(badge.tip or badge.label)}"'
+    if badge.url:
+        return f'<a {attrs} href="{escape(badge.url)}" target="_blank" rel="noopener">{escape(badge.label)}</a>'
+    return f"<span {attrs}>{escape(badge.label)}</span>"

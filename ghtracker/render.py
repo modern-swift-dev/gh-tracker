@@ -1,185 +1,41 @@
-"""Renders triaged pull requests into one self-contained HTML page."""
+"""Renders triaged pull requests into the list's page."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from html import escape
-from urllib.parse import quote, urlencode, urlsplit
-from pathlib import Path
+from urllib.parse import quote, urlsplit
 
-from .config import Action
 from .drafts import PullDrafts
+from .render_list import Controls, Listing, Section, badge_tag, plural, render_list, time_tag
 from .render_merge import merge_button, move_button
 from .runs import Run
 from .snooze import Snoozed
-from .tips import Tip
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
-from .triage import Badge, FollowWindow, Lane, Merge, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle
-from .unreadable import Unreadable
-
-ASSETS = Path(__file__).parent / "assets"
-
-
-@dataclass(frozen=True)
-class Controls:
-    """What the page needs to talk back to the server."""
-
-    token: str
-    stamp: str  # Of what the page shows: another one means that it is behind.
-    actions: tuple[Action, ...]
-    agents: tuple[str, ...]
-    default_agent: str
-    error: str | None  # Why the last refresh failed, if it did.
-    refreshing: bool  # A fetch runs in the background; the page reloads itself when it ends (see app.js).
-    cache_ttl_seconds: int  # How old the data may get before it is fetched again.
-    follow_window: FollowWindow
-    repositories: tuple[tuple[str, int], ...]  # Each `owner/name` and its pull request count, sorted.
-    selected_repos: frozenset[str]  # Empty means all repositories.
-    authors: tuple[tuple[str, int], ...]  # On My Reviews, each author's login and pull request count, sorted.
-    hidden_authors: frozenset[str]
-    view: View
-    review_target: timedelta  # Working time a review should wait at most: waits past it are coloured.
-    now: datetime  # What waits are measured to.
-    needs_you: dict[View, int]  # How many pull requests need you in each view, for the switch.
-    hide_failing: bool = False  # Leaves My Reviews' pull requests with failing checks out.
-    runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request, oldest first.
-    drafts: Mapping[str, PullDrafts] = field(default_factory=dict)  # What you haven't sent yet, by the pull request's URL.
-    left_with_drafts: tuple[PullDrafts, ...] = ()  # Those on pull requests that aren't on the page anymore.
-    merges: Mapping[str, Merge] = field(default_factory=dict)  # What merging each pull request takes along, by its URL.
-    unreadable: tuple[Unreadable, ...] = ()  # Prompts and drafts left out.
-    notifications_problem: str = ""  # Why notifications can't be shown; empty when nothing is to be said.
+from .triage import Lane, Merge, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle
 
 
 def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats | None) -> str:
     """The page for controls.view; items must already be narrowed to that view. stats is None until fetched."""
-    lanes_in_view = [lane for lane in Lane if lane.view is controls.view]
     # A stack is shown once, whole, in the first lane of any of its pull requests: lanes count the rows they show.
     by_lane: dict[Lane, list[TriagedPR | Stack]] = {lane: [] for lane in Lane}
     for group in group_stacks(items):
         by_lane[group.lane].append(group)
-    needs_you = sum(1 for item in items if item.lane.needs_you)
-
-    headline = (
-        f"<strong>{needs_you}</strong> pull request{'s' if needs_you != 1 else ''} need{'s' if needs_you == 1 else ''} you"
-        if needs_you
-        else "<strong>You're all caught up.</strong> Nothing needs you right now"
-    )
-    tiles = "".join(_tile(lane, _row_count(by_lane[lane])) for lane in lanes_in_view)
     rows = _RowContext(show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts, merges=controls.merges)
-    lanes = "".join(_lane(lane, by_lane[lane], rows) for lane in lanes_in_view if by_lane[lane])
-    error = (
-        f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
-        if controls.error
-        else ""
+    listing = Listing(
+        title="Pull requests",
+        noun="pull request",
+        needs_you=sum(1 for item in items if item.lane.needs_you),
+        sections=tuple(_section(lane, by_lane[lane], rows) for lane in Lane if lane.view is controls.view),
+        filter_hint="Filter by title, repo, author, branch…",
+        tools=_author_picker(controls.authors, controls.hidden_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else "",
+        before=_stats(stats, controls.refreshing) if stats else _stats_missing(controls.refreshing),
+        after=_left_with_drafts(controls.left_with_drafts),
     )
-    if controls.unreadable:
-        error += f'<p class="error" role="alert"><strong>Some files are left out.</strong> {escape(" ".join(map(str, controls.unreadable)))}</p>'
-    if controls.notifications_problem:
-        error += f'<p class="error" role="alert"><strong>Notifications can&#x27;t be shown.</strong> {escape(controls.notifications_problem)}</p>'
-
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="ght-token" content="{escape(controls.token)}">
-<title>PR tracker</title>
-<style>{(ASSETS / "style.css").read_text()}</style>
-</head>
-<body{" data-refreshing" if controls.refreshing else ""} data-stamp="{controls.stamp}" data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}" data-problem="{escape(controls.notifications_problem)}">
-<div class="wrap">
-  <header class="top">
-    <div>
-      <h1>Pull requests</h1>
-      <p class="sub">@{escape(viewer)} · data from {time_tag(generated_at, _freshness_attrs(controls))}</p>
-    </div>
-    <div class="tools">
-    {_repo_picker(controls.repositories, controls.selected_repos)}
-    {_author_picker(controls.authors, controls.hidden_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else ""}
-    {_window_picker(controls.follow_window)}
-    <button class="button" id="refresh" type="button">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
-      <span>Refresh</span>
-    </button>
-    <label class="search">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-      <input id="q" type="search" placeholder="Filter by title, repo, author, branch…" autocomplete="off" aria-label="Filter pull requests">
-      <kbd>/</kbd>
-    </label>
-    </div>
-  </header>{error}
-  {_stats(stats, controls.refreshing) if stats else _stats_missing(controls.refreshing)}
-  {_view_switch(controls)}
-  <p class="headline">{headline}.</p>
-  <nav class="tiles" aria-label="Lanes">{tiles}</nav>
-  <main>{lanes}
-    <p class="empty" id="empty" hidden>No pull requests match this filter.</p>
-  </main>{_left_with_drafts(controls.left_with_drafts)}
-  <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Each Markdown file in <code>~/.config/ghtracker/prompts/</code> is an action that starts an agent. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
-</div>
-{_run_menu(controls)}
-{_tips()}
-<div class="toast" id="toast" role="status" hidden></div>
-<script>{(ASSETS / "requests.js").read_text()}</script>
-<script>{(ASSETS / "check-logs.js").read_text()}</script>
-<script>{(ASSETS / "merge.js").read_text()}</script>
-<script>{(ASSETS / "app.js").read_text()}</script>
-</body>
-</html>
-"""
-
-
-def _freshness_attrs(controls: Controls) -> str:
-    """For app.js, which keeps the data's age current and colours it once it's older than it should be."""
-    failed = " data-failed" if controls.error else ""
-    return f'data-generated data-ttl="{controls.cache_ttl_seconds}"{failed}'
-
-
-def _view_switch(controls: Controls) -> str:
-    """Links to each view, keeping the filters and the window picked; the count is what needs you there."""
-    links = []
-    for view in View:
-        params = [] if view is View.default() else [("view", view.value)]
-        params += [("repo", repo) for repo in sorted(controls.selected_repos)]
-        params += [("hide-author", author) for author in sorted(controls.hidden_authors)]
-        if controls.hide_failing:
-            params.append(("failing", "hide"))
-        if controls.follow_window is not FollowWindow.default():
-            params.append(("days", str(controls.follow_window.value)))
-        href = "?" + urlencode(params) if params else "/"
-        current = ' aria-current="page"' if view is controls.view else ""
-        count = controls.needs_you.get(view, 0)
-        badge = f'<span class="count" title="{count} need you">{count}</span>' if count else ""
-        links.append(f'<a class="view" href="{escape(href)}"{current}>{escape(view.title)}{badge}</a>')
-    return f'<nav class="views" aria-label="View">{"".join(links)}</nav>'
-
-
-def _repo_picker(repositories: tuple[tuple[str, int], ...], selected: frozenset[str]) -> str:
-    """A button showing the current pick, and a menu of checkboxes applied when it closes (see app.js)."""
-    if not selected:
-        current = "All"
-    elif len(selected) == 1:
-        current = next(iter(selected))
-    else:
-        current = f"{len(selected)} repositories"
-    options = "".join(
-        f'<label class="pick-option"><input type="checkbox" name="repo" value="{escape(name)}"'
-        f'{" checked" if name in selected else ""}><span>{escape(name)}</span><span class="n">{count}</span></label>'
-        for name, count in repositories
-    )
-    total = sum(count for _, count in repositories)
-    return f"""<button class="window picker" id="repos" type="button" popovertarget="repo-menu" title="Filter by repository">
-      <span>Repositories</span><strong>{escape(current)}</strong>
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
-    </button>
-    <div class="menu pick-menu" id="repo-menu" popover aria-label="Filter by repository">
-      <label class="pick-option all"><input type="checkbox" id="repo-all"{"" if selected else " checked"}><span>All repositories</span><span class="n">{total}</span></label>
-      <div class="pick-list">{options}</div>
-      <button type="button" class="pick-done" id="repo-done">Done</button>
-    </div>"""
+    return render_list(listing, viewer, generated_at, controls)
 
 
 def _author_picker(authors: tuple[tuple[str, int], ...], hidden: frozenset[str]) -> str:
@@ -211,17 +67,6 @@ def _failing_picker(hide: bool) -> str:
     return (
         '<label class="window picker" title="Leave out pull requests with a failing check, optional or not">'
         f'<input type="checkbox" id="hide-failing"{" checked" if hide else ""}><span>Hide failing checks</span></label>'
-    )
-
-
-def _window_picker(selected: FollowWindow) -> str:
-    options = "".join(
-        f'<option value="{w.value}"{" selected" if w is selected else ""}>last {w.value} days</option>' for w in FollowWindow
-    )
-    return (
-        '<label class="window" title="Period of the review statistics, and how far back My Reviews lists '
-        'pull requests you only commented on or were mentioned in">'
-        f'<span>Period</span><select id="days">{options}</select></label>'
     )
 
 
@@ -429,47 +274,12 @@ def _outcomes_text(outcomes: tuple[tuple[Outcome, int], ...]) -> str:
     return ", ".join(f"{o.label}: {count}" for o, count in outcomes)
 
 
-def _tile(lane: Lane, count: int) -> str:
-    classes = "tile" + ("" if lane.needs_you else " quiet")
-    disabled = " disabled" if count == 0 else ""
-    return (
-        f'<button class="{classes}" data-lane="{lane.value}" aria-pressed="false"{disabled}>'
-        f'<span class="count">{count}</span><span class="name">{escape(lane.title)}</span></button>'
+def _section(lane: Lane, groups: list[TriagedPR | Stack], rows: _RowContext) -> Section:
+    items = "".join(
+        _stack(group, rows) if isinstance(group, Stack) else _row(group, rows, _stacked_on_badge(group))
+        for group in groups
     )
-
-
-def _run_menu(controls: Controls) -> str:
-    agents = "".join(
-        f'<option value="{escape(name)}"{" selected" if name == controls.default_agent else ""}>{escape(name)}</option>'
-        for name in controls.agents
-    )
-    actions = "".join(
-        f'<button type="button" data-action="{escape(a.id)}">{escape(a.label)}{f"<small>{escape(a.description)}</small>" if a.description else ""}</button>'
-        for a in controls.actions
-    )
-    return f"""<div class="menu" id="run-menu" popover aria-label="Run an action">
-  <p class="menu-pr" id="run-menu-pr"></p>
-  <label class="menu-agent">Agent <select id="agent">{agents}</select></label>
-  {actions}
-  <div class="menu-new"><button type="button" id="new-action">New action…</button></div>
-</div>"""
-
-
-def _tips() -> str:
-    """The tip popover, and every tip in a template for app.js to pick from, in the order they're shown."""
-    tips = "".join(
-        f'<section data-id="{tip.value}" data-anchor="{escape(tip.anchor)}"><h3>{escape(tip.title)}</h3><p>{tip.body}</p></section>'
-        for tip in Tip
-    )
-    return f"""<div class="tip" id="tip" popover="manual" role="dialog" aria-labelledby="tip-title">
-  <h3 id="tip-title"></h3>
-  <p id="tip-body"></p>
-  <div class="tip-actions">
-    <button type="button" id="tip-off">Hide tips</button>
-    <button type="button" id="tip-next" class="primary">Next tip</button>
-  </div>
-</div>
-<template id="tips">{tips}</template>"""
+    return Section(id=lane.value, title=lane.title, summary=lane.summary, needs_you=lane.needs_you, rows=items, count=_row_count(groups))
 
 
 def _row_count(groups: list[TriagedPR | Stack]) -> int:
@@ -486,25 +296,6 @@ class _RowContext:
     runs: tuple[Run, ...]
     drafts: Mapping[str, PullDrafts]
     merges: Mapping[str, Merge]
-
-
-def _lane(lane: Lane, groups: list[TriagedPR | Stack], rows: _RowContext) -> str:
-    items = "".join(
-        _stack(group, rows) if isinstance(group, Stack) else _row(group, rows, _stacked_on_badge(group))
-        for group in groups
-    )
-    is_open = " open" if lane.needs_you else ""
-    return f"""
-    <details class="lane" data-lane="{lane.value}" id="lane-{lane.value}"{is_open}>
-      <summary>
-        <span class="dot" aria-hidden="true"></span>
-        <h2>{escape(lane.title)}</h2>
-        <span class="pill">{_row_count(groups)}</span>
-        <span class="hint">{escape(lane.summary)}</span>
-        <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
-      </summary>
-      <ul>{items}</ul>
-    </details>"""
 
 
 _ICON_STACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3M2 11l6 3 6-3"/></svg>'
@@ -590,7 +381,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             _run_badges(item, rows),
             _wait(item, item.wait, rows) if item.wait else "",
             extras,
-            *(_badge(b) for b in item.badges),
+            *(badge_tag(b) for b in item.badges),
         ]
     )
     run = (
@@ -670,10 +461,6 @@ def size_chip(item: TriagedPR) -> str:
     size, pr = item.size, item.pr
     tip = f"{size.title}: +{pr.additions} −{pr.deletions} lines"
     return f'<span class="size size-{size.value}" title="{escape(tip)}">{size.value}</span>'
-
-
-def plural(count: int, noun: str) -> str:
-    return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
 def _comments_text(item: TriagedPR) -> str:
@@ -840,16 +627,3 @@ def _comment(comment: PendingComment, review: str) -> str:
         f'<span class="sep">·</span>{time_tag(comment.created_at)}</span>'
         f'<span class="comment-body">{escape(body)}</span></a></li>'
     )
-
-
-def _badge(badge: Badge) -> str:
-    attrs = f'class="badge tone-{badge.tone.value}" title="{escape(badge.tip or badge.label)}"'
-    if badge.url:
-        return f'<a {attrs} href="{escape(badge.url)}" target="_blank" rel="noopener">{escape(badge.label)}</a>'
-    return f"<span {attrs}>{escape(badge.label)}</span>"
-
-
-def time_tag(value: datetime, extra_attr: str = "") -> str:
-    iso = value.isoformat()
-    attr = f" {extra_attr}" if extra_attr else ""
-    return f'<time class="rel" datetime="{iso}"{attr}>{value:%Y-%m-%d %H:%M}</time>'

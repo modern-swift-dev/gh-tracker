@@ -6,7 +6,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ghtracker.model import MergeState, PullRequest, StackedOn, parse_pull_request
-from ghtracker.render import Controls, render_page
+from ghtracker.render import render_page
+from ghtracker.render_list import Controls
 from ghtracker.stats import Goals, review_stats
 from ghtracker.tips import Tip
 from ghtracker.triage import (

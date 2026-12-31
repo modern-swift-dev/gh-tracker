@@ -19,7 +19,8 @@ from ghtracker.model import (
     parse_history,
     parse_teams,
 )
-from ghtracker.render import Controls, render_page
+from ghtracker.render import render_page
+from ghtracker.render_list import Controls
 from ghtracker.stats import Goals, Outcome, ReviewStats, Turnaround, p95, review_goals, review_stats, weekly_share, working_time
 
 ME = "me"

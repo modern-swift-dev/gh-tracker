@@ -28,6 +28,8 @@
   updateTimes();
   setInterval(updateTimes, 60 * 1000);
 
+  const ROW = "[data-ref]"; // Of whatever the view lists.
+
   // Filtering: free-text search combined with an optional lane picked from the tiles.
   const input = document.getElementById("q");
   const empty = document.getElementById("empty");
@@ -47,7 +49,7 @@
   // folded as its bottom ones are merged and new ones are put on top. Unfolding it forgets them all.
   const readFolded = () => { try { return new Set(JSON.parse(localStorage.getItem("ght-stacks-folded")) || []); } catch { return new Set(); } };
   let foldedRefs = readFolded();
-  const stackRefs = (stack) => [...stack.querySelectorAll(".pr")].map((row) => row.dataset.ref);
+  const stackRefs = (stack) => [...stack.querySelectorAll(ROW)].map((row) => row.dataset.ref);
   const isFolded = (stack) => stackRefs(stack).some((ref) => foldedRefs.has(ref));
   for (const stack of document.querySelectorAll(".stack")) {
     const details = stack.querySelector("details");
@@ -69,14 +71,15 @@
     for (const lane of lanes) {
       const laneMatches = !focusedLane || lane.dataset.lane === focusedLane;
       let found = 0; // How many rows the text shows, once the section is.
-      // Each item of a lane is a row or a stack of rows; a stack is shown whole when any of its rows matches.
+      // Each item of a lane is a row or a group of rows, such as a stack, shown whole when any of its rows matches.
       for (const group of lane.querySelectorAll(":scope > ul > li")) {
-        const rows = group.matches(".stack") ? [...group.querySelectorAll(".pr")] : [group];
+        const isGroup = !group.matches(ROW);
+        const rows = isGroup ? [...group.querySelectorAll(ROW)] : [group];
         const isFound = !term || rows.some(matches);
         const show = laneMatches && isFound;
         group.hidden = !show;
-        // A folded stack unfolds while the filter's text matches it, and folds again once it's cleared.
-        if (group.matches(".stack")) group.querySelector("details").open = (show && !!term) || !isFolded(group);
+        // A folded group unfolds while the filter's text matches it, and folds again once it's cleared.
+        if (isGroup) group.querySelector("details").open = (show && !!term) || !isFolded(group);
         if (isFound) found += rows.length;
       }
       const visible = laneMatches ? found : 0;
@@ -142,9 +145,9 @@
   // The statistics stay folded or unfolded across reloads.
   const stats = document.getElementById("stats");
   try {
-    if (localStorage.getItem("ght-stats") === "closed") stats.open = false;
+    if (stats && localStorage.getItem("ght-stats") === "closed") stats.open = false;
   } catch {}
-  stats.addEventListener("toggle", () => {
+  stats?.addEventListener("toggle", () => {
     try { localStorage.setItem("ght-stats", stats.open ? "open" : "closed"); } catch {}
   });
 
@@ -346,7 +349,7 @@
   const onRowButton = (selector, path, whenNotDone, confirmation) => {
     for (const button of document.querySelectorAll(selector)) {
       button.addEventListener("click", async () => {
-        const { url, ref } = button.closest(".pr").dataset;
+        const { url, ref } = button.closest(ROW).dataset;
         if (confirmation && !confirm(confirmation(button, ref))) return;
         button.disabled = true;
         try {
@@ -366,7 +369,7 @@
     button.addEventListener("click", async () => {
       button.disabled = true;
       try {
-        const { problem } = await ask(`${button.closest(".pr").dataset.review}/rerun`);
+        const { problem } = await ask(`${button.closest(ROW).dataset.review}/rerun`);
         reload(problem);
       } catch (error) {
         showChange(error, button);
@@ -464,7 +467,7 @@
   let opener = null;
   const isOpen = () => menu.matches(":popover-open");
   const place = () => {
-    document.getElementById("run-menu-pr").textContent = opener.closest(".pr").dataset.ref;
+    document.getElementById("run-menu-pr").textContent = opener.closest(ROW).dataset.ref;
     const rect = opener.getBoundingClientRect();
     const { offsetWidth: width, offsetHeight: height } = menu;
     const below = rect.bottom + 6;
@@ -511,7 +514,7 @@
   menu.addEventListener("click", async (event) => {
     const item = event.target.closest("[data-action]");
     if (!item || !opener) return;
-    const row = opener.closest(".pr");
+    const row = opener.closest(ROW);
     menu.hidePopover();
     // It can take minutes: getting the code, say.
     const starting = Object.assign(document.createElement("span"), { className: "badge agent-run tone-info", textContent: `${item.firstChild.textContent} starting…` });
