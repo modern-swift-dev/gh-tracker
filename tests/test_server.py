@@ -24,7 +24,7 @@ from ghtracker.github.command import FetchError, Gh
 from ghtracker.github.store import Snapshot, Store
 from ghtracker.git.clones import resolve_workdir
 from ghtracker.git.command import GitError
-from ghtracker.launch import render_prompt
+from ghtracker.launch import Subject, render_prompt
 from ghtracker.review_app import Reviews
 from ghtracker.runs import prune_runs, recent_runs, record_run
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
@@ -116,8 +116,8 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(load_actions(prompts), ((action,), ()))
             # What the header says is filled in is.
             item = triage(make_pr(), Role.AUTHOR, ME)
-            self.assertNotIn("{{", render_prompt(action.path.read_text(), item, Path("/w"), Path("/f")))
-            self.assertEqual(render_prompt(action.prompt, item, Path("/w"), Path("/f")), f"The pull request is {item.pr.url}, and you are in /w.\n")
+            self.assertNotIn("{{", render_prompt(action.path.read_text(), Subject.of_pull(item), Path("/w"), Path("/f")))
+            self.assertEqual(render_prompt(action.prompt, Subject.of_pull(item), Path("/w"), Path("/f")), f"The pull request is {item.pr.url}, and you are in /w.\n")
 
             action.path.write_text("Mine")
             for name in ("fix the ci now", "../..", " "):
@@ -135,13 +135,13 @@ class ConfigTests(unittest.TestCase):
 class LaunchTests(unittest.TestCase):
     def test_render_prompt_fills_placeholders(self) -> None:
         item = triage(make_pr(title="Add $(rm -rf) feature"), Role.AUTHOR, ME)
-        text = render_prompt("{{repo}}#{{number}} {{title}} on {{head_ref}} in {{workdir}} to {{findings}} {{unknown}}", item, Path("/w"), Path("/r/1.findings"))
+        text = render_prompt("{{repo}}#{{number}} {{title}} on {{head_ref}} in {{workdir}} to {{findings}} {{unknown}}", Subject.of_pull(item), Path("/w"), Path("/r/1.findings"))
         self.assertEqual(text, "acme/app#1 Add $(rm -rf) feature on feature in /w to /r/1.findings {{unknown}}")
 
     def test_placeholders_in_what_is_filled_in_stay(self) -> None:
         title = "Document {{workdir}}, {{findings}} and {{title}}"
         item = triage(make_pr(title=title), Role.AUTHOR, ME)
-        self.assertEqual(render_prompt("{{title}} in {{workdir}}", item, Path("/{{findings}}"), Path("/f")), f"{title} in /{{{{findings}}}}")
+        self.assertEqual(render_prompt("{{title}} in {{workdir}}", Subject.of_pull(item), Path("/{{findings}}"), Path("/f")), f"{title} in /{{{{findings}}}}")
 
     def test_workdir_falls_back_to_a_clone_with_another_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -125,6 +125,16 @@ class Clones:
             raise GitError(problem or f"GitHub did not send #{pull.number}.")
         return Tips(head, base, problem)
 
+    def default_head(self, clone: Clone) -> str:
+        """The latest commit of the default branch, which is the remote's HEAD: fetched now. Raises GitError."""
+        ref = f"{REFS}/default/head"  # Two parts, as prefetch expects, which drops it.
+        with self.fetching(clone.repo):
+            self._remember(clone.repo)
+            if clone.is_own:
+                os.utime(clone.path / "HEAD")  # Dates its last use, as it may have no pull request: see forget_others.
+            _fetch(clone, [f"+HEAD:{ref}"])
+            return git(clone, "rev-parse", "--verify", ref).decode().strip()
+
     def pull_at(self, clone: Clone, pull: PullRef, commit: str) -> Tips:
         """The pull request as it was at one of its commits, or as it is when GitHub no longer has that one. Raises
         GitError."""

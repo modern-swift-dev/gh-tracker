@@ -7,6 +7,7 @@ import re
 import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest import mock
 
 from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse
 from ghtracker.github.store import Download
@@ -241,7 +242,7 @@ class IssuePageTests(IssueCase):
         self.assertIn(">ready-for-human</span>", row)
         self.assertIn('title="Work 34" href="/review/acme/app/34">#34 will close it</a>', row)
         self.assertIn('title="acme/lib#12 Work 12" href="/issue/acme/lib/12">Blocked by acme/lib#12</a>', row)
-        for absent in ("merge-button", 'class="size', "snooze", 'class="action run"', "status-pending"):
+        for absent in ("merge-button", 'class="size', "snooze", "status-pending"):
             self.assertNotIn(absent, row)
 
     def test_the_repositories_menu_narrows_it(self) -> None:
@@ -590,3 +591,64 @@ class OneIssueTests(IssueCase):
                 for state, address, name in re.findall(r'aria-label="([^"]+)".*?<a href="([^"]+)">(.*?)</a></li>', items)
             ]
         return found
+
+
+class IssueActionTests(IssueCase):
+    def prompt(self, name: str, text: str) -> None:
+        (self.tmp / "prompts" / f"{name}.md").write_text(text)
+
+    def menu(self, address: str) -> list[str]:
+        """The actions that the page's Run menu has."""
+        status, page = self.get(address)
+        self.assertEqual(status, 200, page)
+        return re.findall(r'data-action="([^"]+)"', page)
+
+    def test_each_view_has_the_actions_for_what_it_lists(self) -> None:
+        self.prompt("fix", "---\nfor: issue\n---\nFix {{url}}")
+        self.prompt("babysit", '---\nfor: "pull request"\n---\nBabysit {{url}}')
+        self.add_issue(1)
+        self.add_issue_page(1)
+        self.refresh()
+        self.assertEqual(self.menu("/?view=issues"), ["fix"])
+        self.assertEqual(self.menu("/issue/acme/app/1"), ["fix"])
+        for address in ("/", "/?view=reviews"):
+            self.assertEqual(self.menu(address), ["babysit", "review-pr"])  # One without `for:` is for pull requests.
+
+    def test_a_file_for_something_else_is_left_out_and_says_why(self) -> None:
+        self.prompt("typo", "---\nfor: issues\n---\nFix it")
+        self.prompt("empty", "---\nfor:\n---\nFix it")
+        self.add_issue(1)
+        self.add_issue_page(1)
+        self.refresh()
+        for address in ("/", "/?view=issues", "/issue/acme/app/1"):
+            with self.subTest(address):
+                page = self.get(address)[1]
+                for name, said in (("typo", "issues"), ("empty", "")):
+                    self.assertIn(f"{self.tmp / 'prompts' / name}.md can’t be read. Its “for:” line says “{said}”: write “for: issue” or “for: pull request”.", page)
+                    self.assertNotIn(f'data-action="{name}"', page)
+
+    def test_a_new_action_from_an_issue_is_for_issues(self) -> None:
+        self.refresh()
+        with mock.patch("ghtracker.server.open_in_editor"):
+            status, answer = self.post("/new-action", {"name": "Fix it", "for": "issue"})
+        self.assertEqual((status, answer["id"]), (200, "fix-it"))
+        self.assertEqual((self.tmp / "prompts" / "fix-it.md").read_text(), """---
+name: Fix it
+description:
+for: issue
+# Write the prompt under this header, which agents don't get. These are filled in:
+# {{url}} {{repo}} {{number}} {{title}} {{lane}} {{workdir}}
+---
+
+The issue is {{url}}, and you are in {{workdir}}.
+""")
+        self.assertEqual(self.menu("/?view=issues"), ["fix-it"])
+        self.assertEqual(self.menu("/"), ["review-pr"])
+
+    def test_a_new_action_from_a_pull_request_is_for_pull_requests(self) -> None:
+        self.refresh()
+        with mock.patch("ghtracker.server.open_in_editor"):
+            self.assertEqual(self.post("/new-action", {"name": "Fix it", "for": "pull request"})[0], 200)
+        self.assertNotIn("for:", (self.tmp / "prompts" / "fix-it.md").read_text())
+        self.assertEqual(self.menu("/"), ["fix-it", "review-pr"])
+        self.assertEqual(self.post("/new-action", {"name": "Other", "for": "nothing"})[0], 400)

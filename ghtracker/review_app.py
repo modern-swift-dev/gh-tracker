@@ -123,10 +123,6 @@ class Reviews:
         """Where an agent works on it. Raises GitError."""
         return self._worktrees.workdir(item.pr.repo, _pull_ref(item))
 
-    def discard_workdir(self, workdir: Path) -> None:
-        """When no agent started there. Your clones are left alone."""
-        self._worktrees.discard(workdir)
-
     def page(self, key: PullKey, token: str) -> str:
         """The page without its diff, which it asks for next: it shows at once. Its description is as last read."""
         item, cached = self._known(key)

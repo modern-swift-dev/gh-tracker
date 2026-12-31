@@ -6,7 +6,22 @@ from datetime import datetime
 from html import escape
 
 from .issues import Issue, IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues
-from .render_list import Controls, Listing, Section, badge_tag, comment_item, comments_panel, comments_toggle, label_tags, plural, render_list, time_tag
+from .render_list import (
+    Controls,
+    Listing,
+    Section,
+    badge_tag,
+    comment_item,
+    comments_panel,
+    comments_toggle,
+    label_tags,
+    plural,
+    render_list,
+    run_badges,
+    run_button,
+    time_tag,
+)
+from .runs import Run
 from .triage import PendingComment, issue_path
 
 _ICON_ISSUE = '<span class="status status-issue" role="img" aria-label="Open issue" title="Open issue"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><circle class="mark" cx="8" cy="8" r="1.8"/></svg></span>'
@@ -37,7 +52,7 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
 def _section(section: IssueSection, issues: list[TriagedIssue], controls: Controls) -> Section:
     show_repo = len(controls.selected_repos) != 1  # With one repository picked, every row would repeat it.
     rows = "".join(
-        _group(entry, section, show_repo, controls.selected_repos) if isinstance(entry, SubIssueGroup) else _row(entry, show_repo)
+        _group(entry, section, show_repo, controls) if isinstance(entry, SubIssueGroup) else _row(entry, show_repo, controls.runs)
         for entry in group_sub_issues(issues)
     )
     return Section(id=section.value, title=section.title, summary=section.summary, needs_you=section.needs_you, is_open=section.is_open, rows=rows, count=len(issues))
@@ -59,14 +74,14 @@ def _comment(comment: PendingComment, issue: Issue) -> str:
     return comment_item(comment, f"{issue_path(issue.repo, issue.number)}{''.join(comment.url.partition('#')[1:])}", "Read it here", where)
 
 
-def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, selected_repos: frozenset[str]) -> str:
+def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, controls: Controls) -> str:
     """The parent's title and progress, then its sub-issues of this section. app.js folds them, under Blocked from the start."""
     parent = group.parent
     name = f"{parent.repo}#{parent.number}"
     # A number alone would read as one of the picked repository.
-    ref = f"#{parent.number}" if not show_repo and parent.repo in selected_repos else name
+    ref = f"#{parent.number}" if not show_repo and parent.repo in controls.selected_repos else name
     folds = section is IssueSection.BLOCKED
-    rows = "".join(_row(item, show_repo) for item in group.issues)
+    rows = "".join(_row(item, show_repo, controls.runs) for item in group.issues)
     return f"""
         <li class="family{" folds" if folds else ""}" data-parent="{escape(name)}" data-search="{escape(parent.title.lower())}"><details{"" if folds else " open"}>
           <summary class="family-head">
@@ -80,20 +95,21 @@ def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, selecte
         </details></li>"""
 
 
-def _row(item: TriagedIssue, show_repo: bool) -> str:
+def _row(item: TriagedIssue, show_repo: bool, runs: tuple[Run, ...]) -> str:
     """Line 1: title. Line 2: id (with its repository if `show_repo`), author, last update. Line 3: comments that wait for
-    you, labels and badges."""
+    you, labels, agents and badges."""
     issue = item.issue
     name = f"{issue.repo}#{issue.number}"
     search_text = " ".join([issue.title, name, f"@{issue.author_login}", *(label.name for label in issue.labels)])
     toggle, panel = _waiting(item, escape(f"issue-{issue.repo}-{issue.number}"))
-    line3 = toggle + label_tags(issue.labels) + "".join(map(badge_tag, item.badges))
+    line3 = toggle + label_tags(issue.labels) + run_badges(issue.url, runs) + "".join(map(badge_tag, item.badges))
     return f"""
         <li class="issue" data-search="{escape(search_text.lower())}" data-url="{escape(issue.url)}" data-ref="{escape(name)}">
           {_ICON_ISSUE}
           <div class="main">
             <div class="line1"><a class="title" href="{escape(issue_path(issue.repo, issue.number))}" title="Read it here">{escape(issue.title)}</a></div>
             <div class="line2"><a class="ref" href="{escape(issue.url)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub">{escape(name if show_repo else f"#{issue.number}")}</a><span class="sep">·</span><span class="author">@{escape(issue.author_login)}</span><span class="sep">·</span><span>updated {time_tag(issue.updated_at)}</span></div>
-            {f'<div class="line3">{line3}</div>' if line3 else ""}
-          </div>{panel}
+            <div class="line3">{line3}</div>
+          </div>
+          <div class="actions">{run_button(issue.number)}</div>{panel}
         </li>"""

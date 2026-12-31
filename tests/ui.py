@@ -7,7 +7,9 @@ import itertools
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 import threading
 import time
 import zlib
@@ -1042,6 +1044,91 @@ class OneIssueTests(UiCase):
             page.get_by_role("link", name="the wiki").click()
         self.assertEqual(opened.value.url, "https://github.com/acme/app/wiki")
         self.assertIn("/issue/acme/app/7", page.url)
+
+
+class IssueAgentTests(UiCase):
+    """Agents started from an issue's row and its page, in your clone."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.config = replace(self.config, agents=(Agent("claude", "true"),))
+        self.serve()
+        (self.tmp / "prompts" / "fix.md").write_text("---\nname: Fix it\nfor: issue\n---\nFix {{url}}")
+        self.add_issue(7, title="Broken")  # Without labels: its row has no third line until an agent does.
+        self.add_issue_page(7, title="Broken")
+        self.refresh()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def open_watched(self, address: str) -> Page:
+        """Keeps what goes wrong there, such as what the content security policy refuses."""
+        context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}")
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.on("dialog", lambda dialog: dialog.accept("Tidy up"))  # What “New action…” asks.
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.on("console", lambda message: self.errors.append(message.text) if message.type == "error" and not re.search("status of 40[03]", message.text) else None)
+        page.clock.install()
+        page.goto(address)
+        return page
+
+    def run_menu(self, page: Page) -> list[str]:
+        page.locator(".run").click()
+        expect(page.locator("#run-menu-pr")).to_have_text("acme/app#7")
+        return page.locator("#run-menu [data-action]").all_inner_texts()
+
+    def test_it_starts_from_the_row_and_from_the_page(self) -> None:
+        def running() -> None:
+            """An agent on the issue, without a terminal."""
+            script = self.build / "runs" / "fix.command"
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text("#!/bin/zsh\nread\n")
+            script.chmod(0o755)
+            record_run(script, "https://github.com/acme/app/issues/7", "Fix it", "claude", datetime.now(UTC), self.clone)
+            process = subprocess.Popen([str(script)], stdin=subprocess.PIPE)
+            self.addCleanup(process.communicate, b"\n")
+
+        for address in ("/?view=issues", "/issue/acme/app/7"):
+            with self.subTest(address):
+                shutil.rmtree(self.build / "runs", ignore_errors=True)
+                page = self.open_watched(address)
+                may_start = threading.Event()
+                self.addCleanup(may_start.set)
+
+                def launch(*_: object, may_start: threading.Event = may_start) -> None:
+                    may_start.wait(20)
+                    running()
+
+                with mock.patch("ghtracker.server.launch", launch):
+                    self.assertEqual(self.run_menu(page), ["Fix it"])
+                    page.get_by_role("button", name="Fix it").click()
+                    expect(page.locator(".agent-run")).to_have_text("Fix it starting…")
+                    expect(page.locator(".agent-run")).to_be_visible()
+                    may_start.set()
+                    expect(page.locator("#toast")).to_contain_text("Fix it: started claude on #7 in ")
+                self.mark(page)
+                page.clock.run_for(7_000)
+                expect(page.locator(".agent-run")).to_contain_text("Fix it running")
+                # The list reloads to show it; the issue's page doesn't.
+                self.assertEqual(page.evaluate("'isSame' in document.body.dataset"), address.startswith("/issue/"))
+
+    def test_why_it_did_not_start_is_said(self) -> None:
+        page = self.open_watched("/issue/acme/app/7")
+        with mock.patch("ghtracker.server.launch", side_effect=LaunchError("No app for it")):
+            self.run_menu(page)
+            page.get_by_role("button", name="Fix it").click()
+            expect(page.locator("#toast")).to_have_text("No app for it")
+        expect(page.locator(".agent-run")).to_have_count(0)
+
+    def test_a_new_action_from_the_page_is_for_issues_also_after_a_restart(self) -> None:
+        page = self.open_watched("/issue/acme/app/7")
+        self.restart()  # The page has the old token.
+        with mock.patch("ghtracker.server.open_in_editor"):
+            self.run_menu(page)
+            page.locator("#new-action").click()
+            expect(page.locator("#toast")).to_contain_text("Created ")
+        self.assertIn("\nfor: issue\n", (self.tmp / "prompts" / "tidy-up.md").read_text())
+        self.assertEqual(self.run_menu(page), ["Fix it", "Tidy up"])
 
 
 class FilterTests(UiCase, MergeCase):

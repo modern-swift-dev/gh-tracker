@@ -387,6 +387,115 @@ class WorkdirTests(WorktreeCase):
         self.assertEqual(list(self.own.parent.iterdir()), [self.own])
 
 
+class IssueLaunchTests(WorktreeCase):
+    """An agent on an issue, #7, which is on the list."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.tmp / "prompts" / "fix.md").write_text(
+            "---\nfor: issue\n---\nFix {{url}}, {{repo}} #{{number}} “{{title}}” ({{lane}}) in {{workdir}}. {{head_ref}} {{base_ref}} {{findings}}\n"
+        )
+        self.add_issue(7, "ready-for-human", title="It $(breaks)")
+        self.refresh()
+
+    def launch_on(self, number: int = 7, action: str = "fix") -> tuple[int, dict[str, Any]]:
+        return self.post("/launch", {"url": f"https://github.com/acme/app/issues/{number}", "action": action, "agent": "claude"})
+
+    def started(self, number: int = 7) -> tuple[Path, str]:
+        """Launches an agent. Returns where, and its prompt."""
+        status, answer = self.launch_on(number)
+        self.assertEqual(status, 200, answer)
+        folder = Path(answer["message"].removeprefix(f"fix: started claude on #{number} in "))
+        return folder, self.scripts[-1].with_suffix(".md").read_text()
+
+    def refused(self, number: int = 7) -> str:
+        """Tries to launch an agent, which leaves nothing. Returns why it wasn't."""
+        status, answer = self.launch_on(number)
+        self.assertEqual(status, 400, answer)
+        self.assertEqual((self.folders, self.scripts), ([], []))
+        return str(answer["error"])
+
+    def test_it_starts_in_your_clone_as_it_is(self) -> None:
+        (self.tmp / "elsewhere").rename(self.clone)
+        (self.clone / "README.md").write_text("Mine\n")
+        self.origin.commit({"app.py": "new\n"})
+        folder, prompt = self.started()
+        self.assertEqual(folder, self.clone)
+        self.assertEqual(prompt, f"Fix https://github.com/acme/app/issues/7, acme/app #7 “It $(breaks)” (Ready for you) in {self.clone}. {{{{head_ref}}}} {{{{base_ref}}}} {{{{findings}}}}\n")
+        self.assertEqual((self.clone / "README.md").read_text(), "Mine\n")
+        self.assertFalse((self.clone / "app.py").exists())
+        self.assertEqual(self.folders, [])
+
+    def test_without_a_clone_it_starts_on_the_latest_commit_of_the_default_branch(self) -> None:
+        self.origin.git("branch", "-m", "trunk")  # Its default one, whatever its name.
+        folder, prompt = self.started()
+        self.assertEqual(self.folders, [folder])
+        self.assertIn(f"(Ready for you) in {folder}.", prompt)
+        self.assertEqual(git(folder, "rev-parse", "HEAD"), self.origin.head)
+        self.assertEqual((folder / "README.md").read_text(), "Hello\n")
+        self.assertEqual(git(folder, "status", "--porcelain"), "")
+
+        pushed = self.origin.commit({"app.py": "new\n"})
+        newer, _ = self.started()
+        self.assertNotEqual(newer, folder)
+        self.assertEqual(git(newer, "rev-parse", "HEAD"), pushed)
+        self.assertEqual((newer / "app.py").read_text(), "new\n")
+
+    def test_its_folder_leaves_like_one_of_a_pull_request(self) -> None:
+        folder, _ = self.started()
+        self.age(folder)
+        (folder / "new.py").write_text("x\n")
+        self.open(self.origin.commit_aside({"app.py": "other\n"}))
+        self.assertTrue(folder.exists())
+        (folder / "new.py").unlink()
+        self.refresh()
+        self.assertFalse(folder.exists())
+        self.assertEqual(len(git(self.own, "worktree", "list").splitlines()), 1)
+
+    def test_nothing_is_left_when_it_cannot_be_started(self) -> None:
+        self.opened = subprocess.CompletedProcess([], 1, "", "No app for it")
+        self.assertEqual(self.launch_on(), (400, {"error": "Could not open a terminal: No app for it"}))
+        self.assertEqual((self.folders, list((self.build / "runs").iterdir())), ([], []))
+        self.assertEqual(len(git(self.own, "worktree", "list").splitlines()), 1)
+
+        self.scripts.clear()
+        self.origin.path.rename(self.tmp / "gone")
+        self.assertIn("The default branch’s latest commit can’t be fetched.", self.refused())
+
+    def test_one_that_is_not_on_the_list_is_read_from_github(self) -> None:
+        self.add_issue_page(8, title="Closed one", state="CLOSED")
+        _, prompt = self.started(8)
+        self.assertIn("Fix https://github.com/acme/app/issues/8, acme/app #8 “Closed one” (Not on your list)", prompt)
+
+    def test_what_is_not_an_issue(self) -> None:
+        self.github.issue_pages[("acme/app", 8)] = {"__typename": "PullRequest", "number": 8, "repository": {"nameWithOwner": "acme/app"}}
+        self.assertEqual(self.refused(8), "acme/app#8 is a pull request, not an issue.")
+        self.assertIn("Could not resolve to an issue", self.refused(9))
+
+    def test_each_kind_has_its_own_actions(self) -> None:
+        self.assertEqual(self.launch_on(action="review-pr"), (400, {"error": "“Review PR” isn’t an action for issues."}))
+        self.open(self.origin.commit_aside({"app.py": "new\n"}))
+        status, answer = self.post("/launch", {"url": "https://github.com/acme/app/pull/1", "action": "fix", "agent": "claude"})
+        self.assertEqual((status, answer), (400, {"error": "“fix” isn’t an action for pull requests."}))
+        self.assertEqual((self.folders, self.scripts), ([], []))
+
+    def test_the_issue_says_which_agents_run_on_it(self) -> None:
+        self.add_issue_page(7)
+        self.assertNotIn("agent-run", self.get("/?view=issues")[1].split("<main>")[1].split("</main>")[0])
+        self.started()
+        self.scripts[0].write_text("#!/bin/zsh\nread\n")
+        agent = subprocess.Popen([str(self.scripts[0])], stdin=subprocess.PIPE)
+        try:
+            for address in ("/?view=issues", "/issue/acme/app/7"):
+                with self.subTest(address):
+                    self.assertRegex(self.get(address)[1], r'title="claude, in a terminal window">fix running · started <time')
+        finally:
+            agent.communicate(b"\n")
+        for address in ("/?view=issues", "/issue/acme/app/7"):
+            with self.subTest(address):
+                self.assertRegex(self.get(address)[1], r'title="claude, in a terminal window">fix ended · started <time')
+
+
 class SubmoduleTests(WorktreeCase):
     def setUp(self) -> None:
         super().setUp()
@@ -430,6 +539,14 @@ class SubmoduleTests(WorktreeCase):
         git(deep, "push", "-q", "origin", "fix")
         self.refresh()
         self.assertFalse(folder.exists())
+
+    def test_an_issues_folder_has_those_of_the_default_branch(self) -> None:
+        (self.tmp / "prompts" / "fix.md").write_text("---\nfor: issue\n---\nFix it")
+        self.add_issue_page(7)
+        status, answer = self.post("/launch", {"url": "https://github.com/acme/app/issues/7", "action": "fix", "agent": "claude"})
+        self.assertEqual(status, 200, answer)
+        (folder,) = self.folders
+        self.assertEqual((folder / "libs/library/deep/deep.txt").read_text(), "deep\n")
 
     def test_the_address_is_the_base_branchs(self) -> None:
         self.origin.git("switch", "-qc", "feature")

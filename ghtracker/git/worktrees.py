@@ -42,13 +42,31 @@ class Worktrees:
         tips = self._clones.pull_now(clone, pull)
         if tips.problem:
             raise GitError(f"Its latest commits can’t be fetched. {tips.problem}")
-        self._dir.mkdir(parents=True, exist_ok=True)
-        path = Path(tempfile.mkdtemp(prefix=f"{repo.split('/')[1]}-{pull.number}-", dir=self._dir))
+        return self._add(clone, pull.number, tips.head, merge_base(clone, tips.head, tips.base))
+
+    def default_workdir(self, repo: str, number: int) -> Path:
+        """Where an agent works on an issue: your clone, or else a new worktree of gh-tracker's own, on the latest commit
+        of the default branch and with all its files. Raises GitError when it can't have one of them."""
+        yours = resolve_workdir(self._workdir_template, repo)
+        if yours is not None:
+            return yours
+        clone = self._clones.find_or_make(repo)
         try:
-            with self._clones.fetching(repo):
+            head = self._clones.default_head(clone)
+        except GitError as error:
+            raise GitError(f"The default branch’s latest commit can’t be fetched. {error}") from error
+        return self._add(clone, number, head, base=head)
+
+    def _add(self, clone: Clone, number: int, head: str, base: str) -> Path:
+        """A new worktree of gh-tracker's clone on `head`, named after what it is for. `base` says where submodules and
+        Git LFS files come from. Raises GitError, and leaves nothing then."""
+        self._dir.mkdir(parents=True, exist_ok=True)
+        path = Path(tempfile.mkdtemp(prefix=f"{clone.repo.split('/')[1]}-{number}-", dir=self._dir))
+        try:
+            with self._clones.fetching(clone.repo):
                 git(clone, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")  # As in any clone: agents count on it.
-                git(clone, "worktree", "add", "--quiet", "--detach", "--no-checkout", str(path), tips.head)
-            self._check_out(replace(clone, path=path, is_own=False), tips.head, merge_base(clone, tips.head, tips.base), github_url(repo))
+                git(clone, "worktree", "add", "--quiet", "--detach", "--no-checkout", str(path), head)
+            self._check_out(replace(clone, path=path, is_own=False), head, base, github_url(clone.repo))
         except BaseException:  # Also when the server stops.
             try:
                 call(clone, "worktree", "remove", "--force", str(path))

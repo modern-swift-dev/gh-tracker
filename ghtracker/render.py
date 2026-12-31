@@ -10,7 +10,23 @@ from html import escape
 from urllib.parse import urlsplit
 
 from .drafts import PullDrafts
-from .render_list import CHEVRON, ICON_COMMENT, Controls, Listing, Section, badge_tag, comment_item, comments_panel, comments_toggle, label_tags, plural, render_list, time_tag
+from .render_list import (
+    CHEVRON,
+    ICON_COMMENT,
+    Controls,
+    Listing,
+    Section,
+    badge_tag,
+    comment_item,
+    comments_panel,
+    comments_toggle,
+    label_tags,
+    plural,
+    render_list,
+    run_badges,
+    run_button,
+    time_tag,
+)
 from .render_merge import merge_button, move_button
 from .runs import Run
 from .snooze import Snoozed
@@ -375,15 +391,11 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             label_tags(pr.labels),
             _checks_toggle(item, panel_id) + rerun_button(item) if mine else "",
             _ask_again(item),
-            _run_badges(item, rows),
+            run_badges(pr.url, rows.runs),
             _wait(item, item.wait, rows) if item.wait else "",
             extras,
             *(badge_tag(b) for b in item.badges),
         ]
-    )
-    run = (
-        f'<button class="action run" type="button" title="Run an action on #{pr.number}">'
-        '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>Run</button>'
     )
     return f"""
         <li class="pr" data-search="{escape(search_text.lower())}" data-url="{escape(pr.url)}" data-ref="{escape(f"{pr.repo}#{pr.number}")}" data-review="{escape(review_path(pr.repo, pr.number))}">
@@ -393,7 +405,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             <div class="line2"><a class="ref" href="{escape(pr.url)}" target="_blank" rel="noopener" title="Open {escape(pr.repo)}#{pr.number} on GitHub">{escape(ref)}</a>{size_chip(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
-          <div class="actions">{merge_button(rows.merges.get(pr.url), "action")}{move_button(item, "action")}{_snooze(item)}{run}</div>{_panels(item, panel_id)}
+          <div class="actions">{merge_button(rows.merges.get(pr.url), "action")}{move_button(item, "action")}{_snooze(item)}{run_button(pr.number)}</div>{_panels(item, panel_id)}
         </li>"""
 
 
@@ -417,17 +429,6 @@ def _ask_again(item: TriagedPR) -> str:
     names = ", ".join(f"@{login}" for login in item.ask_again)
     tip = f"You pushed commits since {names} requested changes. Requests another review on GitHub"
     return f'<button type="button" class="toggle ask-again" data-shown="{escape(json.dumps(item.ask_again))}" title="{escape(tip)}">{_ICON_AGAIN}Ask {escape(names)} to review again</button>'
-
-
-def _run_badges(item: TriagedPR, rows: _RowContext) -> str:
-    """Every agent still running on the pull request, or failing that the last one that ended."""
-    runs = [run for run in rows.runs if run.url == item.pr.url]
-    shown = [run for run in runs if run.is_running] or runs[-1:]
-    return "".join(
-        f'<span class="badge agent-run tone-{(Tone.INFO if run.is_running else Tone.NEUTRAL).value}" title="{escape(run.agent)}, in a terminal window">'
-        f'{escape(run.action)} {"running" if run.is_running else "ended"} · started {time_tag(run.started_at)}</span>'
-        for run in shown
-    )
 
 
 def _wait(item: TriagedPR, wait: Wait, rows: _RowContext) -> str:

@@ -247,18 +247,7 @@
   }
 
   const toast = document.getElementById("toast");
-  let toastTimer;
-  const hideToast = () => {
-    if (document.visibilityState === "visible") toast.hidden = true;
-    else document.addEventListener("visibilitychange", () => (toastTimer = setTimeout(hideToast, 6000)), { once: true }); // You haven't seen it.
-  };
-  const notify = (text, isError = false) => {
-    toast.textContent = text;
-    toast.classList.toggle("is-error", isError);
-    toast.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(hideToast, isError ? 12000 : 6000);
-  };
+  const { notify } = runs; // From run.js.
 
   try {
     const notice = sessionStorage.getItem("ght-notice");
@@ -474,80 +463,6 @@
   addEventListener("scroll", () => current || showTip(false), { passive: true });
   showTip(seen.size === 0); // The first visit starts at the first tip.
 
-  // One shared "Run" menu, placed under whichever row's button opened it.
-  const menu = document.getElementById("run-menu");
-  const agent = document.getElementById("agent");
-  try {
-    const saved = localStorage.getItem("ght-agent");
-    if ([...agent.options].some((o) => o.value === saved)) agent.value = saved;
-  } catch {}
-  agent.addEventListener("change", () => {
-    try { localStorage.setItem("ght-agent", agent.value); } catch {}
-  });
-
-  let opener = null;
-  const isOpen = () => menu.matches(":popover-open");
-  const place = () => {
-    document.getElementById("run-menu-pr").textContent = opener.closest(ROW).dataset.ref;
-    const rect = opener.getBoundingClientRect();
-    const { offsetWidth: width, offsetHeight: height } = menu;
-    const below = rect.bottom + 6;
-    menu.style.top = `${Math.max(8, below + height > innerHeight ? rect.top - 6 - height : below)}px`;
-    menu.style.left = `${Math.max(8, Math.min(rect.right - width, innerWidth - width - 8))}px`;
-    menu.querySelector("button").focus();
-  };
-  for (const button of document.querySelectorAll(".run")) {
-    button.setAttribute("popovertarget", "run-menu");
-    button.addEventListener("click", (event) => {
-      const switching = isOpen() && opener !== button;
-      opener = button;
-      if (switching) {
-        event.preventDefault(); // Keep the menu open and move it, instead of closing it.
-        place();
-      }
-    });
-  }
-  menu.addEventListener("toggle", (event) => {
-    if (event.newState === "open") place();
-  });
-  const close = () => isOpen() && menu.hidePopover();
-  addEventListener("scroll", close, { passive: true });
-  addEventListener("resize", close);
-
-  const newAction = document.getElementById("new-action");
-  newAction.addEventListener("click", async () => {
-    menu.hidePopover();
-    const name = prompt("Name of the new action:")?.trim();
-    if (!name) return;
-    try {
-      const { id, label, message } = await server.change("/new-action", { name });
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.action = id;
-      button.textContent = label;
-      newAction.parentElement.before(button);
-      notify(message);
-    } catch (error) {
-      notify(error.message, true);
-    }
-  });
-
-  menu.addEventListener("click", async (event) => {
-    const item = event.target.closest("[data-action]");
-    if (!item || !opener) return;
-    const row = opener.closest(ROW);
-    menu.hidePopover();
-    // It can take minutes: getting the code, say.
-    const starting = Object.assign(document.createElement("span"), { className: "badge agent-run tone-info", textContent: `${item.firstChild.textContent} starting…` });
-    row.querySelector(".line3").append(starting);
-    try {
-      const { message } = await ask("/launch", { action: item.dataset.action, agent: agent.value, url: row.dataset.url });
-      notify(message);
-      setTimeout(check, 6000); // Shows it running on its row, once the message is gone.
-    } catch (error) {
-      notify(error.message, true);
-    } finally {
-      starting.remove();
-    }
-  });
+  // Once it started, it shows running on its row when the message is gone.
+  runs.setUp({ buttons: document.querySelectorAll(".run"), ask, started: () => setTimeout(check, 6000) });
 })();

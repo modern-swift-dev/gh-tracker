@@ -1,4 +1,4 @@
-// The one way that pages send requests to gh-tracker, on the list and in a review. Only highlight-worker.js reads a file
+// The one way that pages send requests to gh-tracker: the list, a review and an issue's page. Only highlight-worker.js reads a file
 // by itself: it isn't in a page.
 const server = (() => {
   const SILENT = "gh-tracker doesn’t answer. Is it still running?";

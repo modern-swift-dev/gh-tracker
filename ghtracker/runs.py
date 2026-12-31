@@ -18,7 +18,7 @@ _SHOWN = timedelta(days=1)  # How long the page shows that a run ended.
 @dataclass(frozen=True)
 class Run:
     id: str  # The name of its files, without extension.
-    url: str  # Of its pull request.
+    url: str  # Of its pull request or issue.
     action: str  # The action's label.
     agent: str
     started_at: datetime
@@ -46,7 +46,7 @@ def recent_runs(runs_dir: Path, now: datetime) -> tuple[Run, ...]:
 
 
 def runs_on(runs_dir: Path, url: str) -> tuple[Run, ...]:
-    """Every run on that pull request whose files are still there, oldest first."""
+    """Every run on that pull request or issue whose files are still there, oldest first."""
     return tuple(run for run in _all_runs(runs_dir) if run.url == url)
 
 

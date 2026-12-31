@@ -8,24 +8,43 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape
 
+from .config import Action, Target
 from .github.issue import IssueDetails, IssueLink
 from .issues import ClosingPull, LinkedIssue
 from .model import Label, PullRequestState
 from .render_conversation import conversation, description, login
-from .render_list import plural, time_tag
+from .render_list import plural, run_badges, run_button, run_menu, time_tag
+from .runs import Run
 from .triage import issue_path, review_path
+from .unreadable import Unreadable
 
 
-def render_issue_page(issue: IssueDetails, is_listed: bool | None) -> str:
+@dataclass(frozen=True)
+class AgentControls:
+    """What an issue's page needs to start agents, and to say which run."""
+
+    token: str
+    actions: tuple[Action, ...]
+    unreadable: tuple[Unreadable, ...]  # Prompts left out.
+    agents: tuple[str, ...]
+    default_agent: str
+    runs: tuple[Run, ...]  # Running, or started lately, on anything, oldest first.
+
+
+def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: AgentControls) -> str:
     """`is_listed` is None until your issues were fetched."""
     name = f"{issue.repo}#{issue.number}"
     state = "open" if issue.is_open else "closed"
     header = f"""<div class="heading">
     <h1><span>{escape(issue.title)}</span></h1>
     <p class="line2"><span class="state state-{state}">{state.title()}</span><span class="ref">{escape(name)}</span><span class="author">@{escape(login(issue.author))}</span><span>opened {time_tag(issue.created_at)}</span><span>updated {time_tag(issue.updated_at)}</span></p>
+    <div class="line3" id="runs">{run_badges(issue.url, controls.runs)}</div>
   </div>
+  {run_button(issue.number)}
   <a class="on-github" href="{escape(issue.url)}" target="_blank" rel="noopener">On GitHub ↗</a>"""
     note = '<p class="unlisted">This issue isn’t on your list.</p>' if is_listed is False else ""
+    if controls.unreadable:
+        note = f'<p class="error" role="alert"><strong>Some files are left out.</strong> {escape(" ".join(map(str, controls.unreadable)))}</p>{note}'
     older = ""
     if issue.older_comments:
         unread = f"{plural(issue.older_comments, 'older comment')} {'isn’t' if issue.older_comments == 1 else 'aren’t'} shown"
@@ -47,8 +66,13 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None) -> str:
     <section><h2>Assignees</h2>{f'<p class="tags">{assignees}</p>' if assignees else '<p class="none">Nobody is assigned.</p>'}</section>
     {links}
   </aside>
-</div>"""
-    return _page(f"{issue.title} · {name}", header, body)
+</div>
+{run_menu(Target.ISSUE, controls.actions, controls.agents, controls.default_agent)}
+<div class="toast" id="toast" role="status" hidden></div>"""
+    return _page(
+        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "issue.js"),
+        head=f'\n<meta name="ght-token" content="{escape(controls.token)}">', header_attrs=f' data-url="{escape(issue.url)}" data-ref="{escape(name)}"',
+    )
 
 
 def render_issue_problem(repo: str, number: int, reason: str) -> str:
@@ -63,23 +87,23 @@ def render_issue_problem(repo: str, number: int, reason: str) -> str:
     return _page(f"{repo}#{number}", header, body)
 
 
-def _page(title: str, header: str, body: str) -> str:
+def _page(title: str, header: str, body: str, scripts: tuple[str, ...] = ("reading.js", "issue.js"), head: str = "", header_attrs: str = "") -> str:
+    """`head` and `header_attrs` are HTML."""
+    loaded = "".join(f'<script src="/assets/{script}"></script>\n' for script in scripts)
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">{head}
 <title>{escape(title)}</title>
 <link rel="stylesheet" href="/assets/style.css">
 <link rel="stylesheet" href="/assets/review.css">
 </head>
 <body class="review one-issue">
-<header id="header"><a class="back" href="/?view=issues" title="Back to the list">← Issues</a>
+<header id="header"{header_attrs}><a class="back" href="/?view=issues" title="Back to the list">← Issues</a>
   {header}</header>
 {body}
-<script src="/assets/reading.js"></script>
-<script src="/assets/issue.js"></script>
-</body>
+{loaded}</body>
 </html>
 """
 

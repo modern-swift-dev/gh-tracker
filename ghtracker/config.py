@@ -6,6 +6,7 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 from .unreadable import Unreadable, reason_of
@@ -31,6 +32,13 @@ class Agent:
     command: str
 
 
+class Target(Enum):
+    """What an action runs on, as `for:` in its front matter says."""
+
+    PULL_REQUEST = "pull request"
+    ISSUE = "issue"
+
+
 @dataclass(frozen=True)
 class Action:
     """One prompt file in prompts/. The label shown in the page is the name in its front matter, or its first `# ` heading."""
@@ -40,6 +48,7 @@ class Action:
     description: str  # From the front matter; empty without one.
     path: Path
     prompt: str  # Without the front matter.
+    target: Target
 
 
 class NotCreated(Exception):
@@ -106,13 +115,16 @@ def load_actions(prompts_dir: Path) -> tuple[tuple[Action, ...], tuple[Unreadabl
             continue  # An editor's: Emacs makes a broken link beside a file with unsaved changes.
         try:
             actions.append(_read_action(path))
+        except Unreadable as error:
+            problems.append(error)
         except (OSError, UnicodeDecodeError) as error:
             problems.append(Unreadable(path, reason_of(error)))
     return tuple(actions), tuple(problems)
 
 
 # The comment is in the front matter so that agents don't get it.
-_NEW_ACTION = """---
+_NEW_ACTIONS: dict[Target, str] = {
+    Target.PULL_REQUEST: """---
 name: {name}
 description:
 # Write the prompt under this header, which agents don't get. These are filled in:
@@ -120,10 +132,21 @@ description:
 ---
 
 The pull request is {{{{url}}}}, and you are in {{{{workdir}}}}.
-"""
+""",
+    Target.ISSUE: """---
+name: {name}
+description:
+for: issue
+# Write the prompt under this header, which agents don't get. These are filled in:
+# {{{{url}}}} {{{{repo}}}} {{{{number}}}} {{{{title}}}} {{{{lane}}}} {{{{workdir}}}}
+---
+
+The issue is {{{{url}}}}, and you are in {{{{workdir}}}}.
+""",
+}
 
 
-def create_action(name: str, prompts_dir: Path) -> Action:
+def create_action(name: str, prompts_dir: Path, target: Target = Target.PULL_REQUEST) -> Action:
     """Makes a prompt file to fill in, named after the action. Raises NotCreated."""
     name = " ".join(name.split())
     stem = re.sub(r"[\W_]+", "-", name.lower()).strip("-")
@@ -133,7 +156,7 @@ def create_action(name: str, prompts_dir: Path) -> Action:
     try:
         prompts_dir.mkdir(parents=True, exist_ok=True)
         with path.open("x") as file:
-            file.write(_NEW_ACTION.format(name=name))
+            file.write(_NEW_ACTIONS[target].format(name=name))
     except FileExistsError as error:
         raise NotCreated(f"{path} already exists: pick another name.") from error
     except OSError as error:
@@ -145,19 +168,31 @@ _FRONT_MATTER = re.compile(r"\A---\n(.*?)^---[ \t]*(?:\n|\Z)", re.DOTALL | re.MU
 
 
 def _read_action(path: Path) -> Action:
+    """Raises OSError, UnicodeDecodeError, or Unreadable for a `for:` that isn't known."""
     prompt = path.read_text()
     name = description = ""
+    target = Target.PULL_REQUEST
     if header := _FRONT_MATTER.match(prompt):
-        name, description = _field("name", header[1]), _field("description", header[1])
+        name, description = _field("name", header[1]) or "", _field("description", header[1]) or ""
+        if (value := _field("for", header[1])) is not None:
+            target = _target(path, value)
         prompt = prompt[header.end():].lstrip("\n")
     heading = next((line[2:].strip() for line in prompt.splitlines() if line.startswith("# ")), "")
-    return Action(id=path.stem, label=name or heading or path.stem, description=description, path=path, prompt=prompt)
+    return Action(id=path.stem, label=name or heading or path.stem, description=description, path=path, prompt=prompt, target=target)
 
 
-def _field(name: str, front_matter: str) -> str:
-    """Its value, on one line; empty without one."""
+def _target(path: Path, value: str) -> Target:
+    try:
+        return Target(value)
+    except ValueError as error:
+        known = " or ".join(f"“for: {target.value}”" for target in (Target.ISSUE, Target.PULL_REQUEST))
+        raise Unreadable(path, f"Its “for:” line says “{value}”: write {known}.") from error
+
+
+def _field(name: str, front_matter: str) -> str | None:
+    """Its value, on one line; None without that line."""
     match = re.search(rf"^{name}:[ \t]*(.*?)[ \t]*$", front_matter, re.MULTILINE)
-    return _unquoted(match[1]) if match else ""
+    return _unquoted(match[1]) if match else None
 
 
 def _is_on(name: str, value: str) -> bool:

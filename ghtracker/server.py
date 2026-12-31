@@ -26,7 +26,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import commands
-from .config import PROMPTS_DIR, ROOT, Config, NotCreated, create_action, load_actions
+from .config import PROMPTS_DIR, ROOT, Config, NotCreated, Target, create_action, load_actions
 from .diff import ReviewError
 from .drafts import Drafts, PullDrafts, span_from
 from .github.checks import Checks
@@ -42,12 +42,12 @@ from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
 from .issues import TriagedIssue, triage_issues, within_period, without_headers
-from .launch import LaunchError, launch, open_in_editor
+from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
 from .notifier import Notifier
 from .render import render_page
-from .render_issue import render_issue_page, render_issue_problem
+from .render_issue import AgentControls, render_issue_page, render_issue_problem
 from .render_issues import render_issues_page
 from .render_list import ASSETS, Controls
 from .review import Arrangement, Shown, image_type
@@ -70,11 +70,13 @@ _NUMBERED = r"(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0
 # /review/<owner>/<name>/<number>, and the parts of that page.
 _REVIEW_PATH = re.compile(rf"/review/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
 _ISSUE_PATH = re.compile(rf"/issue/{_NUMBERED}")
+# An issue's address on GitHub, as its row and its page give it.
+_ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/issues/(?P<number>[1-9]\d{0,9})")
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "review.js": "text/javascript", "issue.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "issue.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -88,6 +90,7 @@ class App:
     reviews: Reviews
     merges: Merges
     drafts: Drafts
+    worktrees: Worktrees
     prompts_dir: Path
     runs_dir: Path
     watch: Watch
@@ -119,6 +122,7 @@ def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, pr
         reviews=reviews,
         merges=Merges(store, merging, writes, drafts, build_dir / "runs"),
         drafts=drafts,
+        worktrees=worktrees,
         prompts_dir=prompts_dir,
         runs_dir=build_dir / "runs",
         watch=watch,
@@ -530,7 +534,16 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             listed = _issues(app, app.store.snapshot().viewer)[0] if app.store.has_cache() else None
             is_listed = None if listed is None else any(item.issue.url == found.url for item in listed)
-            self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed))
+            actions, unreadable_prompts = load_actions(app.prompts_dir)
+            controls = AgentControls(
+                token=app.token,
+                actions=actions,
+                unreadable=unreadable_prompts,
+                agents=tuple(a.name for a in app.config.agents),
+                default_agent=app.config.default_agent,
+                runs=recent_runs(app.runs_dir, datetime.now(UTC)),
+            )
+            self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls))
 
         def _page_of_github(self, status: HTTPStatus, html: str) -> None:
             """A page that shows what GitHub rendered: only gh-tracker's own scripts run there, and images only come from
@@ -617,6 +630,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except (ValueError, KeyError, TypeError):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 return
+            if self.path == "/launch" and (issue := _ISSUE_URL.fullmatch(url)):
+                self._launch_on_issue(url, issue["repo"], int(issue["number"]), request)
+                return
             item = app.store.snapshot().find(url) if app.store.has_cache() else None
             if item is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown pull request: reload the page."})
@@ -694,12 +710,14 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _new_action(self) -> None:
             """Creates a prompt file, and opens it for you to write the prompt."""
             try:
-                name = str(json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))["name"])
+                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                name = str(request["name"])
+                target = Target(request.get("for", Target.PULL_REQUEST.value))
             except (ValueError, KeyError, TypeError):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 return
             try:
-                action = create_action(name, app.prompts_dir)
+                action = create_action(name, app.prompts_dir, target)
             except NotCreated as e:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
                 return
@@ -712,22 +730,48 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             self._json(HTTPStatus.OK, {"id": action.id, "label": action.label, "message": message})
 
         def _launch(self, item: TriagedPR, request: dict[str, Any]) -> None:
+            self._start_agent(Target.PULL_REQUEST, lambda: (Subject.of_pull(item), app.reviews.workdir(item)), request)
+
+        def _launch_on_issue(self, url: str, repo: str, number: int, request: dict[str, Any]) -> None:
+            """On your list or not: what the prompt says of it comes from the list, or else from GitHub, never from the
+            page."""
+
+            def prepare() -> tuple[Subject, Path]:
+                issues = _issues(app, app.store.snapshot().viewer)[0] if app.store.has_cache() else None
+                listed = next((item for item in issues or () if item.issue.url == url), None)
+                if listed:
+                    subject = Subject.of_issue(listed.issue, listed.section.title)
+                else:
+                    found = read_issue(app.store.gh, repo, number)
+                    if isinstance(found, IsPullRequest):
+                        raise LaunchError(f"{found.repo}#{found.number} is a pull request, not an issue.")
+                    subject = Subject.of_issue(found, "Not on your list")
+                return subject, app.worktrees.default_workdir(subject.repo, subject.number)
+
+            self._start_agent(Target.ISSUE, prepare, request)
+
+        def _start_agent(self, target: Target, prepare: Callable[[], tuple[Subject, Path]], request: dict[str, Any]) -> None:
+            """Starts what the request names on what `prepare` gives, with the folder to work in. It raises LaunchError,
+            GitError or FetchError."""
             action = next((a for a in load_actions(app.prompts_dir)[0] if a.id == request.get("action")), None)
             agent = app.config.agent(str(request.get("agent")))
             if action is None or agent is None:
                 self._json(HTTPStatus.NOT_FOUND, {"error": f"Unknown {'action' if action is None else 'agent'}: reload the page."})
                 return
+            if action.target is not target:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": f"“{action.label}” isn’t an action for {target.value}s."})
+                return
             try:
-                workdir = app.reviews.workdir(item)
+                subject, workdir = prepare()
                 try:
-                    launch(action, agent, item, workdir, app.runs_dir)
+                    launch(action, agent, subject, workdir, app.runs_dir)
                 except Exception:
-                    app.reviews.discard_workdir(workdir)
+                    app.worktrees.discard(workdir)
                     raise
-            except (LaunchError, GitError) as e:
+            except (LaunchError, GitError, FetchError) as e:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
                 return
-            message = f"{action.label}: started {agent.name} on #{item.pr.number} in {workdir}"
+            message = f"{action.label}: started {agent.name} on #{subject.number} in {workdir}"
             self._json(HTTPStatus.OK, {"message": message})
 
         def _snooze(self, item: TriagedPR, request: dict[str, Any]) -> None:

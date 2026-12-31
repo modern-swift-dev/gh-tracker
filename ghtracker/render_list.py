@@ -9,12 +9,12 @@ from html import escape
 from pathlib import Path
 from urllib.parse import urlencode
 
-from .config import Action
+from .config import Action, Target
 from .drafts import PullDrafts
 from .model import Label
 from .runs import Run
 from .tips import Tip
-from .triage import Badge, FollowWindow, Merge, PendingComment, View
+from .triage import Badge, FollowWindow, Merge, PendingComment, Tone, View
 from .unreadable import Unreadable
 
 ASSETS = Path(__file__).parent / "assets"
@@ -42,7 +42,7 @@ class Controls:
     now: datetime  # What waits are measured to.
     needs_you: dict[View, int]  # How many pull requests or issues need you in each view, for the switch.
     hide_failing: bool = False  # Leaves My Reviews' pull requests with failing checks out.
-    runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request, oldest first.
+    runs: tuple[Run, ...] = ()  # Agents running, or started lately, on any pull request or issue, oldest first.
     drafts: Mapping[str, PullDrafts] = field(default_factory=dict)  # What you haven't sent yet, by the pull request's URL.
     left_with_drafts: tuple[PullDrafts, ...] = ()  # Those on pull requests that aren't on the page anymore.
     merges: Mapping[str, Merge] = field(default_factory=dict)  # What merging each pull request takes along, by its URL.
@@ -136,10 +136,11 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
   </main>{listing.after}
   <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Each Markdown file in <code>~/.config/ghtracker/prompts/</code> is an action that starts an agent. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
 </div>
-{_run_menu(controls)}
+{run_menu(Target.ISSUE if controls.view is View.ISSUES else Target.PULL_REQUEST, controls.actions, controls.agents, controls.default_agent)}
 {_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
 <script>{(ASSETS / "requests.js").read_text()}</script>
+<script>{(ASSETS / "run.js").read_text()}</script>
 <script>{(ASSETS / "check-logs.js").read_text()}</script>
 <script>{(ASSETS / "merge.js").read_text()}</script>
 <script>{(ASSETS / "app.js").read_text()}</script>
@@ -225,21 +226,40 @@ def _tile(section: Section) -> str:
     )
 
 
-def _run_menu(controls: Controls) -> str:
-    agents = "".join(
-        f'<option value="{escape(name)}"{" selected" if name == controls.default_agent else ""}>{escape(name)}</option>'
-        for name in controls.agents
+def run_menu(target: Target, actions: tuple[Action, ...], agents: tuple[str, ...], default_agent: str) -> str:
+    """The menu that every Run button of a page opens (see run.js), with the actions for what the page shows."""
+    options = "".join(
+        f'<option value="{escape(name)}"{" selected" if name == default_agent else ""}>{escape(name)}</option>'
+        for name in agents
     )
-    actions = "".join(
+    items = "".join(
         f'<button type="button" data-action="{escape(a.id)}">{escape(a.label)}{f"<small>{escape(a.description)}</small>" if a.description else ""}</button>'
-        for a in controls.actions
+        for a in actions if a.target is target
     )
-    return f"""<div class="menu" id="run-menu" popover aria-label="Run an action">
+    return f"""<div class="menu" id="run-menu" popover aria-label="Run an action" data-for="{target.value}">
   <p class="menu-pr" id="run-menu-pr"></p>
-  <label class="menu-agent">Agent <select id="agent">{agents}</select></label>
-  {actions}
+  <label class="menu-agent">Agent <select id="agent">{options}</select></label>
+  {items}
   <div class="menu-new"><button type="button" id="new-action">New action…</button></div>
 </div>"""
+
+
+def run_button(number: int) -> str:
+    return (
+        f'<button class="action run" type="button" title="Run an action on #{number}">'
+        '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>Run</button>'
+    )
+
+
+def run_badges(url: str, runs: tuple[Run, ...]) -> str:
+    """Every agent still running on the pull request or issue at `url`, or failing that the last one that ended."""
+    its_runs = [run for run in runs if run.url == url]
+    shown = [run for run in its_runs if run.is_running] or its_runs[-1:]
+    return "".join(
+        f'<span class="badge agent-run tone-{(Tone.INFO if run.is_running else Tone.NEUTRAL).value}" title="{escape(run.agent)}, in a terminal window">'
+        f'{escape(run.action)} {"running" if run.is_running else "ended"} · started {time_tag(run.started_at)}</span>'
+        for run in shown
+    )
 
 
 def _tips() -> str:
