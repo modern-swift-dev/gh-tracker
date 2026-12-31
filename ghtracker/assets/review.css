@@ -329,6 +329,9 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 #answer .buttons { flex-wrap: wrap; margin: 8px 0 0; }
 .columns-issue .about { font-size: 13px; }
 .columns-issue .tags { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.about .triage { max-width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 3px 4px; cursor: pointer; }
+.about .triage:disabled { cursor: progress; color: var(--muted); }
+.about .refusal { margin: 0 0 8px; }
 .unlisted { color: var(--muted); }
 .links { margin: 0 0 8px; padding: 0; list-style: none; }
 .links li { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; }

@@ -25,8 +25,32 @@
   // Once it started, it shows running when the message is gone.
   runs.setUp({ buttons: document.querySelectorAll("#header .run"), ask: server.change, started: () => setTimeout(show, 6000, "#runs") });
 
+  // All that changes the issue on GitHub. While one of them is sent, none can be used.
+  const controls = () => [...document.querySelectorAll(".about .triage, .about .assign, #answer [type=submit]")];
+  const showIssue = () => show("#header .heading", "#thread", ".about", "#answer .buttons");
+
+  // The triage label and who is assigned. Their column is replaced once it changed, so it is listened to from above.
+  const change = async (control, part, body) => {
+    const locked = controls();
+    if (locked.some((other) => other.disabled)) return;
+    for (const other of locked) other.disabled = true;
+    const label = control.matches(".assign") && control.textContent;
+    if (label) control.textContent = body.assigned ? "Assigning…" : "Unassigning…";
+    const { error } = await server.post(`${location.pathname}/${part}`, body).catch(() => ({ error: server.SILENT }));
+    await showIssue(); // Something may have been done all the same.
+    // What follows matters when the issue couldn't be read again: otherwise all of it was replaced.
+    for (const other of locked) other.disabled = false;
+    if (label) control.textContent = label;
+    if (error) for (const option of control.options ?? []) option.selected = option.defaultSelected;
+    const refusal = document.querySelector(`.about [data-of="${part}"]`);
+    refusal.textContent = error ?? "";
+    refusal.hidden = !error;
+  };
+  document.addEventListener("change", ({ target }) => target.matches(".about .triage") && change(target, "triage", { label: target.value }));
+  document.addEventListener("click", ({ target }) => target.matches(".about .assign") && change(target, "assign", { assigned: target.dataset.assigned === "true" }));
+
   const form = document.getElementById("answer");
-  if (!form) return; // Nothing can be written or changed.
+  if (!form) return; // Nothing can be written, closed or reopened.
   const { address, title } = form.dataset;
   const area = form.querySelector("textarea");
   const refusal = form.querySelector(".refusal");
@@ -39,7 +63,7 @@
   // Each button's value is what it asks for.
   const PENDING = { comment: "Commenting…", completed: "Closing…", not_planned: "Closing…", reopen: "Reopening…" };
   const act = async (button) => {
-    const buttons = [...form.querySelectorAll("[type=submit]")];
+    const buttons = controls();
     if (!button || buttons.some((other) => other.disabled)) return;
     const action = button.value;
     const label = button.textContent;
@@ -57,7 +81,7 @@
       return location.reload();
     }
     button.textContent = label;
-    await show("#header .heading", "#thread", ".about", "#answer .buttons"); // Something may have been done all the same.
+    await showIssue(); // Something may have been done all the same.
   };
   form.addEventListener("submit", (event) => {
     event.preventDefault();

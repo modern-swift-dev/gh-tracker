@@ -660,7 +660,7 @@ The issue is {{url}}, and you are in {{workdir}}.
         self.assertEqual(self.post("/new-action", {"name": "Other", "for": "nothing"})[0], 400)
 
 
-class SnoozeIssueTests(IssueCase):
+class SnoozeCase(IssueCase):
     def issues_page(self, query: str = "") -> str:
         status, page = self.get(f"/?view=issues{query}")
         self.assertEqual(status, 200, page)
@@ -689,6 +689,8 @@ class SnoozeIssueTests(IssueCase):
         self.assertIsNone(self.store.last_error)
         return self.section_of(node["number"])
 
+
+class SnoozeIssueTests(SnoozeCase):
     def test_snoozing_sets_an_issue_aside_until_unsnoozed(self) -> None:
         self.add_issue(1)
         self.add_issue(2, "needs-info")
@@ -1229,6 +1231,297 @@ class OfferedTests(AnswerCase):
     def test_the_token_is_on_the_page_as_on_a_review(self) -> None:
         self.add_issue_page(7)
         self.assertIn('<meta name="ght-token" content="secret">', self.get("/issue/acme/app/7")[1])
+
+
+class TriageOfferedTests(AnswerCase):
+    """What the page of an issue offers to decide who it waits for."""
+
+    def about(self, **node: Any) -> tuple[list[str], str | None]:
+        """What the triage menu offers, the selected one marked, and what the button says."""
+        self.add_issue_page(7, **node)
+        page = self.get("/issue/acme/app/7")[1]
+        menu = re.search(r'<select class="triage"[^>]*>(.*?)</select>', page)
+        options = [("*" if "selected" in more else "") + name for more, name in re.findall(r"<option([^>]*)>([^<]*)</option>", menu[1] if menu else "")]
+        button = re.search(r'<button type="button" class="button assign"[^>]*>([^<]*)</button>', page)
+        return options, button[1] if button else None
+
+    def test_every_triage_label_of_the_repository_and_none_set(self) -> None:
+        self.assertEqual(self.about(), (
+            ["*No triage label", "needs-triage", "delayed", "needs-info", "wontfix", "ready-for-human", "ready-for-agent"], "Assign to me",
+        ))
+
+    def test_only_those_it_has_as_it_writes_them_with_the_one_that_counts(self) -> None:
+        self.github.repository_labels["acme/app"] = ["Ready-For-Agent", "bug", "needs-info", "not-wontfix"]
+        labels = {"nodes": [{"name": name, "color": "0e8a16"} for name in ("Ready-For-Agent", "needs-info")]}
+        self.assertEqual(self.about(labels=labels, **assigned(ME, "alice")), (["*needs-info", "Ready-For-Agent"], "Unassign me"))
+
+    def test_no_menu_without_any_triage_label_there(self) -> None:
+        self.github.repository_labels["acme/app"] = ["bug"]
+        self.assertEqual(self.about(), ([], "Assign to me"))
+
+    def test_nothing_that_github_says_you_cannot_do(self) -> None:
+        self.assertEqual(self.about(viewerCanLabel=False, viewerCanAssign=False), ([], None))
+
+
+class TriageCase(AnswerCase):
+    """acme/app#7 is for you to do, and has a label of another kind."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("ready-for-human", "bug"):
+            self.github.label_issue("acme/app", 7, name)
+        self.refresh()
+
+    def triage(self, label: str, number: int = 7) -> tuple[int, dict[str, Any]]:
+        return self.act("triage", number, label=label)
+
+    def labels(self) -> list[str]:
+        """Those GitHub has on it."""
+        return [label["name"] for label in self.github.issue_pages[("acme/app", 7)]["labels"]["nodes"]]
+
+    def sent(self) -> list[str]:
+        """What was asked of GitHub: the method when it isn't POST, and what of the issue."""
+        return [f"{sent.get('method', '')} {sent['path'].removeprefix('repos/acme/app/issues/7/')}".strip() for sent in self.github.sent]
+
+
+class TriageTests(TriageCase):
+    def test_it_takes_the_place_of_every_triage_label_and_leaves_the_others(self) -> None:
+        self.github.label_issue("acme/app", 7, "delayed")
+        self.assertEqual(self.triage("needs-info"), (200, {}))
+        self.assertEqual(self.labels(), ["bug", "needs-info"])
+        self.assertEqual(self.sent(), ["labels", "DELETE labels/ready-for-human", "DELETE labels/delayed"])
+        self.assertEqual(self.sections(), {"Waiting on others": ["acme/app#7"]})
+
+    def test_the_labels_are_written_as_the_repository_and_the_issue_do(self) -> None:
+        self.github.repository_labels["acme/app"] = ["Needs-Info"]
+        self.github.unlabel_issue("acme/app", 7, "ready-for-human")
+        self.github.label_issue("acme/app", 7, "Ready-For-Agent")
+        self.assertEqual(self.triage("needs-info"), (200, {}))
+        self.assertEqual(self.labels(), ["bug", "Needs-Info"])
+
+    def test_no_label_is_created(self) -> None:
+        self.github.repository_labels["acme/app"] = ["ready-for-human"]
+        self.assertEqual(self.triage("needs-info"), (409, {"error": "This repository has no needs-info label."}))
+        self.assertEqual(self.sent(), [])
+
+    def test_a_refusal_says_why_and_removes_nothing(self) -> None:
+        self.github.refusal = "Forbidden"
+        self.assertEqual(self.triage("needs-info"), (409, {"error": "GitHub refused it: Forbidden"}))
+        self.assertEqual(self.labels(), ["ready-for-human", "bug"])
+
+    def test_a_lost_answer_counts_as_done_when_the_issue_has_it(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"labels", "ready-for-human"}
+        self.assertEqual(self.triage("needs-info"), (200, {}))
+        self.assertEqual(self.labels(), ["bug", "needs-info"])
+
+    def test_one_that_did_not_arrive_is_not_called_done_nor_sent_again(self) -> None:
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"labels"}, False
+        self.assertEqual(self.triage("needs-info"), (409, {"error": UNANSWERED}))
+        self.assertEqual((self.sent(), self.labels()), ([], ["ready-for-human", "bug"]))
+
+    def test_a_lost_answer_about_an_issue_that_cannot_be_read(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"labels"}
+        self.github.on_write = lambda: setattr(self.github, "unreadable", ".graphql")
+        self.assertEqual(self.triage("needs-info"), (409, {"error": UNREAD_ISSUE}))
+
+    def test_it_says_which_labels_github_refused_to_remove(self) -> None:
+        self.github.label_issue("acme/app", 7, "delayed")
+        self.github.label_issue("acme/app", 7, "wontfix")
+        self.github.kept_labels = {"ready-for-human": "Forbidden", "wontfix": "Forbidden"}
+        self.assertEqual(self.triage("needs-info"), (409, {"error": "needs-info was added. GitHub refused to remove ready-for-human and wontfix: Forbidden"}))
+        self.assertEqual(self.labels(), ["ready-for-human", "bug", "wontfix", "needs-info"])
+        self.assertEqual(self.sections(), {"Waiting on others": ["acme/app#7"]})
+
+    def test_it_says_which_labels_github_did_not_answer_about(self) -> None:
+        self.github.label_issue("acme/app", 7, "delayed")
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"ready-for-human"}, False
+        self.assertEqual(self.triage("needs-info"), (409, {"error": "needs-info was added. GitHub didn’t answer about removing ready-for-human: look there before you try again."}))
+        self.assertEqual(self.labels(), ["ready-for-human", "bug", "needs-info"])
+
+    def test_one_that_is_gone_already_is_not_a_failure(self) -> None:
+        def take_it_off() -> None:  # Somebody does, right after the new one is added.
+            self.github.on_write = lambda: None
+            self.github.unlabel_issue("acme/app", 7, "ready-for-human")
+
+        self.github.on_write = take_it_off
+        self.assertEqual(self.triage("needs-info"), (200, {}))
+
+    def test_it_is_not_set_twice_at_the_same_time(self) -> None:
+        sending, may_answer = threading.Event(), threading.Event()
+        self.addCleanup(may_answer.set)
+
+        def hold() -> None:
+            self.github.on_write = lambda: None
+            sending.set()
+            may_answer.wait(30)
+
+        self.github.on_write = hold
+        first: list[tuple[int, dict[str, Any]]] = []
+        thread = threading.Thread(target=lambda: first.append(self.triage("needs-info")))
+        thread.start()
+        self.assertTrue(sending.wait(30))
+        self.assertEqual(self.triage("delayed"), (409, {"error": BEING_SENT}))
+        may_answer.set()
+        thread.join(30)
+        self.assertEqual(first, [(200, {})])
+
+    def test_only_a_triage_label_can_be_set(self) -> None:
+        self.assertEqual(self.triage("bug"), (400, {"error": "Malformed request"}))
+
+
+class AssignTests(TriageCase):
+    def assignees(self) -> list[str]:
+        return [assignee["login"] for assignee in self.github.issue_pages[("acme/app", 7)]["assignees"]["nodes"]]
+
+    def assign(self, assigned: bool = True) -> tuple[int, dict[str, Any]]:
+        return self.act("assign", assigned=assigned)
+
+    def test_you_are_added_and_removed_and_the_others_stay(self) -> None:
+        for node in (self.github.find_issue("acme/app", 7), self.github.issue_pages[("acme/app", 7)]):
+            assert node is not None
+            node |= assigned("alice")
+        self.refresh()
+        self.assertEqual(self.sections(), {"Waiting on others": ["acme/app#7"]})
+        self.assertEqual(self.assign(), (200, {}))
+        self.assertEqual(self.assignees(), ["alice", ME])
+        self.assertEqual(self.sections(), {"Ready for you": ["acme/app#7"]})
+        self.assertEqual(self.assign(False), (200, {}))
+        self.assertEqual(self.assignees(), ["alice"])
+        self.assertEqual(self.sections(), {"Waiting on others": ["acme/app#7"]})
+        self.assertEqual([(sent["method"], sent["assignees"]) for sent in self.github.sent], [("POST", [ME]), ("DELETE", [ME])])
+
+    def test_one_that_github_ignores_is_said(self) -> None:
+        self.github.ignores_assignees = True
+        self.assertEqual(self.assign(), (409, {"error": "GitHub didn’t assign you. You may not be allowed to in this repository."}))
+
+    def test_a_refusal_says_why(self) -> None:
+        self.github.refusal = "Forbidden"
+        self.assertEqual(self.assign(), (409, {"error": "GitHub refused it: Forbidden"}))
+
+    def test_a_lost_answer_counts_as_done_when_the_issue_has_it(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"assignees"}
+        self.assertEqual(self.assign(), (200, {}))
+        self.assertEqual(self.assign(False), (200, {}))
+
+    def test_one_that_did_not_arrive_is_not_called_done(self) -> None:
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"assignees"}, False
+        self.assertEqual(self.assign(), (409, {"error": UNANSWERED}))
+        self.assertEqual(self.github.sent, [])
+
+
+class SnoozedChangeTests(AnswerCase, SnoozeCase):
+    """What you do to a snoozed issue doesn't bring it back. What others do still does."""
+
+    def mine(self, number: int = 8, *labels: str, **node: Any) -> None:
+        """A snoozed issue of yours, the same on its page."""
+        self.add_issue(number, *labels, **node)
+        self.add_issue_page(number, labels={"nodes": [{"name": name, "color": "0e8a16"} for name in labels]})
+        self.refresh()
+        self.snooze(number)
+
+    def elsewhere(self, number: int = 2, **node: Any) -> None:
+        """A snoozed issue of another repository that you have to do, the same on its page."""
+        self.add_involving_issue(number, "ready-for-human", **node)
+        self.add_issue_page(number, "other/tool", labels={"nodes": [{"name": "ready-for-human", "color": "0e8a16"}]}, assignees=node.get("assignees", {"nodes": []}))
+        self.refresh()
+        self.assertEqual(self.press_on_issue("snooze", number, repo="other/tool"), (200, {}))
+
+    def later(self, number: int = 8, repo: str = "acme/app") -> str:
+        """The section it is in after another fetch."""
+        self.store.refresh()
+        self.assertIsNone(self.store.last_error)
+        return self.section_of(number, repo)
+
+    def test_a_label_that_moves_it_to_another_section_that_needs_you(self) -> None:
+        self.mine()
+        self.assertEqual(self.act("triage", 8, label="ready-for-human"), (200, {}))
+        self.assertEqual(self.later(), "Snoozed")
+        self.assertEqual(self.act("triage", 8, label="needs-triage"), (200, {}))
+        self.assertEqual(self.later(), "Snoozed")
+
+    def test_assigning_it_to_you(self) -> None:
+        self.mine()
+        self.assertEqual(self.act("assign", 8, assigned=True), (200, {}))
+        self.assertEqual(self.later(), "Snoozed")
+
+    def test_comments_that_wait_only_once_it_is_yours(self) -> None:
+        self.elsewhere(**comments(("alice", "Why?")))
+        self.assertEqual(self.act("assign", 2, "other/tool", assigned=True), (200, {}))
+        self.assertEqual(self.later(2, "other/tool"), "Snoozed")
+        self.github.comment_on_issue("other/tool", 2, "alice", "Well?")
+        self.assertEqual(self.later(2, "other/tool"), "Awaiting your reply")
+
+    def test_a_description_that_waits_only_once_it_is_not_yours(self) -> None:
+        self.elsewhere(bodyText=f"@{ME} yours", **assigned(ME))
+        self.assertEqual(self.act("assign", 2, "other/tool", assigned=False), (200, {}))
+        self.assertEqual(self.later(2, "other/tool"), "Snoozed")
+
+    def test_commenting_closing_and_reopening(self) -> None:
+        self.mine(8, "ready-for-human")
+        self.assertEqual(self.act("comment", 8, body="Soon", was=[""], title=""), (200, {}))
+        self.assertEqual(self.later(), "Snoozed")
+        self.assertEqual(self.act("close", 8, reason="completed", body="Done", was=[""], title=""), (200, {}))
+        self.assertEqual(self.act("reopen", 8), (200, {}))
+        self.assertEqual(self.later(), "Snoozed")
+
+    def test_a_label_set_while_it_is_closed(self) -> None:
+        self.mine()
+        self.act("close", 8, reason="completed", body="", was=[""], title="")
+        self.assertEqual(self.act("triage", 8, label="ready-for-human"), (200, {}))
+        self.act("reopen", 8)
+        self.assertEqual(self.later(), "Snoozed")
+
+    def test_the_blocker_it_has_by_then_counts_from_now_on(self) -> None:
+        self.mine()
+        node = self.github.find_issue("acme/app", 8)
+        assert node is not None
+        node |= blocked_by(linked(12))  # Somebody else does, since the last fetch.
+        self.act("triage", 8, label="ready-for-human")
+        self.assertEqual(self.later(), "Snoozed")
+        node |= blocked_by(linked(12, "CLOSED"))
+        self.assertEqual(self.later(), "Ready for you")
+
+    def test_a_label_that_stayed(self) -> None:
+        self.mine(8, "ready-for-agent", "ready-for-human")  # Ready for you.
+        self.github.kept_labels = {"ready-for-human": "Forbidden"}
+        self.assertEqual(self.act("triage", 8, label="needs-triage")[0], 409)
+        self.assertEqual(self.later(), "Snoozed")
+
+    def test_what_somebody_did_before_still_brings_it_back(self) -> None:
+        self.mine(8, "ready-for-human")
+        self.github.label_issue("acme/app", 8, "needs-triage")  # Since the last fetch: To triage is new.
+        self.assertEqual(self.act("triage", 8, label="ready-for-human"), (200, {}))
+        self.assertEqual(self.section_of(8), "Ready for you")
+        self.assertEqual(self.later(), "Ready for you")
+
+    def test_a_comment_somebody_wrote_before_or_meanwhile_still_brings_it_back(self) -> None:
+        for number, when in ((8, "before"), (9, "meanwhile")):
+            with self.subTest(when):
+                self.mine(number)
+
+                def alice(number: int = number) -> None:
+                    self.github.on_write = lambda: None
+                    self.github.comment_on_issue("acme/app", number, "alice", "Why?")
+
+                if when == "before":
+                    alice()
+                else:
+                    self.github.on_write = alice
+                self.assertEqual(self.act("triage", number, label="ready-for-human"), (200, {}))
+                self.assertEqual(self.later(number), "Awaiting your reply")
+
+    def test_the_list_does_not_forget_the_snooze_while_you_change_it(self) -> None:
+        self.mine()
+        seen: list[str] = []
+
+        def look_at_the_list() -> None:  # With the new label there, and known already.
+            self.github.on_write = lambda: None
+            self.store.refresh()
+            seen.append(self.section_of(8))
+
+        self.github.on_write = look_at_the_list
+        self.assertEqual(self.act("triage", 8, label="ready-for-human"), (200, {}))
+        self.assertEqual((seen, self.later()), (["Snoozed"], "Snoozed"))
 
 
 class ReadAgainTests(AnswerCase):

@@ -21,12 +21,13 @@ from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
 from unittest import mock
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from ghtracker.config import ROOT, Config
 from ghtracker.github.command import FetchError, Gh
 from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES
 from ghtracker.github.store import Store
+from ghtracker.issues import TriageLabel
 from ghtracker.notifier import Notifier, NotifierError
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
@@ -167,6 +168,9 @@ class GitHub(Gh):
         self.reopened: set[str] = set()  # The ids of those reopened.
         self.issue_comments: dict[str, list[dict[str, Any]]] = {}  # Those of each issue, by its id, as queries/sent.graphql reads them.
         self.refused_state: str | None = None  # Why it refuses to close or reopen an issue, if it does.
+        self.repository_labels: dict[str, list[str]] = {}  # Those of one, when it hasn't every triage label.
+        self.kept_labels: dict[str, str] = {}  # Why it refuses to remove one from an issue, by name.
+        self.ignores_assignees = False  # As it silently does with an assignment you may not make.
         self._issues_lock = threading.Lock()  # Pages are read at the same time.
 
     def run(self, command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
@@ -254,10 +258,17 @@ class GitHub(Gh):
     def _issue_or_pull(self, repo: str, number: int) -> bytes:
         found = self.issue_pages.get((repo, number))
         if found:
-            return _answer({"repository": {"issueOrPullRequest": found}})
+            labelled = {"repository": found["repository"] | self._triage_labels(repo)} if found["__typename"] == "Issue" else {}
+            return _answer({"viewer": {"login": ME}, "repository": {"issueOrPullRequest": found | labelled}})
         reason = f"Could not resolve to an issue or pull request with the number of {number}."
         error = {"type": "NOT_FOUND", "path": ["repository", "issueOrPullRequest"], "message": reason}
         raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": {"issueOrPullRequest": None}}, "errors": [error]}).encode())
+
+    def _triage_labels(self, repo: str) -> dict[str, Any]:
+        """The repository's labels that each search of queries/issue.graphql finds: whatever the capitals, and more than
+        that name."""
+        names = self.repository_labels.get(repo, [label.value for label in TriageLabel])
+        return {label.name: {"nodes": [{"name": name, "color": "0e8a16"} for name in names if label.value in name.lower()]} for label in TriageLabel}
 
     def find_issue(self, repo: str, number: int) -> dict[str, Any] | None:
         """Open or closed, as it was added."""
@@ -305,6 +316,45 @@ class GitHub(Gh):
         if page := self.issue_pages.get((repo, number)):
             page["state"] = state.upper()
         return b"{}"
+
+    def _copies(self, repo: str, number: int) -> list[dict[str, Any]]:
+        """The issue as the list reads it and as its page does, those there are."""
+        return [node for node in (self.find_issue(repo, number), self.issue_pages.get((repo, number))) if node]
+
+    def label_issue(self, repo: str, number: int, name: str) -> None:
+        for node in self._copies(repo, number):
+            if name not in (label["name"] for label in node["labels"]["nodes"]):
+                node["labels"] = {"nodes": [*node["labels"]["nodes"], {"name": name, "color": "0e8a16"}]}
+
+    def unlabel_issue(self, repo: str, number: int, name: str) -> None:
+        for node in self._copies(repo, number):
+            node["labels"] = {"nodes": [label for label in node["labels"]["nodes"] if label["name"] != name]}
+
+    def _label(self, path: str, repo: str, number: int, name: str | None, body: dict[str, Any]) -> bytes:
+        """`name` is the label to remove; without one, those of `body` are added."""
+        if name is None:
+            self.sent.append({"path": path} | body)
+            for added in body["labels"]:
+                self.label_issue(repo, number, added)
+            return b"[]"
+        if name in self.kept_labels:
+            raise FetchError("gh: Forbidden (HTTP 403)", json.dumps({"message": self.kept_labels[name]}).encode())
+        if not any(name in (label["name"] for label in node["labels"]["nodes"]) for node in self._copies(repo, number)):
+            raise not_answered(404, "Label does not exist")
+        self.sent.append({"path": path, "method": "DELETE"})
+        self.unlabel_issue(repo, number, name)
+        return b"[]"
+
+    def _assign(self, path: str, repo: str, number: int, method: str, logins: list[str]) -> bytes:
+        self.sent.append({"path": path, "method": method, "assignees": logins})
+        nodes = self._copies(repo, number)
+        now: list[str] = []
+        for node in nodes:
+            now = [assignee["login"] for assignee in node["assignees"]["nodes"]]
+            if not self.ignores_assignees:
+                now = [login for login in now if login not in logins] + (logins if method == "POST" else [])
+            node["assignees"] = {"nodes": [{"login": login} for login in now]}
+        return json.dumps({"assignees": [{"login": login} for login in now]}).encode()
 
     def _repositories(self, start: int) -> bytes:
         names = sorted(self.repositories)
@@ -404,6 +454,11 @@ class GitHub(Gh):
             raise FetchError("gh: Unprocessable Entity (HTTP 422)", json.dumps({"message": "Unprocessable Entity", "errors": [self.refusal]}).encode())
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)", path):
             return self._change_issue(match[1], int(match[2]), body["state"], body["state_reason"])
+        method = command[command.index("--method") + 1]
+        if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/labels(?:/([^/]+))?", path):
+            return self._label(path, match[1], int(match[2]), None if match[3] is None else unquote(match[3]), body)
+        if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/assignees", path):
+            return self._assign(path, match[1], int(match[2]), method, body["assignees"])
         self.sent.append({"path": path} | body)
         if (match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/comments", path)) and self.find_issue(match[1], int(match[2])):
             self.comment_on_issue(match[1], int(match[2]), ME, body["body"])

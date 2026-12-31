@@ -10,7 +10,7 @@ from html import escape
 
 from .config import Action, Target
 from .github.issue import IssueDetails, IssueLink
-from .issues import ClosingPull, LinkedIssue
+from .issues import ClosingPull, LinkedIssue, TriageLabel
 from .model import Label, PullRequestState
 from .render_conversation import conversation, description, login
 from .render_list import plural, run_badges, run_button, run_menu, time_tag
@@ -67,8 +67,8 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
 {_answer(issue, written)}
   </main>
   <aside class="about" aria-label="About the issue">
-    <section><h2>Labels</h2>{f'<p class="tags">{"".join(map(_label, issue.labels))}</p>' if issue.labels else '<p class="none">No labels.</p>'}</section>
-    <section><h2>Assignees</h2>{f'<p class="tags">{assignees}</p>' if assignees else '<p class="none">Nobody is assigned.</p>'}</section>
+    <section><h2>Labels</h2>{f'<p class="tags">{"".join(map(_label, issue.labels))}</p>' if issue.labels else '<p class="none">No labels.</p>'}{_triage_menu(issue)}{_refusal("triage")}</section>
+    <section><h2>Assignees</h2>{f'<p class="tags">{assignees}</p>' if assignees else '<p class="none">Nobody is assigned.</p>'}{_assign_button(issue)}{_refusal("assign")}</section>
     {links}
   </aside>
 </div>
@@ -107,6 +107,31 @@ def _answer(issue: IssueDetails, written: str) -> str:
     return f"""{why}<form id="answer" autocomplete="off" data-address="{escape(issue_path(issue.repo, issue.number))}" data-title="{escape(issue.title)}"{commentable}>
 {area}<div class="refusal" role="alert" hidden></div>
 <p class="buttons">{shown}</p></form>"""
+
+
+def _refusal(of: str) -> str:
+    """Where issue.js says why that wasn't done. There without its control too, which GitHub may have taken away."""
+    return f'<div class="refusal" role="alert" data-of="{of}" hidden></div>'
+
+
+def _triage_menu(issue: IssueDetails) -> str:
+    """Sets the triage label: nothing when GitHub doesn't let you, or the repository has none of them."""
+    if not issue.can_label or not issue.triage_labels:
+        return ""
+    current = TriageLabel.of(issue.labels)
+    none = "" if current else '<option value="" selected disabled>No triage label</option>'
+    options = "".join(
+        f'<option value="{label.value}"{" selected" if label is current else ""}>{escape(found.name)}</option>' for label, found in issue.triage_labels.items()
+    )
+    return f'<p><select class="triage" aria-label="Triage label" autocomplete="off">{none}{options}</select></p>'
+
+
+def _assign_button(issue: IssueDetails) -> str:
+    """Assigns it to you or unassigns you: nothing when GitHub doesn't let you."""
+    if not issue.can_assign:
+        return ""
+    mine = issue.viewer in issue.assignees
+    return f'<p><button type="button" class="button assign" data-assigned="{"false" if mine else "true"}">{"Unassign me" if mine else "Assign to me"}</button></p>'
 
 
 def render_issue_problem(repo: str, number: int, reason: str) -> str:

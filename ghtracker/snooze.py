@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -103,6 +105,13 @@ class SnoozedIssue:
         if section.needs_you and section not in self.sections or self.blocked and not item.is_blocked:
             return None
         return replace(self, blocked=item.is_blocked)
+
+    def accepting(self, before: TriagedIssue, after: TriagedIssue) -> SnoozedIssue:
+        """Once you changed it: the section and blocked state it has now are accepted, and so is what waits only because of
+        what you did. A comment that wasn't there before you did isn't."""
+        there = {event.name for event in _events(before)} | {""}  # The description, which has that name, always was.
+        now = SnoozedIssue.of(after)
+        return SnoozedIssue(self.sections | now.sections, self.seen | Seen.of(event for event in _events(after) if event.name in there), now.blocked)
 
 
 def _events(item: TriagedIssue) -> list[Event]:
@@ -207,6 +216,7 @@ class IssueSnoozes:
 
     def __init__(self, path: Path) -> None:
         self._file = _File(path, SnoozedIssue.read, SnoozedIssue.saved)
+        self._changing: Counter[str] = Counter()  # What is being done to each, by id. Guarded by the file's lock.
 
     def snooze(self, item: TriagedIssue, shown: SnoozedIssue, fetched: FetchedIssues) -> None:
         """`shown` is what you saw: what came since is new. Snoozes of issues that aren't open anymore are forgotten, when
@@ -220,6 +230,31 @@ class IssueSnoozes:
         with self._file.lock:
             self._file.write({key: snoozed for key, snoozed in self._file.read().items() if key != item.issue.id})
 
+    @contextmanager
+    def keeping(self, issue_id: str, read: Callable[[], TriagedIssue]) -> Iterator[None]:
+        """Around what you do to an issue, so that it doesn't bring a snoozed one back. `read` gives it as it is, before
+        and after. A snooze that others ended before stays over, and nothing more is accepted when what you do fails."""
+        if issue_id not in self._file.read():
+            yield
+            return
+        before = read()
+        with self._file.lock:
+            snoozes = self._file.read()
+            if snoozed := snoozes.pop(issue_id, None):
+                still = snoozed.still(before)
+                self._file.write(snoozes | ({issue_id: still} if still else {}))
+            self._changing[issue_id] += 1  # Until it is accepted, what you do must not look like something new.
+        try:
+            yield
+            after = read()
+            with self._file.lock:
+                snoozes = self._file.read()
+                if snoozed := snoozes.get(issue_id):
+                    self._file.write(snoozes | {issue_id: snoozed.accepting(before, after)})
+        finally:
+            with self._file.lock:
+                self._changing[issue_id] -= 1
+
     def apply(self, read: Callable[[], FetchedIssues]) -> FetchedIssues:
         """What `read` gives, with the snoozed ones moved to Snoozed. Forgets the snoozes that are over. It reads
         meanwhile, so that none is taken for over by what was there before you snoozed."""
@@ -227,7 +262,7 @@ class IssueSnoozes:
             fetched, snoozes = read(), self._file.read()
             kept = dict(snoozes)
             for item in fetched.issues:
-                if (snoozed := kept.pop(item.issue.id, None)) and (still := snoozed.still(item)):
+                if not self._changing[item.issue.id] and (snoozed := kept.pop(item.issue.id, None)) and (still := snoozed.still(item)):
                     kept[item.issue.id] = still
             if kept != snoozes:
                 self._file.write(kept)

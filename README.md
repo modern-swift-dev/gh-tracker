@@ -229,7 +229,7 @@ An issue comes back when:
 - it has a reason to be in another section that needs you.
 - it was blocked and its last open blocker closes. This counts too when it got blocked after you snoozed it.
 
-Bots' comments don't bring it back, nor do your own, nor a comment that was answered or deleted. Neither does leaving a section and coming back to it. Snoozes of issues are kept in `build/snoozed-issues.json`.
+Bots' comments don't bring it back, nor do your own, nor a comment that was answered or deleted. Neither does leaving a section and coming back to it. Nor does what you do to the issue on [its page](#reading-an-issue): only what others did, before or meanwhile. Snoozes of issues are kept in `build/snoozed-issues.json`.
 
 ### Notifications
 
@@ -499,6 +499,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - your replies to threads, and marking them as resolved or not
 - your general comments
 - your comments on issues, and closing or reopening them, from [an issue's page](#answering-and-closing-it)
+- the triage label of an issue, and whether you're assigned to it, also from [its page](#triaging-and-taking-it)
 - marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
 - [re-running failed checks](#re-run-failed-checks)
@@ -527,7 +528,7 @@ Other sites can't show gh-tracker's pages in a frame, where they could lead your
 
 ## Reading an issue
 
-Click an issue's title to read it: title, state, author, labels, assignees, description and comments, as GitHub renders them. Under them, you can [answer and close it](#answering-and-closing-it). Each issue has its own address, `/issue/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for issues that aren't on the list, and for closed ones, and says so. The address of a pull request goes to its [review](#reviewing-a-pull-request). **← Issues** goes back to the list you came from, with its filters.
+Click an issue's title to read it: title, state, author, labels, assignees, description and comments, as GitHub renders them. Under them, you can [answer and close it](#answering-and-closing-it), and beside them, [say who it waits for](#triaging-and-taking-it). Each issue has its own address, `/issue/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for issues that aren't on the list, and for closed ones, and says so. The address of a pull request goes to its [review](#reviewing-a-pull-request). **← Issues** goes back to the list you came from, with its filters.
 
 - **Run starts [an agent](#actions) on it,** and the page says which ones run.
 - **It links what the issue names:** its parent, sub-issues, the issues that block it and the pull requests that close it, with an icon for open, closed or merged. Issues open here, and pull requests their review. Up to 100 sub-issues, 50 blockers and 50 pull requests are read: when there are more, the page says how many and links to GitHub.
@@ -544,6 +545,15 @@ The box under the conversation comments on the issue, in Markdown, with **Commen
 - **Only what GitHub lets you do is offered.** An archived repository takes nothing. A locked conversation takes comments only from people with triage or write access. What you wrote before that stays in the box, to copy or delete.
 - **When the comment was sent and the issue couldn't be closed,** the page says both, and the box is empty: trying again only closes.
 - **When GitHub refuses,** the page says why and keeps what you wrote. When its answer is lost, gh-tracker looks on GitHub for your comment, or for the state and the reason you asked for, and counts it as done if it is there. It never sends it again by itself. A comment that is being sent, or an issue being closed or reopened, can't be sent twice, from another tab either.
+
+### Triaging and taking it
+
+The menu under the labels sets the [triage label](#issues), and **Assign to me** or **Unassign me**, under the assignees, takes the issue or gives it up. Each asks GitHub at once. Once done, the page shows the issue as it is then, keeping what you are writing, and the list moves it to its section.
+
+- **The label takes the place of every other triage label,** and the other labels stay. With several triage labels, the menu shows the one that counts.
+- **The menu offers the triage labels the repository has,** and gh-tracker creates none. Assigning adds or removes only you.
+- **Only what GitHub lets you do is offered.** When it ignores an assignment you may not make, the page says so.
+- **When GitHub refuses, or its answer is lost,** the page says so next to the menu or the button. After a lost answer, it counts as done if the issue has it. Nothing is sent again by itself. When the new label was added and an old one couldn't be removed, the page names those still there.
 
 ## Actions
 
@@ -623,7 +633,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `issue.py`: reads one issue for its page
   - `details.py`: what a review page needs of a pull request besides code, cached too
   - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches
-  - `issue_writes.py`: what you do to issues there: comments, closes and reopens them
+  - `issue_writes.py`: what you do to issues there: comments, closes and reopens them, sets their triage label and assigns them to you
   - `posting.py`: what both need: posting, telling GitHub's refusals from its lost answers, and looking for what was sent
   - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows

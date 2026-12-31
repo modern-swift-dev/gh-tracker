@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from ..issues import ClosingPull, LinkedIssue, parse_closing_pull, parse_linked
+from ..issues import ClosingPull, LinkedIssue, TriageLabel, parse_closing_pull, parse_linked
 from ..model import Actor, Label, Remark, parse_actor, parse_labels
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
 
@@ -63,6 +63,10 @@ class IssueDetails:
     obstacle: CommentObstacle | None  # None when you can comment.
     can_close: bool  # Whether GitHub lets you, when it is open.
     can_reopen: bool  # And when it is closed.
+    can_label: bool
+    can_assign: bool
+    viewer: str  # Your login.
+    triage_labels: dict[TriageLabel, Label]  # Those the repository has, as it writes them.
 
 
 @dataclass(frozen=True)
@@ -83,7 +87,7 @@ def read_issue(gh: Gh, repo: str, number: int) -> IssueDetails | IsPullRequest:
             raise FetchError(joined([problem.message for problem in problems]) or "GitHub did not say anything about it")
         if node["__typename"] == "PullRequest":
             return IsPullRequest(node["repository"]["nameWithOwner"], node["number"])
-        return _details(node)
+        return _details(node, data["viewer"]["login"])
     except FetchError as error:
         if _NOT_THERE in str(error):
             raise FetchError(str(error), error.output, 404) from error
@@ -92,7 +96,7 @@ def read_issue(gh: Gh, repo: str, number: int) -> IssueDetails | IsPullRequest:
         raise unreadable(error) from error
 
 
-def _details(node: dict[str, Any]) -> IssueDetails:
+def _details(node: dict[str, Any], viewer: str) -> IssueDetails:
     comments = tuple(
         Remark(parse_actor(comment["author"]), None, comment["bodyHTML"], datetime.fromisoformat(comment["createdAt"]), comment["url"])
         for comment in node["comments"]["nodes"] if comment
@@ -118,7 +122,16 @@ def _details(node: dict[str, Any]) -> IssueDetails:
         obstacle=_obstacle(node),
         can_close=node["viewerCanClose"],
         can_reopen=node["viewerCanReopen"],
+        can_label=node["viewerCanLabel"],
+        can_assign=node["viewerCanAssign"],
+        viewer=viewer,
+        triage_labels=parse_triage_labels(node["repository"]),
     )
+
+
+def parse_triage_labels(repository: dict[str, Any]) -> dict[TriageLabel, Label]:
+    """From a repository read with one label search for each triage label, under its name in TriageLabel."""
+    return {label: found for label in TriageLabel for found in parse_labels(repository[label.name]) if found.name.lower() == label.value}
 
 
 def _obstacle(node: dict[str, Any]) -> CommentObstacle | None:

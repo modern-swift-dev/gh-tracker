@@ -3,13 +3,19 @@ was then read again and put in the list. None of it is news to you."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Collection, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
 from enum import Enum
+from http import HTTPStatus
+from urllib.parse import quote
 
-from .command import FetchError, Gh
+from ..issues import TriageLabel
+from .command import UNREADABLE, FetchError, Gh
+from .issue import IssueDetails, IsPullRequest, read_issue
 from .issues import IssueRead, putting, read_one
-from .posting import Poster, Unanswered, find_said, look_for, newly_said, reading_after, same_words
+from .posting import NotDone, Poster, Refused, Unanswered, find_said, look_for, newly_said, reading_after, same_words
 from .store import Store
 
 
@@ -20,14 +26,36 @@ class CloseReason(Enum):
     NOT_PLANNED = "not_planned"
 
 
+class NoSuchLabel(Exception):
+    """The repository doesn't have it: nothing was done."""
+
+
+@dataclass
+class LabelsKept(Exception):
+    """The label was added, and these others are still there, as far as can be told."""
+
+    added: str
+    kept: dict[str, NotDone]  # Why, by name.
+
+
+class NotAssigned(Exception):
+    """GitHub took the request and left the assignees as they were."""
+
+
 class IssueWrites:
     """Every write raises NotDone, and FetchError when the issue can't be read first: nothing was done then."""
 
-    def __init__(self, gh: Gh, store: Store, acting_on: Callable[[Collection[str], bool], AbstractContextManager[None]]) -> None:
-        """`acting_on` as for Writes."""
+    def __init__(
+        self, gh: Gh, store: Store, acting_on: Callable[[Collection[str], bool], AbstractContextManager[None]],
+        keeping_snoozed: Callable[[str, Callable[[], IssueRead]], AbstractContextManager[None]],
+    ) -> None:
+        """`acting_on` as for Writes. `keeping_snoozed` is put around each write, with the issue's id and what gives it as it
+        was read last."""
         self._gh = gh
         self._store = store
         self._acting_on = acting_on
+        self._keeping_snoozed = keeping_snoozed
+        self._last_read: dict[str, IssueRead] = {}  # By id.
         self._acted: set[str] = set()  # The ids of those something was done to here: they're on the list once open.
         self._commented: set[str] = set()  # And of those you commented on here, which a search can take a while to say.
 
@@ -46,6 +74,73 @@ class IssueWrites:
 
     def reopen(self, repo: str, number: int) -> None:
         self._set_state(repo, number, is_open=True, reason="reopened")
+
+    def set_triage_label(self, repo: str, number: int, label: TriageLabel) -> None:
+        """Puts it in the place of every other triage label, and leaves the other labels. Creates none: raises
+        NoSuchLabel. Raises LabelsKept when it was added and others stayed."""
+        found = self._details(repo, number)
+        if label not in found.triage_labels:
+            raise NoSuchLabel(f"This repository has no {label.value} label.")
+        name = found.triage_labels[label].name
+        kept: dict[str, NotDone] = {}
+        with self._writing(repo, number) as (github, issue):
+            address = f"repos/{repo}/issues/{number}/labels"
+            try:
+                github.post(address, {"labels": [name]})  # It would create one that the repository hasn't.
+            except Unanswered:
+                look_for(self._gh, lambda: self._found_with_label(repo, number, name, True))
+            self._acted.add(issue.id)
+            # Removed one by one: replacing the whole list would undo what somebody does to another label meanwhile.
+            for other in found.labels:
+                if TriageLabel.of((other,)) not in (None, label):
+                    try:
+                        self._remove_label(github, repo, number, other.name)
+                    except NotDone as error:
+                        kept[other.name] = error
+        if kept:
+            raise LabelsKept(name, kept)
+
+    def assign_yourself(self, repo: str, number: int, assigned: bool) -> None:
+        """Adds you to its assignees, or removes you. Raises NotAssigned."""
+        viewer = self._details(repo, number).viewer
+        with self._writing(repo, number) as (github, issue):
+            try:
+                answer = github.post(f"repos/{repo}/issues/{number}/assignees", {"assignees": [viewer]}, "POST" if assigned else "DELETE")
+                # GitHub ignores, without saying so, an assignment you may not make.
+                is_assigned = viewer in [one["login"] for one in json.loads(answer)["assignees"]]
+            except (Unanswered, *UNREADABLE):
+                look_for(self._gh, lambda: self._found_assigned(repo, number, viewer, assigned))
+            else:
+                if is_assigned != assigned:
+                    raise NotAssigned(f"GitHub didn’t {'assign' if assigned else 'unassign'} you. You may not be allowed to in this repository.")
+            self._acted.add(issue.id)
+
+    def _remove_label(self, github: Poster, repo: str, number: int, name: str) -> None:
+        """Raises NotDone."""
+        try:
+            github.post(f"repos/{repo}/issues/{number}/labels/{quote(name, safe='')}", {}, "DELETE")
+        except Unanswered:
+            look_for(self._gh, lambda: self._found_with_label(repo, number, name, False))
+        except Refused as error:
+            if error.status != HTTPStatus.NOT_FOUND:  # It was gone already.
+                raise
+
+    def _details(self, repo: str, number: int) -> IssueDetails:
+        """As its page reads it. Raises FetchError."""
+        found = read_issue(self._gh, repo, number)
+        if isinstance(found, IsPullRequest):
+            raise FetchError(f"{found.repo}#{found.number} is a pull request, not an issue.")
+        return found
+
+    def _found_with_label(self, repo: str, number: int, name: str, there: bool) -> IssueDetails | None:
+        """The issue, when it has that label or, unless `there`, hasn't. Raises FetchError."""
+        issue = self._details(repo, number)
+        return issue if (name in (label.name for label in issue.labels)) == there else None
+
+    def _found_assigned(self, repo: str, number: int, login: str, assigned: bool) -> IssueDetails | None:
+        """The issue, when that person is assigned to it or, unless `assigned`, isn't. Raises FetchError."""
+        issue = self._details(repo, number)
+        return issue if (login in issue.assignees) == assigned else None
 
     def _set_state(self, repo: str, number: int, is_open: bool, reason: str) -> None:
         with self._writing(repo, number) as (github, issue):
@@ -69,14 +164,16 @@ class IssueWrites:
             issue = self._reread(repo, number)
         except FetchError:
             issue = self._reread(repo, number)
-        with self._acting_on([issue.id], False), reading_after(lambda: self._try_reread(repo, number), lambda: self._try_reread(repo, number)):
-            yield Poster(self._gh), issue
+        with self._acting_on([issue.id], False), self._keeping_snoozed(issue.id, lambda: self._last_read[issue.id]):
+            with reading_after(lambda: self._try_reread(repo, number), lambda: self._try_reread(repo, number)):
+                yield Poster(self._gh), issue
 
     def _reread(self, repo: str, number: int) -> IssueRead:
         """Reads it and puts it in the list. Raises FetchError."""
         asked = self._store.ask()
         issue = read_one(self._gh, repo, number)
         self._store.put_in_saved(issue.id, putting(issue, is_commented=issue.id in self._commented, is_added=issue.id in self._acted), asked)
+        self._last_read[issue.id] = issue
         return issue
 
     def _try_reread(self, repo: str, number: int) -> bool:

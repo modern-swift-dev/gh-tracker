@@ -1064,6 +1064,63 @@ class OneIssueTests(UiCase):
         self.assertIn("/issue/acme/app/7", page.url)
 
 
+class IssueTriageTests(UiCase):
+    """The triage label and the assignment, from an issue's page."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(7, "needs-triage", title="Fix it")
+        self.add_issue_page(7, title="Fix it", labels={"nodes": [{"name": "needs-triage", "color": "0e8a16"}]})
+        self.refresh()
+
+    def test_they_change_in_place_and_what_you_write_stays(self) -> None:
+        page = self.open("/issue/acme/app/7")
+        page.get_by_role("textbox", name="Comment").fill("Half a thought")
+        self.mark(page)
+        menu = page.get_by_role("combobox", name="Triage label")
+        expect(menu).to_have_value("needs-triage")
+        menu.select_option("ready-for-human")
+        expect(page.locator(".about .label")).to_have_text(["ready-for-human"])
+        expect(menu).to_have_value("ready-for-human")
+        expect(menu).to_be_enabled()
+        page.get_by_role("button", name="Assign to me").click()
+        expect(page.locator(".about .author")).to_have_text(["@me"])
+        page.get_by_role("button", name="Unassign me").click()
+        expect(page.get_by_text("Nobody is assigned.")).to_be_visible()
+        expect(page.get_by_role("textbox", name="Comment")).to_have_value("Half a thought")
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+
+    def test_a_refusal_is_said_next_to_the_control(self) -> None:
+        self.github.refusal = "Not allowed"
+        page = self.open("/issue/acme/app/7")
+        menu = page.get_by_role("combobox", name="Triage label")
+        menu.select_option("needs-info")
+        expect(page.locator('.about [data-of="triage"]')).to_have_text("GitHub refused it: Not allowed")
+        expect(menu).to_have_value("needs-triage")
+        expect(menu).to_be_enabled()
+        page.get_by_role("button", name="Assign to me").click()
+        expect(page.locator('.about [data-of="assign"]')).to_have_text("GitHub refused it: Not allowed")
+        expect(page.get_by_role("button", name="Assign to me")).to_be_enabled()
+
+    def test_nothing_else_can_be_pressed_while_one_is_sent(self) -> None:
+        sending, may_answer = threading.Event(), threading.Event()
+        self.addCleanup(may_answer.set)
+
+        def hold() -> None:
+            self.github.on_write = lambda: None
+            sending.set()
+            may_answer.wait(30)
+
+        self.github.on_write = hold
+        page = self.open("/issue/acme/app/7")
+        page.get_by_role("button", name="Assign to me").click()
+        self.assertTrue(sending.wait(30))
+        for control in (page.get_by_role("combobox", name="Triage label"), page.get_by_role("button", name="Assigning…"), page.get_by_role("button", name="Comment", exact=True), page.get_by_role("button", name="Close as completed")):
+            expect(control).to_be_disabled()
+        may_answer.set()
+        expect(page.get_by_role("button", name="Unassign me")).to_be_enabled()
+
+
 class IssueAgentTests(UiCase):
     """Agents started from an issue's row and its page, in your clone."""
 
