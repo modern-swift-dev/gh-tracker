@@ -4,16 +4,17 @@ Everything in an issue is untrusted: it is escaped, except the HTML GitHub made 
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape
 
 from .config import Action, Target
-from .drafts import NewIssue
+from .drafts import GENERAL_COMMENT, Edit, Edited, Field, ItemDrafts, NewIssue, Wording, edit_json, wording_json
 from .github.issue import IssueDetails, IssueLink
 from .issues import ClosingPull, LinkedIssue, TriageLabel
 from .model import Label, PullRequestState
-from .render_conversation import conversation, description, login
+from .render_conversation import EditParts, conversation, description, login
 from .render_list import plural, run_badges, run_button, run_menu, time_tag
 from .runs import Run
 from .triage import issue_path, review_path
@@ -32,9 +33,9 @@ class AgentControls:
     runs: tuple[Run, ...]  # Running, or started lately, on anything, oldest first.
 
 
-def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: AgentControls, written: str, drafts_problem: str) -> str:
-    """`is_listed` is None until your issues were fetched. `written` is the comment you haven't sent, and `drafts_problem`
-    why it can't be read, if it can't."""
+def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: AgentControls, drafts: ItemDrafts, drafts_problem: str) -> str:
+    """`is_listed` is None until your issues were fetched. `drafts` is what you haven't sent, and `drafts_problem` why it
+    can't be read, if it can't."""
     name = f"{issue.repo}#{issue.number}"
     state = "open" if issue.is_open else "closed"
     header = f"""<div class="heading">
@@ -62,10 +63,10 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
     body = f"""<div class="columns-issue">
   <main>{note}{unreadable}
 <div id="thread">
-{description(issue.body_html)}
-{conversation(issue.comments, older)}
-</div>
-{_answer(issue, written)}
+{description(issue.body_html, _issue_edit(issue, drafts.edits.get(None)))}
+{conversation(issue.comments, older, _comment_edits(issue, drafts))}
+{_lost_edits(issue, drafts)}</div>
+{_answer(issue, drafts.texts.get(GENERAL_COMMENT, ""))}
   </main>
   <aside class="about" aria-label="About the issue">
     <section><h2>Labels</h2>{f'<p class="tags">{"".join(map(_label, issue.labels))}</p>' if issue.labels else '<p class="none">No labels.</p>'}{_triage_menu(issue)}{_refusal("triage")}</section>
@@ -79,6 +80,57 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
         f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(controls.token)}">', header_attrs=f' data-url="{escape(issue.url)}" data-ref="{escape(name)}"',
     )
+
+
+def _issue_edit(issue: IssueDetails, saved: Edit | None) -> EditParts:
+    if not issue.can_update:
+        return EditParts()
+    return _edit_parts(None, Wording(issue.title, issue.body), saved, "Edit the title and description")
+
+
+def _comment_edits(issue: IssueDetails, drafts: ItemDrafts) -> dict[str, EditParts]:
+    """By the comment's address."""
+    said_at = {comment.url: comment.at for comment in issue.comments}
+    return {
+        own.url: _edit_parts(own.id, Wording(None, own.body), drafts.edits.get(own.id), f"Edit your comment of {said_at[own.url]:%Y-%m-%d %H:%M}")
+        for own in issue.own_comments
+    }
+
+
+def _edit_parts(about: Edited, now: Wording, saved: Edit | None, name: str) -> EditParts:
+    """The button and the form of one edit, which is open when it is saved. issue.js shows the form in the place of the
+    text. `now` is what GitHub has."""
+    edit = saved or Edit(now, now)
+    of = "issue" if about is None else str(about)
+    title = "" if edit.new.title is None else f'<input name="title" type="text" aria-label="Title" value="{escape(edit.new.title)}">\n'
+    label = "Description" if about is None else "Comment"
+    # A line break right after the tag isn't part of the text, so that one that starts it is.
+    form = f"""<form class="edit-form" data-of="{of}" data-since="{escape(json.dumps(wording_json(edit.since)))}" data-now="{escape(json.dumps(wording_json(now)))}" autocomplete="off"{"" if saved else " hidden"}>
+{title}<textarea name="body" rows="4" aria-label="{label}">\n{escape(edit.new.body)}</textarea><p class="saved" role="status"></p>
+<div class="refusal" role="alert" hidden></div><div class="now" hidden></div>
+<p class="buttons"><button type="button" class="button cancel">Cancel</button><button type="submit" class="button primary">Save</button></p></form>"""
+    return EditParts(f'<button type="button" class="link edit-button" aria-label="{escape(name)}">Edit</button>', form)
+
+
+def _lost_edits(issue: IssueDetails, drafts: ItemDrafts) -> str:
+    """Those you can't save anymore, to read and delete: empty without any."""
+    editable = {comment.id for comment in issue.own_comments} | ({None} if issue.can_update else set())
+    listed = {comment.url.rpartition("-")[2] for comment in issue.comments}
+    lost = []
+    for about, edit in drafts.edits.items():
+        if about in editable:
+            continue
+        if about is None:
+            why = "GitHub doesn’t let you edit this issue anymore."
+        elif str(about) in listed:
+            why = "GitHub doesn’t let you edit this comment anymore."
+        else:
+            why = "This comment isn’t here anymore: it was deleted, or is older than the last 100."
+        title = f'<p><strong>{escape(edit.changes[Field.TITLE])}</strong></p>' if Field.TITLE in edit.changes else ""
+        body = f"<pre>{escape(edit.changes[Field.BODY])}</pre>" if Field.BODY in edit.changes else ""
+        lost.append(f"""<div class="lost-edit" data-of="{"issue" if about is None else about}" data-saved="{escape(json.dumps(edit_json(edit)))}"><p>{why}</p>{title}{body}
+<div class="refusal" role="alert" hidden></div><p class="buttons"><button type="button" class="button delete">Delete this edit</button></p></div>""")
+    return f'<section><h2>Edits that can’t be saved</h2>{"".join(lost)}</section>\n' if lost else ""
 
 
 def _answer(issue: IssueDetails, written: str) -> str:

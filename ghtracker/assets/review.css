@@ -328,6 +328,23 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 #answer .refusal { margin: 8px 0 0; }
 #answer .buttons { flex-wrap: wrap; margin: 8px 0 0; }
 .columns-issue .about { font-size: 13px; }
+/* Editing the title, the description or a comment: the form stands in the place of the text. */
+.columns-issue #thread h2 .edit-button { float: right; }
+.conversation .by .edit-button { margin-left: auto; font-size: 12px; }
+.conversation .by .edit-button + a { margin-left: 0; }
+.conversation li:has(> .edit-form:not([hidden])) > .by > .edit-button + a { margin-left: auto; }
+section:has(> .edit-form:not([hidden])) > :is(.markdown, .none), section:has(> .edit-form:not([hidden])) > h2 > .edit-button,
+li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden])) > .by > .edit-button { display: none; }
+.edit-form { margin: 0 0 8px; }
+.edit-form input { width: 100%; margin: 0 0 8px; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: 14px/1.5 system-ui, sans-serif; }
+.edit-form textarea { display: block; min-height: 96px; max-height: 60vh; field-sizing: content; }
+.edit-form .primary:disabled { color: #fff; opacity: .7; }
+.edit-form .refusal, .lost-edit .refusal { margin: 8px 0 0; }
+.edit-form .buttons, .lost-edit .buttons { flex-wrap: wrap; margin: 8px 0 0; }
+.now p { margin: 8px 0 4px; color: var(--muted); font-size: 12.5px; }
+.now pre, .lost-edit pre { max-height: 40vh; margin: 0 0 4px; padding: 8px 10px; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lost-edit + .lost-edit { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.lost-edit { overflow-wrap: anywhere; }
 .columns-issue .tags { display: flex; flex-wrap: wrap; gap: 6px 10px; }
 .about .triage { max-width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 3px 4px; cursor: pointer; }
 .about .triage:disabled { cursor: progress; color: var(--muted); }

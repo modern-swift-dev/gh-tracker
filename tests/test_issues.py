@@ -8,6 +8,7 @@ import re
 import threading
 from datetime import UTC, datetime, timedelta
 from html import unescape
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -899,8 +900,8 @@ class AnswerCase(IssueCase):
         return self.act("close", reason=reason, body=body, was=[was], title="Fix it")
 
     def area(self, number: int = 7, repo: str = "acme/app") -> str:
-        """What the page of the issue has in its text area."""
-        page = self.get(f"/issue/{repo}/{number}")[1]
+        """What the page of the issue has in the text area under the conversation."""
+        page = self.get(f"/issue/{repo}/{number}")[1].split('<form id="answer"')[1]
         return unescape(page.split("<textarea", 1)[1].split(">\n", 1)[1].split("</textarea>")[0])
 
     def sections(self) -> dict[str, list[str]]:
@@ -1488,6 +1489,14 @@ class SnoozedChangeTests(AnswerCase, SnoozeCase):
         self.assertEqual(self.act("triage", 8, label="needs-triage"), (200, {}))
         self.assertEqual(self.later(), "Snoozed")
 
+    def test_editing_it(self) -> None:
+        self.mine()
+        self.github.issue_pages[("acme/app", 8)]["viewerCanUpdate"] = True
+        since = {"title": "Issue 8", "body": "What is wrong"}
+        edit = json.dumps({"title": "Issue 8", "body": f"@{ME} look", "since": since})
+        self.assertEqual(self.act("save", 8, comment=None, body=edit, was=[""], title="Issue 8"), (200, {}))
+        self.assertEqual(self.later(), "Snoozed")
+
     def test_assigning_it_to_you(self) -> None:
         self.mine()
         self.assertEqual(self.act("assign", 8, assigned=True), (200, {}))
@@ -1571,6 +1580,236 @@ class SnoozedChangeTests(AnswerCase, SnoozeCase):
         self.github.on_write = look_at_the_list
         self.assertEqual(self.act("triage", 8, label="ready-for-human"), (200, {}))
         self.assertEqual((seen, self.later()), (["Snoozed"], "Snoozed"))
+
+
+UNEDITED = "GitHub didn’t answer, and your edit can’t be found there. It may still show: look there before you save it again."
+CHANGED = "This changed on GitHub since you started, so nothing was sent. Replace it, or cancel."
+
+
+class EditCase(AnswerCase):
+    """acme/app#7 is yours to edit: its title and description, and the first of its comments."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.issue_pages[("acme/app", 7)]["viewerCanUpdate"] = True
+        self.github.comment_on_issue("acme/app", 7, ME, "Mine")  # 700
+        self.github.comment_on_issue("acme/app", 7, "alice", "Hers")  # 701
+        self.refresh()
+
+    def edit(self, part: str, edit: dict[str, Any] | None, was: tuple[dict[str, Any] | None, ...] = (None,), comment: int | None = None) -> tuple[int, dict[str, Any]]:
+        """What the page sends of an edit: `edit` saves it, or `save` puts it on GitHub."""
+        texts = [json.dumps(one) if one else "" for one in (edit, *was)]
+        return self.act(part, comment=comment, body=texts[0], was=texts[1:], title="Fix it")
+
+    def of_issue(self, title: str = "Fix it", body: str = "What is wrong", since_title: str = "Fix it", since_body: str = "What is wrong") -> dict[str, Any]:
+        return {"title": title, "body": body, "since": {"title": since_title, "body": since_body}}
+
+    def of_comment(self, body: str, since: str = "Mine") -> dict[str, Any]:
+        return {"title": None, "body": body, "since": {"title": None, "body": since}}
+
+    def page(self) -> str:
+        return self.get("/issue/acme/app/7")[1]
+
+    def saved_file(self) -> Path:
+        return self.tmp / "drafts" / "acme" / "app" / "7.json"
+
+    def row(self) -> str:
+        return self.get("/?view=issues")[1].split('<li class="issue"')[1].split("</li>")[0]
+
+    def forms(self) -> dict[str, str]:
+        """The page's edit forms, by what they edit."""
+        return {match[1]: match[0] for match in re.finditer(r'<form class="edit-form" data-of="([^"]+)".*?</form>', self.page(), re.DOTALL)}
+
+
+class EditOfferedTests(EditCase):
+    def test_what_github_lets_you_edit_and_wrote_yourself(self) -> None:
+        self.assertEqual(list(self.forms()), ["issue", "700"])
+        page = self.page()
+        self.assertIn('aria-label="Edit the title and description">Edit</button>', page)
+        self.assertEqual(page.count('class="link edit-button"'), 2)
+
+    def test_not_the_issue_when_github_says_no(self) -> None:
+        self.github.issue_pages[("acme/app", 7)]["viewerCanUpdate"] = False
+        self.assertEqual(list(self.forms()), ["700"])
+
+    def test_not_your_comment_when_github_says_no(self) -> None:
+        self.github.issue_pages[("acme/app", 7)]["comments"]["nodes"][0]["viewerCanUpdate"] = False
+        self.assertEqual(list(self.forms()), ["issue"])
+
+    def test_the_forms_are_closed_and_have_the_markdown(self) -> None:
+        self.github.issue_pages[("acme/app", 7)] |= {"title": 'Say "no" to <b>', "body": "\nOne\r\n**two** </textarea>"}
+        form = self.forms()["issue"]
+        self.assertIn(" hidden>", form.split("\n")[0])
+        self.assertIn('value="Say &quot;no&quot; to &lt;b&gt;"', form)
+        self.assertIn(">\n\nOne\n**two** &lt;/textarea&gt;</textarea>", form)
+
+
+class EditSavedTests(EditCase):
+    def test_it_is_kept_and_the_form_is_open_after_a_restart(self) -> None:
+        self.assertEqual(self.edit("edit", self.of_issue(title="Fix <it>")), (200, {}))
+        self.assertEqual(self.edit("edit", self.of_comment("Mine, longer"), comment=700), (200, {}))
+        self.serve()
+        forms = self.forms()
+        self.assertNotIn(" hidden>", forms["issue"].split("\n")[0])
+        self.assertIn('value="Fix &lt;it&gt;"', forms["issue"])
+        self.assertIn(">\nMine, longer</textarea>", forms["700"])
+        saved = json.loads(self.saved_file().read_text())
+        self.assertEqual((saved["kind"], saved["title"], saved["edits"]), ("issue", "Fix it", {
+            "issue": {"title": "Fix <it>", "body": "What is wrong", "since": {"title": "Fix it", "body": "What is wrong"}},
+            "700": {"title": None, "body": "Mine, longer", "since": {"title": None, "body": "Mine"}},
+        }))
+
+    def test_one_that_says_what_it_said_is_not_kept(self) -> None:
+        self.edit("edit", self.of_issue(title="Other"))
+        self.assertEqual(self.edit("edit", self.of_issue(body="What is wrong\r\n\n"), was=(self.of_issue(title="Other"),)), (200, {}))
+        self.assertFalse(self.saved_file().exists())
+
+    def test_spaces_inside_are_a_change(self) -> None:
+        self.edit("edit", self.of_issue(body="What  is wrong"))
+        self.assertTrue(self.saved_file().exists())
+
+    def test_one_changed_in_another_tab_stays(self) -> None:
+        self.edit("edit", self.of_issue(title="One"))
+        self.assertEqual(self.edit("edit", self.of_issue(title="Two")), (409, {"error": OTHER_TAB}))
+        self.assertEqual(self.edit("save", self.of_issue(title="Two")), (409, {"error": OTHER_TAB}))
+        self.assertIn('value="One"', self.forms()["issue"])
+        self.assertEqual(self.github.sent, [])
+
+    def test_the_row_and_the_bottom_of_the_list_name_it(self) -> None:
+        self.edit("edit", self.of_issue(title="Other"))
+        self.assertIn('href="/issue/acme/app/7" title="Only you see your edit until you save it">', self.row())
+        self.assertIn("1 unsent edit</a>", self.row())
+        self.assertNotIn("unsent comment", self.row())
+        self.edit("edit", self.of_comment("Changed"), comment=700)
+        self.save("And a comment")
+        self.assertIn("2 unsent edits</a>", self.row())
+        self.assertIn("1 unsent comment</a>", self.row())
+        self.github.issues["acme/app"].clear()
+        self.refresh()
+        left = self.get("/?view=issues")[1].split('<section class="left-with-drafts">')[1].split("</section>")[0]
+        self.assertIn("1 unsent comment</a>", left)
+        self.assertIn("2 unsent edits</a>", left)
+
+    def test_one_whose_comment_is_gone_is_shown_with_why(self) -> None:
+        self.edit("edit", self.of_comment("Do <not> lose"), comment=700)
+        del self.github.issue_pages[("acme/app", 7)]["comments"]["nodes"][0]
+        page = self.page()
+        self.assertIn("This comment isn’t here anymore: it was deleted, or is older than the last 100.", page)
+        self.assertIn("<pre>Do &lt;not&gt; lose</pre>", page)
+        self.assertEqual(self.edit("edit", None, was=(self.of_comment("Do <not> lose"),), comment=700), (200, {}))
+        self.assertNotIn("Do &lt;not&gt; lose", self.page())
+
+    def test_one_you_may_not_save_anymore_is_shown_with_why(self) -> None:
+        self.edit("edit", self.of_issue(title="Mine now"))
+        self.edit("edit", self.of_comment("Still mine"), comment=700)
+        page = self.github.issue_pages[("acme/app", 7)]
+        page["viewerCanUpdate"] = page["comments"]["nodes"][0]["viewerCanUpdate"] = False
+        shown = self.page()
+        self.assertIn("GitHub doesn’t let you edit this issue anymore.", shown)
+        self.assertIn("GitHub doesn’t let you edit this comment anymore.", shown)
+        self.assertIn("<pre>Still mine</pre>", shown)
+        self.assertIn("Mine now", shown)
+
+
+class EditSentTests(EditCase):
+    def test_only_what_you_changed_is_sent(self) -> None:
+        self.assertEqual(self.edit("save", self.of_issue(title="Fix the crash")), (200, {}))
+        self.assertEqual(self.edit("save", self.of_issue(title="Fix the crash", since_title="Fix the crash", body="It <crashes>")), (200, {}))
+        self.assertEqual(self.github.sent[-2:], [
+            {"path": "repos/acme/app/issues/7", "title": "Fix the crash"}, {"path": "repos/acme/app/issues/7", "body": "It <crashes>"},
+        ])
+        self.assertFalse(self.saved_file().exists())
+        self.assertIn("Fix the crash", self.row())
+        self.assertIn("<p>It <crashes></p>", self.page())
+
+    def test_a_comment_is_saved_in_its_place(self) -> None:
+        self.assertEqual(self.edit("save", self.of_comment("Mine, fixed"), comment=700), (200, {}))
+        self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/comments/700", "body": "Mine, fixed"})
+        self.assertIn("<p>Mine, fixed</p>", self.page())
+        self.assertFalse(self.saved_file().exists())
+
+    def test_a_description_can_be_emptied_and_the_others_cannot(self) -> None:
+        before = len(self.github.sent)
+        self.assertEqual(self.edit("save", self.of_issue(title=" ")), (409, {"error": "A title can’t be emptied."}))
+        self.assertEqual(self.edit("save", self.of_comment(""), comment=700, was=(None,)), (409, {"error": "A comment can’t be emptied."}))
+        self.assertEqual(len(self.github.sent), before)
+        self.assertIn(' value=" "', self.forms()["issue"])  # Kept, to fix.
+        self.assertEqual(self.edit("save", self.of_issue(body=""), was=(self.of_issue(title=" "),)), (200, {}))
+        self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "body": ""})
+
+    def test_a_comment_that_is_not_yours_to_edit_is_never_written(self) -> None:
+        before = len(self.github.sent)
+        for comment, since in ((701, "Hers"), (999, "Mine")):
+            with self.subTest(comment):
+                self.assertEqual(self.edit("save", self.of_comment("Taken", since), comment=comment),
+                                 (409, {"error": "This comment can’t be edited anymore: it was deleted, or GitHub doesn’t let you."}))
+        self.github.issue_pages[("acme/app", 7)]["viewerCanUpdate"] = False
+        self.assertEqual(self.edit("save", self.of_issue(title="Taken")), (409, {"error": "GitHub doesn’t let you edit this issue."}))
+        self.assertEqual(len(self.github.sent), before)
+
+    def test_nothing_is_sent_over_what_changed_on_github(self) -> None:
+        self.github.issue_pages[("acme/app", 7)]["title"] = "Somebody's"
+        before = len(self.github.sent)
+        self.assertEqual(self.edit("save", self.of_issue(title="Mine now")),
+                         (409, {"error": CHANGED, "now": {"title": "Somebody's", "body": "What is wrong"}}))
+        self.assertEqual(len(self.github.sent), before)
+        self.assertIn('value="Mine now"', self.forms()["issue"])
+        self.assertEqual(self.edit("save", self.of_issue(title="Mine now", since_title="Somebody's"), was=(self.of_issue(title="Mine now"),)), (200, {}))
+        self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "title": "Mine now"})
+
+    def test_a_change_elsewhere_in_the_issue_does_not_stop_it(self) -> None:
+        self.github.issue_pages[("acme/app", 7)]["body"] = "Somebody's"
+        self.assertEqual(self.edit("save", self.of_issue(title="Mine now")), (200, {}))
+        self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "title": "Mine now"})
+
+    def test_line_ends_and_outer_spaces_are_no_change(self) -> None:
+        self.github.issue_pages[("acme/app", 7)]["body"] = "\r\nOne\r\ntwo\r\n"
+        self.assertEqual(self.edit("save", self.of_issue(body="Three", since_body="One\ntwo")), (200, {}))
+        self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "body": "Three"})
+
+    def test_what_github_says_already_is_not_sent_again(self) -> None:
+        self.github.issue_pages[("acme/app", 7)]["title"] = "Mine now"
+        before = len(self.github.sent)
+        self.assertEqual(self.edit("save", self.of_issue(title="Mine now")), (200, {}))
+        self.assertEqual(len(self.github.sent), before)
+        self.assertFalse(self.saved_file().exists())
+
+    def test_a_refusal_keeps_it(self) -> None:
+        self.github.refusal = "Body is too long"
+        self.assertEqual(self.edit("save", self.of_issue(title="Mine now")), (409, {"error": "GitHub refused it: Body is too long"}))
+        self.assertIn('value="Mine now"', self.forms()["issue"])
+
+    def test_a_lost_answer_is_looked_for(self) -> None:
+        for comment, edit in ((None, self.of_issue(title="Mine now")), (700, self.of_comment("Mine, fixed"))):
+            with self.subTest(comment):
+                self.github.lost_answer, self.github.lost = "gh: Bad Gateway (HTTP 502)", {"edit", "700"}
+                self.assertEqual(self.edit("save", edit, comment=comment), (200, {}))
+                self.assertFalse(self.saved_file().exists())
+
+    def test_one_that_never_arrived_is_kept_and_not_sent_again(self) -> None:
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: Bad Gateway (HTTP 502)", {"edit"}, False
+        before = len(self.github.sent)
+        self.assertEqual(self.edit("save", self.of_issue(title="Mine now")), (409, {"error": UNEDITED}))
+        self.assertEqual(len(self.github.sent), before)
+        self.assertIn('value="Mine now"', self.forms()["issue"])
+
+    def test_without_github_nothing_is_sent(self) -> None:
+        self.github.down = "no route to host"
+        status, answer = self.edit("save", self.of_issue(title="Mine now"))
+        self.assertEqual((status, answer), (409, {"error": "GitHub can’t be reached: no route to host"}))
+        self.assertTrue(self.saved_file().exists())
+
+    def test_it_is_not_news(self) -> None:
+        self.notified.clear()  # alice's comment was.
+        self.assertEqual(self.edit("save", self.of_issue(body=f"@{ME} look")), (200, {}))
+        self.assertEqual(self.edit("save", self.of_comment("Fixed"), comment=700), (200, {}))
+        self.store.refresh()
+        self.assertEqual(self.notified, [])
+
+    def test_a_malformed_request_is_refused(self) -> None:
+        for request in ({"comment": "700"}, {"comment": True}, {"comment": None, "body": '{"title": null, "body": "x", "since": {"title": null, "body": "y"}}'}):
+            with self.subTest(request):
+                self.assertEqual(self.act("save", **({"body": "", "was": [""], "title": "Fix it"} | request)), (400, {"error": "Malformed request"}))
 
 
 class ReadAgainTests(AnswerCase):

@@ -8,9 +8,9 @@ from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 
-from .drafts import GENERAL_COMMENT, DraftKind, Drafts, NewIssue
+from .drafts import GENERAL_COMMENT, DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, Wording
 from .github.command import FetchError
-from .github.issue_writes import CloseReason, IssueWrites, LabelsKept, NoSuchLabel, NotAssigned
+from .github.issue_writes import CantEdit, ChangedThere, CloseReason, IssueWrites, LabelsKept, NoSuchLabel, NotAssigned
 from .github.posting import NotDone, Refused, Unread
 from .issues import TriageLabel
 from .sending import OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent
@@ -22,6 +22,8 @@ _STATE = "state"  # Closing and reopening, for Sending: the comment is GENERAL_C
 _TRIAGE = "triage"
 _ASSIGNMENT = "assignment"
 _NEW_ISSUE = "new-issue"  # In the place of an address, for Sending: there is one new issue at a time.
+_CHANGED = "This changed on GitHub since you started, so nothing was sent. Replace it, or cancel."
+_NOT_EDITED = "GitHub didn’t answer, and your edit can’t be found there. It may still show: look there before you save it again."
 _NOT_CREATED = "GitHub didn’t answer, and the issue can’t be found there. It may be there all the same: look there before you create it again."
 
 
@@ -37,6 +39,13 @@ class IssueKey:
 
 class NotClosed(NotSent):
     """Your comment was sent, and why the issue isn't closed, as far as can be told."""
+
+
+@dataclass(kw_only=True)
+class NotReplaced(NotSent):
+    """What you edited changed on GitHub since you started."""
+
+    now: Wording
 
 
 class Issues:
@@ -75,15 +84,44 @@ class Issues:
                 self._drafts.save_new_issue(None, (issue,))
             return IssueKey(issue.repo, number)
 
-    def written(self, key: IssueKey) -> str:
-        """The comment you haven't sent yet, or empty. Raises Unreadable, as does everything here that saves or sends
-        what you write."""
-        return self._drafts.of(key.repo, key.number).texts.get(GENERAL_COMMENT, "")
+    def drafts(self, key: IssueKey) -> ItemDrafts:
+        """What you wrote there and haven't sent. Raises Unreadable, as does everything here that saves or sends what you
+        write."""
+        return self._drafts.of(key.repo, key.number)
 
     def save_text(self, key: IssueKey, title: str, text: str, was: Collection[str]) -> None:
         """Keeps your comment, in the place of one of `was`. Raises NotSent when there is another."""
         if not self._keep(key, title)(text, was):
             raise NotSent(OTHER_TAB)
+
+    def save_edit(self, key: IssueKey, title: str, about: Edited, edit: Edit | None, was: Collection[Edit | None]) -> None:
+        """Keeps your edit, in the place of one of `was`. Raises NotSent when there is another."""
+        if not self._drafts.save_edit(key.repo, key.number, title, about, edit, was):
+            raise NotSent(OTHER_TAB)
+
+    def edit(self, key: IssueKey, title: str, about: Edited, edit: Edit | None, was: Collection[Edit | None]) -> None:
+        """Saves your edit on GitHub, kept in the place of one of `was`, and forgets it once it is there. Raises NotSent,
+        and NotReplaced, and keeps it."""
+        with self._sending.once_at_a_time(key.url, f"edit {about}"):
+            self.save_edit(key, title, about, edit, was)
+            if edit is None:
+                return
+            if edit.new.title is not None and not edit.new.title.strip():
+                raise NotSent("A title can’t be emptied.")
+            if about is not None and not edit.new.body.strip():
+                raise NotSent("A comment can’t be emptied.")
+            try:
+                self._writes.edit(key.repo, key.number, about, edit)
+            except CantEdit as error:
+                raise NotSent(str(error)) from error
+            except ChangedThere as error:
+                raise NotReplaced(_CHANGED, now=error.now) from error
+            except FetchError as error:
+                raise NotSent(_UNREACHED.format(error)) from error
+            except NotDone as error:
+                raise not_sent(error, _NOT_EDITED) from error
+            with suppress(Unreadable):  # It was sent: only what is saved got damaged meanwhile, and the page says so.
+                self._drafts.save_edit(key.repo, key.number, title, about, None, (edit,))
 
     def comment(self, key: IssueKey, title: str, body: str, was: Collection[str]) -> None:
         """Sends your comment, saved in the place of one of `was`. Raises NotSent, and keeps it."""

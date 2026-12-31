@@ -43,6 +43,7 @@ from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
 SAVED = "Saved, only you see it"
+CHANGED = "This changed on GitHub since you started, so nothing was sent. Replace it, or cancel."
 
 expect.set_options(timeout=10_000)
 
@@ -1559,6 +1560,185 @@ class AnswerTests(UiCase):
         expect(other.locator("#answer .saved")).to_have_text(f"Not saved. {OTHER_TAB}")
         self.button(other, "Comment").click()
         expect(other.locator("#answer .refusal")).to_have_text(OTHER_TAB)
+        self.assertEqual(self.github.sent, [])
+
+
+class EditTests(UiCase):
+    """Editing an issue's title and description, and your comment there, on its page."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(7, "ready-for-human", title="Fix it")
+        self.add_issue_page(7, title="Fix it", viewerCanUpdate=True, labels={"nodes": [{"name": "ready-for-human", "color": "0e8a16"}]})
+        self.github.comment_on_issue("acme/app", 7, ME, "Mine")
+        self.refresh()
+        self.errors: list[str] = []
+        self.asked: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def issue(self) -> Page:
+        page = self.open("about:blank")
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.on("dialog", lambda dialog: self.asked.append(dialog.message))
+        page.goto("/issue/acme/app/7")
+        return page
+
+    def edit(self, page: Page, name: str = "Edit the title and description") -> None:
+        page.get_by_role("button", name=name).click()
+
+    def form(self, page: Page, of: str = "issue") -> Locator:
+        return page.locator(f'.edit-form[data-of="{of}"]')
+
+    def button(self, form: Locator, name: str) -> Locator:
+        return form.get_by_role("button", name=name, exact=True)
+
+    def write(self, form: Locator, text: str) -> None:
+        form.locator("textarea").fill(text)
+        expect(form.locator(".saved")).to_have_text(SAVED)
+
+    def test_it_opens_in_the_place_of_the_text_and_closes_without_asking(self) -> None:
+        page = self.issue()
+        expect(self.form(page)).to_be_hidden()
+        self.edit(page)
+        expect(self.form(page).locator("input")).to_have_value("Fix it")
+        expect(self.form(page).locator("textarea")).to_have_value("What is wrong")
+        expect(page.locator("#thread > section").first.locator(".markdown")).to_be_hidden()
+        expect(page.get_by_role("button", name="Edit the title and description")).to_be_hidden()
+        self.button(self.form(page), "Cancel").click()
+        expect(self.form(page)).to_be_hidden()
+        expect(page.locator("#thread > section").first.locator(".markdown")).to_have_text("What is wrong")
+        self.assertEqual((self.asked, self.github.sent), ([], []))
+
+    def test_the_title_and_description_are_saved_with_the_button(self) -> None:
+        page = self.issue()
+        self.edit(page)
+        self.form(page).locator("input").fill("Fix the crash")
+        self.form(page).locator("input").press("Enter")  # Alone, it saves nothing.
+        self.write(self.form(page), "It crashes")
+        self.button(self.form(page), "Save").click()
+        expect(page.locator("#header h1")).to_have_text("Fix the crash")
+        expect(page.locator("#thread > section").first.locator(".markdown")).to_have_text("It crashes")
+        expect(self.form(page)).to_be_hidden()
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/issues/7", "title": "Fix the crash", "body": "It crashes"}])
+
+    def test_your_comment_is_saved_with_the_keys(self) -> None:
+        page = self.issue()
+        self.edit(page, "Edit your comment of 2026-12-20 12:40")
+        expect(self.form(page, "700").locator("textarea")).to_be_focused()
+        page.keyboard.type(", fixed")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(page.locator(".conversation .markdown")).to_have_text("Mine, fixed")
+        expect(self.form(page, "700")).to_be_hidden()
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/issues/comments/700", "body": "Mine, fixed"}])
+
+    def test_what_you_change_stays_open_after_a_reload_and_a_restart(self) -> None:
+        page = self.issue()
+        self.edit(page)
+        self.write(self.form(page), "Half a thought")
+        page.reload()
+        expect(self.form(page).locator("textarea")).to_have_value("Half a thought")
+        self.restart()
+        page.reload()
+        self.form(page).locator("textarea").fill("Typed right before leaving")
+        page.goto("/?view=issues")
+        expect(page.locator(".issue a.stat")).to_have_text("1 unsent edit")
+        page.locator(".issue a.stat").click()
+        expect(self.form(page).locator("textarea")).to_have_value("Typed right before leaving")
+
+    def test_cancel_asks_and_drops_what_you_changed(self) -> None:
+        page = self.issue()
+        self.edit(page)
+        self.write(self.form(page), "Never mind")
+        self.button(self.form(page), "Cancel").click()
+        expect(self.form(page)).to_be_hidden()
+        self.assertEqual(self.asked, ["Drop your changes?"])
+        self.assertFalse((self.tmp / "drafts" / "acme" / "app" / "7.json").exists())
+        self.edit(page)
+        expect(self.form(page).locator("textarea")).to_have_value("What is wrong")
+
+    def test_what_changed_on_github_is_shown_and_can_be_replaced(self) -> None:
+        page = self.issue()
+        self.edit(page)
+        self.write(self.form(page), "Mine <now>")
+        self.github.issue_pages[("acme/app", 7)] |= {"title": "Renamed", "body": "Somebody’s <b>text</b>", "bodyHTML": "<p>Theirs</p>"}
+        self.button(self.form(page), "Save").click()
+        expect(self.form(page).locator(".refusal")).to_have_text(CHANGED)
+        expect(self.form(page).locator(".now pre")).to_have_text("Somebody’s <b>text</b>")
+        expect(self.form(page).locator("textarea")).to_have_value("Mine <now>")
+        expect(self.form(page).locator("input")).to_have_value("Renamed")  # You left it alone.
+        self.assertEqual(self.github.sent, [])
+        page.reload()  # It still warns before it replaces anything.
+        self.button(self.form(page), "Save").click()
+        self.button(self.form(page), "Replace it").click()
+        expect(self.form(page)).to_be_hidden()
+        self.assertEqual(self.github.sent, [{"path": "repos/acme/app/issues/7", "body": "Mine <now>"}])
+
+    def test_a_refusal_keeps_what_you_wrote(self) -> None:
+        page = self.issue()
+        self.github.refusal = "Body is too long"
+        self.edit(page)
+        self.write(self.form(page), "Long")
+        self.button(self.form(page), "Save").click()
+        expect(self.form(page).locator(".refusal")).to_have_text("GitHub refused it: Body is too long")
+        expect(self.form(page).locator("textarea")).to_have_value("Long")
+        expect(self.button(self.form(page), "Save")).to_be_enabled()
+
+    def test_commenting_keeps_an_open_edit(self) -> None:
+        page = self.issue()
+        self.edit(page)
+        self.form(page).locator("textarea").fill("Still writing")
+        page.locator("#answer textarea").fill("On it")
+        page.locator("#answer").get_by_role("button", name="Comment", exact=True).click()
+        expect(page.locator(".conversation .markdown")).to_have_count(2)
+        expect(self.form(page).locator("textarea")).to_have_value("Still writing")
+
+    def test_labelling_keeps_what_you_type_meanwhile_and_the_cursor(self) -> None:
+        page = self.issue()
+        self.edit(page)
+        self.write(self.form(page), "Before")
+        held: list[Route] = []
+        page.route(re.compile(r"/issue/acme/app/7$"), held.append)
+        page.locator(".about .triage").select_option("needs-info")
+        while not held:
+            page.wait_for_timeout(20)
+        area = self.form(page).locator("textarea")
+        area.fill("Before and after")
+        area.evaluate("(area) => area.setSelectionRange(2, 4)")
+        held[0].continue_()
+        expect(page.locator(".about .triage")).to_be_enabled()
+        expect(area).to_have_value("Before and after")
+        expect(area).to_be_focused()
+        self.assertEqual(area.evaluate("(area) => [area.selectionStart, area.selectionEnd]"), [2, 4])
+        page.keyboard.type("!")  # It is the same box, and still saves.
+        expect(self.form(page).locator(".saved")).to_have_text(SAVED)
+        page.unroute_all()
+        saved = self.tmp / "drafts" / "acme" / "app" / "7.json"
+        while "Be!re and after" not in saved.read_text():  # The status said so already, of what was typed before.
+            page.wait_for_timeout(20)
+        page.reload()
+        expect(self.form(page).locator("textarea")).to_have_value("Be!re and after")
+
+    def test_an_edit_of_a_comment_that_is_gone_is_shown_until_you_delete_it(self) -> None:
+        page = self.issue()
+        self.edit(page, "Edit your comment of 2026-12-20 12:40")
+        self.write(self.form(page, "700"), "Worth keeping")
+        del self.github.issue_pages[("acme/app", 7)]["comments"]["nodes"][0]
+        page.reload()
+        expect(page.locator(".lost-edit pre")).to_have_text("Worth keeping")
+        page.get_by_role("button", name="Delete this edit").click()
+        expect(page.locator(".lost-edit")).to_have_count(0)
+        self.assertEqual(self.asked, ["Delete this unsent edit?"])
+        self.assertFalse((self.tmp / "drafts" / "acme" / "app" / "7.json").exists())
+
+    def test_an_edit_changed_in_another_tab_is_not_saved_over(self) -> None:
+        one, other = self.issue(), self.issue()
+        self.edit(one)
+        self.edit(other)
+        self.write(self.form(one), "From the first tab")
+        self.form(other).locator("textarea").fill("From the other")
+        expect(self.form(other).locator(".saved")).to_have_text(f"Not saved. {OTHER_TAB}")
+        self.button(self.form(other), "Save").click()
+        expect(self.form(other).locator(".refusal")).to_have_text(OTHER_TAB)
         self.assertEqual(self.github.sent, [])
 
 

@@ -265,11 +265,19 @@ class GitHub(Gh):
     def _issue_or_pull(self, repo: str, number: int) -> bytes:
         found = self.issue_pages.get((repo, number))
         if found:
-            labelled = {"repository": found["repository"] | self._triage_labels(repo)} if found["__typename"] == "Issue" else {}
-            return _answer({"viewer": {"login": ME}, "repository": {"issueOrPullRequest": found | labelled}})
+            return _answer({"viewer": {"login": ME}, "repository": {"issueOrPullRequest": found | self._asked_of_an_issue(repo, found)}})
         reason = f"Could not resolve to an issue or pull request with the number of {number}."
         error = {"type": "NOT_FOUND", "path": ["repository", "issueOrPullRequest"], "message": reason}
         raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": {"issueOrPullRequest": None}}, "errors": [error]}).encode())
+
+    def _asked_of_an_issue(self, repo: str, found: dict[str, Any]) -> dict[str, Any]:
+        """What GitHub answers about an issue only. It says of every comment who may edit it: a test that doesn't care gets
+        one that nobody here may."""
+        if found["__typename"] != "Issue":
+            return {}
+        unsaid = {"body": "", "viewerCanUpdate": False, "viewerDidAuthor": False}
+        said = [comment and {"databaseId": at} | unsaid | comment for at, comment in enumerate(found["comments"]["nodes"], 1)]
+        return {"repository": found["repository"] | self._triage_labels(repo), "comments": found["comments"] | {"nodes": said}}
 
     def _repository_triage_labels(self, repo: str) -> bytes:
         self.label_reads.append(repo)
@@ -297,7 +305,7 @@ class GitHub(Gh):
         number = 1 + max((node["number"] for node in [*self.issues.get(repo, []), *self.involving] if node["repository"]["nameWithOwner"] == repo), default=0)
         node = issue_node(number, *labels, repo=repo, title=title, bodyText=body, author=user(ME), createdAt="2026-12-30T10:00:00Z", updated="2026-12-30T10:00:00Z")
         (self.issues.setdefault(repo, []) if self.repositories.get(repo) == "ADMIN" else self.involving).append(node)
-        self.issue_pages[(repo, number)] = issue_page_node(number, repo, title=title, bodyHTML=f"<p>{body}</p>", author=user(ME), labels=deepcopy(node["labels"]))
+        self.issue_pages[(repo, number)] = issue_page_node(number, repo, title=title, body=body, bodyHTML=f"<p>{body}</p>", viewerCanUpdate=True, author=user(ME), labels=deepcopy(node["labels"]))
         self.opened.setdefault(repo, []).insert(0, {"id": node["id"], "number": number, "title": title, "body": body})
         return number
 
@@ -326,8 +334,34 @@ class GitHub(Gh):
         node["comments"]["nodes"].append({"author": user(author), "bodyText": body, "createdAt": at, "url": url})
         node["updatedAt"] = at
         if page := self.issue_pages.get((repo, number)):
-            page["comments"]["nodes"].append({"author": user(author), "bodyHTML": f"<p>{body}</p>", "createdAt": at, "url": url})
+            may = {"viewerCanUpdate": author == ME or page["repository"]["viewerPermission"] == "ADMIN", "viewerDidAuthor": author == ME}
+            page["comments"]["nodes"].append({"databaseId": id, "author": user(author), "body": body, "bodyHTML": f"<p>{body}</p>", "createdAt": at, "url": url} | may)
             page["comments"]["totalCount"] += 1
+
+    def _edit_issue(self, path: str, repo: str, number: int, texts: dict[str, str]) -> bytes:
+        self.sent.append({"path": path} | texts)
+        node, page = self.find_issue(repo, number), self.issue_pages[(repo, number)]
+        for field, text in texts.items():
+            page[field] = text
+            if field == "body":
+                page["bodyHTML"] = f"<p>{text}</p>"
+            if node:
+                node["bodyText" if field == "body" else field] = text
+        if node:
+            node["updatedAt"] = "2026-12-21T12:00:00Z"
+        return b"{}"
+
+    def _edit_comment(self, path: str, repo: str, id: int, body: str) -> bytes:
+        self.sent.append({"path": path, "body": body})
+        for (of, number), page in self.issue_pages.items():
+            for comment in page.get("comments", {}).get("nodes", []):
+                if of == repo and comment.get("databaseId") == id:
+                    comment |= {"body": body, "bodyHTML": f"<p>{body}</p>"}
+                    for said in (self.find_issue(repo, number) or {}).get("comments", {}).get("nodes", []):
+                        if said["url"] == comment["url"]:
+                            said["bodyText"] = body
+                    return b"{}"
+        raise FetchError("gh: Not Found (HTTP 404)", json.dumps({"message": "Not Found"}).encode())
 
     def _change_issue(self, repo: str, number: int, state: str, reason: str) -> bytes:
         if self.refused_state:
@@ -432,7 +466,8 @@ class GitHub(Gh):
     def _post_or_lose(self, command: tuple[str, ...], body: dict[str, Any]) -> bytes:
         path = command[command.index("--input") - 1]
         is_patch = command[command.index("--method") + 1] == "PATCH"
-        name = body["operationName"] if path == "graphql" else ("state" if "/issues/" in path else "move") if is_patch else path.rpartition("/")[2]
+        patched = ("state" if "state" in body else "edit") if "/issues/" in path else "move"
+        name = body["operationName"] if path == "graphql" else patched if is_patch else path.rpartition("/")[2]
         lost = self.lost_answer if {name, path} & self.lost else None
         answer = self._posted(command, body) if lost is None or self.arrives else b""
         self.on_write()
@@ -484,7 +519,11 @@ class GitHub(Gh):
         if self.refusal and self.refused is None:
             raise FetchError("gh: Unprocessable Entity (HTTP 422)", json.dumps({"message": "Unprocessable Entity", "errors": [self.refusal]}).encode())
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)", path):
-            return self._change_issue(match[1], int(match[2]), body["state"], body["state_reason"])
+            if "state" in body:
+                return self._change_issue(match[1], int(match[2]), body["state"], body["state_reason"])
+            return self._edit_issue(path, match[1], int(match[2]), body)
+        if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/comments/(\d+)", path):
+            return self._edit_comment(path, match[1], int(match[2]), body["body"])
         method = command[command.index("--method") + 1]
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues", path):
             self.sent.append({"path": path} | body)

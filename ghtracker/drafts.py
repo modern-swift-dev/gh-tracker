@@ -1,4 +1,5 @@
-"""Comments you wrote on pull requests and issues and haven't sent yet, and the issue you haven't created yet."""
+"""Comments you wrote on pull requests and issues and haven't sent yet, edits of an issue you haven't saved on GitHub, and
+the issue you haven't created yet."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from .unreadable import Unreadable, reason_of
 
 GENERAL_COMMENT = "comment"
 SUMMARY = "summary"  # Of the review.
+_ISSUE_EDIT = "issue"  # In the file, beside the edits by their comment's id.
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,51 @@ class DraftKind(Enum):
     ISSUE = "issue"
 
 
+class Field(Enum):
+    """A text of an issue or a comment. Their values are GitHub's."""
+
+    TITLE = "title"
+    BODY = "body"
+
+
+@dataclass(frozen=True)
+class Wording:
+    """What an issue or a comment says, the text in Markdown."""
+
+    title: str | None  # None for a comment, which has none.
+    body: str
+
+    @property
+    def fields(self) -> dict[Field, str]:
+        return ({} if self.title is None else {Field.TITLE: self.title}) | {Field.BODY: self.body}
+
+
+@dataclass(frozen=True)
+class Edit:
+    """What you are changing of an issue or a comment. One that says what it said already isn't kept: None stands for it."""
+
+    new: Wording
+    since: Wording  # What it said on GitHub when you started.
+
+    @property
+    def changes(self) -> dict[Field, str]:
+        since = self.since.fields
+        return {field: text for field, text in self.new.fields.items() if not same_text(text, since[field])}
+
+
+type Edited = int | None  # What an edit is of: a comment, by its databaseId, or None for the issue itself.
+
+
+def unix_lines(text: str) -> str:
+    """GitHub keeps the line ends of whoever wrote a text, and a browser has only one kind."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def same_text(one: str, other: str) -> bool:
+    """But for line ends and the spaces around: an edit can be about those inside."""
+    return unix_lines(one).strip() == unix_lines(other).strip()
+
+
 @dataclass(frozen=True)
 class ItemDrafts:
     """What you wrote on one pull request, or one issue: a repository never has both under one number."""
@@ -47,15 +94,20 @@ class ItemDrafts:
     title: str = ""  # To name it once it left the page.
     comments: tuple[Draft, ...] = ()
     texts: Mapping[str, str] = field(default_factory=dict)  # The rest, by what it is for: SUMMARY, GENERAL_COMMENT, or the id of a thread you reply to.
-    kind: DraftKind = DraftKind.PULL  # An issue only has a GENERAL_COMMENT.
+    kind: DraftKind = DraftKind.PULL  # An issue only has a GENERAL_COMMENT, and edits.
+    edits: Mapping[Edited, Edit] = field(default_factory=dict)
 
     @property
     def unsent_comments(self) -> int:
         return len(self.comments) + len(self.texts.keys() - {SUMMARY})
 
     @property
+    def unsent_edits(self) -> int:
+        return len(self.edits)
+
+    @property
     def is_empty(self) -> bool:
-        return not self.comments and not self.texts
+        return not self.comments and not self.texts and not self.edits
 
 
 @dataclass(frozen=True)
@@ -154,6 +206,18 @@ class Drafts:
             self._write(replace(drafts, title=title or drafts.title, texts=texts, kind=kind))
             return True
 
+    def save_edit(self, repo: str, number: int, title: str, about: Edited, edit: Edit | None, was: Collection[Edit | None]) -> bool:
+        """Of an issue or a comment there. None deletes it. Only when what is there is one of `was`, or that one. Returns
+        whether it is there now."""
+        with self._lock:
+            drafts = self._read(repo, number)
+            saved = drafts.edits.get(about)
+            if saved != edit and saved not in was:
+                return False
+            edits = {kept: other for kept, other in drafts.edits.items() if kept != about} | ({about: edit} if edit else {})
+            self._write(replace(drafts, title=title or drafts.title, edits=edits, kind=DraftKind.ISSUE))
+            return True
+
     def delete(self, repo: str, number: int, id: str) -> None:
         with self._lock:
             drafts = self._read(repo, number)
@@ -176,7 +240,12 @@ class Drafts:
             content = json.loads(path.read_text())
             texts = {about: _text(text) for about, text in content["texts"].items()}
             kind = DraftKind(content.get("kind", DraftKind.PULL.value))  # Those saved before issues had any don't say.
-            return ItemDrafts(repo, number, _text(content["title"]), tuple(_draft(comment) for comment in content["comments"]), texts, kind)
+            edits: dict[Edited, Edit] = {}
+            for key, saved in content.get("edits", {}).items():  # Files saved before there were any don't have it.
+                about = None if key == _ISSUE_EDIT else int(key)
+                if edit := edit_from(saved, about):
+                    edits[about] = edit
+            return ItemDrafts(repo, number, _text(content["title"]), tuple(_draft(comment) for comment in content["comments"]), texts, kind, edits)
         except FileNotFoundError:
             return ItemDrafts(repo, number)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
@@ -185,7 +254,7 @@ class Drafts:
     def _write(self, drafts: ItemDrafts) -> None:
         before = self._read(drafts.repo, drafts.number)
         self._write_file(drafts)
-        if (before.is_empty, before.unsent_comments) != (drafts.is_empty, drafts.unsent_comments):
+        if (before.is_empty, before.unsent_comments, before.unsent_edits) != (drafts.is_empty, drafts.unsent_comments, drafts.unsent_edits):
             self.on_changed()
 
     def _write_file(self, drafts: ItemDrafts) -> None:
@@ -193,7 +262,32 @@ class Drafts:
         if drafts.is_empty:
             path.unlink(missing_ok=True)
             return
-        _write_json(path, {"kind": drafts.kind.value, "title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments]})
+        edits = {_ISSUE_EDIT if about is None else str(about): edit_json(edit) for about, edit in drafts.edits.items()}
+        content = {"kind": drafts.kind.value, "title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments]}
+        _write_json(path, content | ({"edits": edits} if edits else {}))
+
+
+def edit_from(content: object, about: Edited) -> Edit | None:
+    """As its file and its form have it. Raises ValueError, KeyError or TypeError when it isn't one of `about`."""
+    if not isinstance(content, dict):
+        raise TypeError(content)
+    edit = Edit(_wording(content, about), _wording(content["since"], about))
+    return edit if edit.changes else None
+
+
+def edit_json(edit: Edit) -> dict[str, Any]:
+    return wording_json(edit.new) | {"since": wording_json(edit.since)}
+
+
+def wording_json(wording: Wording) -> dict[str, str | None]:
+    return {"title": wording.title, "body": wording.body}
+
+
+def _wording(content: dict[str, Any], about: Edited) -> Wording:
+    title = content["title"]
+    if (title is None) != (about is not None):
+        raise ValueError(content)
+    return Wording(None if title is None else _text(title), _text(content["body"]))
 
 
 def _write_json(path: Path, content: dict[str, Any]) -> None:

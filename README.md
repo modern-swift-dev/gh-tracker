@@ -34,7 +34,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own.
 - **Issues are kept by repository:** when GitHub refuses one of yours, or some issues in it, those stay as last fetched and the banner names the repository. One that isn't yours anymore, or has no open issue left, disappears. Without the list of your repositories, or with all of them refused, your issues stay as last fetched. Those elsewhere are a download of their own: when GitHub refuses some of them, or all, they stay as last fetched.
 - **What could be read is kept:** when GitHub refuses only some PRs of a download, such as one organization's, or a part of a PR, such as its reviews, the others are updated, and those stay as last fetched, on the list and in the statistics. One that was never fetched before is missing until it can be read whole. GitHub doesn't always say which ones it refused: until a search is complete again, PRs it no longer finds stay too, unless they were closed or merged. An answer that can't be read never replaces what's cached.
-- **What you do stays:** when you review or answer a PR, or comment on, close or reopen an issue, while a fetch runs, the fetch doesn't put back what it had read of it before.
+- **What you do stays:** when you review or answer a PR, or comment on, close, reopen or edit an issue, while a fetch runs, the fetch doesn't put back what it had read of it before.
 - **Merge status is asked twice:** GitHub works out whether a PR can be merged only once asked. PRs it didn't know about yet are read again 3 seconds later, at the end of the fetch.
 - **Closed or merged PRs are left out:** GitHub's search can still find a PR for a while after it's closed or merged; each PR's own state is checked.
 - **Cut lists say so:**
@@ -44,7 +44,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue reads it before and after, for 1 point each time. A [new issue](#writing-a-new-issue) costs 1 point for each repository you pick in its form, and 2 or 3 to create.
+Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue reads it before and after, for 1 point each time. Saving an [edit](#editing) reads it once more, between the two. A [new issue](#writing-a-new-issue) costs 1 point for each repository you pick in its form, and 2 or 3 to create.
 
 Issues cost more where there are many. Those elsewhere cost 5 points for each 100 that involve you, or part of 100, and the search for your comments on issues that mention you 1 point. In your repositories, the list of repositories costs 1 point for each 100 of them, then each of yours with open issues costs 5 points for each 100 issues, or part of 100. They are read 4 repositories at a time, and one with more than 100 open issues from both ends at once, oldest and newest first, which halves the time and can read one page twice. So 1,000 open issues in one repository cost about 60 points a fetch and take some 15 seconds, which the page doesn't wait for. At the default `GHT_CACHE_TTL`, that is 240 points an hour with a page open.
 
@@ -195,7 +195,7 @@ A row shows the title, `owner/repo#number`, author, last update and labels, the 
 - **#34 will close it**, linking to that pull request's [review](#reviewing-a-pull-request).
 - **4 of 11 sub-issues done**, on the row of a parent issue with open sub-issues, or **All sub-issues closed**, for you to check and close.
 
-Click a title to [read the issue](#reading-an-issue). Its row, or its title over its sub-issues, says when you have an [unsent comment](#answering-and-closing-it) there. Its `owner/repo#number` opens it on GitHub. **Run** starts [an agent](#actions) on it, and the row says which ones run. The **Repositories** menu and the filter work as in the other views. **Your reviews** has no part in it.
+Click a title to [read the issue](#reading-an-issue). Its row, or its title over its sub-issues, says when you have an [unsent comment](#answering-and-closing-it) or an unsent [edit](#editing) there. Its `owner/repo#number` opens it on GitHub. **Run** starts [an agent](#actions) on it, and the row says which ones run. The **Repositories** menu and the filter work as in the other views. **Your reviews** has no part in it.
 
 #### Parent issues
 
@@ -524,6 +524,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form or, for 
 - your general comments
 - your new issues, with the triage label you picked, from [their form](#writing-a-new-issue)
 - your comments on issues, and closing or reopening them, from [an issue's page](#answering-and-closing-it)
+- the title and description of an issue, and your comments there, when you save an [edit](#editing)
 - the triage label of an issue, and whether you're assigned to it, from [its page](#triaging-and-taking-it). The label also from the list, for [several issues at once](#triaging-several-at-once)
 - marking files as viewed or not
 - a request for another review, from the button on [your pull requests](#my-prs)
@@ -553,7 +554,7 @@ Other sites can't show gh-tracker's pages in a frame, where they could lead your
 
 ## Reading an issue
 
-Click an issue's title to read it: title, state, author, labels, assignees, description and comments, as GitHub renders them. Under them, you can [answer and close it](#answering-and-closing-it), and beside them, [say who it waits for](#triaging-and-taking-it). Each issue has its own address, `/issue/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for issues that aren't on the list, and for closed ones, and says so. The address of a pull request goes to its [review](#reviewing-a-pull-request). **← Issues** goes back to the list you came from, with its filters.
+Click an issue's title to read it: title, state, author, labels, assignees, description and comments, as GitHub renders them. There you can [edit](#editing) it. Under them, you can [answer and close it](#answering-and-closing-it), and beside them, [say who it waits for](#triaging-and-taking-it). Each issue has its own address, `/issue/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for issues that aren't on the list, and for closed ones, and says so. The address of a pull request goes to its [review](#reviewing-a-pull-request). **← Issues** goes back to the list you came from, with its filters.
 
 - **Run starts [an agent](#actions) on it,** and the page says which ones run.
 - **It links what the issue names:** its parent, sub-issues, the issues that block it and the pull requests that close it, with an icon for open, closed or merged. Issues open here, and pull requests their review. Up to 100 sub-issues, 50 blockers and 50 pull requests are read: when there are more, the page says how many and links to GitHub.
@@ -570,6 +571,17 @@ The box under the conversation comments on the issue, in Markdown, with **Commen
 - **Only what GitHub lets you do is offered.** An archived repository takes nothing. A locked conversation takes comments only from people with triage or write access. What you wrote before that stays in the box, to copy or delete.
 - **When the comment was sent and the issue couldn't be closed,** the page says both, and the box is empty: trying again only closes.
 - **When GitHub refuses,** the page says why and keeps what you wrote. When its answer is lost, gh-tracker looks on GitHub for your comment, or for the state and the reason you asked for, and counts it as done if it is there. It never sends it again by itself. A comment that is being sent, or an issue being closed or reopened, can't be sent twice, from another tab either.
+
+### Editing
+
+**Edit**, next to the description, opens the title and the description as Markdown, in their place. **Edit** on a comment you wrote opens that comment. **Save**, or `⌘Enter`, saves it on GitHub, and **Cancel** drops what you changed, after asking when you changed something. It is only offered where GitHub lets you, and never on other people's comments.
+
+- **What you change is kept,** saved as you type in `drafts/`, like your comment: a reload, a restart and `make clean` leave it alone, and the page opens with the edit still open. The issue's row says **1 unsent edit**, and the list names it at the bottom when the issue left the page. Commenting, closing, labelling or assigning meanwhile doesn't lose it.
+- **Only what you changed is sent:** an edited title leaves the description alone, and the other way round. A title or a comment can't be emptied; a description can.
+- **What changed on GitHub isn't written over.** When a text you changed was also changed there since you started, nothing is sent: the page shows what GitHub has now, and you can **Replace it** or cancel. GitHub can't refuse a write for that itself, so a change made in the instant between gh-tracker's check and its write is replaced.
+- **When an edit can't be saved anymore,** as the comment was deleted or GitHub doesn't let you, the page shows it with the reason, to read and to delete. Only the last 100 comments can be edited.
+- **When GitHub refuses,** the page says why and keeps what you wrote. When its answer is lost, gh-tracker looks on GitHub for your text, and counts it as saved if it is there. It never sends it again by itself.
+- **It doesn't notify you** or wake a snoozed issue.
 
 ### Triaging and taking it
 

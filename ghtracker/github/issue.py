@@ -8,6 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from ..drafts import unix_lines
 from ..issues import ClosingPull, LinkedIssue, TriageLabel, parse_closing_pull, parse_linked
 from ..model import Actor, Label, Remark, parse_actor, parse_labels
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
@@ -42,6 +43,15 @@ class Links[T]:
 
 
 @dataclass(frozen=True)
+class OwnComment:
+    """One you wrote, that GitHub lets you edit."""
+
+    id: int  # Its databaseId.
+    url: str
+    body: str  # In Markdown.
+
+
+@dataclass(frozen=True)
 class IssueDetails:
     repo: str
     number: int
@@ -53,9 +63,11 @@ class IssueDetails:
     author: Actor | None
     labels: tuple[Label, ...]
     assignees: tuple[str, ...]
+    body: str  # In Markdown.
     body_html: str  # Made safe by GitHub.
     comments: tuple[Remark, ...]  # The last 100, oldest first.
     older_comments: int  # How many weren't read.
+    own_comments: tuple[OwnComment, ...]  # Those of `comments` you can edit.
     parent: IssueLink | None
     sub_issues: Links[IssueLink]
     blockers: Links[IssueLink]
@@ -65,6 +77,7 @@ class IssueDetails:
     can_reopen: bool  # And when it is closed.
     can_label: bool
     can_assign: bool
+    can_update: bool  # Whether GitHub lets you edit the title and the description.
     viewer: str  # Your login.
     triage_labels: dict[TriageLabel, Label]  # Those the repository has, as it writes them.
 
@@ -123,9 +136,14 @@ def _details(node: dict[str, Any], viewer: str) -> IssueDetails:
         author=parse_actor(node["author"]),
         labels=parse_labels(node["labels"]),
         assignees=tuple(assignee["login"] for assignee in node["assignees"]["nodes"] if assignee),
+        body=unix_lines(node["body"]),
         body_html=node["bodyHTML"],
         comments=comments,
         older_comments=node["comments"]["totalCount"] - len(comments),
+        own_comments=tuple(
+            OwnComment(comment["databaseId"], comment["url"], unix_lines(comment["body"]))
+            for comment in node["comments"]["nodes"] if comment and comment["viewerCanUpdate"] and comment["viewerDidAuthor"]
+        ),
         parent=_issue_link(node["parent"]) if node["parent"] else None,
         sub_issues=_links(node["subIssues"], _issue_link),
         blockers=_links(node["blockedBy"], _issue_link),
@@ -135,6 +153,7 @@ def _details(node: dict[str, Any], viewer: str) -> IssueDetails:
         can_reopen=node["viewerCanReopen"],
         can_label=node["viewerCanLabel"],
         can_assign=node["viewerCanAssign"],
+        can_update=node["viewerCanUpdate"],
         viewer=viewer,
         triage_labels=parse_triage_labels(node["repository"]),
     )

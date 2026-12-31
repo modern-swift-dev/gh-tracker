@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from . import commands
 from .config import PROMPTS_DIR, ROOT, Config, NotCreated, Target, create_action, load_actions
 from .diff import ReviewError
-from .drafts import DraftKind, Drafts, ItemDrafts, NewIssue, new_issue_from, span_from
+from .drafts import DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, edit_from, new_issue_from, span_from, wording_json
 from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.details import Details
@@ -43,7 +43,7 @@ from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
-from .issue_app import IssueKey, Issues, NotClosed
+from .issue_app import IssueKey, Issues, NotClosed, NotReplaced
 from .issues import FetchedIssues, TriagedIssue, TriageLabel, parse_issue, triage_issues, within_period, without_headers
 from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
@@ -419,6 +419,18 @@ def _new_issue(value: str) -> NewIssue | None:
     return issue
 
 
+def _edited(value: object) -> Edited:
+    """What a page says an edit is of. Raises TypeError when it can't be."""
+    if value is None or type(value) is int:
+        return value
+    raise TypeError(value)
+
+
+def _edit(value: str, about: Edited) -> Edit | None:
+    """As the forms of an issue's page send one: empty, or JSON. Raises ValueError, KeyError or TypeError when it isn't one."""
+    return edit_from(json.loads(value), about) if value else None
+
+
 def _view_drafts(all_drafts: Sequence[ItemDrafts], kind: DraftKind, listed: Sequence[str]) -> tuple[dict[str, ItemDrafts], tuple[ItemDrafts, ...]]:
     """What you haven't sent on a view's kind, by URL, and those of them on what isn't among the `listed` URLs."""
     urls = {url.lower(): url for url in listed}  # Drafts can be under other capitals.
@@ -602,10 +614,10 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 runs=recent_runs(app.runs_dir, datetime.now(UTC)),
             )
             try:
-                written, drafts_problem = app.issues.written(IssueKey(found.repo, found.number)), ""
+                drafts, drafts_problem = app.issues.drafts(IssueKey(found.repo, found.number)), ""
             except Unreadable as error:
-                written, drafts_problem = "", str(error)
-            self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls, written, drafts_problem))
+                drafts, drafts_problem = ItemDrafts(found.repo, found.number), str(error)
+            self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls, drafts, drafts_problem))
 
         def _new_issue_page(self, picked: str) -> None:
             """`picked` is the repository the address names, which doesn't replace the one of an issue you started."""
@@ -776,6 +788,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._change, partial(app.issues.save_text, key, str(request["title"]), str(request["body"]), _was(request)))
                 case "comment":
                     return partial(self._change, partial(app.issues.comment, key, str(request["title"]), str(request["body"]), _was(request)))
+                case "edit" | "save":
+                    about = _edited(request["comment"])
+                    edit, was = _edit(str(request["body"]), about), [_edit(text, about) for text in _was(request)]
+                    act = app.issues.save_edit if part == "edit" else app.issues.edit
+                    return partial(self._change, partial(act, key, str(request["title"]), about, edit, was))
                 case "close":
                     return partial(self._close_issue, partial(app.issues.close, key, str(request["title"]), CloseReason(request["reason"]), str(request["body"]), _was(request)))
                 case "reopen":
@@ -839,7 +856,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             try:
                 change()
             except NotSent as error:
-                self._json(HTTPStatus.CONFLICT, {"error": error.reason})
+                # With what GitHub has now, when your edit would have replaced something else.
+                self._json(HTTPStatus.CONFLICT, {"error": error.reason} | ({"now": wording_json(error.now)} if isinstance(error, NotReplaced) else {}))
             else:
                 self._json(HTTPStatus.OK, {})
 

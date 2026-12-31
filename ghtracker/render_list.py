@@ -310,11 +310,15 @@ def label_tags(labels: tuple[Label, ...]) -> str:
 
 
 def unsent_link(drafts: ItemDrafts) -> str:
-    """To where you wrote what you haven't sent."""
+    """To where you wrote what you haven't sent: one for comments, or a review's summary, and one for edits."""
     is_issue = drafts.kind is DraftKind.ISSUE
-    text = plural(drafts.unsent_comments, "unsent comment") if drafts.unsent_comments else "Unsent summary"
-    tip = f"Only you see what you wrote until you send {'it' if is_issue else 'your review'}"
-    return f'<a class="stat" href="{escape(_drafts_address(drafts))}" title="{tip}">{ICON_COMMENT}{text}</a>'
+    sent = f"Only you see what you wrote until you send {'it' if is_issue else 'your review'}"
+    links = []
+    if drafts.unsent_comments or not drafts.unsent_edits:
+        links.append((plural(drafts.unsent_comments, "unsent comment") if drafts.unsent_comments else "Unsent summary", sent))
+    if drafts.unsent_edits:
+        links.append((plural(drafts.unsent_edits, "unsent edit"), "Only you see your edit until you save it"))
+    return "".join(f'<a class="stat" href="{escape(_drafts_address(drafts))}" title="{tip}">{ICON_COMMENT}{text}</a>' for text, tip in links)
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ from enum import Enum
 from http import HTTPStatus
 from urllib.parse import quote
 
+from ..drafts import Edit, Edited, Field, Wording, same_text
 from ..issues import TriageLabel
 from .command import UNREADABLE, FetchError, Gh, unreadable
 from .issue import IssueDetails, IsPullRequest, read_issue, read_triage_labels
@@ -31,6 +32,17 @@ class NoSuchLabel(Exception):
 
     def __init__(self, label: TriageLabel) -> None:
         super().__init__(f"This repository has no {label.value} label.")
+
+
+class CantEdit(Exception):
+    """You may not edit it, or it isn't there anymore: nothing was done."""
+
+
+@dataclass
+class ChangedThere(Exception):
+    """What you are about to replace isn't what you started from anymore: nothing was done."""
+
+    now: Wording
 
 
 @dataclass(frozen=True)
@@ -110,6 +122,26 @@ class IssueWrites:
             self._commented.add(issue.id)
             self._acted.add(issue.id)
 
+    def edit(self, repo: str, number: int, about: Edited, edit: Edit) -> None:
+        """Writes the texts you changed, and no other. Raises CantEdit, and ChangedThere when one of them isn't as it was on
+        GitHub. It has no conditional write: what changes there between the check and the write is overwritten."""
+        with self._writing(repo, number) as (github, issue):
+            there = self._wording(repo, number, about)
+            if there is None:
+                raise CantEdit("GitHub doesn’t let you edit this issue." if about is None else "This comment can’t be edited anymore: it was deleted, or GitHub doesn’t let you.")
+            current, since = there.fields, edit.since.fields
+            # What GitHub has already is done.
+            new = {field: text for field, text in edit.changes.items() if not same_text(text, current[field])}
+            if any(not same_text(current[field], since[field]) for field in new):
+                raise ChangedThere(there)
+            if new:
+                address = f"repos/{repo}/issues/{number}" if about is None else f"repos/{repo}/issues/comments/{about}"
+                try:
+                    github.post(address, {field.value: text for field, text in new.items()}, "PATCH")
+                except Unanswered:
+                    look_for(self._gh, lambda: self._found_saying(repo, number, about, new))
+            self._acted.add(issue.id)
+
     def close(self, repo: str, number: int, reason: CloseReason) -> None:
         self._set_state(repo, number, is_open=False, reason=reason.value)
 
@@ -182,6 +214,18 @@ class IssueWrites:
         if isinstance(found, IsPullRequest):
             raise FetchError(f"{found.repo}#{found.number} is a pull request, not an issue.")
         return found
+
+    def _wording(self, repo: str, number: int, about: Edited) -> Wording | None:
+        """What the issue says, or a comment of it, when you can edit it. Raises FetchError."""
+        issue = self._details(repo, number)
+        if about is None:
+            return Wording(issue.title, issue.body) if issue.can_update else None
+        return next((Wording(None, comment.body) for comment in issue.own_comments if comment.id == about), None)
+
+    def _found_saying(self, repo: str, number: int, about: Edited, texts: dict[Field, str]) -> Wording | None:
+        """The issue's or the comment's, when it says those texts. Raises FetchError."""
+        there = self._wording(repo, number, about)
+        return there if there and all(same_text(there.fields[field], text) for field, text in texts.items()) else None
 
     def _found_with_label(self, repo: str, number: int, name: str, there: bool) -> IssueDetails | None:
         """The issue, when it has that label or, unless `there`, hasn't. Raises FetchError."""

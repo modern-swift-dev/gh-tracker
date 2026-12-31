@@ -10,15 +10,147 @@
 
   if (!document.getElementById("run-menu")) return; // It couldn't be read.
 
+  const heading = () => document.querySelector("#header h1").textContent;
+  // What an edit can change. The rest stays, as buttons there may be waiting for what was asked of them.
+  const showText = () => show("#header .heading", "#thread");
+  let answering = null; // What saves the comment under the conversation.
+  const edits = new WeakMap(); // Of each edit's form: what saves it, and what keeps it up with GitHub.
+  // All that is written is saved before the page is read again.
+  const flush = () => Promise.all([answering, ...[...document.querySelectorAll(".edit-form")].map((form) => edits.get(form)?.saving)].map((saving) => saving?.now()));
+
+  // An edit of the title and description, or of a comment of yours: see render_issue.py. What you write there is saved as
+  // you type, until you save it on GitHub or cancel.
+  const setUpEdit = (form) => {
+    const comment = form.dataset.of === "issue" ? null : Number(form.dataset.of);
+    const fields = [...form.querySelectorAll("input, textarea")]; // Their names are those of GitHub's texts.
+    const [cancel, submit] = form.querySelectorAll(".buttons button");
+    const refusal = form.querySelector(".refusal");
+    const theirs = form.querySelector(".now");
+    let since = JSON.parse(form.dataset.since); // What GitHub had when you started.
+    let replaced = null; // What it has now, once it said that this isn't that anymore.
+    let isSending = false;
+    // As gh-tracker compares them: but for line ends and the spaces around.
+    const same = (one, other) => one.replace(/\r\n?/g, "\n").trim() === other.replace(/\r\n?/g, "\n").trim();
+    const isChanged = () => fields.some((field) => !same(field.value, since[field.name]));
+    // As it is saved: empty when it says what it said.
+    const written = () => isChanged() ? JSON.stringify({ title: null, ...Object.fromEntries(fields.map((field) => [field.name, field.value])), since }) : "";
+    const saving = composing.knowingSaver((text, isLeaving) => server.post(`${location.pathname}/edit`, { title: heading(), comment, ...text }, isLeaving), form.querySelector(".saved"));
+    saving.startFrom(written());
+
+    // The texts you left alone say what GitHub has now.
+    const follow = (now) => {
+      for (const field of fields) {
+        if (!same(since[field.name], now[field.name]) && same(field.value, since[field.name])) field.value = since[field.name] = now[field.name];
+      }
+    };
+    follow(JSON.parse(form.dataset.now));
+    // Shows what GitHub has in the texts you changed, when you can replace that. Null when there is nothing to show.
+    const showReplaced = (now) => {
+      replaced = now;
+      submit.textContent = now ? "Replace it" : "Save";
+      theirs.hidden = !now;
+      if (!now) return;
+      follow(now);
+      const others = fields.filter((field) => !same(since[field.name], now[field.name]));
+      theirs.replaceChildren(
+        Object.assign(document.createElement("p"), { textContent: "On GitHub now:" }),
+        ...others.map((field) => Object.assign(document.createElement("pre"), { textContent: now[field.name] || "(empty)" })),
+      );
+    };
+
+    const lock = (locked) => {
+      isSending = cancel.disabled = submit.disabled = locked;
+      for (const field of fields) field.readOnly = locked;
+    };
+    const drop = async () => {
+      if (isSending) return;
+      const isDropping = isChanged();
+      if (isDropping && !confirm("Drop your changes?")) return;
+      lock(true);
+      const isDropped = await saving.drop();
+      lock(false);
+      if (!isDropped) return;
+      const isStale = isDropping || replaced;
+      if (replaced) since = replaced;
+      for (const field of fields) field.value = since[field.name];
+      form.hidden = true;
+      refusal.hidden = true;
+      showReplaced(null);
+      if (isStale) await showText(); // As GitHub has it now.
+    };
+    const save = async () => {
+      if (isSending) return;
+      if (replaced) since = replaced; // It's what you now replace.
+      if (!isChanged()) return drop();
+      lock(true);
+      submit.textContent = "Saving…";
+      refusal.hidden = theirs.hidden = true;
+      saving.change(written());
+      await saving.now();
+      let answer = { error: saving.problem };
+      if (!saving.problem) {
+        answer = await server.post(`${location.pathname}/save`, { title: heading(), comment, body: written(), was: saving.was() }).catch(() => ({ error: server.SILENT }));
+      }
+      if (answer.ok) {
+        saving.wasSent();
+        await flush();
+        return location.reload(); // Locked until then.
+      }
+      lock(false);
+      refusal.textContent = answer.error;
+      refusal.hidden = false;
+      showReplaced(answer.now ?? null);
+      if (answer.now) saving.change(written());
+      await showText(); // Something may have been done all the same.
+    };
+
+    form.addEventListener("input", () => saving.change(written()));
+    cancel.addEventListener("click", drop);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      save();
+    });
+    form.addEventListener("keydown", (event) => {
+      if (composing.sendingKey(event)) {
+        event.preventDefault();
+        save();
+      } else if (event.key === "Enter" && event.target.matches("input")) {
+        event.preventDefault(); // Enter alone saves nothing.
+      }
+    });
+    edits.set(form, { saving, follow });
+  };
+
+  // The forms that are open move into the new thread, with all they have, also what you typed while GitHub was read.
+  const replaceThread = (shown, now) => {
+    const focused = document.activeElement;
+    const { selectionStart, selectionEnd, selectionDirection, scrollTop } = focused;
+    const thread = document.adoptNode(now);
+    for (const open of shown.querySelectorAll(".edit-form:not([hidden])")) {
+      const fresh = thread.querySelector(`.edit-form[data-of="${open.dataset.of}"]`);
+      if (!fresh) continue; // It can't be saved anymore: the new thread shows what is saved of it.
+      edits.get(open).follow(JSON.parse(fresh.dataset.now));
+      fresh.replaceWith(open);
+    }
+    shown.replaceWith(thread);
+    for (const form of thread.querySelectorAll(".edit-form")) if (!edits.has(form)) setUpEdit(form);
+    if (focused === document.activeElement || !thread.contains(focused)) return;
+    focused.focus({ preventScroll: true });
+    if (selectionStart != null) focused.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    focused.scrollTop = scrollTop;
+  };
+
   // Shows these parts of the page as they are now, around what you write. Agents still starting stay.
   const show = async (...parts) => {
+    await flush();
     const response = await server.get(location.pathname).catch(() => null);
     if (!response?.ok) return;
     const page = new DOMParser().parseFromString(await response.text(), "text/html");
     page.getElementById("runs")?.append(...document.querySelectorAll("#runs .starting"));
     for (const part of parts) {
       const now = page.querySelector(part);
-      if (now) document.querySelector(part)?.replaceWith(now);
+      const shown = document.querySelector(part);
+      if (now && shown) part === "#thread" ? replaceThread(shown, now) : shown.replaceWith(now);
     }
     decorate();
   };
@@ -49,12 +181,40 @@
   document.addEventListener("change", ({ target }) => target.matches(".about .triage") && change(target, "triage", { label: target.value }));
   document.addEventListener("click", ({ target }) => target.matches(".about .assign") && change(target, "assign", { assigned: target.dataset.assigned === "true" }));
 
+  for (const form of document.querySelectorAll(".edit-form")) setUpEdit(form);
+  document.addEventListener("click", ({ target }) => {
+    const opener = target.closest(".edit-button");
+    if (!opener) return;
+    const form = opener.closest("section, li").querySelector(":scope > .edit-form");
+    form.hidden = false;
+    const first = form.querySelector("input, textarea");
+    first.focus();
+    first.setSelectionRange(first.value.length, first.value.length);
+  });
+  // An edit that can't be saved anymore can only be deleted.
+  document.addEventListener("click", async ({ target }) => {
+    const button = target.closest(".lost-edit .delete");
+    if (!button || !confirm("Delete this unsent edit?")) return;
+    const lost = button.closest(".lost-edit");
+    const comment = lost.dataset.of === "issue" ? null : Number(lost.dataset.of);
+    button.disabled = true;
+    const { error } = await server.post(`${location.pathname}/edit`, { title: heading(), comment, body: "", was: [lost.dataset.saved] }).catch(() => ({ error: server.SILENT }));
+    if (!error) {
+      lost.remove();
+      return showText();
+    }
+    button.disabled = false;
+    lost.querySelector(".refusal").textContent = error;
+    lost.querySelector(".refusal").hidden = false;
+  });
+
   const form = document.getElementById("answer");
   if (!form) return; // Nothing can be written, closed or reopened.
   const { address, title } = form.dataset;
   const area = form.querySelector("textarea");
   const refusal = form.querySelector(".refusal");
   const saving = area && composing.knowingSaver((text, isLeaving) => server.post(`${address}/text`, { title, ...text }, isLeaving), form.querySelector(".saved"));
+  answering = saving;
   if (area) {
     saving.startFrom(area.defaultValue);
     area.addEventListener("input", () => saving.change(area.value));
@@ -78,6 +238,7 @@
     if (answer.ok) {
       button.textContent = PENDING[action];
       for (const other of buttons) other.disabled = true; // Until the page is reloaded.
+      await flush();
       return location.reload();
     }
     button.textContent = label;
