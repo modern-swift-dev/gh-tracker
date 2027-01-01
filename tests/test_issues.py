@@ -244,12 +244,28 @@ class IssuePageTests(IssueCase):
             with self.subTest(address):
                 self.assertEqual(self.switch(self.page(address)), ["My PRs", "My Reviews", "Issues 2"])
         page = self.page()
-        self.assertIn("<h1>Issues</h1>", page)
-        self.assertIn("<title>PR tracker</title>", page)
+        self.assertIn('<h1 class="visually-hidden">Issues</h1>', page)
+        self.assertIn("<title>(2) Issues · gh-tracker</title>", page)
         self.assertIn("<strong>2</strong> issues need you.", page)
         self.assertEqual(self.rows(page), {
             "To triage (open)": ["acme/app#1"], "Ready for you (open)": ["acme/app#2"], "Ready for agents (open)": ["acme/app#3"], "Blocked": ["acme/app#5"], "Waiting on others": ["acme/app#4"],
         })
+
+    def test_every_page_has_the_icon(self) -> None:
+        self.add_issue(1)
+        self.add_issue_page(1)
+        self.add_pull(2, self.origin.head, "author:@me", author=user(ME))
+        self.refresh()
+        status, body, headers = self.fetch("GET", "/assets/icon.svg")
+        self.assertEqual((status, headers["Content-Type"]), (200, "image/svg+xml; charset=utf-8"))
+        self.assertIn(b"<svg", body)
+        for address in ("/", "/?view=reviews", "/?view=issues", "/review/acme/app/2", "/issue/acme/app/1", "/new-issue", "/settings"):
+            with self.subTest(address):
+                status, body, headers = self.fetch("GET", address)
+                self.assertEqual(status, 200)
+                self.assertIn(b'<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">', body)
+                policy = headers["Content-Security-Policy"]  # Where it limits images, it allows this one.
+                self.assertTrue("default-src" not in policy or "img-src 'self' " in policy, policy)
 
     def test_a_row(self) -> None:
         self.add_issue(12, repo="acme/lib")

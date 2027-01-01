@@ -27,7 +27,7 @@ The server listens on 127.0.0.1 only. What GitHub said is saved in [the database
 
 ### How fresh is it?
 
-- **Data from…** under the title is the age of the oldest data on the page, kept current every minute. On [Issues](#issues) it's the age of the issues, and elsewhere that of the pull requests and statistics. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
+- **Data from…** next to your login, at the top, is the age of the oldest data on the page, kept current every minute. On [Issues](#issues) it's the age of the issues, and elsewhere that of the pull requests and statistics. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
 - **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't. It then shows whatever changed since: what a fetch brought or failed to, whoever started it, and what you did in another tab.
 - **It never reloads under your hands:** with text in the filter, a section you focused, a menu or a dialog open, comments, failing checks or a log open, issues you ticked, an agent that is starting, a [long section](#filters-and-rows) unfolded without its rows, or a message on screen, new data waits behind **Show new data**, also after **Refresh**. Once you're done, the page reloads at its next check. A reload you ask for waits only for an agent that is starting, or anything else that hasn't answered yet. The filter's text and the section you focused stay in the address (`?q=` and `?section=`), so they are still there after any reload.
 - **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well. An error there is printed in its terminal, and the next minute it checks again.
@@ -70,11 +70,13 @@ What GitHub said, [saved copies](#saved-copies) of issues and repositories' labe
 
 ## What you see
 
+The top of the page is the same in the three [views](#views): the switch between them, then your login, the [age of the data](#how-fresh-is-it), **New issue** on Issues, **Refresh** and **Settings**. Under it are the banners of what went wrong, [your reviews](#your-reviews), then how many PRs or issues need you, next to what narrows the list: the filter, **Repositories**, on My Reviews **Authors** and **Hide failing checks**, and the **Period**. The tab is named after the view, with that number in front of it, as in **(7) My PRs · gh-tracker**.
+
 Three GitHub searches feed the pull requests: open PRs **you authored**, open PRs **where your review is requested** (directly or through a team), and others' open PRs **you're involved in**: you commented on them (code review comments included), they mention you, or they're assigned to you. A PR found by several searches counts as yours first, then as a review request. Those of [Nobody is reviewing](#nobody-is-reviewing) are none of these: they are read from the repositories you follow.
 
 ### Your reviews
 
-A collapsible block at the top of My PRs and My Reviews, over the **Period** picked in the toolbar (7, 14, 30 by default, 60 or 90 days, `?days=`):
+A line at the top of My PRs and My Reviews says how many you reviewed today and this week, with your [goals](#review-goals) when there are any. Click it to unfold the rest, which is over the **Period** picked next to the filter (7, 14, 30 by default, 60 or 90 days, `?days=`). It is folded until you unfold it, and this browser remembers what you chose (`localStorage`):
 
 | | |
 | --- | --- |
@@ -104,7 +106,7 @@ To pick the goals yourself, set `GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL
 
 ### Views
 
-The switch below picks one of three views (`?view=reviews` for the second, `?view=issues` for the third). Each shows how many PRs or issues need you there.
+The switch at the top picks one of three views (`?view=reviews` for the second, `?view=issues` for the third). Each shows how many PRs or issues need you there.
 
 ### My PRs
 
@@ -383,7 +385,7 @@ Two badges in **Review requested** say when your review unblocks more than itsel
 - **Your approval unblocks it**: others approved and nobody requested changes, checks are green, there are no conflicts, and GitHub still blocks it for want of a review. It's a guess: GitHub doesn't tell how many approvals a branch needs without admin access.
 - **Unblocks N stacked**: N of the open PRs found by the page's searches (yours, review requests, and ones you're involved in) are [stacked](#stacks) on it, directly or not, so they can only merge after it. Others' PRs you're not involved in aren't known.
 
-**The filter** (`/`) looks for its text in what a row shows: title, `owner/repo#number`, `@author`, labels and an issue's status, and in the branch's name. A pull request's or an issue's address on GitHub finds that one. The counts of sections and tiles follow the text, and the headline doesn't: it says how many need you.
+**The filter** (`/`) looks for its text in what a row shows: title, `owner/repo#number`, `@author`, labels and an issue's status, and in the branch's name. A pull request's or an issue's address on GitHub finds that one. The counts of sections and tiles follow the text, and the headline doesn't: it says how many need you. When nothing matches, **Clear the filter** does what `Esc` does: it empties the filter and shows every section again.
 
 Click a comment count to read them; click one to open the review at its [thread](#threads), or in the [conversation](#conversation). Click the failing-checks count to list every failing check, to [read why it failed](#why-a-check-failed) or go to its page.
 

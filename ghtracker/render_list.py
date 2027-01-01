@@ -74,13 +74,13 @@ class Section:
 class Listing:
     """What a view puts in the page."""
 
-    title: str
     noun: str  # What it lists, for "2 pull requests need you".
     needs_you: int | None  # None when it isn't known: there is no headline then.
     sections: tuple[Section, ...]
     filter_hint: str
-    tools: str = ""  # HTML after the Repositories menu.
-    before: str = ""  # HTML above the switch between views.
+    filters: str = ""  # HTML after the Repositories menu.
+    actions: str = ""  # HTML before Refresh, in the header.
+    before: str = ""  # HTML above the headline.
     after: str = ""  # HTML under the sections.
     note: str = ""  # Said under the sections, or in their place when there are none.
 
@@ -90,7 +90,8 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
     oldest data it shows was fetched; None without any."""
     if controls.rows_of is not None:
         return next(section.rows() for section in listing.sections if section.id == controls.rows_of)
-    headline = "" if listing.needs_you is None else f'\n  <p class="headline">{_headline(listing.needs_you, listing.noun)}.</p>'
+    headline = "" if listing.needs_you is None else f'\n    <p class="headline">{_headline(listing.needs_you, listing.noun)}.</p>'
+    waiting = f"({listing.needs_you}) " if listing.needs_you else ""
     note = f'\n    <p class="empty">{escape(listing.note)}</p>' if listing.note else ""
     age = "" if generated_at is None else f" · data from {time_tag(generated_at, _freshness_attrs(controls))}"
     tiles = "".join(map(_tile, listing.sections))
@@ -112,39 +113,43 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="ght-token" content="{escape(controls.token)}">
-<title>PR tracker</title>
+<title>{waiting}{escape(controls.view.title)} · gh-tracker</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <style>{(ASSETS / "style.css").read_text()}</style>
 </head>
 <body{" data-refreshing" if controls.refreshing else ""} data-stamp="{controls.stamp}" data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}" data-problem="{escape(controls.notifications_problem)}">
 <div class="wrap">
   <header class="top">
-    <div>
-      <h1>{escape(listing.title)}</h1>
-      <p class="sub">@{escape(viewer)}{age}</p>
-    </div>
+    <h1 class="visually-hidden">{escape(controls.view.title)}</h1>
+    {_view_switch(controls)}
     <div class="tools">
-    {_repo_picker(controls.repositories, controls.selected_repos)}
-    {listing.tools}
-    {_window_picker(controls.follow_window, controls.view)}
+    <p class="sub">@{escape(viewer)}{age}</p>
+    {listing.actions}
     <button class="button" id="refresh" type="button">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
       <span>Refresh</span>
     </button>
     <a class="button" href="/settings" title="Choose the repositories you follow">Settings</a>
+    </div>
+  </header>{error}
+  {listing.before}
+  <div class="narrow">{headline}
+    <div class="filters">
     <label class="search">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
       <input id="q" type="search" placeholder="{escape(listing.filter_hint)}" autocomplete="off" aria-label="Filter {escape(listing.noun)}s">
       <kbd>/</kbd>
     </label>
+    {_repo_picker(controls.repositories, controls.selected_repos)}
+    {listing.filters}
+    {_window_picker(controls.follow_window, controls.view)}
     </div>
-  </header>{error}
-  {listing.before}
-  {_view_switch(controls)}{headline}
-  <nav class="tiles" aria-label="Lanes">{tiles}</nav>
+  </div>
+  <nav class="tiles" aria-label="Sections">{tiles}</nav>
   <main>{sections}{note}
-    <p class="empty" id="empty" hidden>No {escape(listing.noun)}s match this filter.</p>
+    <div class="empty" id="empty" hidden><p>No {escape(listing.noun)}s match this filter.</p><button type="button" class="button" id="clear-filter">Clear the filter</button></div>
   </main>{listing.after}
-  <footer>Data from GitHub via <code>gh</code>, fetched again every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. Click a tile to focus on one lane; press <kbd>/</kbd> to filter, <kbd>Esc</kbd> to clear. Each Markdown file in <code>~/.config/ghtracker/prompts/</code> is an action that starts an agent. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
+  <footer>Fetched from GitHub every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
 </div>
 {run_menu(Target.ISSUE if controls.view is View.ISSUES else Target.PULL_REQUEST, controls.actions, controls.agents, controls.default_agent)}
 {_tips()}

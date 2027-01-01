@@ -12,6 +12,7 @@ from unittest import mock
 from ghtracker.issues import IssueSection, Meanings, SubIssueGroup, TriagedIssue, group_sub_issues, parse_issue, triage_issues, within_period, without_headers
 from ghtracker.model import LeftOn, MergeState, PullRequest, StackedOn, parse_pull_request
 from ghtracker.render import render_page
+from ghtracker.render_issues import render_issues_page
 from ghtracker.render_list import Controls
 from ghtracker.stats import Goals, review_stats
 from ghtracker.tips import Tip
@@ -1195,6 +1196,15 @@ class RowTests(unittest.TestCase):
         self.assertIn('<button type="button" class="toggle rerun" disabled', line3)
         self.assertIn('<span class="rerun-off">', line3)
         self.assertNotIn("rerun", page.split('<div class="actions">')[1].split("</div>")[0])
+
+    def test_the_tab_says_how_many_need_you_when_any_does(self) -> None:
+        self.assertIn("<title>(1) My PRs · gh-tracker</title>", self.page(Role.AUTHOR, make_pr(mergeStateStatus="CLEAN", reviewDecision="APPROVED")))
+        self.assertIn("<title>My PRs · gh-tracker</title>", self.page(Role.AUTHOR, make_pr(isDraft=True)))
+        unknown = render_issues_page(None, ME, None, controls_for(View.ISSUES), has_new_issue=False)
+        self.assertIn("<title>Issues · gh-tracker</title>", unknown)
+        self.assertNotIn('class="headline"', unknown)  # What narrows the list stays.
+        self.assertIn('<input id="q"', unknown)
+        self.assertIn('<a class="button" href="/new-issue">New issue</a>', unknown.split('<header class="top">')[1].split("</header>")[0])
 
 
 class IssueTests(unittest.TestCase):

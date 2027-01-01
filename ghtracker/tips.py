@@ -63,7 +63,8 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.REVIEW: (
         ".pr > .status + .main .title",  # Not those without a merge status, whose title can go to GitHub.
         "Review it here",
-        "Click a title to read the pull request's code without going to GitHub. The number under it opens it there.",
+        "Click a title, or the number under it, to read the pull request's code without going to GitHub. "
+        "<strong>↗</strong> opens it there.",
     ),
     Tip.MERGE_STATUS: (
         ".pr > .status",
@@ -146,8 +147,9 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.STATS: (
         "#stats > summary h2",
         "Your reviews",
-        "Your review goals (your share of the reviews your repositories need), your streak, and how long reviews take. "
-        "Hover a figure for what it counts. Click the heading to fold it away: it stays folded.",
+        "What you reviewed today and this week, against your goals (your share of the reviews your repositories need). "
+        "Click the line to unfold your streak and how long reviews take: it stays as you leave it. Hover a figure for "
+        "what it counts.",
     ),
     Tip.FRESHNESS: (
         "[data-generated]",

@@ -878,7 +878,7 @@ class IssuesViewTests(UiCase):
                 page.locator("#q").fill(text)
                 self.assertEqual(self.shown(page), found)
         page.locator("#q").fill("nothing like it")
-        expect(page.locator("#empty")).to_have_text("No issues match this filter.")
+        expect(page.locator("#empty p")).to_have_text("No issues match this filter.")
         expect(page.locator("#empty")).to_be_visible()
         page.locator("#q").fill("")
         page.locator('.tile[data-lane="issue-waiting"]').click()
@@ -3070,6 +3070,86 @@ class FilterTests(UiCase, MergeCase):
                     self.assertLessEqual(title["x"] + title["width"], actions["x"] if is_beside else width)
                     self.assertFalse(row.locator(".title").evaluate("(title) => title.scrollWidth > title.parentElement.clientWidth"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 360)
+
+
+class ListPageTests(UiCase, MergeCase):
+    """The header and statistics of the list."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def visit(self, address: str = "/", height: int = 900) -> Page:
+        """Without tips, which would cover what is clicked."""
+        context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}", viewport={"width": 1440, "height": height})
+        self.addCleanup(context.close)
+        context.add_init_script("localStorage.setItem('ght-tips-off', '1')")
+        page = context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.goto(address)
+        return page
+
+    def some(self, count: int = 3) -> None:
+        """That many of yours, ready to be merged, and a draft, whose section is folded."""
+        for number in range(1, count + 1):
+            self.mine(number)
+        self.mine(count + 1, isDraft=True)
+        self.refresh()
+
+    def rows(self, page: Page) -> list[str]:
+        """Those you can see, in order."""
+        return [str(ref) for ref in page.locator(".pr:visible").evaluate_all("(rows) => rows.map((row) => row.dataset.ref)")]
+
+    def test_the_switch_between_views_stays_where_it_is(self) -> None:
+        self.some()
+        self.add_issue(11, "ready-for-human")
+        self.refresh()
+        page = self.visit()
+        for width in (1440, 1024, 390):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 900})
+                tops = []
+                for address in ("/", "/?view=reviews", "/?view=issues"):
+                    page.goto(address)
+                    box = page.locator(".views").bounding_box()
+                    assert box
+                    tops.append(box["y"])
+                self.assertEqual(tops, [tops[0]] * 3)
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+
+    def test_the_statistics_are_folded_until_you_unfold_them(self) -> None:
+        self.some()
+        page = self.visit()
+        summary, tiles = page.locator("#stats > summary"), page.locator("#stats .kpis")
+        expect(tiles).to_be_hidden()
+        expect(summary).to_contain_text("Today 0")
+        summary.click()
+        page.wait_for_function("localStorage.getItem('ght-stats') === 'open'")
+        page.goto("/?view=reviews")
+        expect(tiles).to_be_visible()
+        summary.click()
+        page.wait_for_function("localStorage.getItem('ght-stats') === 'closed'")
+        page.reload()
+        expect(tiles).to_be_hidden()
+
+    def test_the_tab_says_the_view_and_how_many_need_you(self) -> None:
+        self.some()
+        page = self.visit()
+        for address, title in (("/", "(3) My PRs · gh-tracker"), ("/?view=reviews", "My Reviews · gh-tracker"), ("/?view=issues", "Issues · gh-tracker")):
+            with self.subTest(address):
+                page.goto(address)
+                expect(page).to_have_title(title)
+
+    def test_a_filter_that_finds_nothing_can_be_cleared(self) -> None:
+        self.some()
+        page = self.visit()
+        page.locator("#q").fill("nothing like it")
+        expect(page.locator("#empty p")).to_have_text("No pull requests match this filter.")
+        page.get_by_role("button", name="Clear the filter").click()
+        expect(page.locator("#q")).to_have_value("")
+        expect(page.locator("#empty")).to_be_hidden()
+        self.assertEqual(len(self.rows(page)), 3)
 
 
 class SavedReviewTests(UiCase, DraftCase):

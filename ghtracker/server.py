@@ -101,7 +101,7 @@ _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://git
 _ASSET_TYPES = {
     "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "settings.js": "text/javascript", "writing.js": "text/javascript", "completing.js": "text/javascript", "attaching.js": "text/javascript", "pickers.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
-    "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
+    "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript", "icon.svg": "image/svg+xml",
 }
 
 

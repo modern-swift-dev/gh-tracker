@@ -175,15 +175,20 @@
     });
   }
   input.addEventListener("input", apply);
+  const clearFilter = () => {
+    input.value = "";
+    focusedLane = null;
+    input.blur();
+    apply();
+  };
+  document.getElementById("clear-filter").addEventListener("click", clearFilter);
+  const isOverlaid = () => !!document.querySelector(":popover-open:not(#tip), dialog[open]"); // A menu or a dialog is open.
   document.addEventListener("keydown", (event) => {
     if (event.key === "/" && document.activeElement !== input) {
       event.preventDefault();
       input.focus();
-    } else if (event.key === "Escape" && !document.querySelector(":popover-open:not(#tip), dialog[open]")) { // Else it closes that.
-      input.value = "";
-      focusedLane = null;
-      input.blur();
-      apply();
+    } else if (event.key === "Escape" && !isOverlaid()) { // Else it closes that.
+      clearFilter();
     }
   });
 
@@ -205,14 +210,14 @@
 
   // Going back to the list, the browser puts the controls as you left it, not as the page uses them.
   addEventListener("pageshow", () => {
-    for (const box of document.querySelectorAll('.tools input[type="checkbox"]')) box.checked = box.defaultChecked;
+    for (const box of document.querySelectorAll('.filters input[type="checkbox"]')) box.checked = box.defaultChecked;
     for (const option of days.options) option.selected = option.defaultSelected;
   });
 
-  // The statistics stay folded or unfolded across reloads.
+  // The statistics are folded until you unfold them, and stay as you leave them across reloads.
   const stats = document.getElementById("stats");
   try {
-    if (stats && localStorage.getItem("ght-stats") === "closed") stats.open = false;
+    if (stats && localStorage.getItem("ght-stats") === "open") stats.open = true;
   } catch {}
   stats?.addEventListener("toggle", () => {
     try { localStorage.setItem("ght-stats", stats.open ? "open" : "closed"); } catch {}

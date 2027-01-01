@@ -51,12 +51,11 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     by_lane[Lane.NOBODY_REVIEWING] += unpicked.pulls
     rows = _RowContext(show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts, merges=controls.merges)
     listing = Listing(
-        title="Pull requests",
         noun="pull request",
         needs_you=sum(1 for item in items if item.lane.needs_you),
         sections=tuple(_section(lane, by_lane[lane], rows, unpicked.more) for lane in Lane if lane.view is controls.view),
         filter_hint="Filter by title, repo, author, branch…",
-        tools=_author_picker(controls.authors, controls.hidden_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else "",
+        filters=_author_picker(controls.authors, controls.hidden_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else "",
         before=_stats(stats, controls.refreshing) if stats else _stats_missing(controls.refreshing),
         after=left_with_drafts(controls.left_with_drafts),
     )
@@ -99,15 +98,19 @@ _HOURS = f"{WORKDAY_START.hour}:{WORKDAY_START:%M}–{WORKDAY_END.hour}:{WORKDAY
 
 
 def _stats(stats: ReviewStats, refreshing: bool) -> str:
-    """Your review goals and times, then reviews per day and their outcomes. Collapsible; app.js remembers the choice."""
+    """Today's and this week's reviews in one line, which unfolds into your goals and times, then reviews per day and their
+    outcomes. app.js remembers whether you unfolded it."""
     daily, weekly = (stats.goals.per_workday, stats.goals.per_workweek) if stats.goals else (None, None)
     is_share = stats.goals is None or stats.goals.is_share
-    return f"""<details class="stats" id="stats" open>
+    unknown = "" if stats.goals else f'\n      <span class="hint">{_unknown_goals(refreshing)}</span>'
+    return f"""<details class="stats" id="stats">
     <summary>
       <h2>Your reviews</h2>
-      <span class="hint">last {stats.days} days · times count working hours only ({_HOURS}, Monday to Friday; a day is {_WORKDAY_HOURS}h)</span>
+      {_glance("Today", stats.today, daily)}
+      {_glance("This week", stats.this_week, weekly)}{unknown}
       <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </summary>
+    <p class="stats-hint">last {stats.days} days · times count working hours only ({_HOURS}, Monday to Friday; a day is {_WORKDAY_HOURS}h)</p>
     <div class="kpis">
       {_goal("Reviewed today", stats.today, daily, "today", "daily", is_share, refreshing, _streak(stats))}
       {_goal("Reviewed this week", stats.this_week, weekly, "this week", "weekly", is_share, refreshing)}
@@ -126,7 +129,7 @@ def _stats(stats: ReviewStats, refreshing: bool) -> str:
 def _stats_missing(refreshing: bool) -> str:
     """In place of the statistics, until they are fetched. The page reloads itself when the fetch ends."""
     note = "Fetching your review statistics…" if refreshing else "Your review statistics could not be fetched."
-    return f"""<details class="stats" id="stats" open>
+    return f"""<details class="stats" id="stats">
     <summary>
       <h2>Your reviews</h2>
       <span class="hint">{note}</span>
@@ -161,17 +164,31 @@ _SHARE_TIP = (
 )
 
 
+def _unknown_goals(refreshing: bool) -> str:
+    return "Fetching your goals…" if refreshing else "Your goals could not be fetched"
+
+
+def _meter_fill(done: int, goal: int) -> str:
+    return f'<span style="width:{min(done / goal, 1) * 100:.1f}%"></span>'
+
+
+def _glance(when: str, done: int, goal: int | None) -> str:
+    """In the folded line: what you reviewed, and of what goal when there is one."""
+    if not goal:
+        return f'<span class="glance">{when} <strong>{done}</strong></span>'
+    return f'<span class="glance">{when} <strong>{done}/{goal}</strong><span class="meter" aria-hidden="true">{_meter_fill(done, goal)}</span></span>'
+
+
 def _goal(title: str, done: int, goal: int | None, when: str, kind: str, is_share: bool, refreshing: bool, extra: str = "") -> str:
     """`goal` is 0 when there is none, and None when it isn't known."""
     tip = f' title="{escape(_SHARE_TIP)}"' if is_share else ""
     if goal is None or goal <= 0:
-        missing = f"No {kind} goal" if goal is not None else "Fetching your goals…" if refreshing else "Your goals could not be fetched"
+        missing = f"No {kind} goal" if goal is not None else _unknown_goals(refreshing)
         return f"""<section class="kpi"{tip}>
         <h3>{escape(title)}</h3>
         <p class="kpi-value"><strong>{done}</strong></p>
         <p class="kpi-note">{missing}</p>
       </section>"""
-    share = min(done / goal, 1)
     note = (
         f'<span class="met">{_ICON_CHECK}Goal met</span>'
         if done >= goal
@@ -180,7 +197,7 @@ def _goal(title: str, done: int, goal: int | None, when: str, kind: str, is_shar
     return f"""<section class="kpi"{tip}>
         <h3>{escape(title)}</h3>
         <p class="kpi-value"><strong>{done}</strong><span>/ {goal}</span></p>
-        <div class="meter" role="meter" aria-label="Pull requests reviewed {when}" aria-valuemin="0" aria-valuemax="{goal}" aria-valuenow="{done}"><span style="width:{share * 100:.1f}%"></span></div>
+        <div class="meter" role="meter" aria-label="Pull requests reviewed {when}" aria-valuemin="0" aria-valuemax="{goal}" aria-valuenow="{done}">{_meter_fill(done, goal)}</div>
         <p class="kpi-note">{note}</p>{extra}
       </section>"""
 
@@ -195,7 +212,7 @@ def _given_and_received(stats: ReviewStats) -> str:
     )
     return f"""<section class="kpi">
         <h3>Reviews given and received</h3>
-        <p class="kpi-value"><strong>{given}</strong><span>given</span><strong>{received}</strong><span>received</span></p>
+        <p class="kpi-value"><span class="kpi-pair"><strong>{given}</strong><span>given</span></span><span class="kpi-pair"><strong>{received}</strong><span>received</span></span></p>
         <p class="kpi-note" title="Given: others' pull requests you reviewed, once per day. Received: reviews of your pull requests, once per reviewer and day. Bots don't count.">{note}</p>
       </section>"""
 

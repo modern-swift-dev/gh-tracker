@@ -38,6 +38,7 @@ def render_settings_page(token: str, choices: Choices, offered: Offered | None, 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="ght-token" content="{escape(token)}">
 <title>Settings</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/style.css">
 <link rel="stylesheet" href="/assets/review.css">
 </head>

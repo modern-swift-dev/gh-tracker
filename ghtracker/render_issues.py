@@ -62,12 +62,11 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
     else:
         note = f"You have no open issues in the repositories you follow. Elsewhere, none that involves you was updated in the last {controls.follow_window.value} days."
     listing = Listing(
-        title="Issues",
         noun="issue",
         needs_you=None if issues is None else sum(item.section.needs_you for item in issues),
         sections=() if issues is None else tuple(_section(section, [item for item in issues if item.section is section], controls) for section in IssueSection),
         filter_hint="Filter by title, repo, author, label…",
-        tools=_new_issue_link(controls.selected_repos, has_new_issue),
+        actions=_new_issue_link(controls.selected_repos, has_new_issue),
         note=note,
         after=left_with_drafts(controls.left_with_drafts) + _TICKED,
     )

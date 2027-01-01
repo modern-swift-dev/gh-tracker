@@ -42,6 +42,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="ght-token" content="{escape(token)}">
 <title>{escape(title)}</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/style.css">
 <link rel="stylesheet" href="/assets/review.css">
 </head>

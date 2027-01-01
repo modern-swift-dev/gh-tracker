@@ -230,7 +230,7 @@ class RefusedStatisticsTests(FetchCase):
     def figures(self) -> tuple[int, int, int]:
         """The reviews you gave and received, and the weekly goal."""
         page = self.get("/")[1]
-        counts = re.search(r"<strong>(\d+)</strong><span>given</span><strong>(\d+)</strong><span>received</span>", page)
+        counts = re.search(r'<strong>(\d+)</strong><span>given</span></span><span class="kpi-pair"><strong>(\d+)</strong><span>received</span>', page)
         goal = re.search(r"<h3>Reviewed this week</h3>.*?<span>/ (\d+)</span>", page, re.DOTALL)
         assert counts
         return int(counts[1]), int(counts[2]), int(goal[1]) if goal else 0
@@ -278,11 +278,11 @@ class RefusedStatisticsTests(FetchCase):
         self.github.failing_repository = "acme/app"
         self.refused()
         page = self.get("/")[1]
-        self.assertEqual(page.count("Your goals could not be fetched"), 2)
+        self.assertEqual(page.count("Your goals could not be fetched"), 3)  # Also in the folded line.
         self.assertNotRegex(page, "No (daily|weekly) goal")
         with self.searching_repositories():
             page = self.get("/")[1]
-            self.assertEqual(page.count("Fetching your goals…"), 2)
+            self.assertEqual(page.count("Fetching your goals…"), 3)
             self.assertNotRegex(page, "No (daily|weekly) goal")
         self.assertEqual(self.figures()[2], 5)
 

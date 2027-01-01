@@ -334,6 +334,7 @@ def _page(title: str, header: str, body: str, scripts: tuple[str, ...] = ("readi
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">{head}
 <title>{escape(title)}</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/style.css">
 <link rel="stylesheet" href="/assets/review.css">
 </head>

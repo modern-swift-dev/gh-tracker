@@ -370,8 +370,22 @@ class RenderTests(unittest.TestCase):
         self.assertIn('data-tip="Wed Dec 16: 1 review"', page)
         self.assertIn("Goal 5", page)
         self.assertIn('aria-label="Approved: 1"', page)
-        self.assertIn("<strong>1</strong><span>given</span><strong>1</strong><span>received</span>", page)
+        self.assertIn('<strong>1</strong><span>given</span></span><span class="kpi-pair"><strong>1</strong><span>received</span>', page)
         self.assertIn('<p class="kpi-note" title="acme/app#1">Pull requests merged after you approved them</p>', page)
+
+    def test_folds_into_one_line_with_today_and_this_week(self) -> None:
+        reviewed = history(asked(at(16, 9), user=ME), reviewed_by(ME, at(16, 10, 30), ReviewState.APPROVED))
+        page = self.page(stats([reviewed], days=7))
+        self.assertIn('<details class="stats" id="stats">', page)  # Closed until app.js opens it.
+        summary = page.split('id="stats">')[1].split("</summary>")[0]
+        self.assertIn('<span class="glance">Today <strong>1/5</strong><span class="meter" aria-hidden="true"><span style="width:20.0%">', summary)
+        self.assertIn('<span class="glance">This week <strong>1/25</strong>', summary)
+        self.assertNotIn("working hours", summary)  # That is inside.
+        self.assertIn('<p class="stats-hint">last 7 days · times count working hours only', page)
+        without = self.page(stats([reviewed], days=7, goals=Goals(per_workday=0, per_workweek=0))).split('id="stats">')[1].split("</summary>")[0]
+        self.assertIn('<span class="glance">Today <strong>1</strong></span>', without)
+        self.assertNotIn("meter", without)
+        self.assertNotIn("goals", without)
 
     def test_flags_histories_cut_short(self) -> None:
         self.assertNotIn('class="stats-note"', self.page(stats(days=7)))  # The stylesheet names it too.
