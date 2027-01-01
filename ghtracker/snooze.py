@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping, Set
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -229,7 +229,7 @@ class _Rows(Generic[_Entry]):
         self.lock = threading.Lock()
 
     def read(self) -> tuple[dict[str, _Snooze[_Entry]], list[Unreadable]]:
-        """And those that can't be read. One whose time came is neither: it is over."""
+        """And those that can't be read. One whose time came is neither: it is over, and only SnoozeTimes still has it."""
         with self._database.transaction() as db:
             rows = db.execute(
                 "SELECT id, repo, number, content, until FROM snoozes WHERE kind = ? AND (until IS NULL OR until > ?) ORDER BY repo, number", (self._kind.value, _now().timestamp())
@@ -266,7 +266,8 @@ class _Rows(Generic[_Entry]):
 
 
 class SnoozeTimes:
-    """When the snoozes of both kinds end at the latest."""
+    """When the snoozes of both kinds end at the latest. One whose time came stays here until Watch has told that it did: a
+    server that stops before that tells it once it runs again."""
 
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -277,6 +278,16 @@ class SnoozeTimes:
         with self._database.transaction() as db:
             since, self._asked_at = self._asked_at, _now()
             return db.execute("SELECT 1 FROM snoozes WHERE until > ? AND until <= ?", (since.timestamp(), self._asked_at.timestamp())).fetchone() is not None
+
+    def over(self) -> frozenset[str]:
+        """GitHub's ids of those whose time came, and that weren't forgotten yet."""
+        with self._database.transaction() as db:
+            return frozenset(id for (id,) in db.execute("SELECT id FROM snoozes WHERE until <= ?", (_now().timestamp(),)))
+
+    def forget(self, ids: Set[str]) -> None:
+        """Those of `over`, but for one that you snoozed again since."""
+        with self._database.transaction() as db:
+            db.executemany("DELETE FROM snoozes WHERE id = ? AND until <= ?", [(id, _now().timestamp()) for id in ids])
 
 
 class Snoozes:

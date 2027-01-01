@@ -1,24 +1,30 @@
-"""Snoozing until a time, on the server review_case.py runs: what each choice means, and when what is snoozed comes
-back."""
+"""Snoozing until a time, on the server review_case.py runs: what each choice means, when what is snoozed comes back, and
+what is then notified."""
 
 from __future__ import annotations
 
 import os
 import re
 import sqlite3
+import threading
 import time
 import unittest
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 from ghtracker import database
+from ghtracker.server import keep_fetching
 from ghtracker.snooze import TooLate, Until, end_of
+from ghtracker.watch import Notification
 
 from .test_database import VERSION_1, SnoozedCase
 from .test_merge import based_on
-from .test_triage import part_of
+from .test_notifications import READY, IssueNotificationCase, labelled
+from .test_server import fetched_at, shown_by, wait_for
+from .test_triage import comment, part_of
 
 PAST = (409, {"error": "9:00 on that day is past: pick a later one."})
 STALE = (400, {"error": "Stale page: reload it and try again."})
@@ -162,6 +168,7 @@ class TimedSnoozeTests(SnoozedCase):
             after = self.stamp()
             self.assertNotEqual(after, before)
             self.assertEqual(self.snoozed(), [])
+            self.app.watch.without_fetch()
             self.assertEqual(self.stamp(), after)
 
     def test_the_page_that_shows_it_first_is_not_behind(self) -> None:
@@ -226,3 +233,184 @@ class UpgradedSnoozeTests(SnoozedCase):
         self.assertEqual(self.press("snooze", 2, until="tomorrow"), (200, {}))
         with at(in_days(1)):
             self.assertEqual(self.snoozed(), [1, 11])
+
+
+BOTH = ["Mine 1: ready to merge\nIssue 11: ready for you"]
+
+
+class BackTests(IssueNotificationCase):
+    """What is notified of those whose time comes. Yours #1 is ready to merge, and issue #11 is for you to do."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.mine(**READY)
+        self.issue = self.add_issue(11, "ready-for-human")
+        self.told()
+
+    def press_on_issue(self, name: str, **more: str) -> None:
+        url = "https://github.com/acme/app/issues/11"
+        shown = {"shown": shown_by(name, url, self.get("/?view=issues")[1])} if name == "snooze" else {}
+        self.assertEqual(self.post(f"/{name}", {"url": url, **shown, **more}), (200, {}))
+
+    def snooze(self) -> None:
+        self.assertEqual(self.press("snooze", until="tomorrow"), (200, {}))
+        self.press_on_issue("snooze", until="tomorrow")
+        self.assertEqual(self.told(), [])
+
+    def minute(self) -> list[str]:
+        """What the check of every minute sends."""
+        self.notified.clear()
+        self.app.watch.without_fetch()
+        return [notification.body for notification in self.notified]
+
+    def restart(self) -> None:
+        """As you do it: nothing is left but what was saved."""
+        self.stop()
+        wait_for("fetch")
+        wait_for("prefetch")
+        self.database.close()
+        self.start_with(self.database.path)
+
+    def test_the_check_of_every_minute_tells_it_once(self) -> None:
+        self.snooze()
+        self.assertEqual(self.minute(), [])
+        with at(in_days(1)):
+            self.assertEqual(self.minute(), BOTH)
+            self.assertEqual((self.minute(), self.now(), self.minute()), ([], [], []))
+        self.restart()
+        with at(in_days(2)):
+            self.assertEqual((self.now(), self.minute()), ([], []))
+
+    def test_one_alone_opens_its_page(self) -> None:
+        self.press_on_issue("snooze", until="tomorrow")
+        self.notified.clear()
+        with at(in_days(1)):
+            self.app.watch.without_fetch()
+        self.assertEqual(self.notified, [Notification("Issue 11", "Ready for you\nacme/app#11", "/issue/acme/app/11")])
+
+    def test_a_page_that_shows_it_first_changes_nothing(self) -> None:
+        self.snooze()
+        with at(in_days(1)):
+            for address in ("/", "/?view=mine", "/?view=issues", "/status"):
+                self.get(address)
+            self.assertEqual(self.minute(), BOTH)
+
+    def test_something_new_first_ends_it_for_good(self) -> None:
+        self.snooze()
+        self.github.nodes[1]["comments"] = {"nodes": [comment("alice")]}
+        self.said("alice", number=11)
+        self.assertEqual(len(self.told()), 1)
+        with at(in_days(1)):
+            self.assertEqual((self.minute(), self.now()), ([], []))
+
+    def test_something_new_read_after_its_time_is_told_with_it(self) -> None:
+        self.snooze()
+        self.github.nodes[1]["comments"] = {"nodes": [comment("alice")]}
+        self.said("alice", number=11)
+        with at(in_days(1)):
+            self.assertEqual(len(self.told()), 1)
+            self.assertEqual((self.minute(), self.now()), ([], []))
+
+    def test_unsnoozed_before_is_silent(self) -> None:
+        self.snooze()
+        self.post("/wake", {"url": "https://github.com/acme/app/pull/1"})
+        self.press_on_issue("wake")
+        with at(in_days(1)):
+            self.assertEqual((self.minute(), self.now()), ([], []))
+
+    def test_snoozed_again_before_it_was_told_waits_for_the_new_time(self) -> None:
+        self.snooze()
+        with at(in_days(1)):
+            self.assertEqual(self.press("snooze", until="tomorrow"), (200, {}))
+            self.press_on_issue("snooze", until="tomorrow")
+            self.assertEqual(self.minute(), [])
+        with at(in_days(2)):
+            self.assertEqual(self.minute(), BOTH)
+
+    def test_one_that_needs_you_no_more_is_silent(self) -> None:
+        self.snooze()
+        self.github.nodes[1]["isDraft"] = True
+        self.issue |= labelled("needs-info")
+        self.assertEqual(self.now(), [])
+        with at(in_days(1)):
+            self.assertEqual((self.minute(), self.now()), ([], []))
+
+    def test_a_fetch_that_runs_then_tells_it_once_with_what_it_reads(self) -> None:
+        self.snooze()
+        runs, ends, run = threading.Event(), threading.Event(), self.github.run
+        self.addCleanup(ends.set)
+
+        self.github.issues["acme/app"].remove(self.issue)  # Closed meanwhile.
+        self.notified.clear()
+
+        def slow(command: tuple[str, ...], stdin: bytes | None = None, timeout: float = 120) -> bytes:
+            runs.set()
+            ends.wait(20)
+            return run(command, stdin, timeout)
+
+        with at(in_days(1)), mock.patch.object(self.github, "run", slow):
+            fetch = threading.Thread(target=self.store.refresh)
+            fetch.start()
+            self.assertTrue(runs.wait(20))
+            self.app.watch.without_fetch()
+            self.assertEqual(self.notified, [])
+            ends.set()
+            fetch.join(20)
+            self.assertEqual([notification.body for notification in self.notified], ["Ready to merge\nacme/app#1"])
+            self.assertEqual(self.minute(), [])
+
+    def test_a_fetch_that_fails_then_tells_it_from_what_is_saved(self) -> None:
+        self.snooze()
+        self.github.down = "error connecting to api.github.com"
+        with at(in_days(1)):
+            self.assertEqual(self.now(), BOTH)
+            self.assertEqual(self.minute(), [])
+
+    def test_while_you_act_on_it_it_waits_for_the_next_minute(self) -> None:
+        self.snooze()
+        with at(in_days(1)):
+            with self.app.watch.acting_on(["PR_1"]):
+                self.assertEqual(self.minute(), ["Ready for you\nacme/app#11"])
+            self.assertEqual(self.minute(), ["Ready to merge\nacme/app#1"])
+            self.assertEqual(self.minute(), [])
+
+    def test_when_the_server_was_stopped_the_first_fetch_tells_it_once(self) -> None:
+        """Also after more than a day, when that fetch is silent about everything else."""
+        for ago in (timedelta(hours=1), timedelta(days=4)):
+            with self.subTest(ago=ago):
+                self.snooze()
+                with fetched_at(time.time() - ago.total_seconds()):
+                    self.store.refresh()
+                self.restart()
+                with at(in_days(1)):
+                    self.assertEqual(self.minute(), [])  # What is saved can be from days ago.
+                    self.assertIn(">Snooze</button>", self.get("/?view=mine")[1])
+                    self.assertEqual(self.now(), BOTH)
+                    self.assertEqual((self.minute(), self.now()), ([], []))
+
+    def test_stopped_before_it_was_told_it_still_is(self) -> None:
+        self.snooze()
+        with at(in_days(1)):
+            self.assertIn(">Snooze</button>", self.get("/?view=mine")[1])
+            self.restart()
+            self.assertEqual(self.now(), BOTH)
+
+    def test_the_server_checks_only_while_notifications_are_on(self) -> None:
+        self.snooze()
+        checked = threading.Event()
+        check = self.app.watch.without_fetch
+
+        def noticed() -> None:
+            check()
+            checked.set()
+
+        with at(in_days(1)), mock.patch.object(self.app.watch, "without_fetch", noticed):
+            self.app.preferences.config = replace(self.config, notifications=False)
+            stop = keep_fetching(self.app, every=0.01)
+            self.addCleanup(stop.set)
+            self.assertFalse(checked.wait(0.2))
+            self.app.preferences.config = self.config
+            self.assertTrue(checked.wait(10))
+            stop.set()
+            self.assertEqual([notification.body for notification in self.notified], BOTH)
+        wait_for("fetch")

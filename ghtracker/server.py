@@ -159,7 +159,7 @@ def make_app(config: Config, config_file: Path, store: Store, database: Database
         if preferences.config.notifications:
             notifier.notify(notification)
 
-    watch = Watch(store, database, snoozes, issue_snoozes, notify)
+    watch = Watch(store, database, snoozes, issue_snoozes, snooze_times, notify)
     checks = Checks(store.gh)
     merging = Merging(store.gh, config.long_lived_branches)
     writes = Writes(store.gh, store, details, checks, merging, watch.acting_on)
@@ -196,8 +196,8 @@ def make_app(config: Config, config_file: Path, store: Store, database: Database
 
 
 def keep_fetching(app: App, every: float) -> threading.Event:
-    """Fetches in the background each time the data is older than its TTL, as a page left open does, while notifications
-    are on and until the event returned is set."""
+    """Fetches in the background each time the data is older than its TTL, as a page left open does, and tells of the snoozed
+    ones whose time came, while notifications are on and until the event returned is set."""
     stop = threading.Event()
 
     def run() -> None:
@@ -205,6 +205,7 @@ def keep_fetching(app: App, every: float) -> threading.Event:
             try:
                 if app.config.notifications:
                     app.store.refresh_in_background_if_stale()
+                    app.watch.without_fetch()
             except Exception:  # Too many open files, say. Without this thread, notifications would end without a word.
                 traceback.print_exc()
             stop.wait(every)
