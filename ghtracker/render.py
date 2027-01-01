@@ -110,7 +110,7 @@ def _stats(stats: ReviewStats, refreshing: bool) -> str:
       {_glance("This week", stats.this_week, weekly)}{unknown}
       <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </summary>
-    <p class="stats-hint">last {stats.days} days · times count working hours only ({_HOURS}, Monday to Friday; a day is {_WORKDAY_HOURS}h)</p>
+    <p class="stats-hint">Last {stats.days} days · times count working hours only ({_HOURS}, Monday to Friday; a day is {_WORKDAY_HOURS}h)</p>
     <div class="kpis">
       {_goal("Reviewed today", stats.today, daily, "today", "daily", is_share, refreshing, _streak(stats))}
       {_goal("Reviewed this week", stats.this_week, weekly, "this week", "weekly", is_share, refreshing)}

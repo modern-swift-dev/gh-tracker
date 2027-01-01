@@ -381,7 +381,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn('<span class="glance">Today <strong>1/5</strong><span class="meter" aria-hidden="true"><span style="width:20.0%">', summary)
         self.assertIn('<span class="glance">This week <strong>1/25</strong>', summary)
         self.assertNotIn("working hours", summary)  # That is inside.
-        self.assertIn('<p class="stats-hint">last 7 days · times count working hours only', page)
+        self.assertIn('<p class="stats-hint">Last 7 days · times count working hours only', page)
         without = self.page(stats([reviewed], days=7, goals=Goals(per_workday=0, per_workweek=0))).split('id="stats">')[1].split("</summary>")[0]
         self.assertIn('<span class="glance">Today <strong>1</strong></span>', without)
         self.assertNotIn("meter", without)

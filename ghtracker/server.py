@@ -791,7 +791,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return True
             unreached = app.store.unreached and f"GitHub can’t be reached: {app.store.unreached}"
             why = "\n".join(filter(None, (unreached, app.store.last_error)))
-            body = f"<!doctype html><meta charset=\"utf-8\"><title>PR tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(why)}</pre>"
+            body = f"<!doctype html><meta charset=\"utf-8\"><title>gh-tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(why)}</pre>"
             self._send(HTTPStatus.BAD_GATEWAY, "text/html; charset=utf-8", body.encode())
             return False
 
