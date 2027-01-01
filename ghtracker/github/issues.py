@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from functools import partial
+from itertools import batched
 from typing import Any
 
 from ..issues import FetchedIssues, parse_issue, triage_issues
@@ -420,8 +421,7 @@ class _YourIssues:
         return answers
 
     def _read_by_id(self, ids: Collection[str]) -> None:
-        asked = sorted(ids)
-        batches = [asked[start : start + _PAGE] for start in range(0, len(asked), _PAGE)]
+        batches = list(batched(sorted(ids), _PAGE))
         for batch, (copies, problems) in zip(batches, self._pool.map(partial(_by_id, self._gh), batches), strict=True):
             self._copies |= copies
             if problems:

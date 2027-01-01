@@ -264,6 +264,15 @@ class OpenedTests(SavedIssueCase):
                 self.assertIn("<span>Issue 7</span>", page)
                 self.assertIn(why, self.copy_note(page))
 
+    def test_a_copy_that_cannot_be_read_is_replaced(self) -> None:
+        self.add_issue_page(7)
+        for damaged in (b"{\xff}", "{", "{}"):
+            with self.subTest(damaged):
+                self.page(7)
+                self.rewrite("issue_pages", lambda _, damaged=damaged: damaged)  # type: ignore[misc]
+                self.assertEqual(self.copy_note(self.page(7)), "")
+                self.assertIn("<span>Issue 7</span>", self.offline_page(7))
+
     def test_none_shows_once_github_says_there_is_no_such_issue(self) -> None:
         self.add_issue_page(7)
         self.page(7)
@@ -379,6 +388,12 @@ class KeptTests(ChangeCase, SavedIssueCase):
         self.days_later(15)
         for number in (1, 2, 7):
             self.assertFalse(self.is_there(number))
+
+    def test_two_weeks_after_it_left_the_lists_though_it_was_opened_there_before(self) -> None:
+        self.page(1)
+        self.github.close_issue("acme/app", 1)
+        self.days_later(15)  # The server didn't run meanwhile, say.
+        self.assertTrue(self.is_there(1))
 
     def test_one_that_is_back_on_the_lists_stays(self) -> None:
         self.github.close_issue("acme/app", 1)

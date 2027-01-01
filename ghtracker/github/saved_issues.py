@@ -7,11 +7,12 @@ import hashlib
 import json
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
+from itertools import batched
 from typing import Any
 
 from ..database import Database
@@ -81,9 +82,9 @@ class SavedIssues:
             self._prune(listed, is_complete, time.time())
             with self._database.transaction() as db:
                 rows = db.execute("SELECT repo, number, listed FROM issue_pages WHERE digest = ?", (self._digest(),)).fetchall()
-            read_for = {(repo.lower(), number): mark for repo, number, mark in rows}
-            changed = [node for key, node in listed.items() if read_for.get(key) != _mark(node)]
-            for batch in _batches(changed, _BATCH):
+            read_for = {(repo.lower(), number): digest for repo, number, digest in rows}
+            changed = [node for key, node in listed.items() if read_for.get(key) != _digest_of(node)]
+            for batch in batched(changed, _BATCH):
                 if not self._read_batch(batch):
                     return  # The next fetch asks again.
 
@@ -98,7 +99,7 @@ class SavedIssues:
             if not error.is_given_up:
                 return False
             # What it still gives up on waits for the next fetch, and holds nothing else back.
-            return len(batch) <= _SMALLER_BATCH or all(self._read_batch(smaller) for smaller in _batches(batch, _SMALLER_BATCH))
+            return len(batch) <= _SMALLER_BATCH or all(self._read_batch(smaller) for smaller in batched(batch, _SMALLER_BATCH))
         for node in batch:
             if answer := answers.get(node["id"]):
                 self._save(answer, asked_at, node, kept_since=None)
@@ -125,13 +126,13 @@ class SavedIssues:
             return found
         if (found.issue.repo.lower(), found.issue.number) != (repo.lower(), number):  # Renamed or transferred.
             self._forget(repo, number)
-        self._save(found, asked_at, listed, kept_since=asked_at)
+        self._save(found, asked_at, listed, kept_since=None if listed else asked_at)
         return found.issue
 
     def _opened(self, repo: str, number: int) -> tuple[IssueDetails, datetime] | None:
-        """The saved copy, if there is one, with when it was read. Its two weeks start again."""
+        """The saved copy, if there is one, with when it was read. Its two weeks start again, if they had."""
         with self._database.transaction() as db:
-            db.execute("UPDATE issue_pages SET kept_since = ? WHERE repo = ? AND number = ?", (time.time(), repo, number))
+            db.execute("UPDATE issue_pages SET kept_since = ? WHERE repo = ? AND number = ? AND kept_since IS NOT NULL", (time.time(), repo, number))
             row = db.execute("SELECT content, read_at FROM issue_pages WHERE repo = ? AND number = ? AND digest = ?", (repo, number, self._digest())).fetchone()
         try:
             return (saved_issue(row[0]), datetime.fromtimestamp(row[1], UTC)) if row else None
@@ -146,7 +147,7 @@ class SavedIssues:
                 "INSERT INTO issue_pages (repo, number, digest, read_at, listed, kept_since, content) VALUES (?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (repo, number) DO UPDATE SET repo = excluded.repo, digest = excluded.digest, read_at = excluded.read_at,"
                 " listed = excluded.listed, kept_since = excluded.kept_since, content = excluded.content WHERE excluded.read_at >= issue_pages.read_at",
-                (issue.repo, issue.number, self._digest(), asked_at, None if listed is None else _mark(listed), kept_since, answer.content),
+                (issue.repo, issue.number, self._digest(), asked_at, None if listed is None else _digest_of(listed), kept_since, answer.content),
             )
 
     def _forget(self, repo: str, number: int) -> None:
@@ -167,10 +168,6 @@ class SavedIssues:
         return self._gh.digest("issue.graphql")
 
 
-def _batches(issues: Sequence[dict[str, Any]], size: int) -> Iterator[Sequence[dict[str, Any]]]:
-    return (issues[start : start + size] for start in range(0, len(issues), size))
-
-
-def _mark(listed: dict[str, Any]) -> str:
+def _digest_of(listed: dict[str, Any]) -> str:
     """Of an issue as the lists have it: another one once anything there changed, which GitHub doesn't always date."""
     return hashlib.sha256(json.dumps(listed, sort_keys=True).encode()).hexdigest()
