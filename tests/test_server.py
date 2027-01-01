@@ -672,15 +672,71 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(len(store.snapshot().items), 1)
 
 
-    def test_pull_requests_are_read_by_id_25_at_a_time(self) -> None:
+    def test_pull_requests_are_read_by_id_10_at_a_time(self) -> None:
         with empty_database() as database:
             gh = _ManyPullRequests(Path("unused"))
             store = Store(gh, database, ttl_seconds=60)
             store.refresh()
             self.assertIsNone(store.last_error)
-            self.assertEqual(gh.batches, [25, 5])
+            self.assertEqual(gh.batches, [10, 10, 10])
             self.assertEqual(len(store.snapshot().items), 30)
 
+    def test_a_batch_that_github_gives_up_on_is_read_in_smaller_ones(self) -> None:
+        """As it does of one with too many busy pull requests."""
+        timed_out = json.dumps({"data": None, "errors": [{"message": "Something went wrong while executing your query on 2027-01-01."}]}).encode()
+        for error in (FetchError("gh: HTTP 502"), FetchError("gh: Something went wrong", timed_out)):
+            with self.subTest(str(error)), empty_database() as database:
+                gh = _ManyPullRequests(Path("unused"))
+                gh.failure = _giving(error, lambda numbers: len(numbers) > 5)
+                store = Store(gh, database, ttl_seconds=60)
+                store.refresh()
+                self.assertIsNone(store.last_error)
+                self.assertEqual(gh.batches, [10, 5, 5] * 3)
+                self.assertEqual(len(store.snapshot().items), 30)
+
+    def test_what_github_cuts_short_is_read_in_smaller_ones(self) -> None:
+        """It answers then, but leaves parts of the pull requests out, and says so."""
+        def cut_short(numbers: list[int]) -> FetchError | None:
+            if len(numbers) <= 5:
+                return None
+            errors = [{"path": ["nodes", at, "comments"], "message": "Resource limits for this query exceeded."} for at in range(2, len(numbers))]
+            return FetchError("gh: Resource limits for this query exceeded.", json.dumps({"data": {"nodes": [_numbered(n) for n in numbers]}, "errors": errors}).encode())
+
+        with empty_database() as database:
+            gh = _ManyPullRequests(Path("unused"))
+            gh.failure = cut_short
+            store = Store(gh, database, ttl_seconds=60)
+            store.refresh()
+            self.assertIsNone(store.last_error)
+            self.assertEqual(gh.batches, [10, 5, 3] * 3)
+            self.assertEqual(len(store.snapshot().items), 30)
+
+    def test_pull_requests_that_github_always_gives_up_on_do_not_hold_back_the_others(self) -> None:
+        for stuck, left in ((1, range(6, 31)), (12, (*range(1, 11), *range(16, 31)))):
+            with self.subTest(stuck), empty_database() as database:
+                gh = _ManyPullRequests(Path("unused"))
+                gh.failure = _giving(FetchError("gh: HTTP 502"), lambda numbers: stuck in numbers)
+                store = Store(gh, database, ttl_seconds=60)
+                store.refresh()
+                self.assertEqual(store.last_error, "Could not fetch all your pull requests: gh: HTTP 502.")
+                self.assertEqual({item.pr.number for item in store.snapshot().items}, set(left))
+                gh.failure = None
+                store.refresh()
+                self.assertEqual(len(store.snapshot().items), 30)
+                gh.failure = _giving(FetchError("gh: HTTP 502"), lambda numbers: stuck in numbers)
+                store.refresh()
+                self.assertEqual(len(store.snapshot().items), 30)  # Those stay as last fetched.
+
+    def test_nothing_more_is_asked_once_github_gives_up_on_the_first_ones_or_refuses(self) -> None:
+        for error, batches in ((FetchError("gh: HTTP 502"), [10, 5, 5]), (FetchError("gh: Bad credentials (HTTP 401)"), [10])):
+            with self.subTest(str(error)), empty_database() as database:
+                gh = _ManyPullRequests(Path("unused"))
+                gh.failure = _giving(error, lambda numbers: True)
+                store = Store(gh, database, ttl_seconds=60)
+                store.refresh()
+                self.assertEqual(gh.batches, batches)
+                self.assertIn(f"Could not fetch your pull requests: {error}", store.last_error or "")
+                self.assertEqual(store.saved_pulls("acme/app"), [])
 
     def test_reads_what_is_opened_in_the_repositories_you_review(self) -> None:
         def opened(repo: str) -> dict[str, Any]:
@@ -908,7 +964,10 @@ class _Listing(Gh):
 
 
 class _ManyPullRequests(Gh):
-    """30 of your pull requests are open; nothing else is found. Records how many are read per request."""
+    """30 of your pull requests are open; nothing else is found. Records how many are read per request. `failure` says why
+    those with these numbers can't be read together, if they can't."""
+
+    failure: Callable[[list[int]], FetchError | None] | None = None
 
     def __init__(self, queries_dir: Path) -> None:
         super().__init__(queries_dir)
@@ -920,8 +979,9 @@ class _ManyPullRequests(Gh):
         ids = [int(part.removeprefix("ids[]=PR_")) for part in command if part.startswith("ids[]=")]
         if ids:
             self.batches.append(len(ids))
-            nodes = [_pr_node() | {"id": f"PR_{n}", "number": n, "url": f"https://github.com/acme/app/pull/{n}"} for n in ids]
-            return _answer({"nodes": nodes})
+            if self.failure and (error := self.failure(ids)):
+                raise error
+            return _answer({"nodes": [_numbered(n) for n in ids]})
         mine = any(" author:@me" in part and "is:open" in part for part in command)  # Not -author:@me.
         return _answer(_search_data([{"id": f"PR_{n}"} for n in range(1, 31)] if mine else []))
 
@@ -999,6 +1059,15 @@ def _search_data(nodes: list[dict[str, Any] | None], next_page: str | None = Non
 
 def _answer(data: dict[str, Any], errors: list[str] | None = None) -> bytes:
     return json.dumps({"data": data} | ({"errors": [{"message": e} for e in errors]} if errors else {})).encode()
+
+
+def _giving(error: FetchError, fails: Callable[[list[int]], bool]) -> Callable[[list[int]], FetchError | None]:
+    """For _ManyPullRequests.failure: that error, for the numbers that `fails` picks."""
+    return lambda numbers: error if fails(numbers) else None
+
+
+def _numbered(number: int) -> dict[str, Any]:
+    return _pr_node() | {"id": f"PR_{number}", "number": number, "url": f"https://github.com/acme/app/pull/{number}"}
 
 
 def _pr_node() -> dict[str, Any]:

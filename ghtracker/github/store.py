@@ -13,6 +13,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from itertools import batched
 from typing import Any
 from uuid import uuid4
 
@@ -39,8 +40,9 @@ _AUTHORED_HISTORY = ("authored-history", "is:pr author:@me")
 _OPENED = "opened"
 _TEAMS = "teams"
 
-# Pull requests read per request, by id. GitHub may time out on a request reading many more.
-_BATCH = 25
+# Pull requests read per request, by id. GitHub gives up after about 10 seconds, which 15 busy ones can take together.
+_BATCH = 10
+_SMALLER_BATCH = 5  # Of one that it gives up on.
 _MERGEABILITY_WAIT_SECONDS = 3.0  # GitHub works out whether a pull request can be merged once asked, in a few seconds.
 _RETRY_SECONDS = 50.0  # After a fetch that couldn't reach GitHub. Pages and the server ask every minute: the next time, then.
 
@@ -669,15 +671,17 @@ class Store:
         """The pull requests that could be read, by id, and why others couldn't. `viewer` is your login."""
         nodes: dict[str, dict[str, Any]] = {}
         problems: list[str] = []
-        for start in range(0, len(ids), _BATCH):
-            batch = ids[start : start + _BATCH]
-            data, batch_problems = self.gh.graphql("pulls.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")), "-f", f"viewer={viewer}")
-            lacking = incomplete(batch_problems, "nodes")
-            nodes |= {pr_id: node for index, (pr_id, node) in enumerate(zip(batch, data["nodes"], strict=True)) if node and index not in lacking}
-            problems += [problem.message for problem in batch_problems]
+        for batch in batched(ids, _BATCH):
+            try:
+                found, messages = self._read_batch(batch, viewer)
+            except FetchError as error:
+                if not (error.is_given_up and nodes):  # When it gives up on the first ones already, it may on all of them.
+                    raise
+                found, messages = {}, [str(error)]
+            nodes |= found
+            problems += messages
         left = [pr_id for pr_id, node in nodes.items() if may_be_left_behind(node, self._long_lived_branches)]
-        for start in range(0, len(left), _BATCH):
-            batch = left[start : start + _BATCH]
+        for batch in batched(left, _BATCH):
             try:
                 data, batch_problems = self.gh.graphql("merged-base.graphql", *(arg for pr_id in batch for arg in ("-f", f"ids[]={pr_id}")))
                 lacking = incomplete(batch_problems, "nodes")
@@ -691,6 +695,38 @@ class Store:
                     nodes[pr_id]["mergedBase"] = base
             problems += [problem.message for problem in batch_problems]
         return nodes, problems
+
+    def _read_batch(self, ids: Sequence[str], viewer: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        """Like read, in one request, and in smaller ones for those that GitHub gives up on together. Raises FetchError when
+        it gives up on all of them."""
+        nodes: dict[str, dict[str, Any]] = {}
+        problems: list[Problem] = []
+        try:
+            data, problems = self.gh.graphql("pulls.graphql", *(arg for pr_id in ids for arg in ("-f", f"ids[]={pr_id}")), "-f", f"viewer={viewer}")
+            lacking = incomplete(problems, "nodes")
+            nodes = {pr_id: node for index, (pr_id, node) in enumerate(zip(ids, data["nodes"], strict=True)) if node and index not in lacking}
+            is_cut_short = any(problem.is_too_much for problem in problems)
+        except FetchError as error:
+            if not error.is_given_up or len(ids) <= _SMALLER_BATCH:
+                raise
+            is_cut_short = True
+        left = [pr_id for pr_id in ids if pr_id not in nodes]
+        if not is_cut_short or not left or len(ids) <= _SMALLER_BATCH:
+            return nodes, [problem.message for problem in problems]
+        messages: list[str] = []
+        gave_up: FetchError | None = None
+        for smaller in batched(left, _SMALLER_BATCH):
+            try:
+                found, more = self._read_batch(smaller, viewer)
+            except FetchError as error:
+                if not error.is_given_up:
+                    raise
+                gave_up, found, more = error, {}, [str(error)]
+            nodes |= found
+            messages += more
+        if gave_up and not nodes:
+            raise gave_up
+        return nodes, messages
 
     def _search(self, query: str, search: str) -> tuple[list[dict[str, Any]], list[str]]:
         """Every page of the search's results, with None for those that weren't read whole, and why some are missing."""
