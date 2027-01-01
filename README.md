@@ -635,7 +635,7 @@ The boxes that take Markdown have a toolbar: comments on issues, the description
 - **Shortcuts:** `⌘B` is bold, `⌘I` italic, `⌘E` code and `⌘K` a link.
 - **`Enter` in a list** starts the next item, and on an empty one ends the list.
 - **With the keyboard,** the toolbar is one stop of `Tab`, and the arrows go between its buttons.
-- **`#` suggests issues and pull requests of the repository, and `@` its people,** as you type: by number or words of the title, by login or name, those of the conversation first. `↑` and `↓` move, `Enter` or `Tab` picks, and `Esc` closes. Code, and a `#` or `@` inside a word or an address, suggest nothing. gh-tracker asks GitHub for the titles and the people, and for what you typed after the sign when those it read don't have it: it posts nothing. `owner/repo#12` and teams you type by hand.
+- **`#` suggests issues and pull requests of the repository, and `@` its people,** as you type: by number or words of the title, by login or name. The people are those of the conversation, then those who opened an issue or pull request, commented, reviewed or committed there in the last 30 days. Anyone else who can be mentioned is only suggested when what you typed matches none of them. `↑` and `↓` move, `Enter` or `Tab` picks, and `Esc` closes. Code, and a `#` or `@` inside a word or an address, suggest nothing. gh-tracker asks GitHub for the titles and the people, and for what you typed after the sign when those it read don't have it: it posts nothing. `owner/repo#12` and teams you type by hand.
 - **Preview** shows the text as GitHub renders it, with mentions, links to issues, tasks and images, and **Write** goes back to it, where you were. A preview sends your text to GitHub, which renders it and posts nothing. When GitHub can't, because the text is over 400 KB for example, the preview says why, and your text stays.
 
 ### Images and videos
@@ -712,7 +712,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/issues.graphql`: the queries of a page of one repository's open issues, of the issues that involve you, of those you commented on, and of one issue read again after something was done to it
 - `queries/issue.graphql`: the query of what an issue's page shows, or of which pull request its number is
 - `queries/labels.graphql`: the query of all of one repository's labels, for the picker of an issue's page and of a new one, and to find its triage labels
-- `queries/completions.graphql`: the queries of what `#` and `@` suggest in a box you write in: the people of a repository and of a conversation, the issues and pull requests changed last, the one of a number and those of words in their title
+- `queries/completions.graphql`: the queries of what `#` and `@` suggest in a box you write in: the people active in a repository lately, those of a conversation and those who can be mentioned, the issues and pull requests changed last, the one of a number and those of words in their title
 - `queries/upload.graphql`: the query of a repository's number and your permission there, before a file is added to it
 - `queries/opened.graphql`: the query of your latest issues in a repository, to find the one just created when GitHub's answer is lost
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to

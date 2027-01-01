@@ -16,6 +16,7 @@ import unittest
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from html import escape, unescape
 from http.client import HTTPConnection
 from pathlib import Path
@@ -47,6 +48,20 @@ def not_answered(status: int, message: str) -> FetchError:
 def person(login: str, name: str = "") -> dict[str, str]:
     """Somebody who can be mentioned, as queries/completions.graphql reads them."""
     return {"login": login, "name": name}
+
+
+def days_ago(days: float) -> str:
+    return (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def said(who: dict[str, str] | None, days: float = 1) -> dict[str, Any]:
+    """What someone wrote so many days ago, as queries/completions.graphql reads it."""
+    return {"createdAt": days_ago(days), "author": who}
+
+
+def opened(who: dict[str, str] | None, days: float = 1, comments: Sequence[dict[str, Any]] = (), reviews: Sequence[dict[str, Any]] = ()) -> dict[str, Any]:
+    """A pull request, or an issue when it has no reviews, as who was active is read from it."""
+    return said(who, days) | {"comments": {"nodes": list(comments)}, "reviews": {"nodes": list(reviews)}}
 
 
 def issue_reference(number: int, title: str, state: str = "OPEN", reason: str | None = None, updated: str = "2026-12-01T00:00:00Z") -> dict[str, Any]:
@@ -201,6 +216,9 @@ class GitHub(Gh):
         self.label_looks: dict[str, tuple[str, str | None]] = {}  # The colour and description of a label, when not the usual ones.
         self.label_lists: list[str] = []  # The repositories asked for all their labels, once per page.
         self.mentionable: dict[str, list[dict[str, str]]] = {}  # Who can be mentioned in each repository.
+        self.active_issues: dict[str, list[dict[str, Any]]] = {}  # What was done in each repository, as opened() gives it.
+        self.active_pulls: dict[str, list[dict[str, Any]]] = {}
+        self.commits: dict[str, list[tuple[dict[str, str] | None, float]]] = {}  # Who made each, how many days ago. Without any, no branch.
         self.conversations: dict[tuple[str, int], list[dict[str, str]]] = {}  # Who takes part in one issue or pull request there.
         self.references: dict[str, list[dict[str, Any]]] = {}  # The issues and pull requests of each.
         self.completion_asks: list[dict[str, str]] = []  # The variables of each question of queries/completions.graphql.
@@ -372,16 +390,22 @@ class GitHub(Gh):
             case "Numbered":
                 found = next((node for node in known if node["number"] == int(asked["number"])), None)
                 return _answer({"repository": {"issueOrPullRequest": found}}) if found else self._without_number({}, int(asked["number"]))
-            case "People":
-                text = asked.get("q", "").lower()
+            case "InIssues":
+                return _answer({"repository": {"issues": {"nodes": [{name: value for name, value in node.items() if name != "reviews"} for node in self.active_issues.get(repo, [])]}}})
+            case "InPulls":
+                return _answer({"repository": {"pullRequests": {"nodes": self.active_pulls.get(repo, [])}}})
+            case "InCommits":
+                commits = [{"committedDate": days_ago(days), "author": {"user": who}} for who, days in self.commits.get(repo, [])]
+                return _answer({"repository": {"defaultBranchRef": {"target": {"history": {"nodes": commits}}} if commits else None}})
+            case "InConversation":
+                conversation = self.conversations.get((repo, int(asked["number"])))
+                if conversation is None:
+                    return self._without_number({}, int(asked["number"]))
+                return _answer({"repository": {"issueOrPullRequest": {"participants": {"nodes": conversation}}}})
+            case "Mentionable":
+                text = asked["q"].lower()
                 people = [one for one in self.mentionable.get(repo, []) if text in one["login"].lower() or text in one["name"].lower()]
-                repository: dict[str, Any] = {"mentionableUsers": _connection(people, int(asked["first"]))}
-                if asked["isNumbered"] == "true":
-                    conversation = self.conversations.get((repo, int(asked["number"])))
-                    if conversation is None:
-                        return self._without_number(repository, int(asked["number"]))
-                    repository["issueOrPullRequest"] = {"participants": _connection(conversation)}
-                return _answer({"repository": repository})
+                return _answer({"repository": {"mentionableUsers": _connection(people, 10)}})
         raise AssertionError(f"Unknown operation: {asked}")
 
     def _without_number(self, repository: dict[str, Any], number: int) -> bytes:

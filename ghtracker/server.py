@@ -452,7 +452,7 @@ def _completions(gh: Gh, asked: _Asked) -> Completions[Person] | Completions[Ref
     """Raises FetchError."""
     match asked.kind:
         case CompletionKind.PEOPLE:
-            return read_people(gh, asked.repo, asked.number, asked.text)
+            return read_people(gh, asked.repo, asked.number, asked.text, datetime.now(UTC))
         case CompletionKind.REFERENCES:
             return read_references(gh, asked.repo, asked.text)
 

@@ -32,7 +32,7 @@ from ghtracker.review_app import PullKey
 from ghtracker.runs import findings_path, record_run
 from ghtracker.sending import NotSent
 
-from .review_case import ME, Files, GitHub, ReviewCase, issue_reference, person, pull_reference, user
+from .review_case import ME, Files, GitHub, ReviewCase, issue_reference, opened, person, pull_reference, said, user
 from .test_checks import log, step
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
@@ -4011,7 +4011,8 @@ class ReviewWritingTests(Writing, ReviewUiCase):
 def know(github: GitHub) -> None:
     """What `#` and `@` suggest in acme/app."""
     github.repositories.setdefault("acme/app", "ADMIN")
-    github.mentionable["acme/app"] = [person("alice", "Alice Example"), person("bob"), person("zed", "Bobby Friend"), person("carol", "Carol Sample")]
+    github.mentionable["acme/app"] = [person("alice", "Alice Example"), person("bob"), person("zed", "Bobby Friend"), person("carol", "Carol Sample"), person("erin", "Erin Away")]
+    github.active_issues["acme/app"] = [opened(person("alice", "Alice Example"), 1, [said(person("bob"), 2), said(person("zed", "Bobby Friend"), 3), said(person("carol", "Carol Sample"), 4)])]
     github.conversations[("acme/app", 7)] = [person("carol", "Carol Sample")]
     github.references["acme/app"] = [
         issue_reference(1, "Crash when saving", updated="2026-12-05T00:00:00Z"),
@@ -4021,9 +4022,11 @@ def know(github: GitHub) -> None:
     ]
 
 
+ACTIVE = ("InIssues", "InPulls", "InCommits", "InConversation")  # What the people active lately are read with, all at once.
+
+
 def many(github: GitHub) -> None:
     """More than the lists that are read hold, with one of each that only asking GitHub finds."""
-    github.mentionable["acme/app"] = [*(person(f"user{number:03}") for number in range(100)), person("zoe", "Zoe Later")]
     github.references["acme/app"] = [
         *(issue_reference(number, f"Issue number {number}", updated="2026-12-01T00:00:00Z") for number in range(1, 121)),
         issue_reference(900, "Ancient wording", updated="2020-01-01T00:00:00Z"),
@@ -4123,9 +4126,35 @@ class CompletionTests(Completing):
             with self.subTest(typed):
                 area.fill(typed)
                 self.expect_logins(page, *logins)
-        self.assertEqual(self.asked(), ["Recent", "People"])  # Once each: these are all of them.
+        self.assertEqual(self.asked()[0], "Recent")
+        self.assertCountEqual(self.asked()[1:], ACTIVE)  # Once each: these are all of them.
         area.fill("@nobody")
+        expect(self.popup(page)).to_contain_text("Looking…")
         expect(self.popup(page)).to_be_hidden()
+
+    def test_someone_not_active_lately_is_only_found_when_nobody_else_matches(self) -> None:
+        self.github.mentionable["acme/app"].append(person("alicia"))
+        page, area = self.issue()
+        area.fill("@ali")
+        self.expect_logins(page, "alice")
+        page.wait_for_timeout(400)
+        self.assertNotIn("Mentionable", self.asked())
+        area.press_sequentially("ci")
+        self.expect_logins(page, "alicia")
+        area.fill("@away")
+        self.expect_logins(page, "erin")
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("@erin ")
+
+    def test_nobody_is_suggested_before_a_letter_where_nobody_was_active(self) -> None:
+        self.github.active_issues.clear()
+        self.github.conversations.clear()
+        page, area = self.issue()
+        area.fill("@")
+        expect(self.popup(page)).to_contain_text("Looking…")
+        expect(self.popup(page)).to_be_hidden()
+        area.press_sequentially("b")
+        self.expect_logins(page, "bob", "zed")
 
     def test_the_one_with_the_number_typed_comes_first_however_old(self) -> None:
         self.github.references["acme/app"] = [*(issue_reference(number, f"Issue number {number}") for number in range(120, 240)), issue_reference(12, "Ancient", updated="2020-01-01T00:00:00Z")]
@@ -4156,9 +4185,15 @@ class CompletionTests(Completing):
         self.assertEqual(self.asked(), ["Recent", "Titled"])
         area.fill("#901")
         self.expect_numbers(page, 901)
-        area.fill("@zoe")
-        self.expect_logins(page, "zoe")
-        self.assertEqual(self.asked(), ["Recent", "Titled", "Numbered", "People", "People"])
+        area.fill("@erin")
+        self.expect_logins(page, "erin")
+        area.press_sequentially(" ")
+        page.keyboard.press("Backspace")
+        page.keyboard.press("Backspace")
+        self.expect_logins(page, "erin")
+        self.assertEqual(self.asked()[:3], ["Recent", "Titled", "Numbered"])
+        self.assertCountEqual(self.asked()[3:7], ACTIVE)
+        self.assertEqual(self.asked()[7:], ["Mentionable", "Mentionable"])  # Of `erin`, then of `eri`.
 
     def test_what_github_finds_comes_after_what_the_list_has(self) -> None:
         many(self.github)

@@ -245,9 +245,10 @@ const completing = (() => {
         if (asking !== asked) return;
         matches = narrow(found);
         const q = text.trim();
-        // Of a number, GitHub only finds that one. Until then, `Enter` must not pick another that starts with it.
+        // GitHub finds people who weren't active lately too: only when nobody else matches. Of a number, it only finds that
+        // one. Until then, `Enter` must not pick another that starts with it.
         const isNumber = /^\d+$/.test(q);
-        const isEnough = isNumber ? matches.some(({ number }) => String(number) === q) : matches.length === SHOWN;
+        const isEnough = isNumber ? matches.some(({ number }) => String(number) === q) : matches.length >= (kind === "people" ? 1 : SHOWN);
         if (isEnough || !q || isAll || q.length > ASKED_LENGTH) return show(matches);
         const address = addressOf(q);
         if (!lists.get(address)?.answer) {

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import unittest
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
-from .review_case import ReviewCase, issue_reference, person, pull_reference
+from .review_case import ReviewCase, issue_reference, opened, person, pull_reference, said
 
 
 class CompletionsCase(ReviewCase):
@@ -36,41 +37,62 @@ class CompletionsCase(ReviewCase):
 
 
 class PeopleTests(CompletionsCase):
+    ALICE, BOB, CAROL, DAVE = person("alice", "Alice Example"), person("bob"), person("carol", "Carol Sample"), person("dave")
+
     def setUp(self) -> None:
         super().setUp()
-        self.github.mentionable["acme/app"] = [person("alice", "Alice Example"), person("bob"), person("carol", "Carol Sample")]
+        self.github.mentionable["acme/app"] = [self.ALICE, self.BOB, self.CAROL, self.DAVE, person("erin", "Erin Away")]
 
-    def test_those_of_the_conversation_come_first_and_each_once(self) -> None:
-        self.github.conversations[("acme/app", 7)] = [person("carol", "Carol Sample"), person("dependabot")]
-        found, is_all = self.found("people", number=7)
+    def test_those_active_in_the_last_month_come_latest_first_and_each_once(self) -> None:
+        self.github.active_issues["acme/app"] = [opened(self.ALICE, 20, [said(self.BOB, 9), said(self.ALICE, 8)])]
+        self.github.active_pulls["acme/app"] = [opened(self.BOB, 25, [said(self.CAROL, 12)], [said(self.DAVE, 2)])]
+        self.github.commits["acme/app"] = [(person("frank"), 5), (self.ALICE, 29)]
+        found, is_all = self.found("people")
         self.assertEqual(found, [
-            {"login": "carol", "name": "Carol Sample"}, {"login": "dependabot", "name": ""},
-            {"login": "alice", "name": "Alice Example"}, {"login": "bob", "name": ""},
+            {"login": "dave", "name": ""}, {"login": "frank", "name": ""}, {"login": "alice", "name": "Alice Example"}, {"login": "bob", "name": ""},
+            {"login": "carol", "name": "Carol Sample"},
         ])
-        self.assertTrue(is_all)
+        self.assertFalse(is_all)  # Erin can be mentioned too.
 
-    def test_all_who_can_be_mentioned_without_a_number(self) -> None:
-        self.assertEqual(self.logins(), ["alice", "bob", "carol"])
-        self.assertEqual(self.github.completion_asks, [{"operationName": "People", "owner": "acme", "name": "app", "first": "100", "number": "0", "isNumbered": "false"}])
+    def test_those_only_active_before_are_left_out(self) -> None:
+        self.github.active_issues["acme/app"] = [opened(self.ALICE, 400, [said(self.BOB, 31), said(self.CAROL, 29)])]
+        self.github.active_pulls["acme/app"] = [opened(self.ALICE, 90, [said(self.DAVE, 60)], [said(self.BOB, 45)])]
+        self.assertEqual(self.logins(), ["carol"])
+
+    def test_bots_and_those_no_longer_on_github_are_left_out(self) -> None:
+        self.github.active_pulls["acme/app"] = [opened({}, 1, [said(None)], [said(self.BOB)])]
+        self.github.commits["acme/app"] = [(None, 1)]
+        self.assertEqual(self.logins(), ["bob"])
+
+    def test_those_of_the_conversation_come_first_however_long_ago(self) -> None:
+        self.github.active_issues["acme/app"] = [opened(self.ALICE, 1), opened(self.CAROL, 2)]
+        self.github.conversations[("acme/app", 7)] = [person("erin", "Erin Away"), self.CAROL]
+        self.assertEqual(self.logins(number=7), ["erin", "carol", "alice"])
 
     def test_a_number_that_github_does_not_know_leaves_the_others(self) -> None:
-        self.assertEqual(self.logins(number=404), ["alice", "bob", "carol"])
+        self.github.active_issues["acme/app"] = [opened(self.ALICE)]
+        self.assertEqual(self.logins(number=404), ["alice"])
 
-    def test_text_is_looked_up_by_login_and_name_without_the_conversation(self) -> None:
-        self.github.conversations[("acme/app", 7)] = [person("bob")]
-        self.assertEqual(self.logins("sample", number=7), ["carol"])
-        self.assertEqual(self.github.completion_asks[-1], {"operationName": "People", "owner": "acme", "name": "app", "first": "10", "number": "0", "isNumbered": "false", "q": "sample"})
+    def test_a_repository_where_nothing_was_ever_done_has_nobody(self) -> None:
+        self.assertEqual(self.found("people"), ([], False))
 
-    def test_whether_that_is_all_of_them(self) -> None:
+    def test_only_what_was_done_in_the_last_30_days_there_is_asked_for(self) -> None:
+        self.found("people")
+        asked = {one.pop("operationName"): one for one in self.github.completion_asks}
+        self.assertEqual(asked.keys(), {"InIssues", "InPulls", "InCommits"})
+        for operation in ("InIssues", "InCommits"):
+            since = datetime.now(UTC) - datetime.fromisoformat(asked[operation].pop("since"))
+            self.assertAlmostEqual(since / timedelta(days=1), 30, delta=0.01)
+        self.assertEqual(list(asked.values()), [{"owner": "acme", "name": "app"}] * 3)
+
+    def test_text_finds_all_who_can_be_mentioned_by_login_and_name(self) -> None:
+        self.assertEqual(self.found("people", "away", number=7), ([{"login": "erin", "name": "Erin Away"}], True))
+        self.assertEqual(self.github.completion_asks, [{"operationName": "Mentionable", "owner": "acme", "name": "app", "q": "away"}])
+
+    def test_whether_that_is_all_that_text_finds(self) -> None:
         self.github.mentionable["acme/app"] = [person(f"user{number:03}") for number in range(101)]
-        found, is_all = self.found("people")
-        self.assertEqual((len(found), is_all), (100, False))
         self.assertEqual(self.found("people", "user00"), ([{"login": f"user{number:03}", "name": ""} for number in range(10)], True))
         self.assertFalse(self.found("people", "user0")[1])
-
-    def test_more_in_the_conversation_than_were_read_is_not_all(self) -> None:
-        self.github.conversations[("acme/app", 7)] = [person(f"user{number:03}") for number in range(101)]
-        self.assertFalse(self.found("people", number=7)[1])
 
 
 class ReferenceTests(CompletionsCase):
