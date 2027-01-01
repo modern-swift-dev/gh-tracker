@@ -22,12 +22,16 @@ class NotDone(Exception):
 
 
 class Refused(NotDone):
-    """GitHub said no, for that reason: nothing was done."""
+    """Nothing was done, for that reason: GitHub said no or, as Unreached, couldn't be reached."""
 
     def __init__(self, reason: str, status: int | None = None, answer: bytes = b"") -> None:
         super().__init__(reason)
         self.status = status  # Of its HTTP answer.
         self.answer = answer
+
+
+class Unreached(Refused):
+    """GitHub couldn't be reached at all, so nothing was sent, and nothing is to be looked for there."""
 
 
 class Unanswered(NotDone):
@@ -184,4 +188,6 @@ def same_words(one: str, other: str) -> bool:
 
 
 def _not_done(error: FetchError) -> NotDone:
+    if error.is_unreached:
+        return Unreached(str(error))
     return Refused(str(error), error.status, error.output) if error.is_refusal else Unanswered(str(error))

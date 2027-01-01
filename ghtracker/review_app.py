@@ -34,7 +34,7 @@ from .render_list import saved_copy_note
 from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import Arrangement, CommitStrip, Layout, Shown, became
 from .runs import recent_runs, runs_on
-from .sending import NOT_FOUND, OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent, people_unchanged
+from .sending import NOT_FOUND, OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent, people_unchanged, stopped
 from .triage import Merge, Role, TriagedPR, merges_by_url, rerun_obstacle, review_path
 from .unreadable import Unreadable
 from .whitespace import WhitespaceView
@@ -417,7 +417,7 @@ class Reviews:
         problems = self._writes.rerun(pr, [job for job in jobs if job.run in runs])
         with self._rerunning:
             self._reran -= {(run.id, run.attempt) for run in problems}
-        said = [f"GitHub refused to re-run {run.workflow}: {error}" for run, error in problems.items() if isinstance(error, Refused)]
+        said = [f"{stopped(error)} to re-run {run.workflow}: {error}" for run, error in problems.items() if isinstance(error, Refused)]
         if unanswered := [run.workflow for run, error in problems.items() if not isinstance(error, Refused)]:
             said.append(f"GitHub didn’t say whether it re-ran {', '.join(unanswered)}: {'its' if len(unanswered) == 1 else 'their'} checks show it.")
         text = " ".join(map(sentence, said)) if len(said) > 1 else "".join(said)

@@ -20,7 +20,7 @@ from .command import UNREADABLE, FetchError, Gh, unreadable
 from .checks import Checks
 from .details import Details
 from .merging import Merging
-from .posting import NotDone, PeopleList, Poster, Refused, Unanswered, Unread, change_people, find_said, newly_said, reading_after, said_on, same_words
+from .posting import NotDone, PeopleList, Poster, Refused, Unanswered, Unread, Unreached, change_people, find_said, newly_said, reading_after, said_on, same_words
 from .store import Store
 
 _MERGE_READS = 180  # How many times the result of a merge is asked for, at most.
@@ -304,7 +304,7 @@ class Writes:
             try:
                 github.mutate("Discard", review=review)
             except NotDone as also:
-                if self._is_submitted(pr, review):
+                if not isinstance(error, Unreached) and self._is_submitted(pr, review):
                     return  # It was about to be.
                 raise type(error)(f"{error} The review it started may still be pending there: {also}") from error
             raise

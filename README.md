@@ -714,7 +714,7 @@ gh-tracker is then for reading: what you write is kept as you type, and nothing 
 - **Reviews** of the pull requests on the list open, with their code, description, threads and conversation, as [fetched ahead](#fetched-ahead). The page says from when the description, threads and conversation are.
 - **`#` and `@`** suggest the saved issues and pull requests of the repository, and those who wrote or are assigned in them.
 - **The pickers of labels** offer those last read of the repository, and say when that was. Those never read aren't known.
-- **What needs GitHub doesn't work:** sending, merging and everything else that changes something there (the page says why, and keeps what you wrote), **Refresh**, **Preview**, adding images and videos, the images in what others wrote, **Viewed** marks, checks' logs, the pickers of assignees and reviewers, and labelling several issues at once.
+- **What needs GitHub doesn't work:** sending, merging and everything else that changes something there (the page says that GitHub can't be reached, and keeps what you wrote: nothing was sent, so there is nothing to look for there), **Refresh**, **Preview**, adding images and videos, the images in what others wrote, **Viewed** marks, checks' logs, the pickers of assignees and reviewers, and labelling several issues at once.
 
 ## Actions
 
@@ -804,7 +804,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `issue_writes.py`: what you do to issues there: creates them, comments, closes and reopens them, sets their status, changes their labels and assignees
   - `uploads.py`: uploads the images and videos you add to a box
   - `markdown.py`: has GitHub render a Markdown text, for the preview of a box
-  - `posting.py`: what both need: posting, telling GitHub's refusals from its lost answers, and looking for what was sent. Also changes a list of people, assignees or reviewers
+  - `posting.py`: what both need: posting, telling GitHub's refusals, and not reaching it, from its lost answers, and looking for what was sent. Also changes a list of people, assignees or reviewers
   - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server

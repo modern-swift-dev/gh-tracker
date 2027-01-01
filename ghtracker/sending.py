@@ -7,7 +7,7 @@ from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 
-from .github.posting import Ignored, NotDone, PeopleList, PeopleUnchanged, Refused
+from .github.posting import Ignored, NotDone, PeopleList, PeopleUnchanged, Refused, Unreached
 from .unreadable import Unreadable
 
 OTHER_TAB = "You changed or sent this text in another tab. Copy what you need from here, then reload the page."
@@ -73,23 +73,30 @@ class Sending:
 
 
 def not_sent(error: NotDone, unanswered: str) -> NotSent:
-    """What the page says: GitHub's reason when it refused, or `unanswered`."""
+    """What the page says: why GitHub couldn't be reached, its reason when it refused, or `unanswered`."""
+    if isinstance(error, Unreached):
+        return NotSent(f"GitHub can’t be reached: {error}")
     return NotSent(f"GitHub refused it: {error}" if isinstance(error, Refused) else unanswered)
 
 
+def stopped(why: Refused) -> str:
+    """How a sentence that names what wasn't done starts."""
+    return "GitHub can’t be reached" if isinstance(why, Unreached) else "GitHub refused"
+
+
 def not_done(failed: dict[str, NotDone], verb: str, doing: str) -> list[str]:
-    """What GitHub refused to do to those, those with the same reason together, then those it ignored, and those it didn't
-    answer about."""
-    refused: dict[str, list[str]] = {}  # Their names, by reason.
+    """What GitHub refused to do to those, or couldn't be reached for, those with the same reason together, then those it
+    ignored, and those it didn't answer about."""
+    refused: dict[tuple[str, str], list[str]] = {}  # Their names, by how the sentence starts and why.
     ignored, unanswered = [], []
     for name, why in failed.items():
         if isinstance(why, Refused):
-            refused.setdefault(str(why), []).append(name)
+            refused.setdefault((stopped(why), str(why)), []).append(name)
         elif isinstance(why, Ignored):
             ignored.append(name)
         else:
             unanswered.append(name)
-    said = [f"GitHub refused to {verb} {' and '.join(names)}: {why}" for why, names in refused.items()]
+    said = [f"{start} to {verb} {' and '.join(names)}: {why}" for (start, why), names in refused.items()]
     if ignored:
         said.append(f"GitHub didn’t {verb} {' and '.join(ignored)}. You or they may not be allowed to in this repository.")
     if unanswered:

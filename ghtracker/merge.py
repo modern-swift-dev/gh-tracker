@@ -13,7 +13,7 @@ from .drafts import Drafts
 from .github.command import FetchError
 from .github.merging import Merging
 from .github.store import Store
-from .github.posting import Refused, Unanswered
+from .github.posting import Refused, Unanswered, Unreached
 from .github.writes import Writes
 from .model import Branch, MergeMethod, MergeOptions, RegisteredStack
 from .render_merge import ToMerge, render_merge_form
@@ -79,6 +79,8 @@ class Merges:
         registered = self._register(plan)
         try:
             self._writes.merge(plan.pulls[-1].pr, method, plan.above)
+        except Unreached as error:
+            raise NotSent(f"GitHub can’t be reached: {sentence(str(error))} Nothing was merged.{self._forget(plan, registered)}") from error
         except Refused as error:
             raise NotSent(f"GitHub refused to merge {_those(plan)}: {sentence(str(error))}{self._forget(plan, registered)}") from error
         except Unanswered as error:
@@ -102,6 +104,8 @@ class Merges:
             raise NotSent(f"GitHub can’t be reached: {error}") from error
         try:
             self._writes.change_base(item.pr, new)
+        except Unreached as error:
+            raise NotSent(f"GitHub can’t be reached: {error}") from error
         except Refused as error:
             raise NotSent(f"GitHub refused to change its base branch: {sentence(str(error))}") from error
         except Unanswered as error:
@@ -161,6 +165,8 @@ class Merges:
                 return self._writes.register_stack(bottom, others) if others else None
             if missing := [number for number in others if number not in known.pulls]:
                 self._writes.add_to_stack(bottom, known, missing)
+        except Unreached as error:
+            raise NotSent(f"GitHub can’t be reached: {sentence(str(error))} Nothing was merged.") from error
         except Refused as error:
             raise NotSent(f"GitHub refused to stack them: {sentence(str(error))} Nothing was merged.") from error
         except Unanswered as error:

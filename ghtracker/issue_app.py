@@ -11,7 +11,7 @@ from functools import partial
 from .drafts import GENERAL_COMMENT, DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, Wording
 from .github.command import FetchError
 from .github.issue_writes import CantEdit, ChangedThere, CloseReason, IssueWrites, LabelsUnchanged, NoSuchLabel, NoSuchStatus, NotADuplicate, NotAssigned
-from .github.posting import NotDone, PeopleList, PeopleUnchanged, Refused, Unread
+from .github.posting import NotDone, PeopleList, PeopleUnchanged, Refused, Unread, Unreached
 from .issues import IssueKey, TriageLabel
 from .sending import OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_done, not_sent, people_unchanged
 from .unreadable import Unreadable
@@ -130,10 +130,10 @@ class Issues:
             self.comment(key, title, body, was)
             try:
                 close()
+            except (FetchError, Unreached) as error:
+                raise NotClosed(f"Your comment was sent, but the issue isn’t closed: {_UNREACHED.format(error)}") from error
             except Refused as error:
                 raise NotClosed(f"Your comment was sent, but the issue isn’t closed: GitHub refused it: {error}") from error
-            except FetchError as error:
-                raise NotClosed(f"Your comment was sent, but the issue isn’t closed: {_UNREACHED.format(error)}") from error
             except Unread as error:
                 raise NotClosed("Your comment was sent. GitHub didn’t answer about closing the issue, and it couldn’t be read again. Look there before you try again.") from error
             except NotDone as error:

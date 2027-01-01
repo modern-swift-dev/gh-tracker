@@ -1,5 +1,5 @@
-"""What the list says when GitHub can't be reached, and when it is asked again, over HTTP, on the server review_case.py
-runs."""
+"""What the pages show and say when GitHub can't be reached, and when it is asked again, over HTTP, on the server
+review_case.py runs."""
 
 from __future__ import annotations
 
@@ -10,10 +10,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
-from .review_case import SAML, ReviewCase, file_part
-from .test_drafts import NEW, OLD
+from .review_case import ME, SAML, ReviewCase, file_part
+from .test_drafts import NEW, OLD, DraftCase
 from .test_issue_changes import ChangeCase
-from .test_triage import user
+from .test_issues import AnswerCase, TriageCase
+from .test_merge import MergeCase, based_on
+from .test_triage import actions_check, rollup, user
 
 # What gh 2.108 prints when it can't reach GitHub.
 _ADDRESS = 'Post "https://api.github.com/graphql"'
@@ -26,6 +28,7 @@ UNREACHED = (
     f"{_ADDRESS}: proxyconnect tcp: dial tcp [2001:db8::1]:9: connect: no route to host",
     f"{_ADDRESS}: net/http: TLS handshake timeout",
 )
+_NOT_REACHED = f"GitHub can’t be reached: {NO_NAME}"
 _LINE = r'<strong>GitHub can’t be reached\.</strong> What you see was fetched <time class="rel" datetime="[^"]+">'
 
 
@@ -225,3 +228,114 @@ class RetryTests(UnreachedCase):
                 # The 3 searches, the 2 of the statistics, the teams, one for the goals and the 2 of the issues.
                 self.assertEqual(len(asked), 9, asked)
         self.assertEqual(self.notified, [])
+
+
+def _drop_at(case: ReviewCase, *writes: str) -> None:
+    """The connection is lost as one of those is to be sent, and stays so: GitHub never gets it."""
+    github = case.github
+    github.lost, github.lost_answer, github.arrives = set(writes), NO_NAME, False
+    github.meanwhile = lambda: setattr(github, "down", NO_NAME)
+
+
+class UnsentReviewTests(DraftCase):
+    """Nothing was sent, so nothing is looked for, which `github.waits` would show."""
+
+    def sent_with(self, verdict: str) -> tuple[int, str]:
+        status, answer = self.send(verdict)
+        return status, str(answer["error"])
+
+    def test_a_comment_is_kept(self) -> None:
+        self.github.down = NO_NAME
+        self.assertEqual(self.say("Why?"), (409, {"error": _NOT_REACHED}))
+        self.assertEqual((self.drafts()["texts"], self.github.waits), ({"comment": "Why?"}, []))
+
+    def test_a_review_is_kept(self) -> None:
+        self.write("Why?")
+        _drop_at(self, "reviews")
+        self.assertEqual(self.sent_with("APPROVE"), (409, _NOT_REACHED))
+        self.assertEqual((self.bodies(), self.github.sent, self.github.waits), (["Why?"], [], []))
+
+    def test_the_review_it_started_is_deleted_when_github_is_reached_again(self) -> None:
+        self.write("Too dark", None, path="logo.png")
+        for step in ("Start", "CommentOnFile", "Submit"):
+            with self.subTest(step):
+                self.lose(step, arrives=False, answer=NO_NAME)
+                self.assertEqual(self.sent_with("APPROVE"), (409, _NOT_REACHED))
+                self.assertEqual((self.github.pending, self.bodies(), self.github.waits), (None, ["Too dark"], []))
+
+    def test_else_it_is_said_to_maybe_be_there(self) -> None:
+        self.write("Too dark", None, path="logo.png")
+        _drop_at(self, "Submit")
+        self.assertEqual(self.sent_with("APPROVE"), (409, f"{_NOT_REACHED} The review it started may still be pending there: {NO_NAME}"))
+        self.assertIsNotNone(self.github.pending)
+        self.assertEqual((self.bodies(), self.github.waits), (["Too dark"], []))
+
+
+class UnsentIssueTests(AnswerCase):
+    def test_a_comment_is_kept(self) -> None:
+        _drop_at(self, "comments")
+        self.assertEqual(self.comment("On it"), (409, {"error": _NOT_REACHED}))
+        self.assertEqual((self.area(), self.github.sent, self.github.waits), ("On it", [], []))
+
+    def test_closing_after_the_comment_was_sent_says_so(self) -> None:
+        _drop_at(self, "state")
+        why = f"Your comment was sent, but the issue isn’t closed: {_NOT_REACHED}"
+        self.assertEqual(self.close(body="Done"), (409, {"error": why, "isCommentSent": True}))
+        self.assertEqual(self.github.waits, [])
+
+
+class UnsentLabelTests(TriageCase):
+    def test_each_that_could_not_be_changed_is_named(self) -> None:
+        self.github.repository_labels["acme/app"] = ["Docs", "bug", "ready-for-human"]
+        _drop_at(self, "labels")
+        why = f"GitHub can’t be reached to add Docs: {NO_NAME} GitHub can’t be reached to remove bug: {NO_NAME}"
+        self.assertEqual(self.act("labels", add=["Docs"], remove=["bug"]), (409, {"error": why}))
+        self.assertEqual((self.github.sent, self.github.waits), ([], []))
+
+
+class UnsentRerunTests(ReviewCase):
+    def test_the_workflow_is_named(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1, self.origin.commit_aside({"a.txt": "a\n"})), "author:@me", author=user(ME), commits=rollup("FAILURE", actions_check("test", 7)))
+        self.refresh()
+        _drop_at(self, "rerun-failed-jobs")
+        self.assertEqual(self.post("/review/acme/app/1/rerun", {}), (409, {"error": f"GitHub can’t be reached to re-run CI: {NO_NAME}"}))
+        self.assertEqual((self.github.sent, self.github.waits), ([], []))
+
+
+class UnsentMergeTests(MergeCase):
+    def stack(self) -> None:
+        self.mine(1)
+        self.mine(2, **based_on(1, "topic-1"))
+        self.refresh()
+
+    def test_a_merge(self) -> None:
+        self.mine()
+        self.refresh()
+        _drop_at(self, "merge-async")
+        self.assertEqual(self.merge(), (409, {"error": f"{_NOT_REACHED}. Nothing was merged."}))
+        self.assertEqual((self.github.sent, self.github.waits), ([], []))
+
+    def test_the_stack_made_for_it_is_said_to_maybe_be_there(self) -> None:
+        self.stack()
+        _drop_at(self, "merge-async")
+        why = f"{_NOT_REACHED}. Nothing was merged. The stack made for it on GitHub couldn’t be removed: {NO_NAME}."
+        self.assertEqual(self.merge(2, 1), (409, {"error": why}))
+        self.assertEqual(([sent["operation"] for sent in self.github.sent], self.github.waits), (["stacks"], []))
+
+    def test_stacking_them(self) -> None:
+        self.stack()
+        _drop_at(self, "stacks")
+        self.assertEqual(self.merge(2, 1), (409, {"error": f"{_NOT_REACHED}. Nothing was merged."}))
+        self.assertEqual((self.github.sent, self.github.waits), ([], []))
+
+    def test_the_branch_that_was_to_be_deleted(self) -> None:
+        self.mine()
+        self.refresh()
+        _drop_at(self, "DeleteBranch")
+        self.assertEqual(self.merge(), (200, {"problem": f"It was merged, but the branch topic-1 couldn’t be deleted: {NO_NAME}."}))
+
+    def test_changing_a_base_branch(self) -> None:
+        self.left()
+        _drop_at(self, "move")
+        self.assertEqual(self.post("/review/acme/app/2/base", {"from": "topic-1", "to": "main"}), (409, {"error": _NOT_REACHED}))
+        self.assertEqual(self.github.sent, [])

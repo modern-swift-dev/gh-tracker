@@ -2537,7 +2537,7 @@ class SavedReviewTests(UiCase, DraftCase):
         area = page.locator("#general textarea")
         area.fill("Later")
         page.get_by_role("button", name="Comment on GitHub").click()
-        expect(page.locator("#general .refusal")).to_contain_text("GitHub didn’t answer, and what you wrote can’t be found there.")
+        expect(page.locator("#general .refusal")).to_contain_text(f"GitHub can’t be reached: {NO_CONNECTION}")
         expect(area).to_have_value("Later")
 
 

@@ -11,6 +11,7 @@ GitHub can accept a write and lose its answer, on a timeout for example. We used
 ## Consequences
 
 - **Not found doesn't mean not done.** The page never says that it failed. It keeps what you wrote, tells you to look on GitHub, and lets you send again.
+- **Not reaching GitHub at all is the one failure without a refusal that is known not to be done.** `gh` then says that it couldn't connect, so nothing was sent: the write raises `Unreached`, a kind of `Refused`, nothing is looked for, and the page says that GitHub can't be reached.
 - **A pull request that can't be read again isn't a failed write either.** But the page can't claim then that it shows what GitHub has.
 - **Recognizing what was sent is a comparison**, of what is new there with what you wrote. The same review sent from two tabs can't be told apart. Both say the same, so nothing you wrote is lost.
 - **Nothing is sent twice at the same time.** Until a write ends, in one of the three ways, gh-tracker refuses the same review, reply or general comment, whatever its text. Then you can send again.
