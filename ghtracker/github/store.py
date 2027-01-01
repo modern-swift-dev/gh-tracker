@@ -96,6 +96,7 @@ class Fetched:
     content: bytes  # JSON.
     problem: str | None = None  # Why GitHub left some of it out, if it did.
     nodes: Sequence[dict[str, Any]] = ()  # The issues or pull requests it is about, if any, which have an `id` each and aren't in `content`.
+    gone: Collection[str] | None = None  # Of those saved, the ids of the ones to forget: the others stay as they are. None for all.
 
 
 @dataclass(frozen=True)
@@ -106,8 +107,9 @@ class Download:
     name: str  # In the database.
     label: str  # The name errors give it: "Could not fetch <label>".
     queries: tuple[str, ...]  # Of queries/, those it is fetched with: once they change, what it brought isn't used until fetched again.
-    fetch: Callable[[Gh, Saved | None], Fetched]  # Given what it last brought, if anything. Raises FetchError.
+    fetch: Callable[[Gh, Saved | None, bool], Fetched]  # Given what it last brought, if anything, and whether to read everything again. Raises FetchError.
     parse: Callable[[Fetched], object]  # How what it brings is read later: an answer it can't read isn't saved.
+    shown: Callable[[bytes], object] = lambda content: content  # Of its content, what can change what a page shows.
 
 
 @dataclass(frozen=True)
@@ -167,8 +169,9 @@ class _Amended:
 
 @dataclass(frozen=True)
 class _Fetch:
-    """A fetch running in the background."""
+    """A fetch running in the background, or the one that follows it."""
 
+    is_full: bool  # It reads everything again, changed or not.
     page_saved: threading.Event = field(default_factory=threading.Event)  # The page's searches are saved.
     done: threading.Event = field(default_factory=threading.Event)
     # It may have read these before. A transaction guards them.
@@ -196,8 +199,10 @@ class Store:
         self.mark_changed()
         self._state_lock = threading.Lock()  # Guards the fields below.
         self._running: _Fetch | None = None  # One fetch at a time.
+        self._next: _Fetch | None = None  # The full one to start once that one ends, if any.
         self._failed_at = float("-inf")
         self._last_error: str | None = None
+        self._left: set[str] = set()  # Those of `others` that a full fetch couldn't read at all: the next one tries again. Only a fetch uses it.
         self.on_page_saved: Callable[[], None] = lambda: None  # Called in a fetch once the page's pull requests are saved.
         self.on_fetched: Callable[[], None] = lambda: None  # Called at the end of a fetch, whatever failed.
 
@@ -221,13 +226,23 @@ class Store:
         return self._running is not None
 
     def refresh(self) -> None:
-        """Fetches now; failures go to last_error. If a fetch is already running, waits for it instead of starting another."""
-        self._start().done.wait()
+        """Reads everything again, changed or not; failures go to last_error. If a fetch is running that does, waits for it
+        instead. After one that doesn't, another follows."""
+        with self._state_lock:
+            if self._running is None:
+                fetch = self._start_locked(_Fetch(is_full=True))
+            elif self._running.is_full:
+                fetch = self._running
+            else:
+                fetch = self._next = self._next or _Fetch(is_full=True)
+        fetch.done.wait()
 
     def refresh_page_first(self) -> None:
-        """Like refresh, but returns once the page's searches are saved; the statistics' downloads go on in the
-        background. If none of the page's searches could be saved, waits for the end, so last_error says why."""
-        fetch = self._start()
+        """Fetches now, or waits for the fetch that runs, but returns once the page's searches are saved; the statistics'
+        downloads go on in the background. If none of the page's searches could be saved, waits for the end, so last_error
+        says why."""
+        with self._state_lock:
+            fetch = self._running or self._start_locked(_Fetch(is_full=False))
         fetch.page_saved.wait()
         if not self.has_cache():
             fetch.done.wait()
@@ -243,25 +258,20 @@ class Store:
                 return True
             if self._age_seconds() <= self._ttl or time.time() - self._failed_at <= self._ttl:
                 return False
-            self._start_locked()
+            self._start_locked(_Fetch(is_full=False))
         return True
 
-    def _start(self) -> _Fetch:
-        """The running fetch, or a new one."""
-        with self._state_lock:
-            return self._running or self._start_locked()
-
-    def _start_locked(self) -> _Fetch:
-        """Starts a fetch in the background. Requires _state_lock and no running fetch."""
-        fetch = self._running = _Fetch()
-        threading.Thread(target=self._run, args=(fetch,), daemon=True).start()
+    def _start_locked(self, fetch: _Fetch) -> _Fetch:
+        """Starts it in the background. Requires _state_lock and no running fetch."""
+        self._running = fetch
+        threading.Thread(target=self._run, args=(fetch,), daemon=True, name="fetch").start()
         return fetch
 
     def _run(self, fetch: _Fetch) -> None:
         is_same = False
         try:
             before = self._brought()
-            self._last_error = self._fetch(fetch.page_saved)
+            self._last_error = self._fetch(fetch)
             self.on_fetched()
             is_same = self._brought() == before
         except Exception as error:  # A bug, or a full disk: shown in the page rather than lost with this thread.
@@ -274,15 +284,19 @@ class Store:
                 if not is_same:
                     self.mark_changed()  # First: once no fetch runs, a page that is behind can tell.
                 self._running = None
+                if self._next:
+                    self._start_locked(self._next)
+                    self._next = None
             fetch.page_saved.set()
             fetch.done.set()
 
-    def _brought(self) -> tuple[str, datetime | None, list[tuple[bytes, tuple[str, ...]]]]:
+    def _brought(self) -> tuple[str, datetime | None, list[tuple[object, tuple[str, ...]]]]:
         """What the last fetches did. The same again after one that failed the way the one before it did, and found nothing new:
         what has digits in it, such as a request's ID or a port, is another one each time."""
         with self._database.transaction() as db:
-            brought = [saved for name in self._downloads if (saved := self._read(db, name))]
-        return re.sub(r"\S*\d\S*", "", self._last_error or ""), _oldest(brought), [(saved.content, saved.rows) for saved in brought]
+            brought = {name: saved for name in self._downloads if (saved := self._read(db, name))}
+        shown = [(self._others[name].shown(saved.content) if name in self._others else saved.content, saved.rows) for name, saved in brought.items()]
+        return re.sub(r"\S*\d\S*", "", self._last_error or ""), _oldest(brought.values()), shown
 
     def snapshot(self) -> Snapshot:
         """What is saved, as of each download's last success; a download that never succeeded counts as empty.
@@ -353,9 +367,9 @@ class Store:
             usable = self._usable(db)
         return time.time() - min(usable.values()) if usable.keys() == self._downloads.keys() else float("inf")
 
-    def _fetch(self, page_saved: threading.Event) -> str | None:
+    def _fetch(self, fetch: _Fetch) -> str | None:
         """Runs every download at once and saves those that succeed: the page's searches as soon as they are all
-        done, then sets page_saved, then the statistics' downloads, then the one for the goals: the others say in
+        done, then sets fetch.page_saved, then the statistics' downloads, then the one for the goals: the others say in
         which repositories you review, and last the others. Returns what failed, if anything.
 
         Last, it reads again the pull requests GitHub was still working out the mergeability of."""
@@ -369,13 +383,14 @@ class Store:
             *(_Task(name, partial(self._history, name, f"{search} updated:>={since}"), _parse_opened) for name, search in (_REVIEWED, _AUTHORED_HISTORY)),
             _Task(_TEAMS, self._teams, lambda fetched: parse_teams(fetched.content)),
         ]
-        others = [_Task(name, partial(other.fetch, self.gh, self._last(name)), other.parse) for name, other in self._others.items()]
+        full = set(self._others) if fetch.is_full else self._left
+        others = [_Task(name, partial(other.fetch, self.gh, self._last(name), name in full), other.parse) for name, other in self._others.items()]
         page = len(_SEARCHES)
         with ThreadPoolExecutor(max_workers=len(downloads) + len(others)) as pool:
             futures = [pool.submit(d.run) for d in downloads]
             other_futures = [pool.submit(other.run) for other in others]
             errors = self._save(downloads[:page], futures[:page])
-            page_saved.set()
+            fetch.page_saved.set()
             if self.has_cache():
                 self.on_page_saved()
             errors += self._save(downloads[page:], futures[page:])
@@ -383,6 +398,7 @@ class Store:
                 opened = _Task(_OPENED, partial(self._opened, reviewed), _parse_opened)
                 errors += self._save([opened], [pool.submit(opened.run)])
             errors += self._save(others, other_futures)
+            self._left = {other.name for other, future in zip(others, other_futures, strict=True) if other.name in full and future.exception()}
         self._reread_unknown_mergeability()
         if not errors:
             return None
@@ -410,11 +426,14 @@ class Store:
             for download, digest, result in zip(downloads, digests, results, strict=True):
                 if result is not None or download.name in outdated:  # Can't be read anymore: better shown as missing, with the error.
                     db.execute("DELETE FROM downloads WHERE name = ?", (download.name,))
-                    db.execute("DELETE FROM nodes WHERE download = ?", (download.name,))
+                    if result is None or result.gone is None or download.name in outdated:
+                        db.execute("DELETE FROM nodes WHERE download = ?", (download.name,))
                 if result is not None:
                     db.execute("INSERT INTO downloads (name, digest, fetched_at, content) VALUES (?, ?, ?, ?)", (download.name, digest, time.time(), result.content))
-                    # It can have one twice, as of a repository that was renamed: the first is the latest.
-                    db.executemany("INSERT INTO nodes (download, id, content) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", ((download.name, node["id"], json.dumps(node)) for node in result.nodes))
+                    for id in result.gone or ():
+                        _put_node(db, download.name, id, None)
+                    for node in result.nodes:
+                        _put_node(db, download.name, node["id"], node)
             if fetch := self._running:
                 self._put(db, {pr_id: reread.node for pr_id, reread in fetch.reread.items()}, fetch.reviewed)
                 for id, amended in fetch.amended.items():

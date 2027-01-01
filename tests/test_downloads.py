@@ -25,7 +25,7 @@ class DownloadTests(ReviewCase):
         self.store = Store(self.github, self.database, self.config.cache_ttl_seconds, others=(self.numbers,))
         self.serve()
 
-    def fetch_numbers(self, gh: Gh, before: Saved | None) -> Fetched:
+    def fetch_numbers(self, gh: Gh, before: Saved | None, is_full: bool) -> Fetched:
         self.before.append(before.content if before else None)
         self.assertTrue(self.may_answer.wait(30))
         answer = self.answers.pop(0)

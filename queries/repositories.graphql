@@ -1,5 +1,6 @@
-# The repositories you may administer that can have issues, with how many are open. Yours are those where
-# viewerPermission is ADMIN. Both affiliations: the second alone decides whose repositories are listed.
+# The repositories you may administer that can have issues, with how many are open and when one last changed, open or
+# closed. Yours are those where viewerPermission is ADMIN. Both affiliations: the second alone decides whose
+# repositories are listed.
 query($endCursor: String) {
   viewer {
     repositories(
@@ -7,7 +8,12 @@ query($endCursor: String) {
       affiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR], ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]
     ) {
       pageInfo { hasNextPage endCursor }
-      nodes { nameWithOwner viewerPermission issues(states: OPEN) { totalCount } }
+      nodes {
+        nameWithOwner
+        viewerPermission
+        issues(states: OPEN) { totalCount }
+        latest: issues(first: 1, states: [OPEN, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { updatedAt } }
+      }
     }
   }
 }

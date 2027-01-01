@@ -48,6 +48,7 @@ class Problem:
 
     message: str
     path: tuple[str | int, ...]  # From the answer's data to what is missing; empty when GitHub doesn't say.
+    is_not_found: bool = False  # There is no such thing, as once it was deleted: GitHub didn't refuse it.
 
 
 class Gh:
@@ -70,7 +71,7 @@ class Gh:
         except FetchError as error:
             try:
                 answer = json.loads(error.output)
-                data, problems = answer["data"], [Problem(str(e["message"]), tuple(e.get("path") or ())) for e in answer["errors"]]
+                data, problems = answer["data"], [Problem(str(e["message"]), tuple(e.get("path") or ()), e.get("type") == "NOT_FOUND") for e in answer["errors"]]
             except UNREADABLE:
                 raise error from None
             if not data or None in data.values():

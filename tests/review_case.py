@@ -121,9 +121,9 @@ class Repo:
         return commit
 
 
-def _last_comments(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Those issues as GitHub answers about them: with the last 5 comments only."""
-    return [node | {"comments": {"nodes": node["comments"]["nodes"][-5:]}} for node in deepcopy(nodes)]
+def _cut(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Those issues as GitHub answers about them: with the last 5 comments and the first 5 blockers only."""
+    return [node | {"comments": {"nodes": node["comments"]["nodes"][-5:]}, "blockedBy": {"nodes": node["blockedBy"]["nodes"][:5]}} for node in deepcopy(nodes)]
 
 
 def _commented_and_mentioned(node: dict[str, Any]) -> bool:
@@ -203,7 +203,10 @@ class GitHub(Gh):
         self.unrendered: str | None = None  # Why it refuses to render it, if it does.
         self.unrendered_output: bytes | None = None  # What it answers then, if not the usual.
         self.issue_reads: list[tuple[str, str]] = []  # The repository and direction of each page of issues read.
+        self.change_reads: list[str] = []  # The repository of each page of what changed there.
+        self.reads_by_id: list[int] = []  # The numbers of the issues read by id, in order.
         self.on_issues_read: Callable[[], object] = lambda: None  # What happens there once a page was read.
+        self.on_list_read: Callable[[], object] = lambda: None  # And once the list of repositories was, before the issues.
         self.involving: list[dict[str, Any]] = []  # The open issues elsewhere that involve you.
         self.failing_issue_search: str | None = None  # Why the search for them fails.
         self.issue_searches: list[str] = []  # What each search for issues looked for.
@@ -279,6 +282,12 @@ class GitHub(Gh):
         if variables["query"].endswith("issues.graphql"):
             if variables["operationName"] == "One":
                 return self._one_issue(f"{variables['owner']}/{variables['name']}", int(variables["number"]))
+            if variables["operationName"] == "ById":
+                with self._issues_lock:
+                    return self._issues_by_id([part.removeprefix("ids[]=") for part in command if part.startswith("ids[]=")])
+            if variables["operationName"] == "Changed":
+                with self._issues_lock:
+                    return self._changed_issues(f"{variables['owner']}/{variables['name']}", variables["since"], variables.get("endCursor"))
             if variables["operationName"] != "Repository":
                 return self._search_issues(variables["operationName"], variables["q"], int(variables.get("endCursor", "0")))
             with self._issues_lock:
@@ -454,6 +463,7 @@ class GitHub(Gh):
         (self.issues.setdefault(repo, []) if self.repositories.get(repo) == "ADMIN" else self.involving).append(node)
         self.issue_pages[(repo, number)] = issue_page_node(number, repo, title=title, body=body, bodyHTML=f"<p>{body}</p>", viewerCanUpdate=True, author=user(ME), labels=deepcopy(node["labels"]))
         self.opened.setdefault(repo, []).insert(0, {"id": node["id"], "number": number, "title": title, "body": body})
+        self._touch(repo, number)
         return number
 
     def find_issue(self, repo: str, number: int) -> dict[str, Any] | None:
@@ -474,7 +484,7 @@ class GitHub(Gh):
         closed = self.closed.get(node["id"])
         state = {"state": "CLOSED", "stateReason": closed[2]} if closed else {"state": "OPEN", "stateReason": "REOPENED" if node["id"] in self.reopened else None}
         permission = {"viewerPermission": self.repositories.get(repo, "READ")}
-        issue = _last_comments([node])[0] | state | {"repository": node["repository"] | permission}
+        issue = _cut([node])[0] | state | {"repository": node["repository"] | permission}
         if self.hidden_parents:
             error = {"message": self.hidden_parents, "path": ["repository", "issue", "parent"]}
             raise FetchError(f"gh: {self.hidden_parents}", json.dumps({"data": {"repository": {"issue": issue | {"parent": None}}}, "errors": [error]}).encode())
@@ -490,7 +500,7 @@ class GitHub(Gh):
         at, url = f"2026-12-20T12:{id % 60:02}:00Z", f"https://github.com/{repo}/issues/{number}#issuecomment-{id}"
         said.append({"id": f"IC_{id}", "author": user(author), "body": body})
         node["comments"]["nodes"].append({"author": user(author), "bodyText": body, "createdAt": at, "url": url})
-        node["updatedAt"] = at
+        self._touch(repo, number)
         if page := self.issue_pages.get((repo, number)):
             may = {"viewerCanUpdate": author == ME or page["repository"]["viewerPermission"] == "ADMIN", "viewerDidAuthor": author == ME}
             page["comments"]["nodes"].append({"databaseId": id, "author": user(author), "body": body, "bodyHTML": f"<p>{body}</p>", "createdAt": at, "url": url} | may)
@@ -511,7 +521,7 @@ class GitHub(Gh):
     def _touch(self, repo: str, number: int) -> None:
         """As GitHub does of an issue that something posted changed."""
         self._changes += 1
-        at = f"2026-12-21T12:{self._changes // 60:02}:{self._changes % 60:02}Z"
+        at = f"2026-12-31T12:{self._changes // 60:02}:{self._changes % 60:02}Z"
         for node in self._copies(repo, number):
             node["updatedAt"] = at
 
@@ -567,8 +577,11 @@ class GitHub(Gh):
             node["status"] = status
 
     def _set_state(self, repo: str, number: int, state: str, reason: str) -> None:
-        """A closed one leaves its list, and comes back once it is open."""
+        """A closed one leaves its list, and comes back once it is open. What GitHub says of those related to it follows, but
+        not the date they changed."""
         node = self.find_issue(repo, number)
+        if node and (node["id"] in self.closed) != (state == "closed"):
+            self._tell_related(node, state.upper())
         if node and state == "closed":
             where = self.closed[node["id"]][0] if node["id"] in self.closed else next(nodes for nodes in (*self.issues.values(), self.involving) if node in nodes)
             if node in where:
@@ -580,6 +593,36 @@ class GitHub(Gh):
             self.reopened.add(node["id"])
         if page := self.issue_pages.get((repo, number)):
             page |= {"state": state.upper(), "stateReason": reason, "duplicateOf": None}
+
+    def _tell_related(self, changed: dict[str, Any], state: str) -> None:
+        known = [*(node for nodes in self.issues.values() for node in nodes), *self.involving, *(node for _, node, _ in self.closed.values())]
+        for node in known:
+            for blocker in node["blockedBy"]["nodes"]:
+                if blocker["url"] == changed["url"] and blocker["state"] != state:
+                    blocker["state"] = state
+                    node["issueDependenciesSummary"] = {"blockedBy": node["issueDependenciesSummary"]["blockedBy"] + (1 if state == "OPEN" else -1)}
+        if parent := changed["parent"]:
+            now = parent["subIssuesSummary"] | {"completed": parent["subIssuesSummary"]["completed"] + (1 if state == "CLOSED" else -1)}
+            for node in known:
+                if node["url"] == parent["url"]:
+                    node["subIssuesSummary"] = now
+                if node["parent"] and node["parent"]["url"] == parent["url"]:
+                    node["parent"] = node["parent"] | {"subIssuesSummary": now}
+
+    def close_issue(self, repo: str, number: int) -> None:
+        """Somebody does."""
+        self._set_state(repo, number, "closed", "COMPLETED")
+        self._touch(repo, number)
+
+    def reopen_issue(self, repo: str, number: int) -> None:
+        self._set_state(repo, number, "open", "REOPENED")
+        self._touch(repo, number)
+
+    def change_issue(self, repo: str, number: int, **changes: Any) -> None:
+        """Somebody does, at a date of its own, as everything that changes one from then on."""
+        for node in self._copies(repo, number):
+            node |= changes
+        self._touch(repo, number)
 
     def _copies(self, repo: str, number: int) -> list[dict[str, Any]]:
         """The issue as the list reads it and as its page does, those there are."""
@@ -646,9 +689,16 @@ class GitHub(Gh):
     def _repositories(self, start: int) -> bytes:
         names = sorted(self.repositories)
         shown = names[start : start + 100]
-        nodes = [{"nameWithOwner": name, "viewerPermission": self.repositories[name], "issues": {"totalCount": len(self.issues.get(name, []))}} for name in shown]
+        nodes = [
+            {
+                "nameWithOwner": name, "viewerPermission": self.repositories[name], "issues": {"totalCount": len(self.issues.get(name, []))},
+                "latest": {"nodes": [{"updatedAt": node["updatedAt"]} for node in self._by_change(name)[-1:]]},
+            }
+            for name in shown
+        ]
         page = {"hasNextPage": start + 100 < len(names), "endCursor": str(start + 100)}
         refused = [() if name in self.unlisted_repositories else None for name in shown]
+        self.on_list_read()
         return _without({"viewer": {"repositories": {"pageInfo": page, "nodes": nodes}}}, ("viewer", "repositories", "nodes"), refused)
 
     def _issues(self, repo: str, direction: str, after: str | None) -> bytes:
@@ -667,9 +717,48 @@ class GitHub(Gh):
             ordered = [node for node in ordered if (key(node) > (created, int(number)) if is_ascending else key(node) < (created, int(number)))]
         nodes = ordered[:100]
         page = {"hasNextPage": len(ordered) > 100, "endCursor": f"{nodes[-1]['createdAt']}|{nodes[-1]['number']}" if nodes else None}
-        data = {"repository": {"issues": {"pageInfo": page, "nodes": _last_comments(nodes)}}}
+        data = {"repository": {"issues": {"pageInfo": page, "nodes": _cut(nodes)}}}
         self.on_issues_read()
         return _without(data, ("repository", "issues", "nodes"), [() if node["number"] in self.unread_issues else None for node in nodes])
+
+    def _by_change(self, repo: str) -> list[dict[str, Any]]:
+        """Its issues, open or closed: the one that changed last comes last."""
+        closed = [node for _, node, _ in self.closed.values() if node["repository"]["nameWithOwner"] == repo]
+        return sorted([*self.issues.get(repo, []), *closed], key=lambda node: (node["updatedAt"], node["number"]))
+
+    def _changed_issues(self, repo: str, since: str, after: str | None) -> bytes:
+        """A page of 100 of those that changed since then, that very moment included."""
+        self.change_reads.append(repo)
+        if reason := self.refused_repositories.get(repo):
+            raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"message": reason, "path": ["repository"]}]}).encode())
+        found = [node for node in self._by_change(repo) if datetime.fromisoformat(node["updatedAt"]) >= datetime.fromisoformat(since)]
+        if after:
+            found = [node for node in found if f"{node['updatedAt']}|{node['number']:09}" > after]
+        nodes = found[:100]
+        page = {"hasNextPage": len(found) > 100, "endCursor": f"{nodes[-1]['updatedAt']}|{nodes[-1]['number']:09}" if nodes else None}
+        data = {"repository": {"issues": {"pageInfo": page, "nodes": [{"id": node["id"], "updatedAt": node["updatedAt"]} for node in nodes]}}}
+        self.on_issues_read()
+        return _without(data, ("repository", "issues", "nodes"), [() if node["number"] in self.unread_issues else None for node in nodes])
+
+    def _issues_by_id(self, ids: list[str]) -> bytes:
+        """Open or closed. One that was deleted is an error of its own kind."""
+        known = {node["id"]: node for node in (*(node for nodes in self.issues.values() for node in nodes), *self.involving, *(node for _, node, _ in self.closed.values()))}
+        nodes: list[dict[str, Any] | None] = []
+        errors = []
+        for at, id in enumerate(ids):
+            node = known.get(id)
+            self.reads_by_id.append(int(id.rpartition("_")[2]))
+            if node is None:
+                errors.append({"type": "NOT_FOUND", "path": ["nodes", at], "message": f"Could not resolve to a node with the global id of '{id}'"})
+            elif node["number"] in self.unread_issues or node["repository"]["nameWithOwner"] in self.refused_repositories:
+                errors.append({"type": "FORBIDDEN", "path": ["nodes", at], "message": SAML})
+                node = None
+            blocks = [{"id": other["id"]} for other in known.values() if node and node["url"] in (blocker["url"] for blocker in other["blockedBy"]["nodes"])]
+            nodes.append(node and _cut([node])[0] | {"state": "CLOSED" if id in self.closed else "OPEN", "blocking": {"nodes": blocks}})
+        answer = json.dumps({"data": {"nodes": nodes}} | ({"errors": errors} if errors else {})).encode()
+        if errors:
+            raise FetchError(f"gh: {errors[0]['message']}", answer)
+        return answer
 
     def _search_issues(self, operation: str, search: str, start: int) -> bytes:
         self.issue_searches.append(search)
@@ -682,7 +771,7 @@ class GitHub(Gh):
             found = list({node["id"]: node for node in known if _commented_and_mentioned(node)}.values())
         shown = found[start : start + 100]
         page = {"hasNextPage": start + 100 < len(found), "endCursor": str(start + 100)}
-        data = {"search": {"pageInfo": page, "nodes": _last_comments(shown) if operation == "Involved" else [{"id": node["id"]} for node in shown]}}
+        data = {"search": {"pageInfo": page, "nodes": _cut(shown) if operation == "Involved" else [{"id": node["id"]} for node in shown]}}
         return _without(data, ("search", "nodes"), [() if node["number"] in self.unread_issues else None for node in shown])
 
     def _upload(self, command: tuple[str, ...], timeout: float) -> bytes:

@@ -1,4 +1,4 @@
-# Four operations, picked with operationName. Charged by point: each connection inside a page of issues adds one,
+# Six operations, picked with operationName. Charged by point: each connection inside a page of issues adds one,
 # whatever it reads, and `first: 100` of a nested one would multiply that.
 
 # A page of a repository's open issues, oldest or newest first. It costs 5 points.
@@ -7,6 +7,29 @@ query Repository($owner: String!, $name: String!, $direction: OrderDirection!, $
     issues(first: 100, after: $endCursor, states: OPEN, orderBy: {field: CREATED_AT, direction: $direction}) {
       pageInfo { hasNextPage endCursor }
       nodes { ...issue }
+    }
+  }
+}
+
+# A page of which issues of a repository changed since then, that very moment included, open or closed: the one that did
+# last comes last. It costs 1 point.
+query Changed($owner: String!, $name: String!, $since: DateTime!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $endCursor, states: [OPEN, CLOSED], filterBy: {since: $since}, orderBy: {field: UPDATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id updatedAt }
+    }
+  }
+}
+
+# Up to 100 issues of any repositories, open or closed. It costs 6 points for 100, and 1 at least.
+query ById($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on Issue {
+      # Neither is saved. 50 is the most that one can block.
+      state
+      blocking(first: 50) { nodes { id } }
+      ...issue
     }
   }
 }
