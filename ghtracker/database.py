@@ -6,7 +6,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 
 # What brings the file from each version to the next: a new one goes through them all. Never change one that was released,
@@ -58,6 +58,10 @@ _UPGRADES = (
     """,
 )
 
+# In the file's header, as https://sqlite.org/fileformat.html says.
+_MAGIC = b"SQLite format 3\0"
+_VERSION_AT = slice(60, 64)
+
 
 class NotOpened(Exception):
     """Why the database can't be used, which is left as it is."""
@@ -103,10 +107,12 @@ class Database:
                 raise
 
     def _check_version(self) -> None:
-        """Without locks or recovery, as either could write to a file that isn't this version's to change."""
-        with closing(sqlite3.connect(f"{self.path.absolute().as_uri()}?immutable=1", uri=True)) as connection:
-            if _version(connection) > len(_UPGRADES):
-                raise NotOpened(f"{self.path} comes from a newer version of gh-tracker. Update this one to use it.")
+        """Before SQLite opens it, which can already write to a file that isn't this version's to change: to undo a change
+        that was cut short, say."""
+        with self.path.open("rb") as file:
+            header = file.read(_VERSION_AT.stop)
+        if int.from_bytes(header[_VERSION_AT]) > len(_UPGRADES) and header.startswith(_MAGIC):
+            raise NotOpened(f"{self.path} comes from a newer version of gh-tracker. Update this one to use it.")
 
     def _check_content(self) -> None:
         (found,) = self._connection.execute("PRAGMA integrity_check(1)").fetchone()

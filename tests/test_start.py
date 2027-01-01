@@ -217,6 +217,26 @@ class DatabaseTests(StartCase):
         self.assertIn("can’t be opened", said)
         self.assertEqual(list(self.file.iterdir()), [])
 
+    def test_one_whose_last_change_was_cut_short(self) -> None:
+        """The computer stopped once the first page was written, which says that the file is longer than it is."""
+        with closing(Database(self.file)) as database, database.transaction() as db:
+            db.executemany("INSERT INTO drafts VALUES ('acme/app', ?, ?)", [(number, "before" * 500) for number in range(1, 100)])
+        cut_short = self.tmp / "cut-short.db"
+        with closing(sqlite3.connect(self.file, autocommit=True)) as connection:
+            connection.executescript("PRAGMA cache_size = 5; BEGIN IMMEDIATE; UPDATE drafts SET content = 'after';")  # So little memory that it writes before the end.
+            connection.executemany("INSERT INTO drafts VALUES ('acme/web', ?, ?)", [(number, "after" * 500) for number in range(1, 1000)])
+            shutil.copy(self.file, cut_short)
+            shutil.copy(f"{self.file}-journal", f"{cut_short}-journal")
+            connection.execute("ROLLBACK")
+        content = bytearray(cut_short.read_bytes())
+        content[28:32] = (len(content) // 4096 + 100).to_bytes(4)  # Its length in pages,
+        content[92:96] = content[24:28]  # as of the last change.
+        self.file.write_bytes(content)
+        Path(f"{cut_short}-journal").rename(f"{self.file}-journal")
+        self.assert_stops(self.serving())
+        with closing(Database(self.file)) as database, database.transaction() as db:
+            self.assertEqual(db.execute("SELECT DISTINCT content FROM drafts").fetchall(), [("before" * 500,)])
+
 
 def _is_running(pid: int) -> bool:
     try:
