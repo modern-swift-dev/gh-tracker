@@ -19,6 +19,7 @@
   // picked hasn't are kept, in case you go back to one that does.
   let wanted = JSON.parse(form.dataset.labels);
   let listed = []; // The labels of the repository picked, once read.
+  let savedAt; // When they were read, when GitHub couldn't be reached since.
   let assignees = JSON.parse(form.dataset.assignees); // Their logins: they are of the repository picked.
   let isOffered = false; // Whether assignees are, which is once its labels are read, or can't be.
   const lower = (names) => new Set(names.map((name) => name.toLowerCase()));
@@ -70,6 +71,13 @@
     assign.after(...assignees.map((login) => Object.assign(document.createElement("span"), { className: "author", textContent: `@${login}` })));
   };
   showAssignees();
+  const askLabels = () => server.read(`/labels?${new URLSearchParams({ repo: repository.value })}`);
+  const take = (answer) => {
+    offer(answer.labels, answer.mayLabel);
+    savedAt = answer.savedAt;
+    field.hidden = !answer.labels.length;
+    assigneesField.hidden = !answer.mayLabel; // Where GitHub would drop them.
+  };
   // Only the answer about the repository picked last counts.
   let asked = 0;
   let pending = null; // While they are read: resolves to false when they can't be.
@@ -77,14 +85,13 @@
     const asking = ++asked;
     field.hidden = assigneesField.hidden = false;
     offer([]);
+    savedAt = undefined;
     if (!repository.value) return showStatus("");
     showStatus("Reading its labels…");
     try {
-      const { labels, mayLabel } = await server.read(`/labels?${new URLSearchParams({ repo: repository.value })}`);
+      const answer = await askLabels();
       if (asking !== asked) return;
-      offer(labels, mayLabel);
-      field.hidden = !labels.length;
-      assigneesField.hidden = !mayLabel; // Where GitHub would drop them.
+      take(answer);
       showStatus("");
     } catch (error) {
       if (asking !== asked) return;
@@ -119,7 +126,15 @@
     },
   });
   labelPicker({
-    labels: async () => listed,
+    labels: async () => {
+      // Those that were saved are asked for again: GitHub may be reached by now.
+      if (savedAt) {
+        const asking = asked;
+        const answer = await askLabels().catch(() => null);
+        if (answer && asking === asked) take(answer);
+      }
+      return { labels: listed, savedAt };
+    },
     ticked: () => wanted,
     change: (ticked) => {
       const here = lower(listed.map(({ name }) => name));

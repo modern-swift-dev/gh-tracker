@@ -6,13 +6,14 @@ import json
 import time
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..database import Database
 from ..model import MergedPull, PreviousBase, PullRequestDetails, ViewedState, parse_details, parse_merged_from, parse_pull_request
 from ..triage import Role, TriagedPR, triage
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
+from .completions import ReferenceKind, SavedItem
 from .store import Store
 
 _DETAILS_KEPT_SECONDS = 14 * 24 * 60 * 60
@@ -25,6 +26,14 @@ class DetailedPR:
 
     item: TriagedPR
     details: PullRequestDetails
+
+
+@dataclass(frozen=True)
+class SavedDetails:
+    """A pull request as its review page was last read."""
+
+    detailed: DetailedPR
+    read_at: datetime
 
 
 class Details:
@@ -56,12 +65,24 @@ class Details:
 
     def cached(self, repo: str, number: int) -> DetailedPR | None:
         """The pull request as last read, if it was."""
+        saved = self.saved(repo, number)
+        return saved.detailed if saved else None
+
+    def saved(self, repo: str, number: int) -> SavedDetails | None:
+        """The same, with when that was."""
         with self._database.transaction() as db:
-            row = db.execute("SELECT content FROM details WHERE repo = ? AND number = ? AND digest = ?", (repo, number, self._digest())).fetchone()
+            row = db.execute("SELECT content, read_at FROM details WHERE repo = ? AND number = ? AND digest = ?", (repo, number, self._digest())).fetchone()
         try:
-            return self._detailed(repo, number, json.loads(row[0])) if row else None
+            return SavedDetails(self._detailed(repo, number, json.loads(row[0])), datetime.fromtimestamp(row[1], UTC)) if row else None
         except UNREADABLE:
             return None
+
+    def of_repository(self, repo: str) -> list[SavedItem]:
+        """What is saved of its pull requests whose review pages were read."""
+        with self._database.transaction() as db:
+            rows = db.execute("SELECT number, content FROM details WHERE repo = ? AND digest = ?", (repo, self._digest())).fetchall()
+        saved = [(number, json.loads(content)) for number, content in rows]
+        return [SavedItem(ReferenceKind.PULL, number, node) for number, content in saved for node in (content["details"], content["unlisted"]) if node]
 
     def viewed(self, repo: str, number: int) -> dict[str, ViewedState]:
         """Whether you marked each file of the pull request as viewed, by path. Asks GitHub each time. Raises FetchError."""

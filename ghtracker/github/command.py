@@ -19,6 +19,9 @@ from .. import commands
 UNREADABLE = (ValueError, KeyError, TypeError, IndexError, AttributeError)
 
 _TIMED_OUT = "Something went wrong while executing your query"  # GitHub's GraphQL API gave up waiting, and may go on.
+# What gh prints when no connection to GitHub could be made: its own words when the name can't be looked up, else Go's.
+# Nothing was sent then. A connection lost or left unanswered afterwards isn't among them.
+_UNREACHED = re.compile(r"\berror connecting to |\bdial (?:tcp|udp)\b|\bTLS handshake timeout\b")
 
 
 class FetchError(Exception):
@@ -27,6 +30,11 @@ class FetchError(Exception):
         super().__init__(message)
         self.output = output  # What gh printed all the same: GitHub can answer in part.
         self.status = int(match[1]) if status is None and (match := re.search(r"\bHTTP (\d{3})\b", message)) else status
+
+    @property
+    def is_unreached(self) -> bool:
+        """Whether GitHub couldn't be reached at all, which an error of its servers and a refusal aren't."""
+        return self.status is None and _UNREACHED.search(str(self)) is not None
 
     @property
     def is_refusal(self) -> bool:

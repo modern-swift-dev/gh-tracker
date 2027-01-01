@@ -76,6 +76,14 @@ _UPGRADES = (
         PRIMARY KEY (repo, number)
     ) STRICT;
     """,
+    """
+    -- What GitHub says. The labels of each repository, as last read.
+    CREATE TABLE labels (
+        repo TEXT PRIMARY KEY COLLATE NOCASE,
+        read_at REAL NOT NULL,
+        content TEXT NOT NULL -- JSON: null where you may not label issues.
+    ) STRICT;
+    """,
 )
 
 # In the file's header, as https://sqlite.org/fileformat.html says.

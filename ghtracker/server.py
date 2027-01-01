@@ -35,15 +35,16 @@ from .diff import ReviewError
 from .drafts import DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, edit_from, new_issue_from, span_from, wording_json
 from .github.checks import Checks
 from .github.command import FetchError, Gh
-from .github.completions import CompletionKind, Completions, Reference, read_assignable, read_people, read_references
+from .github.completions import CompletionKind, Completions, Reference, read_assignable, read_people, read_references, saved_people, saved_references
 from .github.details import Details
-from .github.issue import IsPullRequest, read_issue, read_labels
+from .github.issue import IsPullRequest, RepositoryLabel, read_issue
 from .github.issue_writes import CloseReason, IssueWrites
 from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues, parse_repositories
 from .github.markdown import render_markdown
 from .github.merging import Merging
 from .github.posting import PeopleList
 from .github.saved_issues import SavedCopy, SavedIssues
+from .github.saved_labels import Labels
 from .github.store import Snapshot, Store
 from .github.uploads import TAKEN, MediaKind, MediaType, NotUploaded, label, upload
 from .github.writes import Writes
@@ -110,6 +111,8 @@ class App:
     reviews: Reviews
     issues: Issues
     saved_issues: SavedIssues
+    details: Details
+    labels: Labels
     merges: Merges
     drafts: Drafts
     worktrees: Worktrees
@@ -152,6 +155,8 @@ def make_app(config: Config, store: Store, database: Database, build_dir: Path, 
         reviews=reviews,
         issues=Issues(IssueWrites(store.gh, store, watch.acting_on, partial(_keeping_snoozed, store, issue_snoozes), watch.opening), drafts),
         saved_issues=saved_issues,
+        details=details,
+        labels=Labels(store.gh, database),
         merges=Merges(store, merging, writes, drafts, build_dir / "runs"),
         drafts=drafts,
         worktrees=worktrees,
@@ -394,6 +399,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         agents=tuple(a.name for a in app.config.agents),
         default_agent=app.config.default_agent,
         error=app.store.last_error,
+        is_unreached=app.store.unreached is not None,
         unreadable=(*unreadable_prompts, *damaged_drafts, *app.snoozes.unreadable(), *app.issue_snoozes.unreadable()),
         notifications_problem=_notifications_problem(app),
         refreshing=refreshing,
@@ -427,17 +433,26 @@ def _has_new_issue(app: App) -> bool:
         return False
 
 
-def _triage_labels(gh: Gh, repo: str) -> dict[str, Any]:
+def _triage_labels(labels: Labels, repo: str) -> dict[str, Any]:
     """For the list's bar. Raises FetchError."""
-    own = {label.name.lower(): label.name for label in read_labels(gh, repo) or ()}
+    own = {label.name.lower(): label.name for label in labels.read(repo) or ()}
     return {"labels": [{"value": label.value, "name": own[label.value]} for label in TriageLabel if label.value in own]}
 
 
-def _labels(gh: Gh, repo: str) -> dict[str, Any]:
+def _labels(labels: Labels, repo: str) -> dict[str, Any]:
     """All of them, for the picker, and whether you may label issues there, which is also when the form of a new issue
-    offers assignees. Raises FetchError."""
-    labels = read_labels(gh, repo)
-    return {"labels": [{"name": label.name, "color": label.color, "description": label.description} for label in labels or ()], "mayLabel": labels is not None}
+    offers assignees. When GitHub can't be reached, those last read, and when that was. Raises FetchError."""
+    try:
+        return _offered(labels.read(repo))
+    except FetchError as error:
+        saved = labels.saved(repo) if error.is_unreached else None
+        if saved is None:
+            raise
+        return _offered(saved.labels) | {"savedAt": saved.read_at.isoformat()}
+
+
+def _offered(labels: tuple[RepositoryLabel, ...] | None) -> dict[str, Any]:
+    return {"labels": [asdict(label) for label in labels or ()], "mayLabel": labels is not None}
 
 
 @dataclass(frozen=True)
@@ -474,6 +489,16 @@ def _completions(gh: Gh, asked: _Asked) -> Completions[Person] | Completions[Ref
             return read_references(gh, asked.repo, asked.text)
         case CompletionKind.ASSIGNABLE:
             return read_assignable(gh, asked.repo, asked.text, datetime.now(UTC))
+
+
+def _saved_completions(app: App, asked: _Asked) -> Completions[Person] | Completions[Reference] | None:
+    """What is saved answers when GitHub can't be reached. None when there is nothing of that repository, and for a picker
+    of people."""
+    if asked.kind is CompletionKind.ASSIGNABLE:
+        return None
+    items = [*app.saved_issues.of_repository(asked.repo), *app.store.saved_pulls(asked.repo), *app.details.of_repository(asked.repo)]
+    found = saved_people(items, asked.number) if asked.kind is CompletionKind.PEOPLE else saved_references(items)
+    return found if found.found else None
 
 
 def _offered_repositories(store: Store, viewer: str, kept: str) -> list[str]:
@@ -642,7 +667,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 app.store.refresh_page_first()  # Nothing to show yet: waits for the page's searches, not the statistics.
             if app.store.has_cache():
                 return True
-            body = f"<!doctype html><title>PR tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(app.store.last_error or '')}</pre>"
+            unreached = app.store.unreached and f"GitHub can’t be reached: {app.store.unreached}"
+            why = "\n".join(filter(None, (unreached, app.store.last_error)))
+            body = f"<!doctype html><meta charset=\"utf-8\"><title>PR tracker</title><h1>Could not fetch from GitHub</h1><pre>{escape(why)}</pre>"
             self._send(HTTPStatus.BAD_GATEWAY, "text/html; charset=utf-8", body.encode())
             return False
 
@@ -742,7 +769,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             picked = next((name for name in repositories if name.lower() == picked.lower()), "")
             self._page_of_github(HTTPStatus.OK, render_new_issue_page(app.token, repositories, picked, written, drafts_problem))
 
-        def _labels_of(self, repo: str, read: Callable[[Gh, str], dict[str, Any]]) -> None:
+        def _labels_of(self, repo: str, read: Callable[[Labels, str], dict[str, Any]]) -> None:
             """Those you can put on issues of a repository, as `read` gives them."""
             # Each time asks GitHub: only for gh-tracker's own pages.
             if self._from_another_site():
@@ -751,7 +778,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
             else:
                 try:
-                    answer = read(app.store.gh, repo)
+                    answer = read(app.labels, repo)
                 except FetchError as error:
                     self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
                 else:
@@ -764,12 +791,17 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             elif asked is None:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
             else:
+                is_saved = False
                 try:
                     completions = _completions(app.store.gh, asked)
                 except FetchError as error:
-                    self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
-                else:
-                    self._json(HTTPStatus.OK, {"found": [asdict(one) for one in completions.found], "isAll": completions.is_all})
+                    saved = _saved_completions(app, asked) if error.is_unreached else None
+                    if saved is None:
+                        self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+                        return
+                    completions, is_saved = saved, True
+                answer = {"found": [asdict(one) for one in completions.found], "isAll": completions.is_all}
+                self._json(HTTPStatus.OK, answer | ({"isSaved": True} if is_saved else {}))
 
         def _redirect(self, address: str) -> None:
             self._send(HTTPStatus.FOUND, "text/plain", b"", {"Location": address})

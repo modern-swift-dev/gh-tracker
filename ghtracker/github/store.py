@@ -21,6 +21,7 @@ from ..model import Mergeable, PullRequest, PullRequestHistory, PullRequestState
 from ..stats import goal_weeks
 from ..triage import FollowWindow, Role, TriagedPR, triage_all
 from .command import UNREADABLE, FetchError, Gh, Problem, incomplete, joined, unreadable
+from .completions import ReferenceKind, SavedItem
 
 _SEARCH = "is:open is:pr archived:false"
 
@@ -41,6 +42,7 @@ _TEAMS = "teams"
 # Pull requests read per request, by id. GitHub may time out on a request reading many more.
 _BATCH = 25
 _MERGEABILITY_WAIT_SECONDS = 3.0  # GitHub works out whether a pull request can be merged once asked, in a few seconds.
+_RETRY_SECONDS = 50.0  # After a fetch that couldn't reach GitHub. Pages and the server ask every minute: the next time, then.
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,22 @@ class _Task:
 
 
 @dataclass(frozen=True)
+class _Failure:
+    """Of one download."""
+
+    said: str  # Which one, and why.
+    unreached: str | None = None  # What gh said, when it couldn't reach GitHub.
+
+
+@dataclass(frozen=True)
+class _Failures:
+    """What a fetch couldn't bring."""
+
+    unreached: str | None = None  # What gh said of one that couldn't reach GitHub, if any couldn't.
+    others: str | None = None  # Which other downloads failed, and why.
+
+
+@dataclass(frozen=True)
 class _Reread:
     node: dict[str, Any]
     asked_at: float
@@ -206,15 +224,20 @@ class Store:
         self._running: _Fetch | None = None  # One fetch at a time.
         self._next: _Fetch | None = None  # The full one to start once that one ends, if any.
         self._failed_at = float("-inf")
-        self._last_error: str | None = None
+        self._failures = _Failures()  # Of the last fetch.
         self._left: set[str] = set()  # Those of `others` that a full fetch couldn't read at all: the next one tries again. Only a fetch uses it.
         self.on_page_saved: Callable[[], None] = lambda: None  # Called in a fetch once the page's pull requests are saved.
         self.on_fetched: Callable[[], None] = lambda: None  # Called at the end of a fetch, whatever failed.
 
     @property
     def last_error(self) -> str | None:
-        """Which downloads failed in the last fetch, and why; None when all of them succeeded."""
-        return self._last_error
+        """Which downloads failed in the last fetch, and why, but for those that couldn't reach GitHub; None without any."""
+        return self._failures.others
+
+    @property
+    def unreached(self) -> str | None:
+        """What gh said when the last fetch couldn't reach GitHub; None when it did."""
+        return self._failures.unreached
 
     @property
     def stamp(self) -> str:
@@ -231,8 +254,8 @@ class Store:
         return self._running is not None
 
     def refresh(self) -> None:
-        """Reads everything again, changed or not; failures go to last_error. If a fetch is running that does, waits for it
-        instead. After one that doesn't, another follows."""
+        """Reads everything again, changed or not; failures go to last_error and unreached. If a fetch is running that
+        does, waits for it instead. After one that doesn't, another follows."""
         with self._state_lock:
             if self._running is None:
                 fetch = self._start_locked(_Fetch(is_full=True))
@@ -245,7 +268,7 @@ class Store:
     def refresh_page_first(self) -> None:
         """Fetches now, or waits for the fetch that runs, but returns once the page's searches are saved; the statistics'
         downloads go on in the background. If none of the page's searches could be saved, waits for the end, so last_error
-        says why."""
+        and unreached say why."""
         with self._state_lock:
             fetch = self._running or self._start_locked(_Fetch(is_full=False))
         fetch.page_saved.wait()
@@ -256,12 +279,16 @@ class Store:
         """Starts a fetch in the background once the cache is older than the TTL; True while one runs.
 
         After a failed fetch, waits a TTL before trying again on its own, so a page reloading itself
-        when the fetch ends does not retry in a loop. Refresh still tries at once.
+        when the fetch ends does not retry in a loop. Refresh still tries at once. After one that couldn't reach GitHub,
+        tries again about a minute later, however old the data is.
         """
         with self._state_lock:
             if self._running is not None:
                 return True
-            if self._age_seconds() <= self._ttl or time.time() - self._failed_at <= self._ttl:
+            if self.unreached is not None:
+                if time.time() - self._failed_at < _RETRY_SECONDS:
+                    return False
+            elif self._age_seconds() <= self._ttl or time.time() - self._failed_at <= self._ttl:
                 return False
             self._start_locked(_Fetch(is_full=False))
         return True
@@ -276,14 +303,14 @@ class Store:
         is_same = False
         try:
             before = self._brought()
-            self._last_error = self._fetch(fetch)
+            self._failures = self._fetch(fetch)
             self.on_fetched()
             is_same = self._brought() == before
         except Exception as error:  # A bug, or a full disk: shown in the page rather than lost with this thread.
             traceback.print_exc()
-            self._last_error = f"The fetch stopped unexpectedly ({type(error).__name__}: {error})."
+            self._failures = _Failures(others=f"The fetch stopped unexpectedly ({type(error).__name__}: {error}).")
         finally:
-            if self._last_error:
+            if self._failures != _Failures():
                 self._failed_at = time.time()
             with self._state_lock:
                 if not is_same:
@@ -295,13 +322,14 @@ class Store:
             fetch.page_saved.set()
             fetch.done.set()
 
-    def _brought(self) -> tuple[str, datetime | None, list[tuple[object, tuple[str, ...]]]]:
+    def _brought(self) -> tuple[bool, str, datetime | None, list[tuple[object, tuple[str, ...]]]]:
         """What the last fetches did. The same again after one that failed the way the one before it did, and found nothing new:
-        what has digits in it, such as a request's ID or a port, is another one each time."""
+        what has digits in it, such as a request's ID or a port, is another one each time. Why GitHub couldn't be reached
+        can be in other words each time too, and the list doesn't say it."""
         with self._database.transaction() as db:
             brought = {name: saved for name in self._downloads if (saved := self._read(db, name))}
         shown = [(self._others[name].shown(saved.content) if name in self._others else saved.content, saved.rows) for name, saved in brought.items()]
-        return re.sub(r"\S*\d\S*", "", self._last_error or ""), _oldest(brought.values()), shown
+        return self.unreached is not None, re.sub(r"\S*\d\S*", "", self.last_error or ""), _oldest(brought.values()), shown
 
     def snapshot(self) -> Snapshot:
         """What is saved, as of each download's last success; a download that never succeeded counts as empty.
@@ -330,6 +358,11 @@ class Store:
     def saved(self, download: Download) -> Saved | None:
         """What one of `others` last brought; None until it succeeds with its current queries, and for one not among them."""
         return self._last(download.name) if self._others.get(download.name) == download else None
+
+    def saved_pulls(self, repo: str) -> list[SavedItem]:
+        """The pull requests of that repository that the page's searches saved."""
+        nodes = [node for name, _, _ in _SEARCHES for node in self._cached_nodes(name).values()]
+        return [SavedItem(ReferenceKind.PULL, node["number"], node) for node in nodes if node["repository"]["nameWithOwner"].lower() == repo.lower()]
 
     def read_at(self) -> float:
         """When GitHub last gave one of what notifications are about, in seconds since 1970; 0 before it did."""
@@ -378,10 +411,10 @@ class Store:
             usable = self._usable(db)
         return time.time() - min(usable.values()) if usable.keys() == self._downloads.keys() else float("inf")
 
-    def _fetch(self, fetch: _Fetch) -> str | None:
+    def _fetch(self, fetch: _Fetch) -> _Failures:
         """Runs every download at once and saves those that succeed: the page's searches as soon as they are all
         done, then sets fetch.page_saved, then the statistics' downloads, then the one for the goals: the others say in
-        which repositories you review, and last the others. Returns what failed, if anything.
+        which repositories you review, and last the others. Returns what failed.
 
         Last, it reads again the pull requests GitHub was still working out the mergeability of."""
         # Others' pull requests you only took part in, and the statistics' history: the widest period; the page narrows it.
@@ -400,38 +433,40 @@ class Store:
         with ThreadPoolExecutor(max_workers=len(downloads) + len(others)) as pool:
             futures = [pool.submit(d.run) for d in downloads]
             other_futures = [pool.submit(other.run) for other in others]
-            errors = self._save(downloads[:page], futures[:page])
+            failures = self._save(downloads[:page], futures[:page])
             fetch.page_saved.set()
-            if self.has_cache():
+            if self.has_cache() and not any(failure.unreached for failure in failures):  # It would ask GitHub in vain.
                 self.on_page_saved()
-            errors += self._save(downloads[page:], futures[page:])
+            failures += self._save(downloads[page:], futures[page:])
             if reviewed := self._last(_REVIEWED[0]):
                 opened = _Task(_OPENED, partial(self._opened, reviewed), _parse_opened)
-                errors += self._save([opened], [pool.submit(opened.run)])
-            errors += self._save(others, other_futures)
+                failures += self._save([opened], [pool.submit(opened.run)])
+            failures += self._save(others, other_futures)
             self._left = {other.name for other, future in zip(others, other_futures, strict=True) if other.name in full and future.exception()}
         self._reread_unknown_mergeability()
+        unreached = next((failure.unreached for failure in failures if failure.unreached), None)
+        errors = [failure.said for failure in failures if not failure.unreached]
         if not errors:
-            return None
+            return _Failures(unreached)
         message = " ".join(e if e.endswith(".") else e + "." for e in errors)
-        return message + (_SSO_HINT if "SAML" in message or "single sign-on" in message.lower() else "")
+        return _Failures(unreached, message + (_SSO_HINT if "SAML" in message or "single sign-on" in message.lower() else ""))
 
-    def _save(self, downloads: list[_Task], futures: list[Future[Fetched]]) -> list[str]:
+    def _save(self, downloads: list[_Task], futures: list[Future[Fetched]]) -> list[_Failure]:
         """Waits for the downloads and saves those that succeed, with their queries' digest. Returns what failed."""
         digests = [self._digest(download.name) for download in downloads]
         results: list[Fetched | None] = []
-        errors: list[str] = []
+        failures: list[_Failure] = []
         for download, future in zip(downloads, futures, strict=True):
             label = self._downloads[download.name].label
             try:
                 fetched = future.result()
             except FetchError as error:
                 results.append(None)
-                errors.append(f"Could not fetch {label}: {error}")
+                failures.append(_Failure(f"Could not fetch {label}: {error}", str(error) if error.is_unreached else None))
             else:
                 results.append(fetched)
-                if fetched.problem:
-                    errors.append(f"Could not fetch all {label}: {fetched.problem}")
+                if fetched.problem:  # GitHub was reached, whatever the problem says.
+                    failures.append(_Failure(f"Could not fetch all {label}: {fetched.problem}"))
         with self._database.transaction() as db:
             outdated = self._outdated(db)
             for download, digest, result in zip(downloads, digests, results, strict=True):
@@ -449,7 +484,7 @@ class Store:
                 self._put(db, {pr_id: reread.node for pr_id, reread in fetch.reread.items()}, fetch.reviewed)
                 for id, amended in fetch.amended.items():
                     self._amend(db, id, amended.change)
-        return errors
+        return failures
 
     def _pulls(self, name: str, search: str) -> Fetched:
         """Finds the pull requests, then reads them by id, for parse_search. GitHub charges a search for all
@@ -491,6 +526,8 @@ class Store:
             try:
                 repo_pages, repo_problems = self._search("history.graphql", f"is:pr repo:{repo} created:{opened}")
             except FetchError as error:
+                if error.is_unreached:
+                    raise  # The others would fail too, and each can take a while.
                 repo_pages, repo_problems = [], [str(error)]
                 failed += 1
             if repo_problems:

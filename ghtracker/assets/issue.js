@@ -252,11 +252,15 @@
     stops[Math.max(0, Math.min(stops.length - 1, at))].focus();
   });
 
-  // The repository's labels are read when the picker is first opened, and again after what you applied.
+  // The repository's labels are read when the picker is first opened, and again after what you applied, or when GitHub
+  // couldn't be reached.
   let listed = null;
   labelPicker({
     labels: () => (listed ??= server.read(`/labels?${new URLSearchParams({ repo })}`).then(
-      (answer) => answer.labels,
+      (answer) => {
+        if (answer.savedAt) listed = null;
+        return answer;
+      },
       (error) => { listed = null; throw error; },
     )),
     ticked: () => [...document.querySelectorAll(".about .tags .label")].map((label) => label.textContent),

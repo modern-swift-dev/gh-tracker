@@ -3,6 +3,7 @@
 const completing = (() => {
   const SHOWN = 8;
   const KEPT_MS = 5 * 60 * 1000;
+  const SAVED_KEPT_MS = 60 * 1000; // What is saved answers when GitHub can't be reached, which it may be again soon.
   const PAUSE_MS = 200; // In your typing, before GitHub is asked about what you typed.
   const ASKED_LENGTH = 100; // As server.py takes.
   const LOOKING = "Looking…";
@@ -80,7 +81,10 @@ const completing = (() => {
     let list = lists.get(address);
     if (list && Date.now() - list.since < KEPT_MS) return list;
     list = { since: Date.now(), answer: null, read: server.read(address) };
-    list.read.then((answer) => (list.answer = answer), () => lists.delete(address));
+    list.read.then((answer) => {
+      list.answer = answer;
+      if (answer.isSaved) list.since = Date.now() - KEPT_MS + SAVED_KEPT_MS;
+    }, () => lists.delete(address));
     lists.set(address, list);
     return list;
   };
@@ -261,7 +265,8 @@ const completing = (() => {
         const answer = more.answer ?? (await more.read);
         if (asking !== asked) return;
         const known = new Set(matches.map(keyOf));
-        const added = answer.found.filter((one) => !known.has(keyOf(one)));
+        // Saved, it is all there is, whatever was asked.
+        const added = (answer.isSaved ? narrow(answer.found) : answer.found).filter((one) => !known.has(keyOf(one)));
         show((isNumber ? [...added, ...matches] : [...matches, ...added]).slice(0, SHOWN));
       } catch (error) {
         if (asking !== asked) return;

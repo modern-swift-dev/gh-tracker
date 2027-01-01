@@ -31,7 +31,7 @@ The server listens on 127.0.0.1 only. What GitHub said is saved in [the database
 - **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't. It then shows whatever changed since: what a fetch brought or failed to, whoever started it, and what you did in another tab.
 - **It never reloads under your hands:** with text in the filter, a section you focused, a menu or a dialog open, comments, failing checks or a log open, issues you ticked, an agent that is starting, or a message on screen, new data waits behind **Show new data**, also after **Refresh**. Once you're done, the page reloads at its next check. A reload you ask for waits only for an agent that is starting, or anything else that hasn't answered yet. The filter's text and the section you focused stay in the address (`?q=` and `?section=`), so they are still there after any reload.
 - **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well. An error there is printed in its terminal, and the next minute it checks again.
-- **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own.
+- **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own, unless GitHub [couldn't be reached](#without-a-connection).
 - **Issues are kept by repository:** when GitHub refuses one of yours, or some issues in it, those stay as last fetched and the banner names the repository. One that isn't yours anymore, or has no open issue left, disappears. Without the list of your repositories, or with all of them refused, your issues stay as last fetched. The next fetch asks again for everything that changed since in what was refused. Those elsewhere are a download of their own: when GitHub refuses some of them, or all, they stay as last fetched.
 - **What could be read is kept:** when GitHub refuses only some PRs of a download, such as one organization's, or a part of a PR, such as its reviews, the others are updated, and those stay as last fetched, on the list and in the statistics. One that was never fetched before is missing until it can be read whole. GitHub doesn't always say which ones it refused: until a search is complete again, PRs it no longer finds stay too, unless they were closed or merged. An answer that can't be read never replaces what's saved.
 - **What you do stays:** when you review or answer a PR, or comment on, close, reopen or edit an issue, while a fetch runs, the fetch doesn't put back what it had read of it before.
@@ -50,11 +50,11 @@ Of your repositories, a fetch only reads the issues that [changed](#how-they-are
 
 Once a day, and when you press **Refresh**, every open issue of your repositories is read again: 5 points for each 100 issues of each, or part of 100. They are read 4 repositories at a time, and one with more than 100 open issues from both ends at once, oldest and newest first, which halves the time and can read one page twice. So 1,000 open issues in one repository then cost about 60 points and take some 15 seconds, which the page doesn't wait for. Issues elsewhere are read whole at each fetch: 5 points for each 100 that involve you, or part of 100, and 1 for the search for your comments on issues that mention you.
 
-After a fetch, the [pages of the issues](#without-a-connection) without a saved copy, or that changed on the lists since theirs was read, are read in the background: 4 points for 50 of them, and 1 for a few. So the first time, 1,000 open issues cost about 80 points and take a minute or two, which nothing waits for. An update of gh-tracker that reads more of an issue costs that again.
+After a fetch, the [pages of the issues](#saved-copies) without a saved copy, or that changed on the lists since theirs was read, are read in the background: 4 points for 50 of them, and 1 for a few. So the first time, 1,000 open issues cost about 80 points and take a minute or two, which nothing waits for. An update of gh-tracker that reads more of an issue costs that again.
 
 ### Where things are saved
 
-What GitHub said, [saved copies](#without-a-connection) of issues included, what the [notifications](#notifications) know of it, your snoozes, and what you wrote and haven't sent are in one file, `data/ghtracker.db`, an [SQLite](https://sqlite.org) database that Git ignores. `make clean` leaves it alone: it only deletes `build/`, which holds what gh-tracker can make again.
+What GitHub said, [saved copies](#saved-copies) of issues and repositories' labels included, what the [notifications](#notifications) know of it, your snoozes, and what you wrote and haven't sent are in one file, `data/ghtracker.db`, an [SQLite](https://sqlite.org) database that Git ignores. `make clean` leaves it alone: it only deletes `build/`, which holds what gh-tracker can make again.
 
 - **An update upgrades it** when the server starts, and your drafts and snoozes come along. It is upgraded whole or not at all. A version of gh-tracker older than the database can't use it.
 - **The server doesn't start** when the database is damaged, can't be opened or comes from a newer version. It says which file and why, and leaves it as it is.
@@ -610,16 +610,15 @@ Click an issue's title to read it: title, [status](#its-status), author, labels,
 - **Beside the status of an open issue, badges say where the work is:** **Blocked by #12** and **#34 will close it**, as on [the list](#issues).
 - **It links what the issue names:** its parent, sub-issues, the issues that block it and the pull requests that close it, with an icon for open, closed or merged. Issues open here, and pull requests their review. Up to 100 sub-issues, 50 blockers and 50 pull requests are read: when there are more, the page says how many and links to GitHub.
 - **Comments** are oldest first. The last 100 are read: when there are more, the page says how many aren't shown and links to GitHub. Bots' comments are marked, and hidden with the same button and choice as in [reviews](#conversation).
-- **Each visit asks GitHub,** and its answer is saved, for [when it can't be asked](#without-a-connection).
+- **Each visit asks GitHub,** and its answer is saved, as a [copy](#saved-copies) for when it can't be asked.
 
 GitHub's HTML is shown under the same rules as in a review: only gh-tracker's own scripts run, and images only come from GitHub's servers.
 
-### Without a connection
+### Saved copies
 
-Every issue on your lists opens without a connection: a copy of its page is saved. So is one of any other issue you opened.
+Every issue on your lists has a saved copy of its page, so it opens [without a connection](#without-a-connection). So has any other issue you opened.
 
 - **The saved copy is shown** when GitHub hasn't answered after 5 seconds, can't be reached, or refuses, and the page says from when it is, and why. A later answer is saved all the same. When GitHub says that there is no such issue, the page says so, and the copy is deleted. Without a copy, the page waits for GitHub, and when the issue can't be read, says why, with links to try again and to GitHub.
-- **On a saved copy,** what you haven't sent shows, and what you write is kept as you type. Sending asks GitHub, as usual: nothing is sent later by itself. Images aren't saved.
 - **Copies are read in the background** after a fetch, 50 issues at a time, or 10 when GitHub gives up on 50 long ones: those without a copy, and those whose row changed since theirs was read, even when GitHub didn't date the change. The lists don't wait, and a failure there shows nowhere. When GitHub can't be reached or refuses, as with its rate limit, nothing more is asked until the next fetch. Each batch is saved as it arrives, so stopping the server loses only the rest.
 - **A copy can be behind** in what its row doesn't say, such as a renamed sub-issue or an older comment that was edited, until you open the issue or its row changes.
 - **A copy is deleted** two weeks after its issue left the lists, or after you last opened it if that is later.
@@ -691,7 +690,7 @@ The boxes that take Markdown have a toolbar: comments on issues, the description
 - **Shortcuts:** `⌘B` is bold, `⌘I` italic, `⌘E` code and `⌘K` a link.
 - **`Enter` in a list** starts the next item, and on an empty one ends the list.
 - **With the keyboard,** the toolbar is one stop of `Tab`, and the arrows go between its buttons.
-- **`#` suggests issues and pull requests of the repository, and `@` its people,** as you type: by number or words of the title, by login or name. The people are those of the conversation, then those who opened an issue or pull request, commented, reviewed or committed there in the last 30 days. Anyone else who can be mentioned is only suggested when what you typed matches none of them. `↑` and `↓` move, `Enter` or `Tab` picks, and `Esc` closes. Code, and a `#` or `@` inside a word or an address, suggest nothing. gh-tracker asks GitHub for the titles and the people, and for what you typed after the sign when those it read don't have it: it posts nothing. `owner/repo#12` and teams you type by hand.
+- **`#` suggests issues and pull requests of the repository, and `@` its people,** as you type: by number or words of the title, by login or name. The people are those of the conversation, then those who opened an issue or pull request, commented, reviewed or committed there in the last 30 days. Anyone else who can be mentioned is only suggested when what you typed matches none of them. [Without a connection](#without-a-connection), they come from what is saved. `↑` and `↓` move, `Enter` or `Tab` picks, and `Esc` closes. Code, and a `#` or `@` inside a word or an address, suggest nothing. gh-tracker asks GitHub for the titles and the people, and for what you typed after the sign when those it read don't have it: it posts nothing. `owner/repo#12` and teams you type by hand.
 - **Preview** shows the text as GitHub renders it, with mentions, links to issues, tasks and images, and **Write** goes back to it, where you were. A preview sends your text to GitHub, which renders it and posts nothing. When GitHub can't, because the text is over 400 KB for example, the preview says why, and your text stays.
 
 ### Images and videos
@@ -705,6 +704,17 @@ All these boxes take images and videos: paste them, drop them on the box, or pic
 - **Pasted text stays text,** also when the clipboard has a picture of it. A pasted picture without a name gets one with the date and time.
 - **For a new issue,** pick the repository first: a file belongs to one.
 - **When GitHub refuses a file,** the page says why, and when its answer is lost, it says to add the file again. What you wrote doesn't change. gh-tracker keeps no copy of your files.
+
+## Without a connection
+
+gh-tracker is then for reading: what you write is kept as you type, and nothing is sent later by itself.
+
+- **The list** shows what was fetched, and says in one line that GitHub can't be reached, and from when that is, in place of an error for each download. The next fetch starts about a minute later, and the line goes once one gets through. What GitHub refuses is still named, and so are its server errors and timeouts: after those alone, `GHT_CACHE_TTL` passes.
+- **Issues** on your lists open, as [saved copies](#saved-copies).
+- **Reviews** of the pull requests on the list open, with their code, description, threads and conversation, as [fetched ahead](#fetched-ahead). The page says from when the description, threads and conversation are.
+- **`#` and `@`** suggest the saved issues and pull requests of the repository, and those who wrote or are assigned in them.
+- **The pickers of labels** offer those last read of the repository, and say when that was. Those never read aren't known.
+- **What needs GitHub doesn't work:** sending, merging and everything else that changes something there (the page says why, and keeps what you wrote), **Refresh**, **Preview**, adding images and videos, the images in what others wrote, **Viewed** marks, checks' logs, the pickers of assignees and reviewers, and labelling several issues at once.
 
 ## Actions
 
@@ -787,7 +797,8 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `issues.py`: reads the open issues of your repositories, all of them or what changed, and those elsewhere that involve you, and one of them again
   - `issue.py`: reads what an issue's page shows, and the labels of a repository
   - `saved_issues.py`: the saved copies of issues' pages: reads them in the background, shows one when GitHub can't be asked, and deletes the old ones
-  - `completions.py`: reads what `#` and `@` suggest, and what the pickers of people offer
+  - `saved_labels.py`: the labels of each repository as last read, which the pickers offer when GitHub can't be reached
+  - `completions.py`: reads what `#` and `@` suggest, from GitHub or from what is saved, and what the pickers of people offer
   - `details.py`: what a review page needs of a pull request besides code, saved too
   - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, changes who is asked to review and who is assigned, re-runs checks, registers stacks, merges, changes base branches and deletes branches
   - `issue_writes.py`: what you do to issues there: creates them, comments, closes and reopens them, sets their status, changes their labels and assignees

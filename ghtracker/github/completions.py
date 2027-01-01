@@ -1,17 +1,18 @@
 """What typing `#` or `@` in a box suggests: the issues, pull requests and people of its repository. And who a picker of
-assignees or reviewers offers. Asked of GitHub as you go, and only the page keeps it."""
+assignees or reviewers offers. Asked of GitHub as you go, and only the page keeps it. When GitHub can't be reached, `#` and
+`@` suggest those of what is saved."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from ..model import Person, PullRequestState, StateReason, parse_person
+from ..model import ActorKind, Person, PullRequestState, StateReason, parse_person
 from .command import UNREADABLE, FetchError, Gh, Problem, joined, unreadable
 
 _NO_SUCH_NUMBER = "Could not resolve to an issue or pull request"
@@ -56,6 +57,36 @@ class Reference:
 class Completions[T]:
     found: tuple[T, ...]
     is_all: bool  # Whether GitHub has no more of what was asked for.
+
+
+@dataclass(frozen=True)
+class SavedItem:
+    """What is saved of an issue or a pull request of one repository, as one of queries/ read it."""
+
+    kind: ReferenceKind
+    number: int
+    node: dict[str, Any]
+
+
+def saved_people(items: Iterable[SavedItem], number: int | None) -> Completions[Person]:
+    """Who wrote or is assigned in those, but for bots: in the conversation `number` first, then the latest first. They are
+    all that can be told without GitHub, which the page narrows to what you type."""
+    people: dict[str, Person] = {}
+    for item in sorted(items, key=lambda item: (item.number == number, _updated_at(item)), reverse=True):
+        for node in _people_in(item.node):
+            person = parse_person(node)
+            if person.login not in people or person.name:  # Not everything saved names them.
+                people[person.login] = person
+    return Completions(tuple(people.values()), True)
+
+
+def saved_references(items: Iterable[SavedItem]) -> Completions[Reference]:
+    """Those, the ones changed last first, each as it was saved last. The page narrows them to what you type."""
+    found: dict[int, Reference] = {}
+    for item in sorted(items, key=_updated_at, reverse=True):
+        if item.number not in found and "title" in item.node:  # What a review page needs besides has none.
+            found[item.number] = _saved_reference(item)
+    return Completions(tuple(found.values()), True)
 
 
 def read_people(gh: Gh, repo: str, number: int | None, text: str, now: datetime) -> Completions[Person]:
@@ -153,6 +184,31 @@ def _titled(gh: Gh, repo: str, words: Sequence[str]) -> Completions[Reference]:
     data, _ = _ask(gh, "Titled", "-f", f"q=repo:{repo} in:title {' '.join(words)}")
     search = data["search"]
     return Completions(tuple(_reference(node) for node in search["nodes"] if node), _is_all(search))
+
+
+def _updated_at(item: SavedItem) -> datetime:
+    return datetime.fromisoformat(item.node["updatedAt"])
+
+
+def _people_in(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Those an issue or a pull request names: who wrote it or in it, and who is assigned."""
+    said = [node, *(one for name in ("comments", "reviews", "latestOpinionatedReviews") for one in _nodes(node, name))]
+    said += [comment for thread in _nodes(node, "reviewThreads") for comment in _nodes(thread, "comments")]
+    yield from (author for one in said if (author := one.get("author")) and author["__typename"] == ActorKind.USER)
+    yield from _nodes(node, "assignees")
+
+
+def _nodes(node: dict[str, Any], connection: str) -> list[dict[str, Any]]:
+    """Of a connection, if it was read, but for those GitHub refused."""
+    return [one for one in (node.get(connection) or {}).get("nodes", ()) if one]
+
+
+def _saved_reference(item: SavedItem) -> Reference:
+    """The lists only have open issues, and don't say so."""
+    node = item.node
+    if item.kind is ReferenceKind.PULL:
+        return _reference({"__typename": "PullRequest", "number": item.number, "title": node["title"], "pullState": node["state"], "isDraft": node["isDraft"]})
+    return _reference({"__typename": "Issue", "number": item.number, "title": node["title"], "state": node.get("state", "OPEN"), "stateReason": node.get("stateReason")})
 
 
 def _ask(gh: Gh, operation: str, *variables: str) -> tuple[dict[str, Any], list[Problem]]:

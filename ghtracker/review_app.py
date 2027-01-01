@@ -30,6 +30,7 @@ from .github.posting import NotDone, PeopleList, PeopleUnchanged, Refused, Unrea
 from .github.writes import Writes
 from .model import MergedPull, PullRequest, PullRequestState, Side, Span, Thread, Verdict, ViewedState, failed_jobs, runs_of
 from .placing import Placing
+from .render_list import saved_copy_note
 from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import Arrangement, CommitStrip, Layout, Shown, became
 from .runs import recent_runs, runs_on
@@ -126,9 +127,17 @@ class Reviews:
         return render_review_page(key.repo, key.number, item, cached, token, is_cloning=not self.has_clone(key.repo), merge=self._merge(key), drafts_problem=drafts_problem)
 
     def details(self, key: PullKey) -> dict[str, str]:
-        """The header, and the description, checks and merge status, as HTML. Raises ReviewError."""
-        detailed = self._read(key)
-        return {"header": render_header(key.repo, key.number, detailed.item, detailed.details.state, self._merge(key)), "details": render_details(detailed)}
+        """The header, and the description, checks and merge status, as HTML. When GitHub can't be reached, as last read,
+        which it then says. Raises ReviewError."""
+        note = ""
+        try:
+            detailed = self._details.read(key.repo, key.number)
+        except FetchError as error:
+            saved = self._details.saved(key.repo, key.number) if error.is_unreached else None
+            if saved is None:
+                raise _not_read(error) from error
+            detailed, note = saved.detailed, saved_copy_note(saved.read_at, str(error))
+        return {"header": render_header(key.repo, key.number, detailed.item, detailed.details.state, self._merge(key)), "details": note + render_details(detailed)}
 
     def _merge(self, key: PullKey) -> Merge | None:
         return merges_by_url(self._store.snapshot().items).get(key.url)
@@ -481,7 +490,7 @@ class Reviews:
         try:
             return self._details.read(key.repo, key.number)
         except FetchError as error:
-            raise ReviewError(f"Could not read it from GitHub: {error}") from error
+            raise _not_read(error) from error
 
     def _unlisted(self, key: PullKey) -> DetailedPR:
         """What GitHub says of a pull request that isn't on the list. Once merged, its commits don't change."""
@@ -531,6 +540,10 @@ class Reviews:
             if detailed is not None and detailed.details.state is not PullRequestState.OPEN:
                 base, tips = self._diffs.fetch(key.repo, _detailed_ref(detailed), None)
         return item, tips, base
+
+
+def _not_read(error: FetchError) -> ReviewError:
+    return ReviewError(f"Could not read it from GitHub: {error}")
 
 
 def sentence(text: str) -> str:

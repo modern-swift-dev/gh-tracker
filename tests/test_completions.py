@@ -8,7 +8,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
-from .review_case import ReviewCase, issue_reference, opened, person, pull_reference, said
+from .review_case import ReviewCase, issue_reference, opened, person, pull_reference, said, user
+from .test_offline import NO_NAME
 
 
 class CompletionsCase(ReviewCase):
@@ -182,6 +183,66 @@ class ReferenceTests(CompletionsCase):
     def test_no_words_find_nothing_without_asking_github(self) -> None:
         self.assertEqual(self.found("references", '-:"()'), ([], True))
         self.assertEqual(self.asked(), [])
+
+
+def _comment(login: str, kind: str = "User") -> dict[str, Any]:
+    """As the list of issues reads one."""
+    return {"author": {"__typename": kind, "login": login}, "bodyText": "Same here", "createdAt": "2026-12-03T10:00:00Z", "url": "https://github.com/acme/app/issues/1#issuecomment-1"}
+
+
+class SavedTests(CompletionsCase):
+    """Without a connection. Saved: #1 on the list of issues, pull request #2 with what its review page needs, closed issue
+    #3 that you opened, and an issue of another repository."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(
+            1, title="Crash when saving", updated="2026-12-05T00:00:00Z", author=user("alice"),
+            assignees={"nodes": [{"login": "bob"}]}, comments={"nodes": [_comment("carol"), _comment("ci", "Bot")]},
+        )
+        self.add_pull(
+            2, self.origin.head, title="Save in the background", isDraft=True, updatedAt="2026-12-09T00:00:00Z", author=user("dave"),
+            details={"assignees": {"nodes": [{"login": "erin", "name": "Erin Away"}]}},
+        )
+        self.add_issue_page(3, title="Old idea", state="CLOSED", stateReason="NOT_PLANNED", updatedAt="2026-11-01T00:00:00Z", author=user("frank"))
+        self.add_involving_issue(1, title="Elsewhere", author=user("zoe"))
+        self.refresh()
+        self.get("/issue/acme/app/3")
+        self.github.down = NO_NAME
+
+    def test_hash_suggests_the_saved_issues_and_pull_requests_of_the_repository(self) -> None:
+        self.serve()  # Also after a restart.
+        status, answer = self.ask("references")
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(answer, {"isAll": True, "isSaved": True, "found": [
+            {"number": 2, "title": "Save in the background", "kind": "pull", "state": "draft"},
+            {"number": 1, "title": "Crash when saving", "kind": "issue", "state": "open"},
+            {"number": 3, "title": "Old idea", "kind": "issue", "state": "not_planned"},
+        ]})
+        self.assertEqual(self.ask("references", "crash"), (200, answer))  # The page narrows them.
+
+    def test_at_suggests_who_wrote_or_is_assigned_in_them(self) -> None:
+        found, is_all = self.found("people")
+        self.assertTrue(is_all)
+        self.assertEqual([one["login"] for one in found][-4:], ["alice", "carol", "bob", "frank"])  # The latest first, no bot.
+        self.assertEqual(sorted(one["login"] for one in found[:-4]), ["dave", "erin"])
+        self.assertIn({"login": "erin", "name": "Erin Away"}, found)
+
+    def test_those_of_the_conversation_lead(self) -> None:
+        self.assertEqual(self.logins(number=3)[0], "frank")
+
+    def test_github_answers_when_it_can_be_reached(self) -> None:
+        self.github.down = None
+        self.assertNotIn("isSaved", self.ask("references")[1])
+
+    def test_why_when_nothing_is_saved_or_github_can_be_reached(self) -> None:
+        for down, repo in ((NO_NAME, "acme/lib"), ("gh: Bad Gateway (HTTP 502)", "acme/app")):
+            for kind in ("people", "references"):
+                with self.subTest(down, kind=kind):
+                    self.github.down = down
+                    self.assertEqual(self.ask(kind, repo=repo), (502, {"error": down}))
+        self.github.down = NO_NAME
+        self.assertEqual(self.ask("assignable"), (502, {"error": NO_NAME}))
 
 
 class CompletionRequestTests(CompletionsCase):

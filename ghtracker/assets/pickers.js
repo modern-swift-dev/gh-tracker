@@ -9,8 +9,9 @@ const { labelPicker, peoplePicker } = (() => {
   const element = (tag, properties) => Object.assign(document.createElement(tag), properties);
   const lower = (text) => text.toLowerCase();
 
-  // `kind` says what is picked, and `read` resolves to all there is to pick from. With `search`, which resolves to those
-  // that a text finds among the rest, it is asked when none of them match. At most `most` can be ticked.
+  // `kind` says what is picked, and `read` resolves to all there is to pick from, as `items`, and to what is to be said
+  // of them all, as `about`, if anything. With `search`, which resolves to those that a text finds among the rest, it is
+  // asked when none of them match. At most `most` can be ticked.
   const picker = (id, kind, { read, search, ticked, apply, change, most }) => {
     const menu = document.getElementById(id);
     const filter = menu.querySelector("input");
@@ -34,6 +35,7 @@ const { labelPicker, peoplePicker } = (() => {
     let answers = new Map(); // What `search` found, by text.
     let found = new Set(); // Those it found for the text in the filter.
     let problem = ""; // Why they couldn't be read.
+    let about = ""; // What the note always says of those read.
     let state = ""; // What the note says in the place of what the list shows.
 
     const rowOf = (item, isTicked = false) => {
@@ -51,7 +53,8 @@ const { labelPicker, peoplePicker } = (() => {
       const isFull = boxes().filter((box) => box.checked).length >= (most ?? Infinity);
       for (const box of boxes()) box.disabled = isFull && !box.checked;
       const isFiltered = search && typed();
-      note.textContent = state || (!all.length && !isFiltered ? kind.none : all.every((row) => row.hidden) ? kind.noMatch : isFull ? kind.full : "");
+      const said = state || (!all.length && !isFiltered ? kind.none : all.every((row) => row.hidden) ? kind.noMatch : isFull ? kind.full : "");
+      note.textContent = [about, said].filter(Boolean).join(" ");
     };
     const narrow = () => {
       const text = lower(typed());
@@ -118,14 +121,16 @@ const { labelPicker, peoplePicker } = (() => {
       if (applying) applying.disabled = true;
       note.textContent = kind.reading;
       place();
-      let items = [];
+      let answer = { items: [], about: "" };
       problem = "";
       try {
-        items = await read();
+        answer = await read();
       } catch (error) {
         problem = `${kind.unreadable} ${error.message}`;
       }
       if (opening !== openings) return;
+      const { items } = answer;
+      about = answer.about;
       if (problem && !kind.keepsTicked) {
         note.textContent = problem;
         return;
@@ -230,11 +235,18 @@ const { labelPicker, peoplePicker } = (() => {
   };
 
   return {
-    labelPicker: ({ labels, ticked, apply, change }) => picker("label-menu", LABELS, { read: labels, ticked, apply, change }),
+    // `labels` resolves to `{ labels, savedAt }`, as gh-tracker answers: the latter only when they are those last read.
+    labelPicker: ({ labels, ticked, apply, change }) => {
+      const read = async () => {
+        const { labels: items, savedAt } = await labels();
+        return { items, about: savedAt ? `GitHub can’t be reached: these labels were read ${reading.relative(new Date(savedAt))}.` : "" };
+      };
+      picker("label-menu", LABELS, { read, ticked, apply, change });
+    },
     // `repo` gives the repository to pick in, and `except` the login of someone who can't be picked.
     peoplePicker: (id, { repo, except, ticked, apply, change, most }) => {
       const others = (people) => people.filter(({ login }) => lower(login) !== lower(except?.() ?? ""));
-      const read = async () => others(await askActive(repo()));
+      const read = async () => ({ items: others(await askActive(repo())), about: "" });
       const search = async (text) => others(await ask(repo(), text));
       picker(id, PEOPLE, { read, search, ticked, apply, change, most });
     },

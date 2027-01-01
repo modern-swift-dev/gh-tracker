@@ -24,7 +24,7 @@ from unittest import mock
 from ghtracker.config import Agent, Config, NotCreated, create_action, load_actions, load_config
 from ghtracker.database import Database
 from ghtracker.github.command import FetchError, Gh
-from ghtracker.github.store import Snapshot, Store, _Fetch
+from ghtracker.github.store import Snapshot, Store, _Fetch, _Failures
 from ghtracker.git.clones import resolve_workdir
 from ghtracker.git.command import GitError
 from ghtracker.launch import Subject, render_prompt
@@ -986,11 +986,11 @@ class _SlowStore(Store):
         self.fetches = 0
         self.fail = fail
 
-    def _fetch(self, fetch: _Fetch) -> str | None:
+    def _fetch(self, fetch: _Fetch) -> _Failures:
         self.fetches += 1
         self.release.wait(5)
         self.done.set()
-        return "Could not fetch your review requests: rate limited." if self.fail else None
+        return _Failures(others="Could not fetch your review requests: rate limited." if self.fail else None)
 
 
 def _search_data(nodes: list[dict[str, Any] | None], next_page: str | None = None) -> dict[str, Any]:

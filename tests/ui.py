@@ -46,6 +46,8 @@ from .test_writes import UNANSWERED, UNREAD
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
 SAVED = "Saved, only you see it"
 CHANGED = "This changed on GitHub since you started, so nothing was sent. Replace it, or cancel."
+NO_CONNECTION = "error connecting to api.github.com"
+LABELS_SAVED = "GitHub can’t be reached: these labels were read just now."
 
 expect.set_options(timeout=10_000)
 
@@ -1159,6 +1161,26 @@ class IssueLabelTests(UiCase):
         self.box(page, "needs-info").uncheck()
         expect(self.apply(page)).to_be_disabled()
 
+    def test_without_a_connection_it_offers_those_last_read_and_says_from_when(self) -> None:
+        page = self.open("/issue/acme/app/7")
+        note = self.picker(page).locator(":scope > p")
+        self.edit(page).click()
+        expect(self.rows(page)).to_have_count(5)
+        page.keyboard.press("Escape")
+        self.github.down = NO_CONNECTION
+        page.reload()
+        self.edit(page).click()
+        expect(note).to_have_text(LABELS_SAVED)
+        expect(self.rows(page)).to_have_count(5)
+        self.box(page, "bug").check()
+        self.apply(page).click()
+        expect(page.locator('.refusal[data-of="labels"]')).to_contain_text("GitHub can’t be reached")
+        self.github.down = None
+        self.github.repository_labels["acme/app"] = ["bug", "needs-triage"]
+        self.edit(page).click()  # What was saved isn't kept in the page.
+        expect(self.rows(page)).to_have_count(2)
+        expect(note).to_have_text("")
+
     def test_closing_it_drops_what_you_ticked(self) -> None:
         page = self.open("/issue/acme/app/7")
         for by_click in (False, True):
@@ -2129,6 +2151,22 @@ class NewIssueTests(UiCase):
     def button(self, page: Page, name: str) -> Locator:
         return page.locator("#new-issue").get_by_role("button", name=name, exact=True)
 
+    def test_without_a_connection_it_offers_the_labels_last_read(self) -> None:
+        self.assertEqual(self.get("/labels?repo=acme/lib")[0], 200)
+        self.github.down = NO_CONNECTION
+        page = self.form("/new-issue?repo=acme%2Flib")
+        picker = page.get_by_role("dialog", name="Labels")
+        self.button(page, "Choose labels").click()
+        note = picker.locator(":scope > p")
+        expect(note).to_have_text(LABELS_SAVED)
+        expect(picker.locator(".label-option:visible")).to_have_text(["Delayed", "ready-for-human"])
+        page.keyboard.press("Escape")
+        self.github.down = None
+        self.github.repository_labels["acme/lib"] = ["bug"]
+        self.button(page, "Choose labels").click()
+        expect(picker.locator(".label-option:visible")).to_have_text(["bug"])
+        expect(note).to_have_text("")
+
     def test_from_the_list_to_the_new_issue_and_back(self) -> None:
         page = self.open("/?view=issues&repo=acme%2Fapp")
         page.get_by_role("link", name="New issue").click()
@@ -2481,6 +2519,26 @@ class FilterTests(UiCase, MergeCase):
                     self.assertLessEqual(title["x"] + title["width"], actions["x"] if is_beside else width)
                     self.assertFalse(row.locator(".title").evaluate("(title) => title.scrollWidth > title.parentElement.clientWidth"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 360)
+
+
+class SavedReviewTests(UiCase, DraftCase):
+    """The review of a pull request while GitHub can't be asked."""
+
+    def test_its_description_threads_and_diff_show_and_what_you_write_stays(self) -> None:
+        self.github.discuss(7, 100, "bob", "Why?")
+        self.get("/review/acme/app/7/details")
+        shutil.rmtree(self.tmp / "github")  # Nor can its code be fetched.
+        self.github.down = NO_CONNECTION
+        page = self.open("/review/acme/app/7")
+        details = page.locator("#details")
+        expect(details).to_contain_text(f"Saved copy, read just now. {NO_CONNECTION}")
+        expect(details).to_contain_text("What it does")
+        expect(page.locator(".file .thread")).to_contain_text("Why?")
+        area = page.locator("#general textarea")
+        area.fill("Later")
+        page.get_by_role("button", name="Comment on GitHub").click()
+        expect(page.locator("#general .refusal")).to_contain_text("GitHub didn’t answer, and what you wrote can’t be found there.")
+        expect(area).to_have_value("Later")
 
 
 class ReviewUiCase(UiCase, DraftCase):
@@ -4105,6 +4163,32 @@ class CompletionTests(Completing):
         area = page.locator("#answer textarea")
         area.click()
         return page, area
+
+    def test_without_a_connection_it_suggests_what_is_saved_narrowed_as_you_type(self) -> None:
+        self.add_issue(8, title="Dark mode", author=user("carol"), updatedAt="2026-12-09T00:00:00Z")
+        self.refresh()
+        page, area = self.issue()
+        self.github.down = NO_CONNECTION
+        area.fill("See #")
+        self.expect_numbers(page, 8, 7)
+        area.fill("See #fix")
+        self.expect_numbers(page, 7)
+        area.fill("See #nothing")
+        expect(self.popup(page)).to_be_hidden()
+        area.fill("Ask @")
+        self.expect_logins(page, "bob", "carol")  # Those of this conversation first.
+        area.fill("Ask @car")
+        self.expect_logins(page, "carol")
+
+    def test_losing_the_connection_meanwhile_narrows_what_is_saved_too(self) -> None:
+        self.add_issue(8, title="Dark mode", author=user("dan"))
+        self.refresh()
+        page, area = self.issue()
+        area.fill("Ask @")
+        self.expect_logins(page, "carol", "alice", "bob", "zed")
+        self.github.down = NO_CONNECTION
+        area.fill("Ask @da")
+        self.expect_logins(page, "dan")
 
     def test_an_issue_or_a_pull_request_is_picked_with_enter_tab_and_the_mouse(self) -> None:
         page, area = self.issue()

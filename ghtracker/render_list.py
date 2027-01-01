@@ -29,7 +29,7 @@ class Controls:
     actions: tuple[Action, ...]
     agents: tuple[str, ...]
     default_agent: str
-    error: str | None  # Why the last refresh failed, if it did.
+    error: str | None  # Why the last refresh failed, if it did, but for what couldn't reach GitHub.
     refreshing: bool  # A fetch runs in the background; the page reloads itself when it ends (see app.js).
     cache_ttl_seconds: int  # How old the data may get before it is fetched again.
     follow_window: FollowWindow
@@ -48,6 +48,7 @@ class Controls:
     merges: Mapping[str, Merge] = field(default_factory=dict)  # What merging each pull request takes along, by its URL.
     unreadable: tuple[Unreadable, ...] = ()  # Prompts, drafts and snoozes left out.
     notifications_problem: str = ""  # Why notifications can't be shown; empty when nothing is to be said.
+    is_unreached: bool = False  # The last refresh couldn't reach GitHub.
 
 
 @dataclass(frozen=True)
@@ -87,11 +88,12 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
     age = "" if generated_at is None else f" · data from {time_tag(generated_at, _freshness_attrs(controls))}"
     tiles = "".join(map(_tile, listing.sections))
     sections = "".join(_section(section) for section in listing.sections if section.count)
-    error = (
-        f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
-        if controls.error
-        else ""
-    )
+    error = ""
+    if controls.is_unreached:
+        since = "" if generated_at is None else f" What you see was fetched {time_tag(generated_at)}."
+        error = f'<p class="error" role="alert"><strong>GitHub can’t be reached.</strong>{since}</p>'
+    if controls.error:
+        error += f'<p class="error" role="alert"><strong>Some data could not be refreshed: it is shown as last fetched.</strong> {escape(controls.error)}</p>'
     if controls.unreadable:
         error += f'<p class="error" role="alert"><strong>Some things are left out.</strong> {escape(" ".join(map(str, controls.unreadable)))}</p>'
     if controls.notifications_problem:
@@ -158,7 +160,7 @@ def _headline(needs_you: int, noun: str) -> str:
 
 def _freshness_attrs(controls: Controls) -> str:
     """For app.js, which keeps the data's age current and colours it once it's older than it should be."""
-    failed = " data-failed" if controls.error else ""
+    failed = " data-failed" if controls.error or controls.is_unreached else ""
     return f'data-generated data-ttl="{controls.cache_ttl_seconds}"{failed}'
 
 
@@ -315,6 +317,11 @@ def _section(section: Section) -> str:
 
 def plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def saved_copy_note(read_at: datetime, why: str) -> str:
+    """That what is shown is a saved copy, from when, and why."""
+    return f'<p class="error" role="status"><strong>Saved copy,</strong> read {time_tag(read_at)}. {escape(why)}</p>'
 
 
 def time_tag(value: datetime, extra_attr: str = "") -> str:
