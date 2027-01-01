@@ -44,7 +44,7 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue, or picking its status, reads it before and after, again until what you did shows, for 1 point each time. A status is first checked against the issue's page, read once more for 1 point, and so is the issue a duplicate names. Saving an [edit](#editing) reads it once more, between the two. [Picking labels](#triaging-and-taking-it) on an issue's page costs 1 point per 100 labels of the repository when the picker first opens, and **Apply** the same again, and 1 point before and after. A [new issue](#writing-a-new-issue) costs 1 point per 100 labels for each repository you pick in its form, and 2 or 3 to create.
+Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue, or picking its status, reads it before and after, again until what you did shows, for 1 point each time. A status is first checked against the issue's page, read once more for 1 point, and so is the issue a duplicate names. Saving an [edit](#editing) reads it once more, between the two. [Picking labels](#triaging-and-taking-it) on an issue's page costs 1 point per 100 labels of the repository when the picker first opens, and **Apply** the same again, and 1 point before and after. **Apply** on its [picker of assignees](#picking-people) costs 1 point before and after too, and **Assign to me** as much. A picker of people costs 5 points when a page first opens it, and 1 each time GitHub is asked about what you typed in it. A [new issue](#writing-a-new-issue) costs 1 point per 100 labels for each repository you pick in its form, and 2 or 3 to create.
 
 Issues cost more where there are many. Those elsewhere cost 5 points for each 100 that involve you, or part of 100, and the search for your comments on issues that mention you 1 point. In your repositories, the list of repositories costs 1 point for each 100 of them, then each of yours with open issues costs 5 points for each 100 issues, or part of 100. They are read 4 repositories at a time, and one with more than 100 open issues from both ends at once, oldest and newest first, which halves the time and can read one page twice. So 1,000 open issues in one repository cost about 60 points a fetch and take some 15 seconds, which the page doesn't wait for. At the default `GHT_CACHE_TTL`, that is 240 points an hour with a page open.
 
@@ -532,11 +532,11 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form, `v` for
 - your review and its comments, when you send it
 - your replies to threads, and marking them as resolved or not
 - your general comments
-- your new issues, with the labels you picked, from [their form](#writing-a-new-issue)
+- your new issues, with the labels and assignees you picked, from [their form](#writing-a-new-issue)
 - your comments on issues, and closing or reopening them, from [an issue's page](#answering-and-closing-it)
 - the [status](#its-status) of an issue, which can close or reopen it
 - the title and description of an issue, and your comments there, when you save an [edit](#editing)
-- the labels of an issue, and whether you're assigned to it, from [its page](#triaging-and-taking-it). Its triage label also from the list, for [several issues at once](#triaging-several-at-once)
+- the labels and assignees of an issue, from [its page](#triaging-and-taking-it). Its triage label also from the list, for [several issues at once](#triaging-several-at-once)
 - marking files as viewed or not
 - the [images and videos](#images-and-videos) you add to a box, uploaded as soon as you paste, drop or pick them
 - a request for another review, from the button on [your pull requests](#my-prs)
@@ -610,7 +610,7 @@ The box under the conversation comments on the issue, in Markdown, with **Commen
 
 ### Triaging and taking it
 
-**Edit labels**, under the labels, opens a picker of every label the repository has, to tick and untick any number, triage labels included. **Assign to me** or **Unassign me**, under the assignees, takes the issue or gives it up, and asks GitHub at once. Once done, the page shows the issue as it is then, keeping what you are writing, and the list moves it to its section.
+**Edit labels**, under the labels, opens a picker of every label the repository has, to tick and untick any number, triage labels included. **Assign to me** or **Unassign me**, under the assignees, takes the issue or gives it up, and asks GitHub at once. **Edit assignees**, beside it, opens a [picker of people](#picking-people). Once done, the page shows the issue as it is then, keeping what you are writing, and the list moves it to its section.
 
 - **In the picker,** those on the issue come first, each with its colour and description. Type to find one by its name. The arrow keys go from the filter down the labels, Space ticks, and **Apply** or `⌘Enter` sends what you changed. Esc or a click outside closes it and drops your ticks.
 - **Only what you changed is sent.** A label that somebody else adds or removes meanwhile stays as they left it. An issue can have several triage labels: the list sorts it by the one that [comes first](#issues).
@@ -618,12 +618,22 @@ The box under the conversation comments on the issue, in Markdown, with **Commen
 - **Only what GitHub lets you do is offered.** When it ignores an assignment you may not make, the page says so.
 - **When GitHub refuses, or its answer is lost,** the page says so under the button, and names the labels that weren't added or removed. After a lost answer, it counts as done if the issue has it. Nothing is sent again by itself.
 
+### Picking people
+
+The picker of assignees, on an [issue's page](#triaging-and-taking-it) and in the form for a [new issue](#writing-a-new-issue), ticks and unticks several people at once.
+
+- **Who it lists:** first, ticked, those assigned now. Then those who can be assigned in the repository and were active there in the last 30 days: they opened an issue or pull request, commented, reviewed or committed, and only the 100 latest are looked at.
+- **Anyone else** who can be assigned is only looked for when what you type matches none of those, by login or name. Once ticked, they stay listed.
+- **The keys are those of the labels' picker,** and so is **Apply**: only what you ticked or unticked is sent. There can be 10 assignees at most.
+- **When GitHub doesn't do all of it,** because it refused, silently ignored it or its answer was lost, the page says so under the button, and names whom. After a lost answer, it counts as done if it shows there. Nothing is sent again by itself.
+
 ## Writing a new issue
 
-**New issue**, on [Issues](#issues), opens a form: repository, title, description in Markdown and labels. **Create issue**, or `⌘Enter`, creates it on GitHub and opens [its page](#reading-an-issue).
+**New issue**, on [Issues](#issues), opens a form: repository, title, description in Markdown, labels and assignees. **Create issue**, or `⌘Enter`, creates it on GitHub and opens [its page](#reading-an-issue).
 
 - **Repositories:** yours, also those without an open issue, and any other with an issue in your list, whatever the **Period**. With one repository picked in the **Repositories** menu, the form starts on it.
 - **Labels:** **Choose labels** opens the same picker as [an issue's page](#triaging-and-taking-it), without **Apply**: each tick counts at once, and those ticked show beside the button. `needs-triage` starts ticked, if the repository has it. Pick another repository and those it has too stay ticked. The others are kept, in case you go back. gh-tracker creates none: when one you ticked is gone, the form says so and creates nothing. None are offered where you may not label issues, as GitHub would drop them. **Create issue** waits while they are read, and creates nothing if that fails. When they can't be read, pressing it again creates the issue without any.
+- **Assignees:** **Choose assignees** opens the [picker of people](#picking-people), without **Apply**, and those ticked show beside the button. Pick another repository and none stay ticked. They are offered where labels are. GitHub leaves out, without saying so, those you may not assign: the new issue's page then names them.
 - **What you haven't created is kept,** saved as you type in `drafts/new-issue.json`, until you create it or **Discard** it: a reload, a restart and `make clean` leave it alone. There is one at a time, and the link says **Continue your new issue** meanwhile.
 - **When GitHub refuses,** the form says why and keeps everything. When its answer is lost, gh-tracker looks among your latest issues there for one with the same title and description, and counts it as created if it is there. Otherwise the form says that it may be there all the same: look before you create it again. It never creates it again by itself, nor twice at the same time.
 
@@ -712,7 +722,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/issues.graphql`: the queries of a page of one repository's open issues, of the issues that involve you, of those you commented on, and of one issue read again after something was done to it
 - `queries/issue.graphql`: the query of what an issue's page shows, or of which pull request its number is
 - `queries/labels.graphql`: the query of all of one repository's labels, for the picker of an issue's page and of a new one, and to find its triage labels
-- `queries/completions.graphql`: the queries of what `#` and `@` suggest in a box you write in: the people active in a repository lately, those of a conversation and those who can be mentioned, the issues and pull requests changed last, the one of a number and those of words in their title
+- `queries/completions.graphql`: the queries of what `#` and `@` suggest in a box you write in, and of what the pickers of people offer: the people active in a repository lately, those of a conversation, those who can be mentioned and those who can be assigned, the issues and pull requests changed last, the one of a number and those of words in their title
 - `queries/upload.graphql`: the query of a repository's number and your permission there, before a file is added to it
 - `queries/opened.graphql`: the query of your latest issues in a repository, to find the one just created when GitHub's answer is lost
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
@@ -730,13 +740,13 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `store.py`: runs the searches, and caches your pull requests and what else a fetch downloads
   - `issues.py`: reads the open issues of your repositories, and those elsewhere that involve you, and one of them again
   - `issue.py`: reads one issue for its page, and the labels of a repository
-  - `completions.py`: reads what `#` and `@` suggest
+  - `completions.py`: reads what `#` and `@` suggest, and what the pickers of people offer
   - `details.py`: what a review page needs of a pull request besides code, cached too
   - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches
-  - `issue_writes.py`: what you do to issues there: creates them, comments, closes and reopens them, sets their status, changes their labels and assigns them to you
+  - `issue_writes.py`: what you do to issues there: creates them, comments, closes and reopens them, sets their status, changes their labels and assignees
   - `uploads.py`: uploads the images and videos you add to a box
   - `markdown.py`: has GitHub render a Markdown text, for the preview of a box
-  - `posting.py`: what both need: posting, telling GitHub's refusals from its lost answers, and looking for what was sent
+  - `posting.py`: what both need: posting, telling GitHub's refusals from its lost answers, and looking for what was sent. Also changes a list of people, such as assignees
   - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server
@@ -774,7 +784,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `labels.js` is the picker of labels, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, and `new-issue.js` is that form's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
+- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `pickers.js` is the picker of labels and of people, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, and `new-issue.js` is that form's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs only Python and Git
 - `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands

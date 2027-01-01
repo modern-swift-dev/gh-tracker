@@ -38,7 +38,7 @@ query($owner: String!, $name: String!, $number: Int!) {
         author { __typename login }
         # GitHub allows no more of either on an issue.
         labels(first: 100) { nodes { name color } }
-        assignees(first: 10) { nodes { login } }
+        assignees(first: 10) { nodes { login name } }
         # The Markdown, to edit it.
         body
         # Rendered from Markdown and made safe by GitHub. Addresses of images in private repositories expire.

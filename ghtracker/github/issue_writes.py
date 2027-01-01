@@ -17,7 +17,7 @@ from ..model import StatusKey
 from .command import UNREADABLE, FetchError, Gh, unreadable
 from .issue import IssueDetails, IsPullRequest, read_issue, read_labels
 from .issues import IssueRead, putting, read_one
-from .posting import NotDone, Poster, Refused, Unanswered, find_said, look_for, newly_said, reading_after, same_words
+from .posting import Ignored, NotDone, PeopleList, PeopleUnchanged, Poster, Refused, Unanswered, change_people, find_said, look_for, newly_said, reading_after, same_words
 from .store import Store
 
 
@@ -98,8 +98,9 @@ class IssueWrites:
         self._acted: set[str] = set()  # The ids of those something was done to here: they're on the list once open.
         self._commented: set[str] = set()  # And of those you commented on here, which a search can take a while to say.
 
-    def create(self, repo: str, title: str, body: str, labels: Sequence[str]) -> int:
-        """Returns its number. Creates no label: raises NoSuchLabel."""
+    def create(self, repo: str, title: str, body: str, labels: Sequence[str], assignees: Sequence[str]) -> tuple[int, dict[str, NotDone]]:
+        """Returns its number, and why each of `assignees` that isn't assigned to it, as far as can be told, isn't.
+        Creates no label: raises NoSuchLabel."""
         names = _spelled(labels, self._labels_of(repo)) if labels else []
         before = {issue.id for issue in self._latest(repo)}
 
@@ -107,9 +108,13 @@ class IssueWrites:
             return issue.id not in before and same_words(issue.title, title) and same_words(issue.body, body)
 
         with self._opening(repo) as opened:
+            assigned: list[str] | None = None  # Those GitHub says it has, once it does.
             try:
-                answer = json.loads(Poster(self._gh).post(f"repos/{repo}/issues", {"title": title, "body": body, "labels": names}))
+                asked = {"title": title, "body": body, "labels": names} | ({"assignees": list(assignees)} if assignees else {})
+                answer = json.loads(Poster(self._gh).post(f"repos/{repo}/issues", asked))
                 id, number = str(answer["node_id"]), int(answer["number"])
+                if assignees:
+                    assigned = [one["login"] for one in answer["assignees"]]
             except (Unanswered, *UNREADABLE):
                 found_there = look_for(self._gh, lambda: next(filter(is_it, self._latest(repo)), None))
                 id, number = found_there.id, found_there.number
@@ -117,7 +122,7 @@ class IssueWrites:
             self._acted.add(id)
             with self._acting_on([id], False):
                 self._read_again(repo, number)
-        return number
+        return number, self._not_assigned(repo, number, assignees, assigned)
 
     def comment(self, repo: str, number: int, body: str) -> None:
         with self._writing(repo, number) as (github, issue):
@@ -201,20 +206,40 @@ class IssueWrites:
         if not_added or not_removed:
             raise LabelsUnchanged(not_added, not_removed)
 
+    def change_assignees(self, repo: str, number: int, add: Sequence[str], remove: Sequence[str]) -> None:
+        """Adds and removes those, by login, and leaves the others. Raises PeopleUnchanged."""
+        with self._writing(repo, number) as (github, issue):
+            unchanged = self._change_assignees(github, repo, number, add, remove)
+            if not unchanged or len(unchanged.not_added) < len(add) or len(unchanged.not_removed) < len(remove):
+                self._acted.add(issue.id)
+        if unchanged:
+            raise unchanged
+
     def assign_yourself(self, repo: str, number: int, assigned: bool) -> None:
         """Adds you to its assignees, or removes you. Raises NotAssigned."""
         viewer = self._details(repo, number).viewer
         with self._writing(repo, number) as (github, issue):
-            try:
-                answer = github.post(f"repos/{repo}/issues/{number}/assignees", {"assignees": [viewer]}, "POST" if assigned else "DELETE")
-                # GitHub ignores, without saying so, an assignment you may not make.
-                is_assigned = viewer in [one["login"] for one in json.loads(answer)["assignees"]]
-            except (Unanswered, *UNREADABLE):
-                look_for(self._gh, lambda: self._found_assigned(repo, number, viewer, assigned))
-            else:
-                if is_assigned != assigned:
+            if unchanged := self._change_assignees(github, repo, number, [viewer] if assigned else [], [] if assigned else [viewer]):
+                [why] = (unchanged.not_added | unchanged.not_removed).values()
+                if isinstance(why, Ignored):
                     raise NotAssigned(f"GitHub didn’t {'assign' if assigned else 'unassign'} you. You may not be allowed to in this repository.")
+                raise why
             self._acted.add(issue.id)
+
+    def _change_assignees(self, github: Poster, repo: str, number: int, add: Sequence[str], remove: Sequence[str]) -> PeopleUnchanged | None:
+        return change_people(self._gh, github, PeopleList.ASSIGNEES, repo, number, add, remove, lambda: self._assigned(repo, number))
+
+    def _not_assigned(self, repo: str, number: int, asked: Sequence[str], assigned: Sequence[str] | None) -> dict[str, NotDone]:
+        """Of those asked for a new issue. Without `assigned`, as the answer was lost, the issue is read."""
+        if not asked:
+            return {}
+        if assigned is None:
+            try:
+                assigned = self._assigned(repo, number)
+            except FetchError as error:
+                return dict.fromkeys(asked, Unanswered(str(error)))
+        known = {login.lower() for login in assigned}
+        return {login: Ignored() for login in asked if login.lower() not in known}
 
     def _original_id(self, original: IssueKey | None, duplicate_id: str) -> str:
         """Of the issue that the one with `duplicate_id` duplicates. Raises NotADuplicate."""
@@ -245,7 +270,7 @@ class IssueWrites:
 
     def _labels_of(self, repo: str) -> dict[str, str]:
         """The names of the repository's labels, as it writes them, by their lower case. Raises FetchError."""
-        return {label.name.lower(): label.name for label in read_labels(self._gh, repo)}
+        return {label.name.lower(): label.name for label in read_labels(self._gh, repo) or ()}
 
     def _add_labels(self, github: Poster, repo: str, number: int, names: list[str]) -> None:
         """All at once. GitHub would create one that the repository hasn't. Raises NotDone."""
@@ -300,10 +325,9 @@ class IssueWrites:
         on_it = {label.name.lower() for label in issue.labels}
         return issue if all((name.lower() in on_it) == there for name in names) else None
 
-    def _found_assigned(self, repo: str, number: int, login: str, assigned: bool) -> IssueDetails | None:
-        """The issue, when that person is assigned to it or, unless `assigned`, isn't. Raises FetchError."""
-        issue = self._details(repo, number)
-        return issue if (login in issue.assignees) == assigned else None
+    def _assigned(self, repo: str, number: int) -> list[str]:
+        """The logins of those assigned to it. Raises FetchError."""
+        return [person.login for person in self._details(repo, number).assignees]
 
     def _found_with_status(self, repo: str, number: int, status_id: str, original_id: str | None) -> IssueDetails | None:
         """The issue, when it has that status and, with `original_id`, is a duplicate of that one. Raises FetchError."""

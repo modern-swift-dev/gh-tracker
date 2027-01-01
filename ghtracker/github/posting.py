@@ -3,8 +3,11 @@ for when the answer is lost. Each write is done once it returns; otherwise it ra
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+import json
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 from ..model import Said, parse_said
@@ -33,6 +36,31 @@ class Unanswered(NotDone):
 
 class Unread(Unanswered):
     """And what it was asked about couldn't be read again since: the page doesn't show whether it was done."""
+
+
+class Ignored(NotDone):
+    """GitHub took the request and left things as they were, without saying why."""
+
+
+class PeopleList(Enum):
+    """A list of people that you change: those assigned to an issue or a pull request, and those asked to review one. Each
+    has its address under the repository's, what its body calls the logins, and what GitHub's answer calls the list."""
+
+    ASSIGNEES = "issues/{}/assignees", "assignees", "assignees"
+    REVIEWERS = "pulls/{}/requested_reviewers", "reviewers", "requested_reviewers"
+
+    def __init__(self, address: str, sent: str, answered: str) -> None:
+        self.address = address
+        self.sent = sent
+        self.answered = answered
+
+
+@dataclass
+class PeopleUnchanged(Exception):
+    """What was asked about these people isn't done, as far as can be told. The rest is."""
+
+    not_added: dict[str, NotDone]  # Why, by login.
+    not_removed: dict[str, NotDone]
 
 
 class Poster:
@@ -91,6 +119,38 @@ def look_for[T](gh: Gh, find: Callable[[], T | None]) -> T:
         except FetchError:
             pass
     raise Unanswered("It can't be found there.")
+
+
+def change_people(
+    gh: Gh, poster: Poster, which: PeopleList, repo: str, number: int, add: Sequence[str], remove: Sequence[str], read: Callable[[], Collection[str]]
+) -> PeopleUnchanged | None:
+    """Removes those, then adds those, by login, and leaves the others: replacing the whole list would undo what somebody
+    else does meanwhile. Removing first makes room where GitHub takes only so many. `read` gives the logins on the list
+    now, to look for what a lost answer was about. Returns what isn't done, if something isn't."""
+    address = f"repos/{repo}/{which.address.format(number)}"
+
+    def send(method: str, logins: Sequence[str], is_added: bool) -> dict[str, NotDone]:
+        def are_so(there: Collection[str]) -> list[str]:
+            """Those of `logins` that are as asked."""
+            known = {login.lower() for login in there}
+            return [login for login in logins if (login.lower() in known) is is_added]
+
+        if not logins:
+            return {}
+        try:
+            try:
+                answer = poster.post(address, {which.sent: list(logins)}, method)
+                done = are_so([one["login"] for one in json.loads(answer)[which.answered]])
+            except (Unanswered, *UNREADABLE):
+                look_for(gh, lambda: len(are_so(read())) == len(logins))
+                return {}
+        except NotDone as error:
+            return dict.fromkeys(logins, error)
+        return {login: Ignored() for login in logins if login not in done}  # It ignores, silently, what you may not do.
+
+    not_removed = send("DELETE", remove, False)
+    not_added = send("POST", add, True)
+    return PeopleUnchanged(not_added, not_removed) if not_added or not_removed else None
 
 
 def find_said(gh: Gh, about: str, fits: Callable[[Said], bool]) -> Said:

@@ -1,5 +1,5 @@
-"""What typing `#` or `@` in a box suggests: the issues, pull requests and people of its repository. Asked of GitHub as you
-type, and only the page keeps it."""
+"""What typing `#` or `@` in a box suggests: the issues, pull requests and people of its repository. And who a picker of
+assignees or reviewers offers. Asked of GitHub as you go, and only the page keeps it."""
 
 from __future__ import annotations
 
@@ -11,18 +11,21 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from ..model import PullRequestState, StateReason
+from ..model import Person, PullRequestState, StateReason, parse_person
 from .command import UNREADABLE, FetchError, Gh, Problem, joined, unreadable
 
 _NO_SUCH_NUMBER = "Could not resolve to an issue or pull request"
 _NUMBER = re.compile(r"[0-9]{1,9}")  # GitHub takes no number that is longer.
 _WORD = re.compile(r"\w+")
 _ACTIVE_FOR = timedelta(days=30)  # After opening, commenting, reviewing or committing.
+_ASKED_AT_ONCE = 10  # Logins GitHub heeds in one question about who can be assigned,
+_QUESTIONS = 10  # and how many of those queries/completions.graphql asks together.
 
 
 class CompletionKind(StrEnum):
     PEOPLE = "people"  # After `@`.
     REFERENCES = "references"  # After `#`.
+    ASSIGNABLE = "assignable"  # In a picker of assignees or reviewers.
 
 
 class ReferenceKind(StrEnum):
@@ -37,12 +40,6 @@ class ReferenceState(StrEnum):
     DRAFT = "draft"
     MERGED = "merged"
     CLOSED = "closed"  # A pull request that wasn't merged.
-
-
-@dataclass(frozen=True)
-class Person:
-    login: str
-    name: str  # Empty without one.
 
 
 @dataclass(frozen=True)
@@ -65,14 +62,35 @@ def read_people(gh: Gh, repo: str, number: int | None, text: str, now: datetime)
     """Without `text`, those of the conversation `number`, then those active in the repository lately, the last one first;
     else all who can be mentioned that `text` finds. Raises FetchError."""
     try:
-        return _mentionable(gh, repo, text) if text else _active(gh, repo, number, now - _ACTIVE_FOR)
+        return _found_people(gh, "Mentionable", "mentionableUsers", repo, text) if text else _active(gh, repo, number, now - _ACTIVE_FOR)
     except UNREADABLE as error:
         raise unreadable(error) from error
 
 
-def _mentionable(gh: Gh, repo: str, text: str) -> Completions[Person]:
-    users = _ask_repository(gh, "Mentionable", repo, "-f", f"q={text}")["mentionableUsers"]
-    return Completions(tuple(_person(node) for node in users["nodes"] if node), _is_all(users))
+def read_assignable(gh: Gh, repo: str, text: str, now: datetime) -> Completions[Person]:
+    """Without `text`, those active in the repository lately who can be assigned there, the last one first; else all who
+    can be assigned that `text` finds. Raises FetchError."""
+    try:
+        return _found_people(gh, "Assignable", "assignableUsers", repo, text) if text else _active_assignable(gh, repo, now - _ACTIVE_FOR)
+    except UNREADABLE as error:
+        raise unreadable(error) from error
+
+
+def _found_people(gh: Gh, operation: str, connection: str, repo: str, text: str) -> Completions[Person]:
+    users = _ask_repository(gh, operation, repo, "-f", f"q={text}")[connection]
+    return Completions(tuple(parse_person(node) for node in users["nodes"] if node), _is_all(users))
+
+
+def _active_assignable(gh: Gh, repo: str, since: datetime) -> Completions[Person]:
+    """The 100 active last, at most."""
+    active = _active(gh, repo, None, since).found[: _ASKED_AT_ONCE * _QUESTIONS]
+    if not active:
+        return Completions((), False)
+    logins = [person.login for person in active]
+    asked = [part for at in range(_QUESTIONS) for part in ("-f", f"l{at}={','.join(logins[at * _ASKED_AT_ONCE:(at + 1) * _ASKED_AT_ONCE])}")]
+    answers = _ask_repository(gh, "CanBeAssigned", repo, *asked).values()
+    assignable = {node["login"].lower() for answer in answers for node in answer["nodes"] if node}  # Anybody, for no login.
+    return Completions(tuple(person for person in active if person.login.lower() in assignable), False)
 
 
 def _active(gh: Gh, repo: str, number: int | None, since: datetime) -> Completions[Person]:
@@ -92,7 +110,7 @@ def _active(gh: Gh, repo: str, number: int | None, since: datetime) -> Completio
     dated = [(datetime.fromisoformat(when), who) for when, who in done if who]  # No longer on GitHub, or a bot.
     latest = sorted((one for one in dated if one[0] >= since), key=lambda one: one[0], reverse=True)
     conversation = (in_conversation.result()["issueOrPullRequest"] if in_conversation else None) or {"participants": {"nodes": ()}}
-    people = {node["login"]: _person(node) for node in (*conversation["participants"]["nodes"], *(who for _, who in latest))}
+    people = {node["login"]: parse_person(node) for node in (*conversation["participants"]["nodes"], *(who for _, who in latest))}
     return Completions(tuple(people.values()), False)  # Others can be mentioned too.
 
 
@@ -149,10 +167,6 @@ def _ask_repository(gh: Gh, operation: str, repo: str, *variables: str) -> dict[
 
 def _is_all(*connections: dict[str, Any]) -> bool:
     return not any(connection["pageInfo"]["hasNextPage"] for connection in connections)
-
-
-def _person(node: dict[str, Any]) -> Person:
-    return Person(node["login"], node["name"] or "")
 
 
 def _reference(node: dict[str, Any]) -> Reference:

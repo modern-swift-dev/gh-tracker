@@ -17,7 +17,7 @@ from .github.issue_writes import CloseReason
 from .issues import ClosingPull, IssueStatus, LinkedIssue, TriageLabel, named, work_badges
 from .model import Label, PullRequestState, StateReason, StatusKey
 from .render_conversation import EditParts, conversation, description, login
-from .render_list import OPEN_ISSUE_SHAPE, badge_tag, plural, run_badges, run_button, run_menu, time_tag
+from .render_list import OPEN_ISSUE_SHAPE, badge_tag, people_tags, pick_menu, plural, run_badges, run_button, run_menu, time_tag
 from .runs import Run
 from .triage import issue_path, review_path
 from .unreadable import Unreadable
@@ -82,7 +82,7 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
     if issue.older_comments:
         unread = f"{plural(issue.older_comments, 'older comment')} {'isn’t' if issue.older_comments == 1 else 'aren’t'} shown"
         older = f'<p class="none">{unread}: <a href="{escape(issue.url)}" target="_blank" rel="noopener">see them all on GitHub ↗</a></p>'
-    assignees = "".join(f'<span class="author">@{escape(assignee)}</span>' for assignee in issue.assignees)
+    assignees = people_tags(issue.assignees)
     links = "".join((
         _section("Parent", _issue_items((issue.parent,), issue) if issue.parent else "", 0, issue),
         _section("Sub-issues", _issue_items(issue.sub_issues.read, issue), issue.sub_issues.unread, issue),
@@ -100,15 +100,16 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
   </main>
   <aside class="about" aria-label="About the issue">
     <section><h2>Labels</h2>{f'<p class="tags">{"".join(map(_label, issue.labels))}</p>' if issue.labels else '<p class="none">No labels.</p>'}{_labels_button(issue)}{_refusal("labels")}</section>
-    <section><h2>Assignees</h2>{f'<p class="tags">{assignees}</p>' if assignees else '<p class="none">Nobody is assigned.</p>'}{_assign_button(issue)}{_refusal("assign")}</section>
+    <section class="assignees"><h2>Assignees</h2>{f'<p class="tags">{assignees}</p>' if assignees else '<p class="none">Nobody is assigned.</p>'}{_assign_buttons(issue)}{_refusal("assign")}{_refusal("assignees")}</section>
     {links}
   </aside>
 </div>
 {run_menu(Target.ISSUE, controls.actions, controls.agents, controls.default_agent)}
-{_label_picker(applies=True)}
+{pick_menu("label-menu", "Labels", "labels", applies=True)}
+{pick_menu("assignee-menu", "Assignees", "people", applies=True)}
 <div class="toast" id="toast" role="status" hidden></div>"""
     return _page(
-        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "labels.js", "attaching.js", "completing.js", "writing.js", "issue.js"),
+        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "pickers.js", "attaching.js", "completing.js", "writing.js", "issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(controls.token)}">', header_attrs=f' data-url="{escape(issue.url)}" data-ref="{escape(name)}"',
     )
 
@@ -267,23 +268,15 @@ def _labels_button(issue: IssueDetails) -> str:
     return '<p><button type="button" class="action labels-edit" popovertarget="label-menu">Edit labels</button></p>'
 
 
-def _label_picker(*, applies: bool) -> str:
-    """What labels.js fills with a repository's labels. With `applies`, your ticks are sent with a button; otherwise each
-    counts at once."""
-    button = '\n  <button type="button" class="label-apply" disabled>Apply</button>' if applies else ""
-    return f"""<div class="menu pick-menu labels-menu" id="label-menu" popover role="dialog" aria-label="Labels">
-  <input type="text" aria-label="Filter labels" placeholder="Filter labels" autocomplete="off" spellcheck="false" autofocus>
-  <p class="none" role="status"></p>
-  <div class="pick-list"></div>{button}
-</div>"""
-
-
-def _assign_button(issue: IssueDetails) -> str:
-    """Assigns it to you or unassigns you: nothing when GitHub doesn't let you."""
+def _assign_buttons(issue: IssueDetails) -> str:
+    """Assigns it to you or unassigns you, and opens the picker of assignees: nothing when GitHub doesn't let you."""
     if not issue.can_assign:
         return ""
-    mine = issue.viewer in issue.assignees
-    return f'<p><button type="button" class="button assign" data-assigned="{"false" if mine else "true"}">{"Unassign me" if mine else "Assign to me"}</button></p>'
+    mine = any(person.login == issue.viewer for person in issue.assignees)
+    return (
+        f'<p class="people-buttons"><button type="button" class="action assign" data-assigned="{"false" if mine else "true"}">{"Unassign me" if mine else "Assign to me"}</button>'
+        '<button type="button" class="action people-edit" popovertarget="assignee-menu">Edit assignees</button></p>'
+    )
 
 
 def render_new_issue_page(token: str, repositories: list[str], picked: str, written: NewIssue | None, drafts_problem: str) -> str:
@@ -293,25 +286,28 @@ def render_new_issue_page(token: str, repositories: list[str], picked: str, writ
     options = "".join(f'<option value="{escape(name)}"{" selected" if name == picked else ""}>{escape(name)}</option>' for name in repositories)
     # The labels to tick among those of the repository, once they are read.
     labels = written.labels if written else (TriageLabel.NEEDS_TRIAGE.value,)
+    assignees = written.assignees if written else ()
     title, body = (written.title, written.body) if written else ("", "")
     unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t created can’t be read, and nothing you write here is saved.</strong> Repair or delete the file, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
     none = "" if repositories else '<p class="none">No repository to choose yet: your issues haven’t been fetched, or you have none.</p>'
     # A line break right after the tag isn't part of the text, so that one that starts it is.
     content = f"""<main class="new-issue">{unreadable}
-<form id="new-issue" autocomplete="off" data-labels="{escape(json.dumps(labels))}">
+<form id="new-issue" autocomplete="off" data-labels="{escape(json.dumps(labels))}" data-assignees="{escape(json.dumps(assignees))}">
 <label class="field">Repository <select name="repository">{choose}{options}</select></label>{none}
 <label class="field">Title <input name="title" type="text" value="{escape(title)}"></label>
 <div class="field"><label for="description">Description</label> <textarea name="description" id="description" rows="12" placeholder="Describe the issue, in Markdown">\n{escape(body)}</textarea></div>
 <p class="saved" role="status"></p>
 <div class="field labels-field">Labels<div class="labels-row"><button type="button" class="action labels-edit" popovertarget="label-menu" disabled>Choose labels</button></div></div>
 <p class="none labels-status" role="status" hidden></p>
+<div class="field assignees-field">Assignees<div class="people-row"><button type="button" class="action people-edit" popovertarget="assignee-menu" disabled>Choose assignees</button></div></div>
 <div class="refusal" role="alert" hidden></div>
 <p class="buttons"><button type="button" class="button discard">Discard</button><button type="button" class="button primary create">Create issue</button></p>
 </form>
 </main>
-{_label_picker(applies=False)}"""
+{pick_menu("label-menu", "Labels", "labels", applies=False)}
+{pick_menu("assignee-menu", "Assignees", "people", applies=False)}"""
     return _page(
-        "New issue", '<div class="heading"><h1>New issue</h1></div>', content, scripts=("requests.js", "reading.js", "composing.js", "labels.js", "attaching.js", "completing.js", "writing.js", "new-issue.js"),
+        "New issue", '<div class="heading"><h1>New issue</h1></div>', content, scripts=("requests.js", "reading.js", "composing.js", "pickers.js", "attaching.js", "completing.js", "writing.js", "new-issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(token)}">',
     )
 

@@ -34,7 +34,7 @@ from .diff import ReviewError
 from .drafts import DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, edit_from, new_issue_from, span_from, wording_json
 from .github.checks import Checks
 from .github.command import FetchError, Gh
-from .github.completions import CompletionKind, Completions, Person, Reference, read_people, read_references
+from .github.completions import CompletionKind, Completions, Reference, read_assignable, read_people, read_references
 from .github.details import Details
 from .github.issue import IsPullRequest, read_issue, read_labels
 from .github.issue_writes import CloseReason, IssueWrites
@@ -52,7 +52,7 @@ from .issue_app import Issues, NotClosed, NotReplaced
 from .issues import FetchedIssues, IssueKey, TriagedIssue, TriageLabel, parse_issue, triage_issues, within_period, without_headers
 from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
-from .model import MergeMethod, Side, Span, Verdict
+from .model import MergeMethod, Person, Side, Span, Verdict
 from .notifier import Notifier
 from .render import render_page
 from .render_conversation import github_html
@@ -92,7 +92,7 @@ _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "writing.js": "text/javascript", "completing.js": "text/javascript", "attaching.js": "text/javascript", "labels.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "writing.js": "text/javascript", "completing.js": "text/javascript", "attaching.js": "text/javascript", "pickers.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -412,15 +412,17 @@ def _has_new_issue(app: App) -> bool:
         return False
 
 
-def _triage_labels(gh: Gh, repo: str) -> list[dict[str, str]]:
+def _triage_labels(gh: Gh, repo: str) -> dict[str, Any]:
     """For the list's bar. Raises FetchError."""
-    own = {label.name.lower(): label.name for label in read_labels(gh, repo)}
-    return [{"value": label.value, "name": own[label.value]} for label in TriageLabel if label.value in own]
+    own = {label.name.lower(): label.name for label in read_labels(gh, repo) or ()}
+    return {"labels": [{"value": label.value, "name": own[label.value]} for label in TriageLabel if label.value in own]}
 
 
-def _labels(gh: Gh, repo: str) -> list[dict[str, str]]:
-    """All of them, for the picker. Raises FetchError."""
-    return [{"name": label.name, "color": label.color, "description": label.description} for label in read_labels(gh, repo)]
+def _labels(gh: Gh, repo: str) -> dict[str, Any]:
+    """All of them, for the picker, and whether you may label issues there, which is also when the form of a new issue
+    offers assignees. Raises FetchError."""
+    labels = read_labels(gh, repo)
+    return {"labels": [{"name": label.name, "color": label.color, "description": label.description} for label in labels or ()], "mayLabel": labels is not None}
 
 
 @dataclass(frozen=True)
@@ -455,6 +457,8 @@ def _completions(gh: Gh, asked: _Asked) -> Completions[Person] | Completions[Ref
             return read_people(gh, asked.repo, asked.number, asked.text, datetime.now(UTC))
         case CompletionKind.REFERENCES:
             return read_references(gh, asked.repo, asked.text)
+        case CompletionKind.ASSIGNABLE:
+            return read_assignable(gh, asked.repo, asked.text, datetime.now(UTC))
 
 
 def _offered_repositories(store: Store, viewer: str, kept: str) -> list[str]:
@@ -487,10 +491,10 @@ def _edit(value: str, about: Edited) -> Edit | None:
 
 
 def _names(value: object) -> tuple[str, ...]:
-    """Those of labels, as a page sends them. Raises TypeError or ValueError when they aren't."""
+    """The names of labels, or logins, as a page sends them. Raises TypeError or ValueError when they aren't."""
     if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
         raise TypeError(value)
-    if "" in value:  # No label is called that, and the address to remove it is the one that removes them all.
+    if "" in value:  # Nothing is called that, and the address to remove such a label is the one that removes them all.
         raise ValueError(value)
     return tuple(value)
 
@@ -720,7 +724,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             picked = next((name for name in repositories if name.lower() == picked.lower()), "")
             self._page_of_github(HTTPStatus.OK, render_new_issue_page(app.token, repositories, picked, written, drafts_problem))
 
-        def _labels_of(self, repo: str, read: Callable[[Gh, str], list[dict[str, str]]]) -> None:
+        def _labels_of(self, repo: str, read: Callable[[Gh, str], dict[str, Any]]) -> None:
             """Those you can put on issues of a repository, as `read` gives them."""
             # Each time asks GitHub: only for gh-tracker's own pages.
             if self._from_another_site():
@@ -729,11 +733,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
             else:
                 try:
-                    labels = read(app.store.gh, repo)
+                    answer = read(app.store.gh, repo)
                 except FetchError as error:
                     self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
                 else:
-                    self._json(HTTPStatus.OK, {"labels": labels})
+                    self._json(HTTPStatus.OK, answer)
 
         def _completions(self, asked: _Asked | None) -> None:
             # Each time asks GitHub: only for gh-tracker's own pages.
@@ -919,6 +923,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._change, partial(app.issues.change_labels, key, _names(request["add"]), _names(request["remove"])))
                 case "assign":
                     return partial(self._change, partial(app.issues.assign_yourself, key, request["assigned"] is True))
+                case "assignees":
+                    return partial(self._change, partial(app.issues.change_assignees, key, _names(request["add"]), _names(request["remove"])))
                 case _:
                     return partial(self._json, HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
@@ -1010,11 +1016,11 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._change(partial(app.issues.save_new_issue, issue, was))
                     return
                 try:
-                    created = app.issues.create(issue, was, labels)
+                    created, problem = app.issues.create(issue, was, labels)
                 except NotSent as error:
                     self._json(HTTPStatus.CONFLICT, {"error": error.reason})
                 else:
-                    self._json(HTTPStatus.OK, {"address": issue_path(created.repo, created.number)})
+                    self._json(HTTPStatus.OK, {"address": issue_path(created.repo, created.number)} | ({"problem": problem} if problem else {}))
             except Unreadable as error:
                 self._json(HTTPStatus.CONFLICT, {"error": str(error)})
 

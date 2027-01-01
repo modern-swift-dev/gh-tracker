@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 from .config import Action, Target
 from .drafts import DraftKind, ItemDrafts
-from .model import Label
+from .model import Label, Person
 from .runs import Run
 from .tips import Tip
 from .triage import Badge, FollowWindow, Merge, PendingComment, Tone, View, issue_path, review_path
@@ -243,6 +243,24 @@ def run_menu(target: Target, actions: tuple[Action, ...], agents: tuple[str, ...
   {items}
   <div class="menu-new"><button type="button" id="new-action">New action…</button></div>
 </div>"""
+
+
+def pick_menu(id: str, name: str, noun: str, *, applies: bool) -> str:
+    """The picker that pickers.js fills, opened by the buttons that name its `id`. With `applies`, your ticks are sent with
+    a button; otherwise each counts at once."""
+    button = '\n  <button type="button" class="pick-apply" disabled>Apply</button>' if applies else ""
+    return f"""<div class="menu pick-menu choose-menu" id="{id}" popover role="dialog" aria-label="{name}">
+  <input type="text" aria-label="Filter {noun}" placeholder="Filter {noun}" autocomplete="off" spellcheck="false" maxlength="100" autofocus>
+  <p class="none" role="status"></p>
+  <div class="pick-list"></div>{button}
+</div>"""
+
+
+def people_tags(people: Sequence[Person], others: Sequence[str] = ()) -> str:
+    """Each as @login. pickers.js ticks those with a `data-login`; `others` are teams and bots, which it doesn't offer."""
+    tags = [f'<span class="author" data-login="{escape(person.login)}" data-name="{escape(person.name)}">@{escape(person.login)}</span>' for person in people]
+    tags += [f'<span class="author">@{escape(other)}</span>' for other in others]
+    return "".join(tags)
 
 
 def run_button(number: int) -> str:

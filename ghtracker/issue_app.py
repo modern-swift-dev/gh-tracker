@@ -1,5 +1,5 @@
 """Answers the requests of an issue's page that change something: what you write, closing and reopening it, its labels,
-and assigning it to you. Those of the list's bar that labels several. And those of the form for a new issue."""
+and who it is assigned to. Those of the list's bar that labels several. And those of the form for a new issue."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from functools import partial
 from .drafts import GENERAL_COMMENT, DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, Wording
 from .github.command import FetchError
 from .github.issue_writes import CantEdit, ChangedThere, CloseReason, IssueWrites, LabelsUnchanged, NoSuchLabel, NoSuchStatus, NotADuplicate, NotAssigned
-from .github.posting import NotDone, Refused, Unread
+from .github.posting import NotDone, PeopleList, PeopleUnchanged, Refused, Unread
 from .issues import IssueKey, TriageLabel
-from .sending import OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent
+from .sending import OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_done, not_sent, people_unchanged
 from .unreadable import Unreadable
 
 _UNREAD = "GitHub didn’t answer, and the issue couldn’t be read again. Look there before you try again."
@@ -54,9 +54,9 @@ class Issues:
         if not self._drafts.save_new_issue(issue, was):
             raise NotSent(OTHER_TAB)
 
-    def create(self, issue: NewIssue | None, was: Collection[NewIssue | None], labels: Sequence[str]) -> IssueKey:
-        """Creates it with those labels, saved in the place of one of `was`, and forgets it once it is created. Raises
-        NotSent, and keeps it."""
+    def create(self, issue: NewIssue | None, was: Collection[NewIssue | None], labels: Sequence[str]) -> tuple[IssueKey, str]:
+        """Creates it with those labels and its assignees, saved in the place of one of `was`, and forgets it once it is
+        created. Returns it, and who isn't assigned to it and why, empty when all are. Raises NotSent, and keeps it."""
         with self._sending.once_at_a_time(_NEW_ISSUE, _NEW_ISSUE):
             self.save_new_issue(issue, was)
             if issue is None or not issue.title.strip():
@@ -64,7 +64,7 @@ class Issues:
             if not issue.repo:
                 raise NotSent("Choose a repository.")
             try:
-                number = self._writes.create(issue.repo, issue.title, issue.body, labels)
+                number, unassigned = self._writes.create(issue.repo, issue.title, issue.body, labels, issue.assignees)
             except NoSuchLabel as error:
                 raise NotSent(str(error)) from error
             except FetchError as error:
@@ -73,7 +73,8 @@ class Issues:
                 raise not_sent(error, _NOT_CREATED) from error
             with suppress(Unreadable):  # It was created: only what is saved got damaged meanwhile, and the page says so.
                 self._drafts.save_new_issue(None, (issue,))
-            return IssueKey(issue.repo, number)
+            problem = people_unchanged(PeopleList.ASSIGNEES, PeopleUnchanged(unassigned, {}))
+            return IssueKey(issue.repo, number), problem
 
     def drafts(self, key: IssueKey) -> ItemDrafts:
         """What you wrote there and haven't sent. Raises Unreadable, as does everything here that saves or sends what you
@@ -163,7 +164,7 @@ class Issues:
             except NoSuchLabel as error:
                 raise NotSent(str(error)) from error
             except LabelsUnchanged as error:
-                raise NotSent(" ".join([f"{label.value} was added.", *_not_done(error.not_removed, "remove", "removing")])) from error
+                raise NotSent(" ".join([f"{label.value} was added.", *not_done(error.not_removed, "remove", "removing")])) from error
 
     def change_labels(self, key: IssueKey, add: Sequence[str], remove: Sequence[str]) -> None:
         """Adds and removes those. Raises NotSent."""
@@ -173,7 +174,15 @@ class Issues:
             except NoSuchLabel as error:
                 raise NotSent(str(error)) from error
             except LabelsUnchanged as error:
-                raise NotSent(" ".join([*_not_done(error.not_added, "add", "adding"), *_not_done(error.not_removed, "remove", "removing")])) from error
+                raise NotSent(" ".join([*not_done(error.not_added, "add", "adding"), *not_done(error.not_removed, "remove", "removing")])) from error
+
+    def change_assignees(self, key: IssueKey, add: Sequence[str], remove: Sequence[str]) -> None:
+        """Adds and removes those, by login. Raises NotSent."""
+        with self._sending.once_at_a_time(key.url, _ASSIGNMENT):
+            try:
+                self._change(partial(self._writes.change_assignees, key.repo, key.number, add, remove))
+            except PeopleUnchanged as error:
+                raise NotSent(people_unchanged(PeopleList.ASSIGNEES, error)) from error
 
     def assign_yourself(self, key: IssueKey, assigned: bool) -> None:
         """Assigns it to you, or unassigns you. Raises NotSent."""
@@ -201,18 +210,3 @@ class Issues:
             raise NotSent(_UNREACHED.format(error)) from error
         except NotDone as error:
             raise not_sent(error, _UNREAD if isinstance(error, Unread) else UNANSWERED) from error
-
-
-def _not_done(failed: dict[str, NotDone], verb: str, doing: str) -> list[str]:
-    """What GitHub refused to do to those labels, those with the same reason together, then those it didn't answer about."""
-    refused: dict[str, list[str]] = {}  # Their names, by reason.
-    unanswered = []
-    for name, why in failed.items():
-        if isinstance(why, Refused):
-            refused.setdefault(str(why), []).append(name)
-        else:
-            unanswered.append(name)
-    said = [f"GitHub refused to {verb} {' and '.join(names)}: {why}" for why, names in refused.items()]
-    if unanswered:
-        said.append(f"GitHub didn’t answer about {doing} {' and '.join(unanswered)}: look there before you try again.")
-    return said

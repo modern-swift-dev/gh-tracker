@@ -1355,7 +1355,7 @@ class LabelListTests(IssueCase):
             {"name": "area: sync", "color": "bfd4f2", "description": ""},
             {"name": "Bug", "color": "d73a4a", "description": "Something isn't working"},
             {"name": "needs-info", "color": "0e8a16", "description": ""},
-        ]}))
+        ], "mayLabel": True}))
 
     def test_all_of_them_however_many(self) -> None:
         self.github.repositories["acme/app"] = "ADMIN"
@@ -1367,7 +1367,12 @@ class LabelListTests(IssueCase):
 
     def test_none_when_you_may_not_label_issues_there(self) -> None:
         self.github.repositories["acme/app"] = "READ"
-        self.assertEqual(self.labels(), (200, {"labels": []}))
+        self.assertEqual(self.labels(), (200, {"labels": [], "mayLabel": False}))
+
+    def test_you_may_also_where_there_are_none(self) -> None:
+        self.github.repository_labels["acme/app"] = []
+        self.github.repositories["acme/app"] = "TRIAGE"
+        self.assertEqual(self.labels(), (200, {"labels": [], "mayLabel": True}))
 
     def test_why_when_they_cannot_be_read(self) -> None:
         status, answer = self.labels("acme/gone")
@@ -1617,6 +1622,67 @@ class ChangeLabelsTests(TriageCase):
             with self.subTest(request=request):
                 self.assertEqual(self.act("labels", 7, **request), (400, {"error": "Malformed request"}))
         self.assertEqual(self.sent(), [])
+
+
+class ChangeAssigneesTests(TriageCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for node in (self.github.find_issue("acme/app", 7), self.github.issue_pages[("acme/app", 7)]):
+            assert node is not None
+            node |= assigned("alice", "bob")
+        self.refresh()
+
+    def assignees(self) -> list[str]:
+        return [assignee["login"] for assignee in self.github.issue_pages[("acme/app", 7)]["assignees"]["nodes"]]
+
+    def change(self, add: Sequence[str] = (), remove: Sequence[str] = ()) -> tuple[int, dict[str, Any]]:
+        return self.act("assignees", add=list(add), remove=list(remove))
+
+    def test_only_those_changed_are_sent_those_removed_first(self) -> None:
+        self.github._assign("meanwhile", "acme/app", 7, "POST", ["dave"])  # Somebody else does.
+        self.github.sent.clear()
+        self.assertEqual(self.change(["carol", ME], ["alice"]), (200, {}))
+        self.assertEqual(self.assignees(), ["bob", "dave", "carol", ME])
+        self.assertEqual([(sent["method"], sent["assignees"]) for sent in self.github.sent], [("DELETE", ["alice"]), ("POST", ["carol", ME])])
+        self.assertEqual(self.sections(), {"Ready for you": ["acme/app#7"]})
+
+    def test_the_page_shows_them_with_their_names_for_the_picker(self) -> None:
+        self.github.issue_pages[("acme/app", 7)] |= {"assignees": {"nodes": [{"login": "alice", "name": "Alice <Example>"}]}}
+        page = self.get("/issue/acme/app/7")[1]
+        self.assertIn('<span class="author" data-login="alice" data-name="Alice &lt;Example&gt;">@alice</span>', page)
+        self.assertIn('popovertarget="assignee-menu">Edit assignees</button>', page)
+
+    def test_those_github_ignores_are_said_and_the_rest_is_done(self) -> None:
+        self.github.unassignable = {"dave", "erin", "alice"}
+        self.assertEqual(self.change(["carol", "dave", "erin"], ["alice", "bob"]), (409, {"error": (
+            "GitHub didn’t assign @dave and @erin. You or they may not be allowed to in this repository. "
+            "GitHub didn’t unassign @alice. You or they may not be allowed to in this repository.")}))
+        self.assertEqual(self.assignees(), ["alice", "carol"])
+
+    def test_a_refusal_says_why_and_whom(self) -> None:
+        self.github.refusal = "Forbidden"
+        self.assertEqual(self.change(["carol"], ["bob"]), (409, {"error": "GitHub refused to assign @carol: Forbidden GitHub refused to unassign @bob: Forbidden"}))
+        self.assertEqual(self.assignees(), ["alice", "bob"])
+
+    def test_a_lost_answer_counts_as_done_when_the_issue_has_it(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"assignees"}
+        self.assertEqual(self.change(["carol"], ["bob"]), (200, {}))
+        self.assertEqual(self.assignees(), ["alice", "carol"])
+
+    def test_one_that_did_not_arrive_is_not_called_done(self) -> None:
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"assignees"}, False
+        self.assertEqual(self.change(["carol"]), (409, {"error": "GitHub didn’t answer about assigning @carol: look there before you try again."}))
+
+    def test_nothing_changed_sends_nothing(self) -> None:
+        self.assertEqual(self.change(), (200, {}))
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_malformed_request(self) -> None:
+        requests: tuple[dict[str, Any], ...] = ({"add": "carol", "remove": []}, {"add": [""], "remove": []}, {"add": []})
+        for request in requests:
+            with self.subTest(request=request):
+                self.assertEqual(self.act("assignees", 7, **request), (400, {"error": "Malformed request"}))
+        self.assertEqual(self.github.sent, [])
 
 
 class AssignTests(TriageCase):
@@ -2385,9 +2451,9 @@ class SnoozedStatusTests(SetStatusCase, SnoozeCase):
         self.assertEqual((self.section_of(7), self.notified), ("Snoozed", []))
 
 
-def written(repository: str = "acme/app", title: str = "It breaks", description: str = "When I click.", labels: Sequence[str] = ()) -> str:
+def written(repository: str = "acme/app", title: str = "It breaks", description: str = "When I click.", labels: Sequence[str] = (), assignees: Sequence[str] = ()) -> str:
     """A new issue, as its form saves it."""
-    return json.dumps({"repository": repository, "title": title, "description": description, "labels": list(labels)})
+    return json.dumps({"repository": repository, "title": title, "description": description, "labels": list(labels), "assignees": list(assignees)})
 
 
 class NewIssueCase(IssueCase):
@@ -2451,7 +2517,7 @@ class NewIssueFormTests(NewIssueCase):
             self.filled("?repo=acme%2Fapp"),
             (["acme/app", "acme/empty", "*other/tool"], 'A "quoted" <title>', "\nLines & more", ["delayed", 'a <b> "c"']),
         )
-        self.assertEqual(json.loads(self.draft.read_text()), {"repository": "other/tool", "title": 'A "quoted" <title>', "description": "\nLines & more", "labels": ["delayed", 'a <b> "c"']})
+        self.assertEqual(json.loads(self.draft.read_text()), {"repository": "other/tool", "title": 'A "quoted" <title>', "description": "\nLines & more", "labels": ["delayed", 'a <b> "c"'], "assignees": []})
         self.assertIn(">Continue your new issue</a>", self.get("/?view=issues")[1])
 
     def test_no_label_picked_stays_so(self) -> None:
@@ -2509,6 +2575,55 @@ class NewIssueFormTests(NewIssueCase):
         self.assertEqual(self.post("/new-issue/create", {"body": written(), "was": [""], "labels": "bug"})[0], 400)
         self.assertEqual(self.fetch("POST", "/new-issue/create", body={"body": written(), "was": [""], "labels": []})[0], 403)
         self.assertEqual(self.github.sent, [])
+
+
+class NewIssueAssigneeTests(NewIssueCase):
+    def kept(self, query: str = "") -> list[str]:
+        """The assignees the form wants."""
+        return json.loads(unescape(re.findall(r'<form id="new-issue"[^>]*data-assignees="([^"]*)"', self.form(query))[0]))  # type: ignore[no-any-return]
+
+    def assignees(self, number: int = 2) -> list[str]:
+        return [one["login"] for one in self.github.issue_pages[("acme/app", number)]["assignees"]["nodes"]]
+
+    def test_they_are_kept_with_what_you_wrote(self) -> None:
+        self.assertEqual(self.save(written(assignees=["alice", "bob"])), (200, {}))
+        self.assertEqual(json.loads(self.draft.read_text())["assignees"], ["alice", "bob"])
+        self.serve()
+        self.assertEqual(self.kept(), ["alice", "bob"])
+
+    def test_one_saved_before_they_could_be_picked_still_loads(self) -> None:
+        self.draft.parent.mkdir(parents=True, exist_ok=True)
+        self.draft.write_text(json.dumps({"repository": "acme/app", "title": "Old", "description": "", "labels": []}))
+        self.assertEqual((self.kept(), self.filled()[1]), ([], "Old"))
+        self.assertEqual(self.create(written(assignees=["alice"]), was=json.dumps({"repository": "acme/app", "title": "Old", "description": "", "labels": []}))[0], 200)
+
+    def test_it_is_created_with_them(self) -> None:
+        self.assertEqual(self.create(written(assignees=["alice", "bob"])), (200, {"address": "/issue/acme/app/2"}))
+        self.assertEqual(self.github.sent[0]["assignees"], ["alice", "bob"])
+        self.assertEqual(self.assignees(), ["alice", "bob"])
+
+    def test_those_github_did_not_assign_are_said(self) -> None:
+        self.github.unassignable = {"bob"}
+        self.assertEqual(self.create(written(assignees=["alice", "bob"])), (200, {
+            "address": "/issue/acme/app/2", "problem": "GitHub didn’t assign @bob. You or they may not be allowed to in this repository.",
+        }))
+        self.assertFalse(self.draft.exists())
+
+    def test_after_a_lost_answer_they_are_read_from_the_issue(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"issues"}
+        self.github.unassignable = {"bob"}
+        status, answer = self.create(written(assignees=["alice", "bob"]))
+        self.assertEqual((status, answer["problem"]), (200, "GitHub didn’t assign @bob. You or they may not be allowed to in this repository."))
+
+    def test_and_said_to_be_unknown_when_it_cannot_be_read(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"issues"}
+        self.github.on_write = lambda: setattr(self.github, "unreadable", "issue.graphql")
+        status, answer = self.create(written(assignees=["alice"]))
+        self.assertEqual((status, answer["problem"]), (200, "GitHub didn’t answer about assigning @alice: look there before you try again."))
+
+    def test_assignees_that_are_not_names_are_malformed(self) -> None:
+        self.assertEqual(self.save(json.dumps({"repository": "acme/app", "title": "T", "description": "", "labels": [], "assignees": "alice"})), (400, {"error": "Malformed request"}))
+        self.assertEqual(self.save(json.dumps({"repository": "acme/app", "title": "T", "description": "", "labels": [], "assignees": [1]})), (400, {"error": "Malformed request"}))
 
 
 class CreateIssueTests(NewIssueCase):

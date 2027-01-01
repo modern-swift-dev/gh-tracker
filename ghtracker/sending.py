@@ -7,12 +7,17 @@ from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 
-from .github.posting import NotDone, Refused
+from .github.posting import Ignored, NotDone, PeopleList, PeopleUnchanged, Refused
 from .unreadable import Unreadable
 
 OTHER_TAB = "You changed or sent this text in another tab. Copy what you need from here, then reload the page."
 UNANSWERED = "GitHub didn’t answer. What you see now is what it has: try again if that isn’t what you asked for."
 NOT_FOUND = "GitHub didn’t answer, and {} can’t be found there. It may still show: look there before you send it again."
+# What is done to those added to each list of people, and to those removed from it: the verb, and its -ing.
+_PEOPLE_VERBS: dict[PeopleList, tuple[tuple[str, str], tuple[str, str]]] = {
+    PeopleList.ASSIGNEES: (("assign", "assigning"), ("unassign", "unassigning")),
+    PeopleList.REVIEWERS: (("ask", "asking"), ("remove the request to", "removing the request to")),
+}
 
 # Saves a text in the place of one of the others, as Drafts.save_text does: an empty one is deleted. Returns whether it
 # is there now.
@@ -70,3 +75,31 @@ class Sending:
 def not_sent(error: NotDone, unanswered: str) -> NotSent:
     """What the page says: GitHub's reason when it refused, or `unanswered`."""
     return NotSent(f"GitHub refused it: {error}" if isinstance(error, Refused) else unanswered)
+
+
+def not_done(failed: dict[str, NotDone], verb: str, doing: str) -> list[str]:
+    """What GitHub refused to do to those, those with the same reason together, then those it ignored, and those it didn't
+    answer about."""
+    refused: dict[str, list[str]] = {}  # Their names, by reason.
+    ignored, unanswered = [], []
+    for name, why in failed.items():
+        if isinstance(why, Refused):
+            refused.setdefault(str(why), []).append(name)
+        elif isinstance(why, Ignored):
+            ignored.append(name)
+        else:
+            unanswered.append(name)
+    said = [f"GitHub refused to {verb} {' and '.join(names)}: {why}" for why, names in refused.items()]
+    if ignored:
+        said.append(f"GitHub didn’t {verb} {' and '.join(ignored)}. You or they may not be allowed to in this repository.")
+    if unanswered:
+        said.append(f"GitHub didn’t answer about {doing} {' and '.join(unanswered)}: look there before you try again.")
+    return said
+
+
+def people_unchanged(which: PeopleList, error: PeopleUnchanged) -> str:
+    return " ".join(
+        sentence
+        for failed, (verb, doing) in zip((error.not_added, error.not_removed), _PEOPLE_VERBS[which])
+        for sentence in not_done({f"@{login}": why for login, why in failed.items()}, verb, doing)
+    )

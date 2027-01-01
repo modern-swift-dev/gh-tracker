@@ -120,6 +120,7 @@ class NewIssue:
     title: str
     body: str
     labels: tuple[str, ...]  # Their names. Those of another repository are kept, in case you go back to it.
+    assignees: tuple[str, ...] = ()  # Their logins, of that repository.
 
 
 def new_issue_from(content: object) -> NewIssue | None:
@@ -130,10 +131,11 @@ def new_issue_from(content: object) -> NewIssue | None:
         labels = content["labels"]
     else:  # One saved when you could pick a single label.
         labels = [] if content["label"] is None else [content["label"]]
-    if not isinstance(labels, list):
-        raise TypeError(labels)
+    assignees = content.get("assignees", [])  # None saved before they could be picked.
+    if not isinstance(labels, list) or not isinstance(assignees, list):
+        raise TypeError(content)
     repo, title, body = (_text(content[name]) for name in ("repository", "title", "description"))
-    return NewIssue(repo, title, body, tuple(map(_text, labels))) if title.strip() or body.strip() else None
+    return NewIssue(repo, title, body, tuple(map(_text, labels)), tuple(map(_text, assignees))) if title.strip() or body.strip() else None
 
 
 class Drafts:
@@ -196,7 +198,7 @@ class Drafts:
             if issue is None:
                 self._new_issue_path.unlink(missing_ok=True)
             else:
-                _write_json(self._new_issue_path, {"repository": issue.repo, "title": issue.title, "description": issue.body, "labels": issue.labels})
+                _write_json(self._new_issue_path, {"repository": issue.repo, "title": issue.title, "description": issue.body, "labels": issue.labels, "assignees": issue.assignees})
             if (saved is None) != (issue is None):
                 self.on_changed()
             return True

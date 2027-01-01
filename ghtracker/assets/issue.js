@@ -170,7 +170,7 @@
   runs.setUp({ buttons: document.querySelectorAll("#header .run"), ask: server.change, started: () => setTimeout(show, 6000, "#runs") });
 
   // All that changes the issue on GitHub. While one of them is sent, none can be used.
-  const controls = () => [...document.querySelectorAll("#header .status-button, .about .labels-edit, .about .assign, #answer [type=submit]")];
+  const controls = () => [...document.querySelectorAll("#header .status-button, .about .labels-edit, .about .assign, .about .people-edit, #answer [type=submit]")];
   const showIssue = () => show("#header .heading", "#thread", ".about", "#answer .buttons");
 
   // Its status, labels and who is assigned. What holds them is replaced once they changed, so they are listened to from
@@ -266,6 +266,24 @@
       if (document.activeElement === document.body) document.querySelector(".about .labels-edit")?.focus();
     },
   });
+
+  peoplePicker("assignee-menu", {
+    repo: () => repo,
+    ticked: () => [...document.querySelectorAll(".about .assignees [data-login]")].map(({ dataset }) => ({ ...dataset })),
+    most: 10,
+    apply: async (changes) => {
+      await change(document.querySelector(".about .people-edit"), "assignees", changes, "Applying…");
+      if (document.activeElement === document.body) document.querySelector(".about .people-edit")?.focus();
+    },
+  });
+  // Who the form for a new issue asked to assign, and GitHub didn't.
+  const unassigned = JSON.parse(reading.recall(sessionStorage, "ght-unassigned"));
+  if (unassigned?.address === location.pathname) {
+    reading.remember(sessionStorage, "ght-unassigned", null);
+    const refusal = document.querySelector('.refusal[data-of="assignees"]');
+    refusal.textContent = unassigned.problem;
+    refusal.hidden = false;
+  }
 
   for (const form of document.querySelectorAll(".edit-form")) setUpEdit(form);
   document.addEventListener("click", ({ target }) => {

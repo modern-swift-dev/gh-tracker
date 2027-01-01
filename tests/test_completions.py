@@ -95,6 +95,43 @@ class PeopleTests(CompletionsCase):
         self.assertFalse(self.found("people", "user0")[1])
 
 
+class AssignableTests(CompletionsCase):
+    ALICE, BOB, CAROL = person("alice", "Alice Example"), person("bob"), person("carol", "Carol Sample")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.assignable["acme/app"] = [self.ALICE, self.CAROL, person("erin", "Erin Away")]
+
+    def test_those_active_lately_who_can_be_assigned_come_latest_first(self) -> None:
+        self.github.active_issues["acme/app"] = [opened(self.ALICE, 9, [said(self.BOB, 2), said(self.CAROL, 5)])]
+        self.assertEqual(self.found("assignable"), ([{"login": "carol", "name": "Carol Sample"}, {"login": "alice", "name": "Alice Example"}], False))
+        self.assertEqual(self.asked()[-1], "CanBeAssigned")
+        asked = self.github.completion_asks[-1]
+        self.assertEqual([asked[f"l{at}"] for at in range(10)], ["bob,carol,alice", *[""] * 9])  # An empty one finds anybody: only those asked count.
+
+    def test_ten_logins_are_asked_about_at_a_time_and_the_100_active_last_at_most(self) -> None:
+        people = [person(f"user{number:03}") for number in range(120)]
+        self.github.active_issues["acme/app"] = [opened(who, 1 + number / 100) for number, who in enumerate(people)]
+        self.github.assignable["acme/app"] = people
+        found, _ = self.found("assignable")
+        self.assertEqual([one["login"] for one in found], [f"user{number:03}" for number in range(100)])
+        asked = self.github.completion_asks[-1]
+        self.assertEqual([len(asked[f"l{at}"].split(",")) for at in range(10)], [10] * 10)
+        self.assertEqual(self.asked().count("CanBeAssigned"), 1)
+
+    def test_nobody_is_asked_about_when_nobody_was_active(self) -> None:
+        self.assertEqual(self.found("assignable"), ([], False))
+        self.assertNotIn("CanBeAssigned", self.asked())
+
+    def test_text_finds_all_who_can_be_assigned_by_login_and_name(self) -> None:
+        self.assertEqual(self.found("assignable", "away"), ([{"login": "erin", "name": "Erin Away"}], True))
+        self.assertEqual(self.github.completion_asks, [{"operationName": "Assignable", "owner": "acme", "name": "app", "q": "away"}])
+
+    def test_it_says_why_when_github_cannot_be_asked(self) -> None:
+        self.github.failing_completions = "Bad Gateway (HTTP 502)"
+        self.assertEqual(self.ask("assignable"), (502, {"error": "gh: Bad Gateway (HTTP 502)"}))
+
+
 class ReferenceTests(CompletionsCase):
     def setUp(self) -> None:
         super().setUp()

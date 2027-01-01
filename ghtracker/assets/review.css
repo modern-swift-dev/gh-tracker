@@ -99,6 +99,8 @@
 .details p { margin: 0 0 8px; }
 .details h2 a { color: var(--info); }
 .details .rerunning { margin: 8px 0 0; }
+.details .tags { display: flex; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; }
+.details .people-edit:disabled { cursor: progress; }
 .markdown { overflow-wrap: anywhere; }
 .markdown a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }
 .markdown img, .markdown video { max-width: 100%; height: auto; }
@@ -417,7 +419,8 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .lost-edit { overflow-wrap: anywhere; }
 .columns-issue .tags { display: flex; flex-wrap: wrap; gap: 6px 10px; }
 .about .label { overflow-wrap: anywhere; }
-.about .labels-edit:disabled { cursor: progress; }
+.about :is(.labels-edit, .people-edit):disabled { cursor: progress; }
+.about .people-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .about .refusal { margin: 0 0 8px; }
 #header .refusal { margin: 8px 0 0; }
 .unlisted { color: var(--muted); }
@@ -443,23 +446,27 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .new-issue select { max-width: 100%; padding: 4px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .new-issue select:disabled { cursor: default; color: var(--muted); }
 .new-issue .field[hidden] { display: none; }
-.new-issue .labels-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; justify-self: stretch; font-weight: 400; }
-.new-issue .labels-row .label { overflow-wrap: anywhere; }
-.new-issue .labels-edit:disabled { cursor: default; color: var(--faint); }
+.new-issue :is(.labels-row, .people-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; justify-self: stretch; font-weight: 400; }
+.new-issue :is(.label, .author) { overflow-wrap: anywhere; }
+.new-issue .author { font-size: 13px; }
+.new-issue :is(.labels-edit, .people-edit):disabled { cursor: default; color: var(--faint); }
 .new-issue .saved { margin: -10px 0 14px; }
 .new-issue > form > .none { margin: -8px 0 14px; font-size: 13px; }
 .new-issue .refusal { margin: 8px 0 0; }
-/* The picker of a repository's labels, on an issue's page and in the form for a new one. */
-.labels-menu > input { margin: 2px 2px 6px; padding: 6px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 7px; font: inherit; }
-.labels-menu > p { margin: 2px 8px 6px; }
-.labels-menu > p:empty { display: none; }
+/* The pickers of labels and of people: see pickers.js. */
+.choose-menu > input { margin: 2px 2px 6px; padding: 6px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 7px; font: inherit; }
+.choose-menu > p { margin: 2px 8px 6px; }
+.choose-menu > p:empty { display: none; }
 .label-option { align-items: flex-start; }
-.label-option[hidden] { display: none; }
+.label-option[hidden], .person-option[hidden] { display: none; }
 .label-option input { flex: none; margin-top: 4px; }
+.person-option input { flex: none; }
+.person-option:has(:disabled) { cursor: default; color: var(--muted); }
 .label-option i { flex: none; width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--c); }
 .label-option small { display: block; color: var(--muted); font-size: 12px; }
-.menu button.label-apply { flex: none; margin-top: 6px; background: #1f6f3d; color: #fff; font-weight: 600; text-align: center; }
-.menu button.label-apply:disabled { cursor: default; color: var(--muted); background: var(--bg); }
+.person-option small { display: inline; margin-left: 4px; color: var(--muted); font-size: 12px; }
+.menu button.pick-apply { flex: none; margin-top: 6px; background: #1f6f3d; color: #fff; font-weight: 600; text-align: center; }
+.menu button.pick-apply:disabled { cursor: default; color: var(--muted); background: var(--bg); }
 @media (max-width: 900px) {
   .columns-issue { grid-template-columns: minmax(0, 1fr); }
 }

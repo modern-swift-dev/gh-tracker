@@ -1,4 +1,5 @@
-# What typing `#` or `@` in a box suggests: see completing.js. Picked with operationName. InPulls costs 2 points, each other 1.
+# What typing `#` or `@` in a box suggests, and what a picker of people offers: see completing.js and pickers.js. Picked
+# with operationName. InPulls costs 2 points, each other 1.
 
 # Who was active in a repository, in three operations asked at once: as one, they take GitHub twice as long. What is older
 # than $since can be among the answers.
@@ -45,6 +46,33 @@ query InConversation($owner: String!, $name: String!, $number: Int!) {
 query Mentionable($owner: String!, $name: String!, $q: String!) {
   repository(owner: $owner, name: $name) {
     mentionableUsers(first: 10, query: $q) {
+      pageInfo { hasNextPage }
+      nodes { ...person }
+    }
+  }
+}
+
+# For a picker of assignees or reviewers. Which of some logins can be assigned: GitHub only heeds 10 at a time, so ten of
+# those are asked at once. An empty list of logins finds anybody.
+query CanBeAssigned($owner: String!, $name: String!, $l0: String!, $l1: String!, $l2: String!, $l3: String!, $l4: String!, $l5: String!, $l6: String!, $l7: String!, $l8: String!, $l9: String!) {
+  repository(owner: $owner, name: $name) {
+    l0: suggestedActors(first: 10, loginNames: $l0, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+    l1: suggestedActors(first: 10, loginNames: $l1, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+    l2: suggestedActors(first: 10, loginNames: $l2, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+    l3: suggestedActors(first: 10, loginNames: $l3, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+    l4: suggestedActors(first: 10, loginNames: $l4, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+    l5: suggestedActors(first: 10, loginNames: $l5, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+    l6: suggestedActors(first: 10, loginNames: $l6, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+    l7: suggestedActors(first: 10, loginNames: $l7, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+    l8: suggestedActors(first: 10, loginNames: $l8, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+    l9: suggestedActors(first: 10, loginNames: $l9, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+  }
+}
+
+# All who can be assigned in a repository, active or not, that $q finds by login or name.
+query Assignable($owner: String!, $name: String!, $q: String!) {
+  repository(owner: $owner, name: $name) {
+    assignableUsers(first: 10, query: $q) {
       pageInfo { hasNextPage }
       nodes { ...person }
     }

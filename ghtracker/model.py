@@ -144,6 +144,15 @@ class Actor:
         return self.kind is ActorKind.BOT
 
 
+TRIAGE_OR_MORE = frozenset({"ADMIN", "MAINTAIN", "WRITE", "TRIAGE"})  # Your permission on a repository.
+
+
+@dataclass(frozen=True)
+class Person:
+    login: str
+    name: str  # Empty without one.
+
+
 @dataclass(frozen=True)
 class Comment:
     author: Actor | None  # None when the account was deleted.
@@ -748,6 +757,14 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
         threads=threads, thread_count=node["reviewThreads"]["totalCount"] - (len(read) - len(threads)),  # Without those of a review you haven't sent.
         conversation=_conversation(node), has_older_remarks=any(node[kind]["totalCount"] > len(_nodes(node[kind])) for kind in ("comments", "reviews")),
     )
+
+
+def parse_person(node: dict[str, Any]) -> Person:
+    return Person(node["login"], node.get("name") or "")
+
+
+def parse_people(connection: dict[str, Any]) -> tuple[Person, ...]:
+    return tuple(map(parse_person, _nodes(connection)))
 
 
 def parse_merged_from(nodes: Iterable[dict[str, Any]], until: datetime) -> MergedPull | None:

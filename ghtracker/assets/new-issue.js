@@ -8,6 +8,8 @@
   const create = form.querySelector(".create");
   const choose = form.querySelector(".labels-edit");
   const field = form.querySelector(".labels-field");
+  const assign = form.querySelector(".people-edit");
+  const assigneesField = form.querySelector(".assignees-field");
   const discard = form.querySelector(".discard");
   const refusal = form.querySelector(".refusal");
   const labelsStatus = form.querySelector(".labels-status");
@@ -17,6 +19,8 @@
   // picked hasn't are kept, in case you go back to one that does.
   let wanted = JSON.parse(form.dataset.labels);
   let listed = []; // The labels of the repository picked, once read.
+  let assignees = JSON.parse(form.dataset.assignees); // Their logins: they are of the repository picked.
+  let isOffered = false; // Whether assignees are, which is once its labels are read, or can't be.
   const lower = (names) => new Set(names.map((name) => name.toLowerCase()));
   const picked = () => {
     const names = lower(wanted);
@@ -24,7 +28,7 @@
   };
   // All you wrote, as it is saved; empty without a title and a description.
   const written = () => title.value.trim() || description.value.trim()
-    ? JSON.stringify({ repository: repository.value, title: title.value, description: description.value, labels: wanted })
+    ? JSON.stringify({ repository: repository.value, title: title.value, description: description.value, labels: wanted, assignees })
     : "";
   saving.startFrom(written());
   writing.dress(description, { repo: () => repository.value });
@@ -39,6 +43,7 @@
   const enable = () => {
     for (const control of controls) control.disabled = isLocked;
     choose.disabled = isLocked || !listed.length;
+    assign.disabled = isLocked || !isOffered;
   };
   const lock = (locked) => {
     isLocked = locked;
@@ -53,28 +58,37 @@
       return chip;
     }));
   };
-  const offer = (labels) => {
+  const offer = (labels, mayAssign = false) => {
     listed = labels;
+    isOffered = mayAssign;
     enable();
     showPicked();
   };
+  // Those ticked, beside theirs.
+  const showAssignees = () => {
+    for (const chip of assign.parentElement.querySelectorAll(".author")) chip.remove();
+    assign.after(...assignees.map((login) => Object.assign(document.createElement("span"), { className: "author", textContent: `@${login}` })));
+  };
+  showAssignees();
   // Only the answer about the repository picked last counts.
   let asked = 0;
   let pending = null; // While they are read: resolves to false when they can't be.
   const readLabels = async () => {
     const asking = ++asked;
-    field.hidden = false;
+    field.hidden = assigneesField.hidden = false;
     offer([]);
     if (!repository.value) return showStatus("");
     showStatus("Reading its labels…");
     try {
-      const { labels } = await server.read(`/labels?${new URLSearchParams({ repo: repository.value })}`);
+      const { labels, mayLabel } = await server.read(`/labels?${new URLSearchParams({ repo: repository.value })}`);
       if (asking !== asked) return;
-      offer(labels);
-      field.hidden = !labels.length; // None either where you may not label issues.
+      offer(labels, mayLabel);
+      field.hidden = !labels.length;
+      assigneesField.hidden = !mayLabel; // Where GitHub would drop them.
       showStatus("");
     } catch (error) {
       if (asking !== asked) return;
+      offer([], true); // Whether you may assign isn't known: GitHub says who it didn't.
       showStatus(`The labels couldn’t be read. You can create the issue without any. ${error.message}`);
       return false;
     }
@@ -88,7 +102,22 @@
   const changed = () => saving.change(written());
   title.addEventListener("input", changed);
   description.addEventListener("input", changed);
-  repository.addEventListener("change", () => { changed(); startReading(); });
+  repository.addEventListener("change", () => {
+    assignees = []; // People are of one repository.
+    showAssignees();
+    changed();
+    startReading();
+  });
+  peoplePicker("assignee-menu", {
+    repo: () => repository.value,
+    ticked: () => assignees.map((login) => ({ login })),
+    most: 10,
+    change: (ticked) => {
+      assignees = ticked;
+      showAssignees();
+      changed();
+    },
+  });
   labelPicker({
     labels: async () => listed,
     ticked: () => wanted,
@@ -118,6 +147,8 @@
     }
     if (answer.ok) {
       saving.wasSent();
+      // The issue's page says it.
+      if (answer.problem) reading.remember(sessionStorage, "ght-unassigned", JSON.stringify({ address: answer.address, problem: answer.problem }));
       return location.replace(answer.address); // Back doesn't return to the form.
     }
     stop();

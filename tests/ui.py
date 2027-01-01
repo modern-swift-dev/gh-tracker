@@ -5010,6 +5010,31 @@ class ContrastTests(ReviewUiCase):
         expect(page.locator(".completions")).to_contain_text("GitHub couldn’t be asked.")
         self.assert_readable(page)
 
+    def test_the_pickers_of_people(self) -> None:
+        staff(self.github)
+        self.github.unassignable = {"carol"}
+        self.add_issue(7, "ready-for-human", title="Fix it", assignees=people(person("bob")))
+        self.add_issue_page(7, title="Fix it", assignees=people(person("bob")))
+        self.refresh()
+        page = self.open("/issue/acme/app/7")
+        opener = page.get_by_role("button", name="Edit assignees")
+        opener.click()
+        page.get_by_role("checkbox", name="@carol").check()
+        self.assert_readable(page)
+        page.get_by_role("dialog", name="Assignees").get_by_role("button", name="Apply").click()
+        expect(page.locator('.refusal[data-of="assignees"]')).to_be_visible()
+        self.assert_readable(page)
+        page.reload()
+        opener.click()
+        expect(page.get_by_role("checkbox", name="@carol")).to_be_visible()  # The picker is ready to be typed in.
+        page.get_by_role("textbox", name="Filter people").fill("nobody at all")
+        expect(page.get_by_role("dialog", name="Assignees")).to_contain_text("Nobody matches.")
+        self.assert_readable(page)
+        page = self.open("/new-issue?repo=acme%2Fapp")
+        page.get_by_role("button", name="Choose assignees").click()
+        page.get_by_role("checkbox", name="@alice").check()
+        self.assert_readable(page)
+
     def test_a_review(self) -> None:
         page = self.review()
         self.reply(page, "Because")
@@ -5020,3 +5045,359 @@ class ContrastTests(ReviewUiCase):
         expect(submit).to_be_visible()
         submit.evaluate("(button) => { button.disabled = true; }")  # As while it's sent.
         self.assert_readable(page)
+
+
+NO_ASSIGN = " You or they may not be allowed to in this repository."
+LOST_ASSIGN = "GitHub didn’t answer about assigning @carol: look there before you try again."
+UNREAD_PEOPLE = "The people couldn’t be read."
+
+
+def staff(github: GitHub) -> None:
+    """Who was active in acme/app lately, as `know` says, and who can be assigned there: zed was active and can't be, dave
+    and erin can and weren't."""
+    know(github)
+    github.assignable["acme/app"] = [
+        person("alice", "Alice Example"), person("bob"), person("carol", "Carol Sample"), person("dave", "Dave Away"), person("erin", "Erin Away"),
+    ]
+
+
+def people(*nodes: dict[str, str]) -> dict[str, Any]:
+    """Those assigned, as queries/issue.graphql and queries/review.graphql read them."""
+    return {"nodes": list(nodes)}
+
+
+class Picking(UiCase):
+    """What the tests of the pickers of people share."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        staff(self.github)
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def watch(self, page: Page) -> Page:
+        """So that a script that fails is said."""
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        return page
+
+    def visit(self, address: str) -> Page:
+        page = self.watch(self.open("about:blank"))
+        page.goto(address)
+        return page
+
+    def picker(self, page: Page, name: str = "Assignees") -> Locator:
+        return page.get_by_role("dialog", name=name)
+
+    def rows(self, page: Page, name: str = "Assignees") -> Locator:
+        return self.picker(page, name).locator(".person-option:visible")
+
+    def box(self, page: Page, login: str, name: str = "Assignees") -> Locator:
+        return self.picker(page, name).get_by_role("checkbox", name=f"@{login}")
+
+    def filter(self, page: Page, name: str = "Assignees") -> Locator:
+        return self.picker(page, name).get_by_role("textbox", name="Filter people")
+
+    def apply(self, page: Page, name: str = "Assignees") -> Locator:
+        return self.picker(page, name).get_by_role("button", name="Apply")
+
+    def searched(self) -> list[str]:
+        """What GitHub was asked for among all who can be assigned."""
+        return [asked["q"] for asked in self.github.completion_asks if asked["operationName"] == "Assignable"]
+
+    def changes(self) -> list[tuple[str, str, list[str]]]:
+        """What was sent: the method, what of it, and whom."""
+        return [(sent.get("method", "POST"), sent["path"].rpartition("/")[2], sent.get("assignees") or sent["reviewers"]) for sent in self.github.sent]
+
+    def assert_fits_a_phone(self, page: Page, name: str, opener: Locator) -> None:
+        page.set_viewport_size({"width": 360, "height": 640})
+        width = page.evaluate("document.documentElement.scrollWidth")
+        opener.click()
+        expect(self.rows(page, name).first).to_be_visible()
+        box = self.picker(page, name).bounding_box()
+        assert box is not None
+        self.assertTrue(box["x"] >= 0 and box["x"] + box["width"] <= 360 and box["y"] >= 0 and box["y"] + box["height"] <= 640, box)
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)  # It makes the page no wider.
+
+
+class IssueAssigneeTests(Picking):
+    """The picker of assignees on an issue's page."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.assign(person("dave", "Dave Away"), person("bob"))
+
+    def assign(self, *nodes: dict[str, str], **more: Any) -> None:
+        self.github.issues.pop("acme/app", None)
+        self.add_issue(7, "ready-for-human", title="Fix it", assignees=people(*nodes))
+        self.add_issue_page(7, title="Fix it", assignees=people(*nodes), **more)
+        self.refresh()
+
+    def edit(self, page: Page) -> Locator:
+        return page.get_by_role("button", name="Edit assignees")
+
+    def assigned(self, page: Page) -> Locator:
+        return page.locator(".about .assignees .author")
+
+    def refusal(self, page: Page) -> Locator:
+        return page.locator('.about .refusal[data-of="assignees"]')
+
+    def pick(self, page: Page, *logins: str) -> None:
+        """Ticks them, or unticks those that are, and applies."""
+        self.edit(page).click()
+        for login in logins:
+            self.box(page, login).click()
+        self.apply(page).click()
+
+    def test_an_at_sign_before_a_login_changes_nothing(self) -> None:
+        page = self.visit("/issue/acme/app/7")
+        self.edit(page).click()
+        self.filter(page).fill("@")
+        expect(self.rows(page)).to_have_count(4)
+        self.filter(page).fill("@ali")
+        expect(self.rows(page)).to_have_text(["@alice Alice Example"])
+        self.filter(page).fill("@eri")
+        expect(self.rows(page)).to_have_text(["@erin Erin Away"])
+        self.assertEqual(self.searched(), ["eri"])
+
+    def test_several_are_picked_and_removed_at_once(self) -> None:
+        page = self.visit("/issue/acme/app/7")
+        page.get_by_role("textbox", name="Comment").fill("Half a thought")
+        self.mark(page)
+        self.assertEqual(self.github.completion_asks, [])
+        self.edit(page).click()
+        # Those assigned first, active or not, then the others active lately who can be, the latest first.
+        expect(self.rows(page)).to_have_text(["@dave Dave Away", "@bob", "@alice Alice Example", "@carol Carol Sample"])
+        for login, is_ticked in (("dave", True), ("bob", True), ("alice", False), ("carol", False)):
+            expect(self.box(page, login)).to_be_checked(checked=is_ticked)
+        expect(self.apply(page)).to_be_disabled()
+        name = self.rows(page).first.locator("small")
+        self.assertEqual(name.evaluate("(small) => getComputedStyle(small).display"), "inline")  # Beside the login.
+        for login in ("alice", "carol", "dave", "bob"):
+            self.box(page, login).click()
+        self.apply(page).click()
+        expect(self.picker(page)).to_be_hidden()
+        expect(self.assigned(page)).to_have_text(["@alice", "@carol"])
+        expect(self.edit(page)).to_be_focused()
+        expect(page.get_by_role("button", name="Assign to me")).to_be_visible()
+        expect(page.get_by_role("textbox", name="Comment")).to_have_value("Half a thought")
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        self.assertEqual(self.changes(), [("DELETE", "assignees", ["dave", "bob"]), ("POST", "assignees", ["alice", "carol"])])
+        self.assertEqual(self.searched(), [])
+
+    def test_someone_not_active_lately_is_found_when_nobody_active_matches(self) -> None:
+        page = self.visit("/issue/acme/app/7")
+        self.edit(page).press("Enter")
+        expect(self.filter(page)).to_be_focused()
+        expect(self.rows(page)).to_have_count(4)
+        self.filter(page).fill("ali")
+        expect(self.rows(page)).to_have_text(["@alice Alice Example"])
+        page.wait_for_timeout(400)  # Longer than the pause before asking.
+        self.assertEqual(self.searched(), [])
+        self.filter(page).fill("erin")
+        expect(self.rows(page)).to_have_text(["@erin Erin Away"])
+        self.assertEqual(self.searched(), ["erin"])
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Space")
+        self.filter(page).fill("")
+        expect(self.rows(page)).to_have_text(["@dave Dave Away", "@bob", "@erin Erin Away", "@alice Alice Example", "@carol Carol Sample"])
+        expect(self.box(page, "erin")).to_be_checked()
+        self.filter(page).fill("nobody at all")
+        expect(self.rows(page).filter(has_not_text="@erin")).to_have_count(0)
+        expect(self.picker(page)).to_contain_text("Nobody matches.")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(self.picker(page)).to_be_hidden()
+        expect(self.assigned(page)).to_have_text(["@dave", "@bob", "@erin"])
+        expect(self.edit(page)).to_be_focused()
+        self.assertEqual(self.changes(), [("POST", "assignees", ["erin"])])
+
+    def test_an_answer_about_what_you_typed_before_is_ignored(self) -> None:
+        page = self.visit("/issue/acme/app/7")
+        held: list[Route] = []
+        page.route(re.compile(r"/completions\?.*q=erin"), held.append)
+        self.edit(page).click()
+        expect(self.rows(page)).to_have_count(4)
+        self.filter(page).fill("erin")
+        expect(self.picker(page)).to_contain_text("Looking…")
+        while not held:
+            page.wait_for_timeout(20)
+        self.filter(page).fill("ali")
+        with page.expect_response(re.compile(r"q=erin")) as late:
+            held[0].continue_()
+        late.value.finished()
+        page.wait_for_timeout(100)  # For the page to have had it.
+        expect(self.rows(page)).to_have_text(["@alice Alice Example"])
+
+    def test_what_github_did_not_do_is_said(self) -> None:
+        self.github.unassignable = {"carol"}
+        page = self.visit("/issue/acme/app/7")
+        self.pick(page, "alice", "carol")
+        expect(self.refusal(page)).to_have_text("GitHub didn’t assign @carol." + NO_ASSIGN)
+        expect(self.assigned(page)).to_have_text(["@dave", "@bob", "@alice"])
+        expect(self.edit(page)).to_be_focused()
+        self.github.unassignable, self.github.refusal = set(), "Forbidden"
+        self.pick(page, "carol")
+        expect(self.refusal(page)).to_have_text("GitHub refused to assign @carol: Forbidden")
+        self.github.refusal = None
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"assignees"}, False
+        self.pick(page, "carol")
+        expect(self.refusal(page)).to_have_text(LOST_ASSIGN)
+        expect(self.assigned(page)).to_have_text(["@dave", "@bob", "@alice"])
+        self.github.arrives = True  # Its answer is lost all the same, and the issue says it was done.
+        self.pick(page, "carol")
+        expect(self.assigned(page)).to_have_text(["@dave", "@bob", "@alice", "@carol"])
+        expect(self.refusal(page)).to_be_hidden()
+
+    def test_those_assigned_can_be_removed_when_the_others_cannot_be_read(self) -> None:
+        self.github.failing_completions = "Bad Gateway (HTTP 502)"
+        page = self.visit("/issue/acme/app/7")
+        self.edit(page).click()
+        expect(self.picker(page)).to_contain_text(UNREAD_PEOPLE)
+        expect(self.rows(page)).to_have_text(["@dave Dave Away", "@bob"])
+        self.box(page, "dave").uncheck()
+        self.apply(page).click()
+        expect(self.assigned(page)).to_have_text(["@bob"])
+
+    def test_at_most_ten_can_be_ticked(self) -> None:
+        self.assign(*(person(f"user{number}") for number in range(10)))
+        page = self.visit("/issue/acme/app/7")
+        self.edit(page).click()
+        expect(self.box(page, "alice")).to_be_disabled()
+        expect(self.picker(page)).to_contain_text("GitHub takes at most 10 assignees.")
+        self.box(page, "user3").uncheck()
+        expect(self.box(page, "alice")).to_be_enabled()
+        self.box(page, "alice").check()
+        expect(self.box(page, "carol")).to_be_disabled()
+
+    def test_there_is_no_button_where_you_may_not_assign(self) -> None:
+        self.assign(person("bob"), viewerCanAssign=False)
+        page = self.visit("/issue/acme/app/7")
+        expect(self.assigned(page)).to_have_text(["@bob"])
+        expect(self.edit(page)).to_have_count(0)
+        expect(page.get_by_role("button", name="Assign to me")).to_have_count(0)
+
+    def test_the_picker_fits_a_phone(self) -> None:
+        page = self.visit("/issue/acme/app/7")
+        self.assert_fits_a_phone(page, "Assignees", self.edit(page))
+
+
+class NewIssuePeopleTests(Picking):
+    """The picker of assignees in the form for a new issue."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(1, title="Old")
+        self.add_issue(1, repo="acme/lib", title="Older")
+        self.github.assignable["acme/lib"] = [person("alice")]
+        self.refresh()
+        self.draft = self.tmp / "drafts" / "new-issue.json"
+
+    def form(self) -> Page:
+        return self.visit("/new-issue?repo=acme%2Fapp")
+
+    def choose(self, page: Page) -> Locator:
+        return page.locator("#new-issue").get_by_role("button", name="Choose assignees")
+
+    def chips(self, page: Page) -> Locator:
+        return page.locator("#new-issue .assignees-field .author")
+
+    def title(self, page: Page) -> Locator:
+        return page.locator("#new-issue [name=title]")
+
+    def pick(self, page: Page, *logins: str) -> None:
+        self.choose(page).click()
+        for login in logins:
+            self.box(page, login).click()
+        page.keyboard.press("Escape")
+
+    def create(self, page: Page) -> None:
+        page.locator("#new-issue").get_by_role("button", name="Create issue").click()
+        expect(page.locator("#header h1")).to_have_text("It breaks")
+
+    def test_each_tick_changes_the_form_and_the_issue_is_created_with_them(self) -> None:
+        page = self.form()
+        self.title(page).fill("It breaks")
+        self.choose(page).press("Enter")
+        expect(self.filter(page)).to_be_focused()
+        expect(self.apply(page)).to_have_count(0)
+        expect(self.rows(page)).to_have_text(["@alice Alice Example", "@bob", "@carol Carol Sample"])
+        for _ in range(3):
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Space")
+        expect(self.chips(page)).to_have_text(["@alice", "@bob", "@carol"])
+        self.box(page, "bob").uncheck()
+        expect(self.chips(page)).to_have_text(["@alice", "@carol"])
+        self.filter(page).fill("erin")
+        self.box(page, "erin").check()
+        expect(self.chips(page)).to_have_text(["@alice", "@carol", "@erin"])
+        page.keyboard.press("ControlOrMeta+Enter")  # In the picker it creates nothing.
+        page.keyboard.press("Escape")
+        expect(self.choose(page)).to_be_focused()
+        self.assertEqual(self.github.sent, [])
+        self.create(page)
+        self.assertEqual(self.github.sent[0]["assignees"], ["alice", "carol", "erin"])
+        expect(page.locator(".about .assignees .author")).to_have_text(["@alice", "@carol", "@erin"])
+
+    def test_they_are_saved_with_what_you_wrote(self) -> None:
+        page = self.form()
+        self.title(page).fill("It breaks")
+        self.pick(page, "carol")
+        expect(page.locator("#new-issue .saved")).to_have_text(SAVED)
+        page.reload()
+        expect(self.chips(page)).to_have_text(["@carol"])
+        self.choose(page).click()
+        expect(self.rows(page)).to_have_text(["@carol Carol Sample", "@alice Alice Example", "@bob"])
+        expect(self.box(page, "carol")).to_be_checked()
+
+    def test_a_draft_saved_before_they_could_be_picked_still_loads(self) -> None:
+        self.draft.parent.mkdir(parents=True, exist_ok=True)
+        self.draft.write_text(json.dumps({"repository": "acme/app", "title": "It breaks", "description": "", "labels": []}))
+        page = self.form()
+        expect(self.title(page)).to_have_value("It breaks")
+        expect(self.choose(page)).to_be_enabled()
+        expect(self.chips(page)).to_have_count(0)
+        self.create(page)
+        self.assertNotIn("assignees", self.github.sent[0])
+
+    def test_changing_the_repository_clears_them(self) -> None:
+        page = self.form()
+        self.title(page).fill("It breaks")
+        self.pick(page, "alice")
+        page.locator("#new-issue [name=repository]").select_option("acme/lib")
+        expect(self.chips(page)).to_have_count(0)
+        self.choose(page).click()
+        expect(self.picker(page)).to_contain_text("Nobody who was active here in the last 30 days can be picked. Type to find someone else.")
+        self.filter(page).fill("ali")
+        expect(self.rows(page)).to_have_text(["@alice"])
+        page.keyboard.press("Escape")
+        self.create(page)
+        self.assertNotIn("assignees", self.github.sent[0])
+
+    def test_those_github_did_not_assign_are_said_on_the_issue(self) -> None:
+        self.github.unassignable = {"carol"}
+        page = self.form()
+        self.title(page).fill("It breaks")
+        self.pick(page, "alice", "carol")
+        self.create(page)
+        refusal = page.locator('.about .refusal[data-of="assignees"]')
+        expect(refusal).to_have_text("GitHub didn’t assign @carol." + NO_ASSIGN)
+        expect(page.locator(".about .assignees .author")).to_have_text(["@alice"])
+        page.reload()
+        expect(refusal).to_be_hidden()
+
+    def test_the_issue_can_be_created_when_the_people_cannot_be_read(self) -> None:
+        self.github.failing_completions = "Bad Gateway (HTTP 502)"
+        page = self.form()
+        self.title(page).fill("It breaks")
+        self.choose(page).click()
+        expect(self.picker(page)).to_contain_text(UNREAD_PEOPLE)
+        page.keyboard.press("Escape")
+        self.create(page)
+
+    def test_it_is_not_offered_where_you_may_not_label_issues(self) -> None:
+        self.github.repositories["acme/app"] = "READ"
+        page = self.form()
+        expect(page.locator("#new-issue .assignees-field")).to_be_hidden()
+
+    def test_the_picker_fits_a_phone(self) -> None:
+        page = self.form()
+        self.assert_fits_a_phone(page, "Assignees", self.choose(page))

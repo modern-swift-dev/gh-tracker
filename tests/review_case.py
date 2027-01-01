@@ -225,6 +225,8 @@ class GitHub(Gh):
         self.failing_completions: str | None = None  # Why it answers none of those.
         self.on_completions: Callable[[dict[str, str]], object] = lambda variables: None  # What happens before it answers one.
         self.ignores_assignees = False  # As it silently does with an assignment you may not make.
+        self.unassignable: set[str] = set()  # Those it silently leaves as they are, when assigned.
+        self.assignable: dict[str, list[dict[str, str]]] = {}  # Who can be assigned in each repository.
         self.opened: dict[str, list[dict[str, Any]]] = {}  # Your latest issues in each, newest first, as queries/opened.graphql reads them.
         self.upload_permission = "WRITE"  # Yours, on any repository a file is added for.
         self.uploaded: list[dict[str, str]] = []  # What the address of each file sent said, in order.
@@ -402,10 +404,19 @@ class GitHub(Gh):
                 if conversation is None:
                     return self._without_number({}, int(asked["number"]))
                 return _answer({"repository": {"issueOrPullRequest": {"participants": {"nodes": conversation}}}})
-            case "Mentionable":
+            case "Mentionable" | "Assignable" as operation:
+                known_people, connection = (self.mentionable, "mentionableUsers") if operation == "Mentionable" else (self.assignable, "assignableUsers")
                 text = asked["q"].lower()
-                people = [one for one in self.mentionable.get(repo, []) if text in one["login"].lower() or text in one["name"].lower()]
-                return _answer({"repository": {"mentionableUsers": _connection(people, 10)}})
+                people = [one for one in known_people.get(repo, []) if text in one["login"].lower() or text in one["name"].lower()]
+                return _answer({"repository": {connection: _connection(people, 10)}})
+            case "CanBeAssigned":
+                assignable = self.assignable.get(repo, [])
+                answers = {}
+                for at in range(10):  # Only the first 10 logins of each count, and none finds anybody.
+                    logins = asked[f"l{at}"].lower().split(",")[:10]
+                    of_these = [one for one in assignable if not asked[f"l{at}"] or one["login"].lower() in logins]
+                    answers[f"l{at}"] = {"nodes": [{"login": one["login"]} for one in of_these[:10]]}
+                return _answer({"repository": answers})
         raise AssertionError(f"Unknown operation: {asked}")
 
     def _without_number(self, repository: dict[str, Any], number: int) -> bytes:
@@ -596,7 +607,8 @@ class GitHub(Gh):
         for node in nodes:
             now = [assignee["login"] for assignee in node["assignees"]["nodes"]]
             if not self.ignores_assignees:
-                now = [login for login in now if login not in logins] + (logins if method == "POST" else [])
+                changed = [login for login in logins if login not in self.unassignable]
+                now = [login for login in now if login not in changed] + (changed if method == "POST" else [])
             node["assignees"] = {"nodes": [{"login": login} for login in now]}
         if [node["assignees"] for node in nodes] != before:
             self._touch(repo, number)
@@ -723,7 +735,10 @@ class GitHub(Gh):
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues", path):
             self.sent.append({"path": path} | body)
             number = self.open_issue(match[1], body["title"].strip(), body["body"], body["labels"])
-            return json.dumps({"number": number, "node_id": f"I_{match[1]}_{number}"}).encode()
+            assigned = [login for login in body.get("assignees", []) if not self.ignores_assignees and login not in self.unassignable]
+            for node in self._copies(match[1], number):
+                node["assignees"] = {"nodes": [{"login": login} for login in assigned]}
+            return json.dumps({"number": number, "node_id": f"I_{match[1]}_{number}", "assignees": [{"login": login} for login in assigned]}).encode()
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/labels(?:/([^/]+))?", path):
             return self._label(path, match[1], int(match[2]), None if match[3] is None else unquote(match[3]), body)
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/assignees", path):

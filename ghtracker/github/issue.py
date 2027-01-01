@@ -10,11 +10,10 @@ from typing import Any
 
 from ..drafts import unix_lines
 from ..issues import ClosingPull, IssueStatus, LinkedIssue, parse_closing_pull, parse_linked, parse_status
-from ..model import Actor, Label, Remark, StateReason, parse_actor, parse_labels
+from ..model import TRIAGE_OR_MORE, Actor, Label, Person, Remark, StateReason, parse_actor, parse_labels, parse_people
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
 
 _NOT_THERE = "Could not resolve to"  # How GitHub's GraphQL API says that there is nothing by that name, or that you can't see it.
-_TRIAGE_OR_MORE = frozenset({"ADMIN", "MAINTAIN", "WRITE", "TRIAGE"})  # Your permission on the repository.
 
 
 class CommentObstacle(Enum):
@@ -71,7 +70,7 @@ class IssueDetails:
     updated_at: datetime
     author: Actor | None
     labels: tuple[Label, ...]
-    assignees: tuple[str, ...]
+    assignees: tuple[Person, ...]
     body: str  # In Markdown.
     body_html: str  # Made safe by GitHub.
     comments: tuple[Remark, ...]  # The last 100, oldest first.
@@ -132,8 +131,8 @@ def read_issue(gh: Gh, repo: str, number: int) -> IssueDetails | IsPullRequest:
         raise unreadable(error) from error
 
 
-def read_labels(gh: Gh, repo: str) -> tuple[RepositoryLabel, ...]:
-    """Every label a repository has, by name; none when you may not label issues there. Raises FetchError."""
+def read_labels(gh: Gh, repo: str) -> tuple[RepositoryLabel, ...] | None:
+    """Every label a repository has, by name; None when you may not label issues there. Raises FetchError."""
     owner, name = repo.split("/")
     labels: list[RepositoryLabel] = []
     cursor: tuple[str, ...] = ()
@@ -141,8 +140,8 @@ def read_labels(gh: Gh, repo: str) -> tuple[RepositoryLabel, ...]:
         while True:
             data, _ = gh.graphql("labels.graphql", "-f", f"owner={owner}", "-f", f"name={name}", *cursor)
             repository = data["repository"]
-            if repository["viewerPermission"] not in _TRIAGE_OR_MORE:
-                return ()
+            if repository["viewerPermission"] not in TRIAGE_OR_MORE:
+                return None
             page = repository["labels"]
             labels += [RepositoryLabel(node["name"], node["color"], node["description"] or "") for node in page["nodes"] if node]
             if not page["pageInfo"]["hasNextPage"]:
@@ -169,7 +168,7 @@ def _details(node: dict[str, Any], viewer: str) -> IssueDetails:
         updated_at=datetime.fromisoformat(node["updatedAt"]),
         author=parse_actor(node["author"]),
         labels=parse_labels(node["labels"]),
-        assignees=tuple(assignee["login"] for assignee in node["assignees"]["nodes"] if assignee),
+        assignees=parse_people(node["assignees"]),
         body=unix_lines(node["body"]),
         body_html=node["bodyHTML"],
         comments=comments,
@@ -203,7 +202,7 @@ def _obstacle(node: dict[str, Any]) -> CommentObstacle | None:
     repository = node["repository"]
     if repository["isArchived"]:
         return CommentObstacle.ARCHIVED
-    return CommentObstacle.LOCKED if node["locked"] and repository["viewerPermission"] not in _TRIAGE_OR_MORE else None
+    return CommentObstacle.LOCKED if node["locked"] and repository["viewerPermission"] not in TRIAGE_OR_MORE else None
 
 
 def _issue_link(node: dict[str, Any]) -> IssueLink:
