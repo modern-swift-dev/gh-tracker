@@ -2935,6 +2935,19 @@ class PreferenceUiTests(UiCase, PreferenceCase):
         expect(self.said(page, Preference.NOTIFICATIONS)).to_have_text("Saved")
         self.assertFalse(self.app.config.notifications)
 
+    def test_the_agent_comes_first_though_another_was_picked_in_the_menu(self) -> None:
+        self.add_pull(1, self.origin.commit_aside({"a.txt": "a\n"}))
+        self.refresh()
+        page = self.open("/?view=reviews")
+        page.evaluate("localStorage.setItem('ght-agent', 'copilot')")
+        page.reload()
+        expect(page.locator("#agent")).to_have_value("copilot")
+        page.goto("/settings")
+        self.field(page, Preference.AGENT).select_option("codex")
+        expect(self.said(page, Preference.AGENT)).to_have_text("Saved")
+        page.goto("/?view=reviews")
+        expect(page.locator("#agent")).to_have_value("codex")
+
     def test_one_that_an_environment_variable_sets_cannot_be_changed(self) -> None:
         os.environ["GHT_NOTIFICATIONS"] = "off"
         self.restart_from_file()

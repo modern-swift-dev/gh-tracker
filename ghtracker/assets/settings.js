@@ -49,6 +49,8 @@
           preferences.dataset.stamp = stamp;
           saved = value;
           if (valueOf(field) === chosen) setValue(field, value);
+          // An agent picked in a Run menu before is kept in this browser, and would come first.
+          if (field.id === "GHT_AGENT") try { localStorage.removeItem("ght-agent"); } catch {}
           sayOf("Saved", false);
         } catch (error) {
           // What you typed stays, for you to correct it.
