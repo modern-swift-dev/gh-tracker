@@ -3,6 +3,7 @@ what is then notified."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
@@ -280,6 +281,13 @@ class BackTests(IssueNotificationCase):
         self.restart()
         with at(in_days(2)):
             self.assertEqual((self.now(), self.minute()), ([], []))
+
+    def test_an_open_page_learns_it_when_the_check_of_every_minute_told_it_first(self) -> None:
+        self.snooze()
+        before = json.loads(self.get("/status")[1])["stamp"]
+        with at(in_days(1)):
+            self.assertEqual(self.minute(), BOTH)
+            self.assertNotEqual(json.loads(self.get("/status")[1])["stamp"], before)
 
     def test_one_alone_opens_its_page(self) -> None:
         self.press_on_issue("snooze", until="tomorrow")

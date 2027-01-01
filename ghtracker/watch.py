@@ -283,6 +283,8 @@ class Watch:
         over = self._snooze_times.over() - (+self._acting).keys() - self._outdated
         if not over:
             return [], over
+        if self._snooze_times.came():  # They are forgotten after this, so a page left open would no longer learn it.
+            self._store.mark_changed()
         news: list[News] = []
         snapshot = self._read()
         found: set[str] = set()
