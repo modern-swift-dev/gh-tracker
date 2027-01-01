@@ -75,6 +75,12 @@ class UiCase(ReviewCase):
         self.token = uuid4().hex
         self.serve()
 
+    def back_to_the_list(self, page: Page) -> None:
+        """From the page of an issue, to one repository's, once the script made that the link's address."""
+        back = page.get_by_role("link", name="← Issues")
+        expect(back).to_have_attribute("href", re.compile("repo="))
+        back.click()
+
     def mark(self, page: Page) -> None:
         """A reload takes the mark away."""
         page.evaluate("document.body.dataset.isSame = ''")
@@ -1017,7 +1023,7 @@ class OneIssueTests(UiCase):
         page.locator(".issue .title").click()
         expect(page.locator("#header h1")).to_have_text("Fix it")
         self.assertEqual(len(page.context.pages), 1)
-        page.get_by_role("link", name="← Issues").click()
+        self.back_to_the_list(page)
         expect(page.locator("#q")).to_have_value("fix")
         for kept in ("view=issues", "repo=acme%2Fapp", "q=fix"):
             self.assertIn(kept, page.url)
@@ -2135,7 +2141,7 @@ class NewIssueTests(UiCase):
         expect(page.locator("#header h1")).to_have_text("It breaks")
         self.assertIn("/issue/acme/app/2", page.url)
         self.assertEqual(self.github.sent[0]["labels"], ["needs-triage"])
-        page.get_by_role("link", name="← Issues").click()
+        self.back_to_the_list(page)
         expect(page.locator(".issue .title")).to_have_text(["It breaks", "Old"])
         expect(page.get_by_role("link", name="New issue")).to_be_visible()
 
