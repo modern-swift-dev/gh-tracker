@@ -606,7 +606,7 @@ For this, have your prompt ask for JSON in the file `{{findings}}`, in this form
 
 ### Sending your review
 
-`a`, or **Review…** at the top, opens a form to approve, request changes or only comment, with a summary in Markdown. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen, with all your comments: the author gets one notification. An approval can go without a summary, and so can the others when you wrote comments. On your own pull requests, you can only comment.
+`a`, or **Review…**, opens a form to approve, request changes or only comment, with a summary in Markdown. **Review…** is at the top of the page, and moves to the bottom right of the window once you scroll past it. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen, with all your comments: the author gets one notification. An approval can go without a summary, and so can the others when you wrote comments. On your own pull requests, you can only comment.
 
 - **When the pull request got new commits** since the ones on screen, nothing is sent: the form says so, and offers to show them or to send your review anyway.
 - **When you have a review pending on GitHub,** it takes no other: the form says so and links to it.

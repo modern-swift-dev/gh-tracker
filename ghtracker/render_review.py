@@ -122,7 +122,7 @@ def render_header(repo: str, number: int, item: TriagedPR | None, state: PullReq
     <h1>{icon}<span>{escape(pr.title)}</span></h1>
     <p class="line2"><span class="state state-{state.value.lower()}">{escape(label)}</span><span class="ref">{escape(repo)}#{number}</span>{size_chip(pr)}<span class="author">@{escape(pr.author_login)}</span><span><code>{escape(pr.head_ref)}</code> → <code>{escape(pr.base_ref)}</code></span><span>updated {time_tag(pr.updated_at)}</span></p>
   </div>
-  {github}{merge_button(merge, "button") + move_button(item, "button") if state is PullRequestState.OPEN else ""}<button class="button" type="button" id="show-drafts" title="Read over your unsent comments (d)" hidden></button><button class="button" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
+  {github}{merge_button(merge, "button") + move_button(item, "button") if state is PullRequestState.OPEN else ""}<button class="button" type="button" id="show-drafts" title="Read over your unsent comments (d)" hidden></button><button class="button primary" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
 
 
 def render_details(detailed: DetailedPR) -> str:

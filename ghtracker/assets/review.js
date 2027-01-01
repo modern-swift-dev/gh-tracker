@@ -1762,6 +1762,14 @@
   });
   finishForm.querySelector(".cancel").addEventListener("click", () => finishing.close());
   document.addEventListener("click", (event) => event.target.closest("#finish") && openFinishing());
+  // Once the header is out of sight, the stylesheet keeps Review… at the bottom of the window. The header keeps its height
+  // meanwhile, so that nothing under it moves.
+  new IntersectionObserver((entries) => {
+    const header = $("header");
+    const isPast = !entries.at(-1).isIntersecting;
+    header.style.minHeight = isPast ? `${header.offsetHeight}px` : "";
+    document.body.classList.toggle("past-header", isPast);
+  }).observe($("header"));
 
   // New commits never replace the ones on screen by themselves: a line says they are there, and shows them when asked.
   const news = $("news");
@@ -1837,7 +1845,7 @@
       description.textContent = does;
       list.append(term, description);
     }
-    dialog.replaceChildren(list);
+    dialog.replaceChildren(make("h2", { textContent: "Keyboard shortcuts" }), list);
     dialog.showModal();
   };
   $("keys").addEventListener("click", (event) => event.target === $("keys") && $("keys").close());

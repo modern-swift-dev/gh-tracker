@@ -4116,6 +4116,49 @@ class ReviewLayoutTests(DiffUiCase):
                 if width == 1024:
                     self.assertGreaterEqual(page.locator(".diffs").evaluate("diffs => diffs.offsetWidth"), 500)
 
+    def test_review_stays_at_hand_once_the_header_is_out_of_sight(self) -> None:
+        page = self.long_review()
+        page.evaluate("document.documentElement.style.overflowAnchor = 'none'")  # As in Safari, which doesn't keep your place by itself.
+        finish, header, body = page.get_by_role("button", name="Review…"), page.locator("#header"), page.locator("body")
+        line = page.locator('.file[data-file="f1.txt"] .line:has(i:last-of-type[data-n="30"])')
+        past = re.compile("past-header")
+
+        def box(locator: Locator) -> tuple[float, float, float, float]:
+            """Its left, top, right and bottom, from the window's."""
+            left, top, right, bottom = locator.evaluate("el => { const { left, top, right, bottom } = el.getBoundingClientRect(); return [left, top, right, bottom]; }")
+            return left, top, right, bottom
+
+        for width in (1200, 920, 500, 390):  # At 920 and 500, the header has a row less without the button.
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 700})
+                page.evaluate("scrollTo(0, 0)")
+                expect(body).not_to_have_class(past)
+                at_top, height = box(finish), box(header)[3]
+                finish.focus()
+                page.evaluate("(to) => scrollTo(0, to)", height - 2)  # The header's last pixels still show.
+                expect(body).not_to_have_class(past)
+                before = box(line)[1]
+                page.evaluate("scrollBy(0, 4)")
+                expect(body).to_have_class(past)
+                self.assertAlmostEqual(box(line)[1], before - 4, delta=0.5)
+                self.assertEqual(box(finish)[2:], (width - 20, 700 - 12))
+                expect(finish).to_be_focused()
+                expect(finish).to_have_attribute("title", "Finish the review (a)")
+                # Messages go above it.
+                page.keyboard.press("c")
+                page.locator('.file[data-file="f1.txt"] .line i:nth-child(2)[data-n="3"]').dispatch_event("click")
+                expect(page.locator("#writer")).to_be_visible()
+                for said in ("#said", "#writer"):
+                    self.assertLessEqual(box(page.locator(said))[3], box(finish)[1])
+                page.keyboard.press("a")
+                expect(page.locator("#finishing")).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(page.locator("#finishing")).to_be_hidden()
+                page.keyboard.press("Escape")  # No current line anymore.
+                page.evaluate("scrollTo(0, 0)")
+                expect(body).not_to_have_class(past)
+                self.assertEqual(box(finish), at_top)
+
     def test_the_controls_of_a_file_are_easy_to_hit(self) -> None:
         self.push({"app.py": NEW, "package-lock.json": "{}\n"})
         page = self.review()
@@ -4138,6 +4181,11 @@ class ReviewLayoutTests(DiffUiCase):
         expect(fold).to_have_attribute("aria-expanded", "false")
         page.keyboard.press("e")
         expect(fold).to_have_attribute("aria-expanded", "true")
+
+    def test_the_list_of_keys_has_a_title(self) -> None:
+        page = self.review()
+        page.keyboard.press("?")
+        expect(page.get_by_role("dialog", name="Keyboard shortcuts").get_by_role("heading")).to_have_text("Keyboard shortcuts")
 
 
 def png(red: int) -> bytes:
