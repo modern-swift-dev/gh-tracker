@@ -279,7 +279,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 [data-lane="checks"] { --lane: var(--checks); }
 [data-lane="reply"] { --lane: var(--reply); }
 [data-lane="waiting"] { --lane: var(--waiting); }
-[data-lane="draft"], [data-lane="snoozed"], [data-lane="review-snoozed"], [data-lane="issue-snoozed"] { --lane: var(--draft); }
+[data-lane="draft"], [data-lane="snoozed"], [data-lane="review-snoozed"], [data-lane="review-quiet"], [data-lane="issue-snoozed"] { --lane: var(--draft); }
 [data-lane="following"] { --lane: var(--following); }
 [data-lane="replies"] { --lane: var(--reply); }
 [data-lane="commits"] { --lane: var(--info); }

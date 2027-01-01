@@ -26,6 +26,7 @@ from ghtracker.github.command import FetchError
 from ghtracker.github.store import Snapshot
 from ghtracker.server import LocalServer, _handler, keep_fetching
 from ghtracker.snooze import Snoozed
+from ghtracker.triage import is_gone_quiet, set_quiet_aside
 from ghtracker.watch import Notification
 
 from .review_case import ME, SAML, ReviewCase, shown_by, user
@@ -686,6 +687,63 @@ class OldNewsTests(NotificationCase):
         self.fetched()
         self.theirs(2, reviewRequests=asking({"slug": "mobile", "organization": {"login": "acme"}}))
         self.assertEqual(self.bodies(2), ["Review requested\nacme/app#2"])
+
+
+class QuietRequestTests(NotificationCase):
+    """A review request on a pull request that nobody updated for 30 days."""
+
+    def asked(self, days: int, **node: Any) -> list[str]:
+        """What is sent once it was last updated so many days before TODAY."""
+        return self.bodies(2, updatedAt=days_ago(days), **node)
+
+    def section(self) -> str:
+        found = re.findall(r'<details class="lane" data-lane="([^"]+)"', self.get("/?view=reviews")[1])
+        self.assertEqual(len(found), 1)
+        return str(found[0])
+
+    def start(self, days: int) -> None:
+        self.mine()
+        self.fetched()
+        self.theirs(2, updatedAt=days_ago(days), timelineItems={"nodes": [requested("2026-10-01T10:00:00Z", ME)]})
+
+    def test_going_quiet_and_coming_back_notify_nothing(self) -> None:
+        self.start(2)
+        self.assertEqual(self.asked(2), ["Review requested\nacme/app#2"])
+        for days, section in ((31, "review-quiet"), (1, "review"), (31, "review-quiet")):
+            self.assertEqual(self.asked(days), [])
+            self.assertEqual(self.section(), section)
+        self.assertEqual(self.asked(1, comments={"nodes": [comment("bob", body=f"@{ME}?")]}), ["Comment by @bob\nacme/app#2"])
+
+    def test_one_that_shows_up_quiet_is_silent_until_something_asks_for_you(self) -> None:
+        self.start(40)
+        self.assertEqual(self.asked(40), [])
+        self.assertEqual(self.section(), "review-quiet")
+        self.assertIn("<strong>You're all caught up.</strong>", self.get("/?view=reviews")[1])
+        self.assertEqual(self.asked(1), [])
+        self.assertEqual(self.section(), "review")
+        asked_again = {"nodes": [requested("2026-10-01T10:00:00Z", ME), requested("2026-12-30T10:00:00Z", ME)]}
+        self.assertEqual(self.asked(1, timelineItems=asked_again), ["Review requested\nacme/app#2"])
+
+    def test_time_alone_moves_it_without_a_fetch_or_a_notification(self) -> None:
+        self.start(29)
+        self.asked(29)
+        self.assertEqual(self.section(), "review")
+        later = TODAY + timedelta(days=2)
+        with mock.patch("ghtracker.server.set_quiet_aside", lambda items, _: set_quiet_aside(items, later)):
+            self.assertEqual(self.section(), "review-quiet")
+        with mock.patch("ghtracker.watch.is_gone_quiet", lambda item, _: is_gone_quiet(item, later)):
+            self.assertEqual(self.asked(29), [])
+        self.assertEqual(self.asked(29), [])
+
+    def test_neither_going_quiet_nor_coming_back_ends_a_snooze(self) -> None:
+        self.start(2)
+        self.asked(2)
+        self.assertEqual(self.press("snooze", 2), (200, {}))
+        for days in (31, 1):
+            self.assertEqual(self.asked(days), [])
+            self.assertEqual(self.section(), "review-snoozed")
+        again = {"nodes": [requested("2026-10-01T10:00:00Z", ME), requested("2026-12-30T10:00:00Z", ME)]}
+        self.assertEqual(self.asked(1, timelineItems=again), ["Review requested\nacme/app#2"])
 
 
 class SnoozedTests(NotificationCase):

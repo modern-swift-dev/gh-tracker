@@ -69,7 +69,7 @@ from .runs import recent_runs
 from .sending import NotSent
 from .snooze import IssueSnoozes, Snoozed, SnoozedIssue, Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
-from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, issue_path, merges_by_url, review_path, within_window, without_authors, without_failing_checks
+from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, issue_path, merges_by_url, review_path, set_quiet_aside, within_window, without_authors, without_failing_checks
 from .unreadable import Unreadable
 from .watch import Watch
 from .whitespace import WhitespaceView
@@ -374,7 +374,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     fetched = _issues(app, snapshot.viewer)
     issues = None if fetched is None else within_period(fetched.issues, query.window, now)
     picked_issues = None if issues is None else without_headers(item for item in issues if not query.repos or item.issue.repo in query.repos)
-    listed = windowed = within_window(snapshot.items, query.window, now)
+    listed = windowed = set_quiet_aside(within_window(snapshot.items, query.window, now), now)
     if query.hide_failing:
         windowed = without_failing_checks(windowed)
     in_view = [item for item in windowed if item.lane.view is query.view]
@@ -593,7 +593,8 @@ def _notifications_problem(app: App) -> str:
 
 def _waiting_for_review(app: App) -> list[TriagedPR]:
     """In the page's order."""
-    return [item for item in app.snoozes.apply(app.store.snapshot).items if item.lane is Lane.REVIEW_REQUESTED]
+    items = set_quiet_aside(app.snoozes.apply(app.store.snapshot).items, datetime.now(UTC))
+    return [item for item in items if item.lane is Lane.REVIEW_REQUESTED]
 
 
 def _following(items: Sequence[TriagedPR], url: str) -> list[TriagedPR]:

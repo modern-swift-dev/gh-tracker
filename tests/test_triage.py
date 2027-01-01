@@ -26,6 +26,8 @@ from ghtracker.triage import (
     Wait,
     group_stacks,
     in_repositories,
+    is_gone_quiet,
+    set_quiet_aside,
     without_authors,
     without_failing_checks,
     triage,
@@ -44,6 +46,8 @@ def hold_today(test: unittest.TestCase) -> None:
     """Until the test ends, the app counts its windows of days back from TODAY. Its other clocks go on."""
     for module in ("server", "watch"):
         test.enterContext(mock.patch(f"ghtracker.{module}.within_window", lambda items, window, _: within_window(items, window, TODAY)))
+    test.enterContext(mock.patch("ghtracker.server.set_quiet_aside", lambda items, _: set_quiet_aside(items, TODAY)))
+    test.enterContext(mock.patch("ghtracker.watch.is_gone_quiet", lambda item, _: is_gone_quiet(item, TODAY)))
     for module in ("server", "issue_watch"):
         test.enterContext(mock.patch(f"ghtracker.{module}.within_period", lambda issues, window, _: within_period(issues, window, TODAY)))
 
@@ -536,7 +540,7 @@ class MyReviewsTests(unittest.TestCase):
         self.assertNotIn(Lane.REVIEW_REQUESTED, mine)
         self.assertEqual(
             {lane for lane in Lane if lane.view is View.MY_REVIEWS},
-            {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED},
+            {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_QUIET, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED},
         )
 
 
@@ -762,6 +766,85 @@ class ReviewRequestWaitTests(unittest.TestCase):
         nobody = make_pr(createdAt=now.isoformat())
         self.assertIn('<span class="badge wait tone-neutral" title="Nobody reviewed it or was asked to, for 0m, counting working hours only. Target: 1d">No reviewer asked · 0m</span>',
                       page(View.MY_PRS, Role.AUTHOR, nobody))
+
+
+class ReviewRequestOrderTests(unittest.TestCase):
+    def test_those_to_review_again_come_first_longest_wait_first(self) -> None:
+        def asked(number: int, since: str, again: bool = False, reviewer: dict[str, str] | None = None, **overrides: Any) -> PullRequest:
+            reviewer = reviewer or {"login": ME}
+            event = requested(since, login=reviewer.get("login"), team=f"acme/{reviewer['slug']}" if "slug" in reviewer else None)
+            reviews = {"nodes": [review(ME, "COMMENTED", at="2026-11-01T10:00:00Z")] if again else []}
+            return make_pr(number=number, url=f"https://github.com/acme/app/pull/{number}", author=user("bob"), reviewRequests=asking(reviewer),
+                           timelineItems={"nodes": [event]}, reviews=reviews, createdAt="2026-10-01T10:00:00Z", **overrides)
+
+        items = triage_all([(Role.REVIEWER, [
+            asked(1, "2026-11-02T10:00:00Z"),
+            asked(2, "2026-11-03T10:00:00Z", again=True, isDraft=True),
+            asked(3, "2026-11-02T10:00:00Z", reviewer={"slug": "ios"}),
+            asked(4, "2026-12-05T10:00:00Z", again=True),
+            asked(5, "2026-11-02T10:00:00Z", again=True, commits=MyReviewsTests.FAILING),
+            asked(6, "2026-12-04T10:00:00Z", again=True),
+            # Your review answers a team's request: asked again, it doesn't get the badge, and stays with the teams'.
+            asked(7, "2026-11-04T10:00:00Z", again=True, reviewer={"slug": "ios"}),
+        ])], ME)
+        self.assertEqual([item.pr.number for item in items], [6, 4, 1, 3, 7, 2, 5])
+        again = [item.pr.number for item in items if "Re-review requested" in (badge.label for badge in item.badges)]
+        self.assertEqual(again, [6, 4, 2, 5])
+
+
+class QuietRequestTests(unittest.TestCase):
+    OLD = "2026-11-30T10:00:00Z"  # More than 30 days before TODAY.
+
+    def asked(self, number: int = 1, updated: str = OLD, **overrides: Any) -> PullRequest:
+        return make_pr(number=number, url=f"https://github.com/acme/app/pull/{number}", author=user("bob"), updatedAt=updated,
+                       reviewRequests=asking({"login": ME}), **overrides)
+
+    def lanes(self, *searches: tuple[Role, Sequence[PullRequest]]) -> list[tuple[int, Lane]]:
+        return [(item.pr.number, item.lane) for item in set_quiet_aside(triage_all(searches, ME), TODAY)]
+
+    def test_a_request_goes_quiet_after_30_days_without_an_update(self) -> None:
+        on_time = self.asked(1, updated="2026-12-01T12:00:00Z")  # 30 days to the second.
+        past = self.asked(2, updated="2026-12-01T11:59:59Z")
+        self.assertEqual(self.lanes((Role.REVIEWER, [on_time, past])), [(1, Lane.REVIEW_REQUESTED), (2, Lane.REVIEW_QUIET)])
+        quiet = set_quiet_aside(triage_all([(Role.REVIEWER, [past])], ME), TODAY)[0]
+        self.assertEqual((quiet.lane.needs_you, quiet.lane.is_snoozed, quiet.lane.view, quiet.wait), (False, False, View.MY_REVIEWS, None))
+
+    def test_only_review_requests_go_quiet_whatever_else_they_have(self) -> None:
+        mine = make_pr(number=1, url="https://x/1", updatedAt=self.OLD, mergeStateStatus="CLEAN", reviewDecision="APPROVED")
+        followed = make_pr(number=2, url="https://x/2", author=user("bob"), updatedAt=self.OLD)
+        answered = self.asked(3, reviewThreads={"nodes": [thread(comment("bob"), starter=ME)]}, commits=MyReviewsTests.FAILING)
+        self.assertEqual(self.lanes((Role.AUTHOR, [mine]), (Role.REVIEWER, [answered]), (Role.PARTICIPANT, [followed])),
+                         [(1, Lane.READY_TO_MERGE), (2, Lane.FOLLOWING), (3, Lane.REVIEW_QUIET)])
+
+    def test_a_stack_is_shown_in_the_first_section_of_its_pull_requests(self) -> None:
+        def part(number: int, on: int | None, updated: str, since: str) -> PullRequest:
+            return stacked(number, on=on, author=user("bob"), createdAt="2026-10-01T10:00:00Z", updatedAt=updated, reviewRequests=asking({"login": ME}),
+                           timelineItems={"nodes": [requested(since, login=ME)]})
+
+        recent = "2026-12-20T10:00:00Z"
+        bottom = part(1, None, self.OLD, "2026-11-01T10:00:00Z")  # Quiet, and the longest wait.
+        other = self.asked(3, updated=recent, createdAt="2026-10-01T10:00:00Z", timelineItems={"nodes": [requested("2026-11-02T10:00:00Z", login=ME)]})
+        groups = group_stacks(set_quiet_aside(triage_all([(Role.REVIEWER, [bottom, part(2, 1, recent, "2026-11-03T10:00:00Z"), other])], ME), TODAY))
+        self.assertEqual([group.lane for group in groups], [Lane.REVIEW_REQUESTED, Lane.REVIEW_REQUESTED])
+        self.assertEqual(numbers(groups[1]), [1, 2])  # After #3: where #2 waits, not where #1 did.
+
+        followed = stacked(2, on=1, author=user("bob"), updatedAt=self.OLD)
+        groups = group_stacks(set_quiet_aside(triage_all([(Role.REVIEWER, [bottom]), (Role.PARTICIPANT, [followed])], ME), TODAY))
+        self.assertEqual(([group.lane for group in groups], numbers(groups[0])), ([Lane.FOLLOWING], [1, 2]))
+
+    def test_the_section_comes_after_following_folded_and_offers_no_snooze(self) -> None:
+        followed = make_pr(number=2, url="https://x/2", author=user("bob"))
+        items = set_quiet_aside(triage_all([(Role.REVIEWER, [self.asked()]), (Role.PARTICIPANT, [followed])], ME), TODAY)
+        controls = Controls(token="t", stamp="", actions=(), agents=(), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
+                            repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=View.MY_REVIEWS, review_target=timedelta(hours=8), now=TODAY, needs_you={})
+        page = render_page(items, ME, TODAY, controls, NO_STATS)
+        self.assertIn('<details class="lane" data-lane="review-quiet" id="lane-review-quiet">', page)
+        self.assertLess(page.index('id="lane-following"'), page.index('id="lane-review-quiet"'))
+        self.assertIn("Review requested, gone quiet", page)
+        self.assertNotIn('id="lane-review"', page)
+        self.assertIn("<strong>You're all caught up.</strong>", page)
+        for button in ('class="action snooze"', 'class="action wake"'):
+            self.assertNotIn(button, page)
 
 
 class UnblockTests(unittest.TestCase):

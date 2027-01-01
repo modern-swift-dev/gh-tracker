@@ -103,6 +103,7 @@ class Lane(Enum):
     REPLIES = "replies"
     NEW_COMMITS = "commits"
     FOLLOWING = "following"
+    REVIEW_QUIET = "review-quiet"
     REVIEW_CHECKS_FAILING = "review-checks"
     REVIEW_SNOOZED = "review-snoozed"
 
@@ -128,11 +129,12 @@ class Lane(Enum):
 
 
 _REVIEW_LANES = frozenset(
-    {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED}
+    {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_QUIET, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED}
 )
 _QUIET_LANES = frozenset(
-    {Lane.WAITING, Lane.DRAFT, Lane.SNOOZED, Lane.FOLLOWING, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED}
+    {Lane.WAITING, Lane.DRAFT, Lane.SNOOZED, Lane.FOLLOWING, Lane.REVIEW_QUIET, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED}
 )
+_QUIET_AFTER = timedelta(days=30)  # Without an update, a review request has gone quiet.
 
 
 # The section of a pull request that has a reason to be in several is the first one here.
@@ -172,6 +174,7 @@ _LANE_TEXT: dict[Lane, tuple[str, str]] = {
     Lane.REPLIES: ("Replies to you", "Someone answered in a thread you started, or @mentioned you."),
     Lane.NEW_COMMITS: ("New commits", "Pull requests you reviewed, with commits pushed since."),
     Lane.FOLLOWING: ("Following", "Pull requests you commented on or were mentioned in. Nothing new for you."),
+    Lane.REVIEW_QUIET: ("Review requested, gone quiet", "Nobody updated these for 30 days. Back in Review requested once they are."),
     Lane.REVIEW_CHECKS_FAILING: ("Checks failing", "Not worth reviewing until CI is green."),
     Lane.REVIEW_SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
 }
@@ -774,8 +777,8 @@ def triage_all(
     """Triage every search's results, keeping the first role a pull request was found with, then sort by
     lane and least recently updated first. List the searches by priority: author, reviewer, participant.
 
-    Review requested is sorted otherwise: requests to you, then to your teams, longest wait first; then drafts, and
-    last the ones with failing checks.
+    Review requested is sorted otherwise: requests to review again, then other requests to you, then to your teams,
+    longest wait first; then drafts, and last the ones with failing checks.
 
     GitHub's search index lags behind: a pull request it still finds may have been closed or merged since.
     Those are left out. One that doesn't ask for your review anymore is one you take part in."""
@@ -793,11 +796,11 @@ def triage_all(
         if item.lane is not Lane.REVIEW_REQUESTED:
             return lane_order.index(item.lane), 0, item.pr.updated_at
         if item.checks_failing:
-            return lane_order.index(item.lane), 3, item.wait.since if item.wait else item.pr.updated_at
+            return lane_order.index(item.lane), 4, item.wait.since if item.wait else item.pr.updated_at
         if item.wait is None:  # A draft: nobody waits on it yet.
-            return lane_order.index(item.lane), 2, item.pr.updated_at
+            return lane_order.index(item.lane), 3, item.pr.updated_at
         personal = any(r.user == viewer for r in item.pr.review_requests)
-        return lane_order.index(item.lane), 0 if personal else 1, item.wait.since
+        return lane_order.index(item.lane), 0 if _asks_you_again(item.pr, viewer) else 1 if personal else 2, item.wait.since
 
     return sorted(result, key=order)
 
@@ -806,6 +809,18 @@ def within_window(items: Sequence[TriagedPR], window: FollowWindow, now: datetim
     """Drops pull requests you only commented on or were mentioned in that nobody updated within the window."""
     cutoff = now - timedelta(days=window)
     return [item for item in items if item.role is not Role.PARTICIPANT or item.pr.updated_at >= cutoff]
+
+
+def is_gone_quiet(item: TriagedPR, now: datetime) -> bool:
+    """Whether it is a review request on a pull request that nobody updated for so long that it doesn't need you."""
+    return item.lane is Lane.REVIEW_REQUESTED and item.pr.updated_at < now - _QUIET_AFTER
+
+
+def set_quiet_aside(items: Sequence[TriagedPR], now: datetime) -> list[TriagedPR]:
+    """Moves the review requests gone quiet to their own section. They come last, so that a stack shown in another
+    section keeps the place its other pull requests give it."""
+    quiet = [replace(item, lane=Lane.REVIEW_QUIET, wait=None) for item in items if is_gone_quiet(item, now)]
+    return [*(item for item in items if not is_gone_quiet(item, now)), *quiet]
 
 
 def in_repositories(items: Sequence[TriagedPR], repos: frozenset[str]) -> list[TriagedPR]:
@@ -867,13 +882,18 @@ def _approval_unblocks(pr: PullRequest, viewer: str, found: _Findings) -> bool:
     )
 
 
+def _asks_you_again(pr: PullRequest, viewer: str) -> bool:
+    """Whether you reviewed it already and are asked to review it again."""
+    return pr.your_last_review is not None and any(r.user == viewer for r in pr.review_requests)
+
+
 def _review_request_badges(pr: PullRequest, viewer: str, teams: frozenset[str]) -> list[Badge]:
     files_url = f"{pr.url}/files"
     badges: list[Badge] = []
     asked = _of_your_teams(pr, teams) or [r for r in pr.review_requests if r.team]
     if any(r.user == viewer for r in pr.review_requests):
         # A first request needs no badge: its section already says so.
-        if pr.your_last_review:
+        if _asks_you_again(pr, viewer):
             badges.append(Badge("Re-review requested", Tone.INFO, files_url))
     elif asked:
         badges.append(Badge(f"Via team @{asked[0].team}", Tone.INFO, files_url))

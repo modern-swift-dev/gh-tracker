@@ -17,7 +17,7 @@ from .issue_watch import IssueMemory, IssueWatch
 from .model import Job, ReviewDecision, ReviewRequest, ReviewState, RollupState, StackedOn, failed_jobs
 from .news import News, Seen
 from .snooze import IssueSnoozes, Snoozes
-from .triage import Event, EventKind, FollowWindow, Lane, Reasons, Role, TriagedPR, View, review_path, within_window
+from .triage import Event, EventKind, FollowWindow, Lane, Reasons, Role, TriagedPR, View, is_gone_quiet, review_path, within_window
 from .typed_json import from_json, to_json
 
 _OUTCOMES = (Lane.CHECKS_FAILING, Lane.READY_TO_MERGE)  # Of a push or a re-run: news even about one that already needed you.
@@ -277,7 +277,8 @@ class Watch:
                 continue
             before = before.explaining(now)
             known[id] = now = now.after(before)
-            if not now.needs_you:
+            # One gone quiet is silent, but is still known to need you: that it comes back is then no news.
+            if not now.needs_you or is_gone_quiet(item, datetime.now(UTC)):
                 continue
             if not before.needs_you:
                 news.append(_told(item, now.lane.title))

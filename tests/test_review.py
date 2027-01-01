@@ -1532,6 +1532,11 @@ class SendReviewTests(ReviewCase):
         self.assertEqual(self.send(2), (200, {"next": None}))
         self.assertNotIn("review", {item.lane.value for item in self.store.snapshot().items})
 
+    def test_one_gone_quiet_is_not_offered(self) -> None:
+        self.github.nodes[3]["updatedAt"] = "2026-11-01T10:00:00Z"
+        self.refresh()
+        self.assertEqual(self.send(2)[1]["next"]["title"], "Pull 1")
+
     def test_one_that_is_not_on_the_list(self) -> None:
         self.heads[4] = self.origin.open_pull(4, self.origin.commit_aside({"4.txt": "x\n"}))
         self.add_pull(4, self.heads[4], search=None)

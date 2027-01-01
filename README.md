@@ -174,7 +174,8 @@ Others' PRs. The ones you're only involved in are limited to those updated durin
 
 | Section | When… |
 | --- | --- |
-| Review requested | your review is requested, for the first time or again. Those with failing checks come last, with a badge |
+| Review requested, gone quiet | your review is requested, and nobody updated the PR for 30 days. Shown after Following, collapsed and not counted as needing you. It goes back to Review requested once it's updated |
+| Review requested | your review is requested, for the first time or again. Those you reviewed already come first, and those with failing checks last, with a badge |
 | Replies to you | someone replied in a review thread you started, or the latest comment @mentions you and you sent no review since, whatever its verdict. An answer in a thread alone is no such review |
 | Checks failing | your review isn't requested, and any of its checks is failing, optional ones included. Shown last, collapsed and not counted as needing you |
 | New commits | you reviewed it before, and commits were pushed since |
@@ -259,7 +260,7 @@ What you [do to an issue](#answering-and-closing-it) from here moves its row, or
 
 **Snooze** sets a PR or an issue that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. What came since the page was loaded, and isn't on it yet, is new too.
 
-A PR comes back for a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed, nor renaming the repository.
+A PR comes back for a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed, nor renaming the repository, nor a review request [going quiet](#my-reviews) or being updated again.
 
 An issue comes back when:
 
@@ -280,6 +281,8 @@ While the server runs, macOS notifies you when a PR or an issue newly needs you,
 - **After a restart,** the first fetch tells what newly needs you since the last one, when that was less than a day ago. Otherwise it is silent, as the very first one is: it only shows where things stand. It is silent too when what was saved for this can't be used, after an update say. A fetch that read nothing, without a connection say, doesn't count as the last one.
 
 A PR newly needs you when it enters a section that asks something of you, such as **Review requested** or **Checks failing**, or is in one already and gets a comment waiting for you, a review or a review request, or moves to **Checks failing** or **Ready to merge**. More commits alone don't count, even when checks fail again.
+
+A review request [gone quiet](#my-reviews) is silent. Going quiet and coming back to **Review requested** don't notify by themselves: only what would have notified you there does, such as a comment waiting for you or a new request.
 
 - **Checks that failed before your comment,** or that fail after your re-run, do notify, as they do after your push. What happened before is only lost when GitHub can't be read right before you act, which is tried twice.
 - **After you re-run a single job on GitHub's site,** another job of that run that had failed too can notify you while yours still runs. Nothing does then when yours fails. The same goes for a failure from right before any re-run that GitHub still shows after it.
@@ -316,7 +319,7 @@ Each pull request is three lines (an [issue](#issues) has the same ones, without
 
 The **size** chip says how many lines the PR changes, added plus deleted: **S** up to 50, **M** up to 250, **L** up to 1,000, **H** (huge) above. Hover it for the exact figures.
 
-In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to one of your teams (any team asked, until your teams are fetched); a review from you answers it, and asking again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all; with nobody asked and no review by a person yet, the badge says **No reviewer asked** and counts from when the PR was opened or marked ready. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists requests to you before requests to your team, then longest wait first; drafts come after them, and requests with failing checks last. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
+In **Review requested** and **Waiting on others**, a badge says how long the review has **waited**, in working hours (see [Your reviews](#your-reviews)): since the first request still unanswered, or since the PR was marked ready if that came later. On others' PRs, that's the request to you, or failing that to one of your teams (any team asked, until your teams are fetched); a review from you answers it, and asking again starts a new wait. On your own PRs, it's the longest-waiting of the reviewers still asked, and the badge names them all; with nobody asked and no review by a person yet, the badge says **No reviewer asked** and counts from when the PR was opened or marked ready. The badge turns amber past `GHT_REVIEW_TARGET_HOURS` (8, one working day) and red past twice that. **Review requested** lists first the PRs you reviewed already and are asked to review again, the ones with a **Re-review requested** badge, then the other requests to you, then those to your team, each longest wait first; drafts come after them, and requests with failing checks last. Only each PR's last 20 review requests and ready-for-review events are read: when none of them is for a reviewer, the wait counts from when the PR was opened or marked ready.
 
 Two badges in **Review requested** say when your review unblocks more than itself:
 
