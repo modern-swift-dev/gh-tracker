@@ -14,7 +14,7 @@
   --code: 12px/20px ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --added: #12301d; --added-edge: #1d5230; --deleted: #3a181d; --deleted-edge: #612831; --added-word: #28703f; --deleted-word: #86333f;
+  :root { --added: #12301d; --added-edge: #1d5230; --deleted: #3a181d; --deleted-edge: #612831; --added-word: #22603a; --deleted-word: #86333f;
     --comment: #a3abb5; --keyword: #e0b0f5; --string: #efc190; --number: #a9c8ff; --type: #8ad8e4; }
 }
 
@@ -27,8 +27,8 @@
 #header h1 { display: flex; gap: 8px; flex: 1; font-size: 18px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 #header .line2 { gap: 2px 12px; margin: 4px 0 0; align-items: baseline; }
 #header .line2 code { overflow-wrap: anywhere; }
-.state { padding: 0 8px; border-radius: 999px; color: #fff; background: var(--neutral); font-size: 11.5px; font-weight: 600; line-height: 18px; }
-.state-open { background: #1f8a46; }
+.state { padding: 0 8px; border-radius: 999px; color: #fff; background: #5f6672; font-size: 11.5px; font-weight: 600; line-height: 18px; }
+.state-open { background: #196f39; }
 .state-merged { background: #6d4fd8; }
 .state-closed { background: #c8243a; }
 
@@ -58,7 +58,7 @@
 #commit-list ol { margin: 0; padding: 0; list-style: none; }
 #commit-list li[hidden] { display: none; }
 #commit-list li button { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 3px 6px; background: none; border: 0; border-radius: 6px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-#commit-list li button:hover { color: var(--focus); }
+#commit-list li:not(.picked) button:hover { color: var(--focus); }
 #commit-list .picked button { background: color-mix(in srgb, var(--focus) 16%, transparent); }
 #commit-list li code { flex: none; color: var(--muted); font: var(--code); }
 #commit-list li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -71,7 +71,7 @@
 .bar .by { color: var(--faint); }
 
 .files h2, .details h2 { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
-.files input { width: 100%; margin: 0 0 8px; padding: 5px 8px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font: inherit; }
+.files input { width: 100%; margin: 0 0 8px; padding: 5px 8px; background: var(--surface); color: var(--text); border: 1px solid var(--field); border-radius: 7px; font: inherit; }
 .files ul { list-style: none; margin: 0; padding: 0; }
 .files li { display: flex; align-items: baseline; gap: 8px; }
 .files li a { flex: 1; min-width: 0; padding: 3px 0; overflow-wrap: anywhere; }
@@ -87,7 +87,7 @@
 .files summary { padding: 3px 0; color: var(--muted); overflow-wrap: anywhere; cursor: pointer; }
 .files .beside { padding-left: 10px; }
 .files .noise { color: var(--faint); }
-.files li a:hover { color: var(--focus); }
+.files li a:not([aria-current]):hover { color: var(--focus); }
 .files li:has([aria-current]) { margin: 0 -6px; padding: 0 6px; background: color-mix(in srgb, var(--focus) 16%, transparent); border-radius: 6px; }
 .folder, .old-name { color: var(--faint); font-weight: 400; }
 .counts { flex: none; font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); }
@@ -171,14 +171,14 @@
 .chunk { content-visibility: auto; } /* review.js says how high each one is. */
 .added { background: var(--added); }
 .deleted { background: var(--deleted); }
-.added i { background: var(--added-edge); color: var(--muted); }
-.deleted i { background: var(--deleted-edge); color: var(--muted); }
+.added i { background: var(--added-edge); color: var(--on-tint); }
+.deleted i { background: var(--deleted-edge); color: var(--on-tint); }
 .line mark { color: inherit; background: var(--added-word); border-radius: 2px; }
 .deleted mark { background: var(--deleted-word); }
 /* Code that only moved: there is nothing new to read. */
 .moved { background: color-mix(in srgb, var(--added) 40%, var(--surface)); }
 .moved.deleted { background: color-mix(in srgb, var(--deleted) 40%, var(--surface)); }
-.line.moved code, code.moved { opacity: .8; }
+.line.moved code, code.moved { opacity: .9; }
 .moved-note { padding: 0 12px; color: var(--muted); background: var(--bg); font: 11.5px/20px system-ui, sans-serif; overflow-wrap: anywhere; user-select: none; }
 .moved-note a { color: var(--info); font-weight: 600; }
 .moved-note a:hover { text-decoration: underline; }
@@ -192,16 +192,17 @@ mark [class^="hl-"] { color: color-mix(in srgb, var(--hl), var(--text)); } /* Re
 /* Side by side: the old version on the left, the new one on the right. */
 .pair { grid-template-columns: 5ch minmax(0, 1fr) 5ch minmax(0, 1fr); }
 .pair code + i { border-left: 1px solid var(--border); }
-.pair i.added { background: var(--added-edge); color: var(--muted); }
-.pair i.deleted { background: var(--deleted-edge); color: var(--muted); }
+.pair i.added { background: var(--added-edge); color: var(--on-tint); }
+.pair i.deleted { background: var(--deleted-edge); color: var(--on-tint); }
 .pair .none { background: var(--bg); }
 .gap { display: flex; justify-content: center; gap: 12px; color: var(--muted); background: var(--bg); }
 .more { padding: 2px 8px; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
 .more:hover { color: var(--focus); }
 .line.selected { background: color-mix(in srgb, var(--focus) 22%, var(--surface)); }
 .pair.selected code { background: transparent; }
+.line.selected, .files li:has([aria-current]), #commit-list .picked, #search-results :is(a:hover, [aria-current]) { --faint: var(--on-tint); --muted: var(--on-tint); }
 .line.at { position: relative; outline: 2px solid var(--focus); outline-offset: -2px; }
-.comment-here { position: absolute; top: 0; right: 2px; padding: 0 8px; background: var(--focus); color: #fff; border: 0; border-radius: 0 0 6px 6px; font: 600 11.5px/18px system-ui, sans-serif; user-select: none; cursor: pointer; }
+.comment-here { position: absolute; top: 0; right: 2px; padding: 0 8px; background: var(--focus); color: var(--surface); border: 0; border-radius: 0 0 6px 6px; font: 600 11.5px/18px system-ui, sans-serif; user-select: none; cursor: pointer; }
 
 .draft { margin: 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--focus); font: 13px/1.5 system-ui, sans-serif; }
 .draft textarea { min-height: 62px; max-height: 60vh; field-sizing: content; }
@@ -222,7 +223,7 @@ mark [class^="hl-"] { color: color-mix(in srgb, var(--hl), var(--text)); } /* Re
 .search-box { width: min(900px, 90vw); max-height: 70vh; margin-top: 12vh; padding: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; }
 .search-box[open] { display: flex; flex-direction: column; gap: 10px; }
 .search-box::backdrop { background: rgb(0 0 0 / .35); }
-.search-box input { padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.search-box input { padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 8px; font: inherit; }
 #search-results { overflow-y: auto; }
 #search-results h3 { margin: 10px 0 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #search-results ul { margin: 0; padding: 0; list-style: none; }
@@ -231,9 +232,9 @@ mark [class^="hl-"] { color: color-mix(in srgb, var(--hl), var(--text)); } /* Re
 #search-results i { flex: none; width: 5ch; color: var(--faint); font-style: normal; text-align: right; }
 #search-results i::before { content: attr(data-n); }
 #search-results code { flex: 1; min-width: 0; overflow: hidden; font: inherit; text-overflow: ellipsis; white-space: pre; }
-#search-results mark { color: inherit; background: color-mix(in srgb, var(--reply) 45%, transparent); border-radius: 2px; }
+#search-results mark { color: inherit; background: color-mix(in srgb, var(--reply) 35%, transparent); border-radius: 2px; }
 
-textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 8px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
 .refusal button { margin-left: 10px; }
 
 /* The toolbar and the preview of a box where you write Markdown: see writing.js. */
@@ -356,7 +357,6 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 .columns-issue #thread > section > .markdown > :last-child, .columns-issue .conversation .markdown > :last-child { margin-bottom: 8px; }
 .columns-issue p { margin: 0 0 8px; }
 #answer textarea { background: var(--surface); }
-#answer .primary:disabled { color: #fff; opacity: .7; }
 #answer .refusal { margin: 8px 0 0; }
 #answer .buttons { flex-wrap: wrap; margin: 8px 0 0; }
 .columns-issue .about { font-size: 13px; }
@@ -368,9 +368,8 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 section:has(> .edit-form:not([hidden])) > :is(.markdown, .none), section:has(> .edit-form:not([hidden])) > h2 > .edit-button,
 li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden])) > .by > .edit-button { display: none; }
 .edit-form { margin: 0 0 8px; }
-.edit-form > input { width: 100%; margin: 0 0 8px; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: 14px/1.5 system-ui, sans-serif; }
+.edit-form > input { width: 100%; margin: 0 0 8px; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 8px; font: 14px/1.5 system-ui, sans-serif; }
 .edit-form textarea { display: block; min-height: 96px; max-height: 60vh; field-sizing: content; }
-.edit-form .primary:disabled { color: #fff; opacity: .7; }
 .edit-form .refusal, .lost-edit .refusal { margin: 8px 0 0; }
 .edit-form .buttons, .lost-edit .buttons { flex-wrap: wrap; margin: 8px 0 0; }
 .now p { margin: 8px 0 4px; color: var(--muted); font-size: 12.5px; }
@@ -398,7 +397,7 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .new-issue { max-width: 860px; margin: 0 auto; padding: 16px 20px 48px; }
 .new-issue .error { margin: 0 0 16px; }
 .new-issue .field { display: grid; justify-items: start; gap: 4px; margin: 0 0 14px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
-.new-issue input, .new-issue select, .new-issue textarea { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.new-issue input, .new-issue select, .new-issue textarea { color: var(--text); background: var(--surface); border: 1px solid var(--field); border-radius: 8px; }
 .new-issue input[type="text"] { justify-self: stretch; padding: 8px 10px; font: 14px/1.5 system-ui, sans-serif; font-weight: 400; }
 .new-issue textarea { font-weight: 400; }
 .new-issue select { max-width: 100%; padding: 4px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -406,13 +405,12 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .new-issue .field[hidden] { display: none; }
 .new-issue .labels-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; justify-self: stretch; font-weight: 400; }
 .new-issue .labels-row .label { overflow-wrap: anywhere; }
-.new-issue .labels-edit:disabled { cursor: default; opacity: .6; }
+.new-issue .labels-edit:disabled { cursor: default; color: var(--faint); }
 .new-issue .saved { margin: -10px 0 14px; }
 .new-issue > form > .none { margin: -8px 0 14px; font-size: 13px; }
 .new-issue .refusal { margin: 8px 0 0; }
-.new-issue .primary:disabled { color: #fff; opacity: .7; }
 /* The picker of a repository's labels, on an issue's page and in the form for a new one. */
-.labels-menu > input { margin: 2px 2px 6px; padding: 6px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font: inherit; }
+.labels-menu > input { margin: 2px 2px 6px; padding: 6px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 7px; font: inherit; }
 .labels-menu > p { margin: 2px 8px 6px; }
 .labels-menu > p:empty { display: none; }
 .label-option { align-items: flex-start; }
@@ -421,7 +419,7 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .label-option i { flex: none; width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--c); }
 .label-option small { display: block; color: var(--muted); font-size: 12px; }
 .menu button.label-apply { flex: none; margin-top: 6px; background: #1f6f3d; color: #fff; font-weight: 600; text-align: center; }
-.menu button.label-apply:disabled { cursor: default; opacity: .5; }
+.menu button.label-apply:disabled { cursor: default; color: var(--muted); background: var(--bg); }
 @media (max-width: 900px) {
   .columns-issue { grid-template-columns: minmax(0, 1fr); }
 }

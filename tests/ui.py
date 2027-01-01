@@ -4243,3 +4243,80 @@ class ReviewFileTests(FileCase, ReviewUiCase):
         release()
         page.wait_for_timeout(300)
         self.assertEqual(self.bodies(), [])
+
+
+# What is too hard to read or to find, with its contrast. Colours are blended up to the first opaque background.
+TOO_FAINT = r"""() => {
+  const rgba = (color) => {
+    const [r, g, b, alpha = 1] = color.match(/[\d.e-]+/g).map(Number);
+    return color.startsWith("color(") ? [r * 255, g * 255, b * 255, alpha] : [r, g, b, alpha];
+  };
+  const over = (top, under) => {
+    const alpha = top[3] + under[3] * (1 - top[3]);
+    return [...[0, 1, 2].map((i) => (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / (alpha || 1)), alpha];
+  };
+  const luminance = (color) => {
+    const [r, g, b] = color.map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (from, color) => {
+    let [front, back] = [rgba(color), [0, 0, 0, 0]], isShown = true;
+    for (let element = from; element && back[3] < 1; element = element.parentElement) {
+      const style = getComputedStyle(element), under = rgba(style.backgroundColor);
+      [front, back] = [over(front, under), over(back, under)];
+      front[3] *= style.opacity;
+      back[3] *= style.opacity;
+      isShown &&= style.opacity !== "0";
+    }
+    const [low, high] = [luminance(front), luminance(back)].sort((a, b) => a - b);
+    return isShown ? (high + 0.05) / (low + 0.05) : Infinity;
+  };
+  const found = new Set();
+  const check = (element, what, color, least) => {
+    const ratio = contrast(element, color);
+    if (ratio < least) found.add(`${what} of ${element.tagName.toLowerCase()}.${element.className}: ${ratio.toFixed(2)}`);
+  };
+  for (const element of document.body.querySelectorAll("*:not(svg, svg *)")) {
+    if (!element.checkVisibility({ visibilityProperty: true })) continue;
+    const style = getComputedStyle(element), isLarge = parseFloat(style.fontSize) >= 24;
+    if ([...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.data.trim())) check(element, "text", style.color, isLarge ? 3 : 4.5);
+    if (element.matches(".line i")) check(element, "number", getComputedStyle(element, "::before").color, 4.5);
+    if (!element.matches("input:not([type=checkbox], [type=radio], [type=hidden]), textarea, select")) continue;
+    if (element.placeholder) check(element, "placeholder", getComputedStyle(element, "::placeholder").color, 4.5);
+    if (style.borderTopWidth !== "0px") check(element.parentElement, `edge of ${element.tagName.toLowerCase()} in`, style.borderTopColor, 3);
+  }
+  return [...found];
+}"""
+
+
+class ContrastTests(ReviewUiCase):
+    def assert_readable(self, page: Page) -> None:
+        for scheme in ("light", "dark"):
+            with self.subTest(page.url, scheme=scheme):
+                page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+                self.assertEqual(page.evaluate(TOO_FAINT), [])
+
+    def test_the_lists(self) -> None:
+        for number, label in enumerate(("ready-for-human", "ready-for-agent", "needs-info", "needs-triage"), 11):
+            self.add_issue(number, label, title=label)
+        self.refresh()
+        for address in ("/", "/?view=reviews", "/?view=issues"):
+            self.assert_readable(self.open(address))
+
+    def test_an_issue_and_a_new_one(self) -> None:
+        self.add_issue(11, "ready-for-human", title="Fix it")
+        self.add_issue_page(11, title="Fix it")
+        self.refresh()
+        for address in ("/issue/acme/app/11", "/new-issue?repo=acme%2Fapp"):
+            self.assert_readable(self.open(address))
+
+    def test_a_review(self) -> None:
+        page = self.review()
+        self.reply(page, "Because")
+        page.locator(".line.added i:nth-child(2)").first.click()
+        self.assert_readable(page)
+        page.locator("#finish").click()
+        submit = page.locator("#finishing .primary")
+        expect(submit).to_be_visible()
+        submit.evaluate("(button) => { button.disabled = true; }")  # As while it's sent.
+        self.assert_readable(page)
