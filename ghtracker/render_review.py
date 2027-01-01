@@ -352,6 +352,9 @@ _KIND_TEXT: dict[ChangeKind, str] = {
 }
 
 
+_FOLD_CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>'  # Turned right when folded, as on the list.
+
+
 def _file(reviewed: ReviewedFile, body: str | None, whitespace: WhitespaceView) -> str:
     file = reviewed.change
     kind = _KIND_TEXT[file.kind]
@@ -360,7 +363,7 @@ def _file(reviewed: ReviewedFile, body: str | None, whitespace: WhitespaceView) 
     waiting = f' data-waiting="{file.lines}"' if body is None else ""
     noise = f"{reviewed.noise.value}: {_changed_lines(file)}" if reviewed.noise else _changed_lines(file).capitalize()
     return f"""<article class="file{" folded" if reviewed.noise else ""}" data-file="{file_key(file.path)}" data-lines="{file.lines}"{_image_sides(file)}>
-<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}{_whitespace(file, whitespace)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="link comment-on" title="Comment on the whole file (C)">Comment</button><label class="viewed" title="Mark it as viewed on GitHub, and fold it (v)"><input type="checkbox"> Viewed</label><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
+<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3><div class="controls">{tag}{_mode(file)}{_line_counts(file)}{_whitespace(file, whitespace)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="link comment-on" title="Comment on the whole file (C)">Comment</button><label class="viewed" title="Mark it as viewed on GitHub, and fold it (v)"><input type="checkbox"> Viewed</label></div><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold" aria-expanded="{str(not reviewed.noise).lower()}">{_FOLD_CHEVRON}</button></header>
 <p class="fold-note">{escape(noise)}. <button type="button" class="link unfold">Show it</button></p>
 <div class="body"{waiting}>{body or ""}</div></article>"""
 

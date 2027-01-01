@@ -4064,6 +4064,82 @@ class ReadingTests(DiffUiCase):
         self.assertEqual(self.current(page), "f4.txt")
 
 
+WIDTHS = (1200, 1024, 901, 900, 768, 390)
+TITLE = "Retry a sync that lost its connection halfway, without uploading again what had already arrived"
+DEEP = "Sources/Networking/Synchronisation/ConflictResolutionCoordinatorTests.swift"
+
+# Wide enough to read: never a column of letters.
+IS_WIDE = """(el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  return el.getBoundingClientRect().width >= 150 || range.getClientRects().length === 1;
+}"""
+
+
+def assert_fits(case: UiCase, page: Page, texts: str) -> None:
+    """The page doesn't scroll sideways, and each of those texts has room."""
+    case.assertEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
+    for text in page.locator(texts).all():
+        case.assertTrue(text.evaluate(IS_WIDE), text.inner_text())
+
+
+class NarrowPageTests(UiCase):
+    def test_the_other_pages_with_that_header_fit_narrow_windows(self) -> None:
+        self.add_issue(11, title=TITLE)
+        self.add_issue_page(11, title=TITLE)
+        self.refresh()
+        for address in ("/issue/acme/app/11", "/new-issue", "/settings"):
+            page = self.open(address)
+            for width in WIDTHS:
+                with self.subTest(address, width=width):
+                    page.set_viewport_size({"width": width, "height": 700})
+                    assert_fits(self, page, "#header h1")
+
+
+class ReviewLayoutTests(DiffUiCase):
+    def long_review(self) -> Page:
+        """With a long title, long names, and a button for an unsent comment."""
+        self.github.nodes[7]["title"] = TITLE
+        self.refresh()
+        self.read({}, LONG | {DEEP: "x\n"})
+        self.write("x", start=None, path="f1.txt")
+        page = self.review_again()
+        expect(page.locator("#show-drafts")).to_be_visible()
+        return page
+
+    def test_it_fits_narrow_windows(self) -> None:
+        page = self.long_review()
+        for width in WIDTHS:
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 700})
+                assert_fits(self, page, "#header h1 span:last-child, .file .name")
+                if width == 1024:
+                    self.assertGreaterEqual(page.locator(".diffs").evaluate("diffs => diffs.offsetWidth"), 500)
+
+    def test_the_controls_of_a_file_are_easy_to_hit(self) -> None:
+        self.push({"app.py": NEW, "package-lock.json": "{}\n"})
+        page = self.review()
+        file = page.locator('.file[data-file="app.py"]')
+        fold = file.get_by_role("button", name="Fold or unfold")
+        expect(fold.locator("svg.chev")).to_be_visible()
+        expect(fold).to_have_attribute("aria-expanded", "true")
+        expect(page.locator('.file[data-file="package-lock.json"] .fold')).to_have_attribute("aria-expanded", "false")
+        width, height = fold.evaluate("el => [el.offsetWidth, el.offsetHeight]")
+        self.assertGreaterEqual(min(width, height), 24)
+        middles = []
+        for selector in (".whitespace", ".touched-by", ".comment-on", ".viewed", ".viewed input"):
+            top, height = file.locator(f"header {selector}").evaluate("el => [el.getBoundingClientRect().top, el.getBoundingClientRect().height]")
+            middles.append(top + height / 2)
+            if selector != ".viewed input":
+                self.assertGreaterEqual(height, 24, selector)
+        self.assertLessEqual(max(middles) - min(middles), 1, middles)
+        fold.click()
+        expect(file).to_have_class(re.compile("folded"))
+        expect(fold).to_have_attribute("aria-expanded", "false")
+        page.keyboard.press("e")
+        expect(fold).to_have_attribute("aria-expanded", "true")
+
+
 def png(red: int) -> bytes:
     """A picture of one colour, 40 pixels wide and high."""
     def chunk(kind: bytes, data: bytes) -> bytes:

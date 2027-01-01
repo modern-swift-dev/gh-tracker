@@ -443,7 +443,7 @@ A file that failed to load says why, and is asked for again when you go back to 
 - what `.gitattributes` marks as `linguist-generated`. It has the last word: `-linguist-generated` keeps any of the above unfolded. It is read from the base branch, so a pull request can't fold its own files
 - files only renamed or moved
 
-Changed images are never folded. `e` unfolds a file, or folds any other.
+Changed images are never folded. `e`, or the arrow in the corner of a file's header, unfolds it, or folds any other.
 
 **Changed words are highlighted** within a line. `s` switches between unified and side by side; this browser remembers it. The buttons in a row of left out lines show 20 more on either side, or all of them, up to the whole file; `m` shows more around the current change.
 

@@ -439,6 +439,7 @@
 
   const fold = (file, folded) => {
     file.classList.toggle("folded", folded);
+    file.querySelector(".fold").setAttribute("aria-expanded", !folded);
     if (folded && line?.closest(".file") === file) clearLine();
     load(file);
   };
