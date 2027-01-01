@@ -43,6 +43,7 @@ def render_settings_page(token: str, preferences: Shown, choices: Choices, offer
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/style.css">
 <link rel="stylesheet" href="/assets/review.css">
+<link rel="stylesheet" href="/assets/writing.css">
 </head>
 <body class="review">
 <header id="header"><a class="back" href="/" title="Back to the list">← List</a>

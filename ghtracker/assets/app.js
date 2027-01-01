@@ -185,7 +185,7 @@
   document.getElementById("clear-filter").addEventListener("click", clearFilter);
   const isOverlaid = () => !!document.querySelector(":popover-open:not(#tip), dialog[open]"); // A menu or a dialog is open.
   document.addEventListener("keydown", (event) => {
-    if (event.key === "/" && document.activeElement !== input) {
+    if (event.key === "/" && !event.target.matches("#q, textarea")) {
       event.preventDefault();
       input.focus();
     } else if (event.key === "Escape" && !isOverlaid()) { // Else it closes that.
@@ -254,24 +254,36 @@
   // The row whose title has the focus keeps it across reloads, and when you come back from its review or its issue. The
   // page only scrolls to it if it was on screen when you left: you may have scrolled away.
   let leftRow = null;
+  let nextComment = null; // The one that waited once you replied to another of its row: it keeps the focus likewise.
+  const goToComment = (comment) => {
+    (comment.querySelector("form:not([hidden]) textarea, .reply") ?? comment.querySelector(".comment")).focus({ preventScroll: true });
+    bringOnScreen(comment);
+  };
   try { leftRow = JSON.parse(sessionStorage.getItem("ght-row")); } catch {}
   addEventListener("pagehide", () => {
-    const row = document.activeElement?.matches(".line1 > .title") && focusedRow();
+    const comment = nextComment?.contains(document.activeElement) ? nextComment.querySelector(".comment").getAttribute("href") : null;
+    const row = (comment || document.activeElement?.matches(".line1 > .title")) && focusedRow();
     try {
       if (!row) return sessionStorage.removeItem("ght-row");
       const { top, bottom } = row.getBoundingClientRect();
-      sessionStorage.setItem("ght-row", JSON.stringify({ ref: row.dataset.ref, wasOnScreen: bottom > 0 && top < innerHeight }));
+      sessionStorage.setItem("ght-row", JSON.stringify({ ref: row.dataset.ref, comment, wasOnScreen: bottom > 0 && top < innerHeight }));
     } catch {}
   });
   const restoreFocus = () => {
     const row = leftRow && document.activeElement === document.body && visibleRows().find((each) => each.dataset.ref === leftRow.ref);
     if (!row) return;
     const { wasOnScreen } = leftRow;
+    const comment = leftRow.comment && [...row.querySelectorAll(".comment")].find((each) => each.getAttribute("href") === leftRow.comment)?.parentElement;
     leftRow = null;
-    titleOf(row).focus({ preventScroll: true });
+    if (comment) {
+      row.querySelector(".comments-toggle").click();
+      goToComment(comment);
+    } else {
+      titleOf(row).focus({ preventScroll: true });
+    }
     if (!wasOnScreen) return;
-    if (document.readyState === "complete") bringOnScreen(row);
-    else addEventListener("pageshow", () => setTimeout(() => bringOnScreen(row)), { once: true }); // Once the browser put the page back where it was.
+    if (document.readyState === "complete") bringOnScreen(comment || row);
+    else addEventListener("pageshow", () => setTimeout(() => bringOnScreen(comment || row)), { once: true }); // Once the browser put the page back where it was.
   };
 
   // The period is applied by the server, so picking one reloads the page with it.
@@ -431,6 +443,10 @@
   // Reloads the page to show what you did, and says `problem` once it has. What you asked for and hasn't answered yet, such
   // as an agent that is starting, comes first: only this page can say why it failed. The page then catches up by itself.
   const reload = (problem = "") => {
+    if (replies?.holds()) {
+      offerNewData();
+      return notify(problem || "You’re replying to a comment: send it or close the box, then the list can be brought up to date.", !!problem);
+    }
     if (asked) {
       offerNewData();
       return notify(problem || "An agent is still starting, or something else you asked for isn’t done: the list is brought up to date after that.", !!problem);
@@ -444,10 +460,11 @@
   });
   ticking.setUp({ ask, reload }); // From ticking.js.
   // The page only reloads by itself when nothing you are doing would be lost: a filter, a section you focused, a menu, a
-  // dialog, comments, checks or a log you opened, issues you ticked, something you asked for, a long section you unfolded
-  // that doesn't have its rows, or a message you are reading. An open tip doesn't count: it shows again after the reload.
+  // dialog, comments, checks or a log you opened, a reply you are writing, issues you ticked, something you asked for, a
+  // long section you unfolded that doesn't have its rows, or a message you are reading. An open tip doesn't count: it shows
+  // again after the reload.
   const isIdle = () =>
-    !input.value && document.activeElement !== input && !focusedLane && !asked && toast.hidden && !ticking.holds() &&
+    !input.value && document.activeElement !== input && !focusedLane && !asked && toast.hidden && !ticking.holds() && !replies?.holds() &&
     !document.querySelector(":popover-open:not(#tip), dialog[open], .panel:not([hidden]), .lane[open] .left-out");
   // Newer data, or a failed fetch to report. The button offers it until you're done.
   const showNewData = () => {
@@ -521,6 +538,50 @@
       showChange(error, button);
     }
   });
+
+  // Reply, under each comment that waits. What it takes to write isn't loaded with the page: only once you first reply.
+  const WRITING = ["writing.css", "reading.js", "composing.js", "attaching.js", "completing.js", "writing.js", "replying.js"]; // Those not loaded yet, in order.
+  let replies = null; // From replying.js, once it is there.
+  let loading = null;
+  const loadWriting = () => (loading ??= (async () => {
+    for (; WRITING.length; WRITING.shift()) {
+      const address = `/assets/${WRITING[0]}`;
+      const part = WRITING[0].endsWith(".css")
+        ? Object.assign(document.createElement("link"), { rel: "stylesheet", href: address })
+        : Object.assign(document.createElement("script"), { src: address });
+      await new Promise((resolve, reject) => {
+        part.onload = resolve;
+        part.onerror = () => reject(new server.NoAnswer());
+        document.head.append(part);
+      });
+    }
+    replies = replying;
+  })().finally(() => (loading = null)));
+  // Your reply was sent, and what it was about was read again. `next` is another comment of the row that waits; without one,
+  // the row itself may be gone. The focus stays where it is when you went on elsewhere meanwhile.
+  const replied = (row, next, isStillThere) => {
+    if (isStillThere && next) {
+      nextComment = next;
+      goToComment(next);
+    } else if (isStillThere) {
+      const rows = visibleRows();
+      const at = rows.indexOf(row);
+      goTo(rows[at + 1] ?? rows[at - 1] ?? row);
+    }
+    reload();
+  };
+  onClick(".reply", async (button) => {
+    try {
+      await loadWriting();
+      await replies.open(button, replied);
+    } catch (error) {
+      notify(error.message, true);
+    }
+  });
+  // What you typed right before you reloaded the page: composing.js makes sure that it is saved.
+  try {
+    if (JSON.parse(sessionStorage.getItem("ght-left"))?.page === location.pathname) loadWriting().catch(() => {});
+  } catch {}
 
   // Tips for first-time users, one at a time, each pointing at what it explains. A tip waits until that is
   // shown on the page (a stack, say), so later visits bring the ones not seen yet. "Hide tips" stops them all,

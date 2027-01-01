@@ -1,0 +1,89 @@
+/* The boxes you write in, and the Markdown GitHub rendered: a review's page, an issue's, and the list's once you reply there.
+   Loaded after style.css and review.css. */
+:root {
+  --added: #e3f6e8;
+  --deleted: #fdeaec;
+  --code: 12px/20px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --added: #12301d; --deleted: #3a181d; }
+}
+
+.markdown { overflow-wrap: anywhere; }
+.markdown a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }
+.markdown img, .markdown video { max-width: 100%; height: auto; }
+.markdown pre, .markdown table { overflow-x: auto; }
+.markdown pre { padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.markdown table { display: block; border-collapse: collapse; }
+.markdown th, .markdown td { padding: 4px 8px; border: 1px solid var(--border); }
+.markdown blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--border); color: var(--muted); }
+.markdown h1, .markdown h2, .markdown h3 { margin: 12px 0 6px; color: var(--text); font-size: 14px; }
+.markdown svg { width: 16px; height: 16px; fill: currentColor; }
+.markdown p { margin: 0 0 8px; }
+.markdown .blob-wrapper table { display: table; width: 100%; font: var(--code); }
+.markdown .blob-wrapper td { padding: 0 8px; border: 0; white-space: pre-wrap; }
+.markdown .blob-code-deletion { background: var(--deleted); }
+.markdown .blob-code-addition { background: var(--added); }
+
+textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 8px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+.saved { margin: 4px 0 0; color: var(--muted); font-size: 12px; font-weight: 400; }
+.saved:empty { display: none; }
+.saved.failed { color: var(--danger); }
+.refusal a, .sent a { color: var(--info); font-weight: 600; }
+
+/* The toolbar and the preview of a box where you write Markdown: see writing.js. */
+.writing { display: flex; flex-direction: column; color: var(--text); font-weight: 400; }
+.writing > textarea { display: block; }
+.writing.previewing > textarea { display: none; }
+.writing-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; margin-bottom: 4px; }
+.writing-bar > div { display: flex; flex-wrap: wrap; gap: 1px; }
+.writing-bar button { display: flex; align-items: center; justify-content: center; height: 24px; background: none; border: 1px solid transparent; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.writing-bar [role="tab"] { padding: 0 8px; font: 600 12px system-ui, sans-serif; }
+.writing-bar [aria-selected="true"] { background: var(--surface); border-color: var(--border); color: var(--text); }
+.writing-bar [role="toolbar"] button { width: 24px; padding: 0; }
+.writing-bar button:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.writing-bar button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.writing-bar button:disabled { opacity: .4; cursor: default; }
+.writing-bar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* On a line of the code, it only shows while you write, and always has its place, so that nothing moves. */
+.writing.compact > .writing-bar { margin-bottom: 2px; }
+.compact .writing-bar button { height: 22px; }
+.writing.compact:not(:focus-within):not(.previewing) > .writing-bar { opacity: 0; pointer-events: none; }
+.preview { max-height: 60vh; padding: 8px 10px; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+.preview:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.preview .markdown > :first-child, .preview > p:first-child { margin-top: 0; }
+.preview .markdown > :last-child, .preview > p:last-child { margin-bottom: 0; }
+.preview-note { color: var(--muted); }
+.preview-problem { padding-left: 10px; border-left: 3px solid var(--danger); overflow-wrap: anywhere; }
+/* The files added to a box: see attaching.js. */
+.writing.dragging > textarea, .writing.dragging > .preview { outline: 2px dashed var(--focus); outline-offset: -2px; }
+.attaching { margin: 4px 0 0; color: var(--muted); font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.attaching:empty { display: none; }
+.attaching.failed { color: var(--danger); }
+/* What `#` and `@` suggest, by the caret: see completing.js. */
+.completions { position: fixed; inset: auto; width: max-content; max-width: min(440px, calc(100vw - 16px)); margin: 0; padding: 4px; overflow-y: auto; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .18); font: 13px/1.5 system-ui, sans-serif; }
+.completions [role="option"] { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; white-space: nowrap; cursor: pointer; }
+.completions [aria-selected="true"] { --muted: var(--on-tint); background: color-mix(in srgb, var(--focus) 12%, transparent); }
+.completions .status { flex: none; align-self: center; margin: 0; }
+.completions .status svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.completions .mark { fill: currentColor; stroke: none; }
+.completions .is-open { color: var(--success); }
+.completions .is-done { color: var(--review); }
+.completions .is-dropped { color: var(--danger); }
+.completions .is-unknown { color: var(--muted); }
+.suggested-number { color: var(--muted); font-variant-numeric: tabular-nums; }
+.suggested-login { font-weight: 600; }
+.suggested-title, .suggested-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.suggested-name { color: var(--muted); }
+.completions p { margin: 0; padding: 5px 8px; color: var(--muted); overflow-wrap: anywhere; }
+.completions p:empty { display: none; }
+.completions-copy { position: fixed; top: 0; left: 0; visibility: hidden; }
+
+/* Your reply to a comment that waits, under it on the list: see replying.js. */
+.replying { margin: 6px 0 4px; }
+.replying textarea { min-height: 62px; max-height: 60vh; background: var(--surface); field-sizing: content; }
+/* In the lists of rows and comments, a bulleted list would count as a nested one. */
+.replying .markdown ul { list-style-type: disc; }
+.replying .markdown ul ul { list-style-type: circle; }
+.replying .buttons { margin-top: 8px; }
+.comments > li:has(> .replying:not([hidden])) > .reply { display: none; }

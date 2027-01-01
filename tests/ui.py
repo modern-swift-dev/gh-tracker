@@ -3144,7 +3144,7 @@ class FilterTests(UiCase, MergeCase):
             said[page.locator("#tip-title").inner_text()] = page.locator("#tip-body").inner_text()
             page.locator("#tip-next").click()
         self.assertNotIn("Only what's new", said)  # Nobody pushed since a review of yours.
-        self.assertIn("Click one to answer it in its review.", said["Read comments here"])
+        self.assertIn("Click one to open it in its review.", said["Read comments here"])
         page.locator(".comments-toggle").click()
         page.locator(".comment").click()
         expect(page).to_have_url(re.compile("/review/acme/app/1#"))
@@ -3259,11 +3259,11 @@ class ListPageTests(UiCase, MergeCase):
         expect(tiles).to_be_hidden()
         expect(summary).to_contain_text("Today 0")
         summary.click()
-        page.wait_for_function("localStorage.getItem('ght-stats') === 'open'")
+        page.wait_for_function("() => localStorage.getItem('ght-stats') === 'open'")
         page.goto("/?view=reviews")
         expect(tiles).to_be_visible()
         summary.click()
-        page.wait_for_function("localStorage.getItem('ght-stats') === 'closed'")
+        page.wait_for_function("() => localStorage.getItem('ght-stats') === 'closed'")
         page.reload()
         expect(tiles).to_be_hidden()
 
@@ -6950,3 +6950,494 @@ class NeedsYouTests(UiCase, MergeCase):
         box = page.locator("main .title").first.bounding_box()
         assert box
         self.assertLessEqual(box["y"], 420)
+
+
+class ReplyTests(FileCase, DraftCase, MergeCase):
+    """Replying to a comment that waits, under it on the list. #7 is by bob, who answered you in a thread and mentions you in the
+    conversation; #8, by you, got a question on a line; and alice said two things on the issue #11."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        know(self.github)
+        self.github.discuss(7, 100, ME, "Why?")
+        self.github.discuss(7, 100, "bob", "Because")
+        self.github.converse(7, "bob", f"Ready for another look, @{ME}?")
+        self.mine(8)
+        self.github.discuss(8, 200, "alice", "Is this needed?")
+        self.add_issue(11, title="Broken sync")
+        self.add_issue_page(11, title="Broken sync")
+        for text in ("It fails here too", "Any news?"):
+            self.github.comment_on_issue("acme/app", 11, "alice", text)
+        self.refresh()
+        self.notified.clear()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def visit(self, address: str = "/?view=reviews", width: int = 1440, height: int = 900) -> Page:
+        """Without tips, which would cover what is clicked."""
+        context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}", viewport={"width": width, "height": height})
+        self.addCleanup(context.close)
+        context.add_init_script("localStorage.setItem('ght-tips-off', '1')")
+        page = context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.on("console", lambda message: self.errors.append(message.text) if "Content Security Policy" in message.text else None)
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(address)
+        return page
+
+    def row(self, page: Page, number: int) -> Locator:
+        return page.locator(f'[data-ref="acme/app#{number}"]')
+
+    def comment(self, page: Page, text: str) -> Locator:
+        return page.locator(".comments > li", has_text=text)
+
+    def reply_button(self, page: Page, text: str) -> Locator:
+        return self.comment(page, text).locator(".reply")
+
+    def reply(self, page: Page, number: int, to: str, text: str = "") -> Locator:
+        """Opens the box under that comment, and writes in it, if anything. Returns the box's form."""
+        if not self.comment(page, to).is_visible():
+            self.row(page, number).locator(".comments-toggle").click()
+        self.reply_button(page, to).click()
+        form = self.comment(page, to).locator("form.replying")
+        expect(form.locator("textarea")).to_be_focused()
+        if text:
+            form.locator("textarea").fill(text)
+            expect(form.locator(".saved")).to_have_text(SAVED)
+        return form
+
+    def press_send(self, form: Locator) -> None:
+        form.locator("[type=submit]").click()
+
+    def reloads(self, page: Page, act: Callable[[], object]) -> None:
+        self.mark(page)
+        act()
+        expect(page.locator("body:not([data-is-same])")).to_have_count(1)
+        page.wait_for_load_state()
+
+    def sent_to(self) -> list[tuple[str, str]]:
+        return [(sent["path"].removeprefix("repos/acme/app/"), sent["body"]) for sent in self.github.sent]
+
+    def texts(self, number: int) -> dict[str, str]:
+        return dict(self.app.drafts.of("acme/app", number).texts)
+
+    # Where it goes.
+
+    def test_it_answers_in_the_thread_or_in_the_conversation_from_every_view(self) -> None:
+        for view, number, to, address in (
+            ("/?view=reviews", 7, "Because", "pulls/7/comments/100/replies"),
+            ("/", 7, "another look", "issues/7/comments"),
+            ("/?view=mine", 8, "Is this needed?", "pulls/8/comments/200/replies"),
+            ("/?view=issues", 11, "Any news?", "issues/11/comments"),
+        ):
+            with self.subTest(view):
+                self.github.sent.clear()
+                page = self.visit(view)
+                form = self.reply(page, number, to, "On it")
+                expect(form.locator("textarea")).to_have_attribute("placeholder", {100: "", 7: "Comment on the pull request, in Markdown", 11: "Comment on the issue, in Markdown"}[number] if "issues/" in address else "Reply in the thread, in Markdown")
+                self.reloads(page, lambda: self.press_send(form))
+                self.assertEqual(self.sent_to(), [(address, "On it")])
+                expect(self.comment(page, to)).to_have_count(0)
+        self.assertEqual((self.notified, self.texts(7), self.texts(8), self.texts(11)), ([], {}, {}, {}))
+
+    def test_the_row_leaves_the_section_once_nothing_waits(self) -> None:
+        self.github.converse(8, "alice", "And the tests?")
+        self.refresh()
+        self.notified.clear()
+        page = self.visit("/?view=mine")
+        for to, lane in (("Is this needed?", "reply"), ("And the tests?", "ready")):
+            expect(page.locator('.lane[data-lane="reply"] [data-ref]')).to_have_count(1)
+            self.reply(page, 8, to, "Fine").locator("textarea").press("ControlOrMeta+Enter")
+            expect(self.comment(page, to)).to_have_count(0)
+            expect(page.locator(f'.lane[data-lane="{lane}"] [data-ref]')).to_have_count(1)
+        expect(self.row(page, 8).locator(".comments-toggle")).to_have_count(0)
+        self.store.refresh()
+        self.assertEqual(self.notified, [])
+
+    def test_a_reply_to_the_description_of_an_issue_is_a_comment(self) -> None:
+        self.add_involving_issue(3, bodyText=f"Can you look, @{ME}?", repo="other/tool", title="Elsewhere")
+        self.refresh()
+        page = self.visit("/?view=issues")
+        page.locator('[data-ref="other/tool#3"] .comments-toggle').click()
+        self.reply_button(page, "Can you look").click()
+        page.locator(".replying textarea").fill("Yes")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(self.comment(page, "Can you look")).to_have_count(0)
+        self.assertEqual([(sent["path"], sent["body"]) for sent in self.github.sent], [("repos/other/tool/issues/3/comments", "Yes")])
+
+    def test_it_is_only_offered_where_github_takes_it(self) -> None:
+        self.github.discuss(8, 200, "alice", "Well?", viewerCanReply=False)
+        self.github.nodes[7]["locked"] = True
+        self.github.nodes[7]["repository"] = repository("acme/app") | {"viewerPermission": "READ"}
+        self.refresh()
+        page = self.visit()
+        self.row(page, 7).locator(".comments-toggle").click()
+        expect(self.reply_button(page, "another look")).to_have_count(0)
+        expect(self.reply_button(page, "Because")).to_be_visible()
+        page.goto("/?view=mine")
+        self.row(page, 8).locator(".comments-toggle").click()
+        expect(self.comment(page, "Well?")).to_be_visible()
+        expect(self.reply_button(page, "Well?")).to_have_count(0)
+
+    # The draft.
+
+    def test_the_draft_is_the_one_of_the_review_s_page(self) -> None:
+        self.save("PRRT_100", "From the review")
+        self.save("comment", "There too")
+        page = self.visit()
+        form = self.reply(page, 7, "Because")
+        expect(form.locator("textarea")).to_have_value("From the review")
+        form.locator("textarea").fill("From the list")
+        expect(form.locator(".saved")).to_have_text(SAVED)
+        general = self.reply(page, 7, "another look")
+        expect(general.locator("textarea")).to_have_value("There too")
+        self.assertEqual(self.texts(7), {"PRRT_100": "From the list", "comment": "There too"})
+        review = self.visit("/review/acme/app/7")
+        expect(review.locator(".thread textarea")).to_have_value("From the list")
+        expect(review.locator("#general textarea")).to_have_value("There too")
+
+    def test_the_draft_is_the_one_of_the_issue_s_page_and_of_all_its_comments(self) -> None:
+        page = self.visit("/?view=issues")
+        self.reply(page, 11, "It fails here too", "From the list")
+        issue = self.visit("/issue/acme/app/11")
+        expect(issue.locator("#answer textarea")).to_have_value("From the list")
+        issue.locator("#answer textarea").fill("From its page")
+        expect(issue.locator("#answer .saved")).to_have_text(SAVED)
+        page.keyboard.press("Escape")
+        expect(page.locator(".replying")).to_be_hidden()
+        form = self.reply(page, 11, "Any news?")  # The same box, which reads it again.
+        expect(form.locator("textarea")).to_have_value("From its page")
+        self.reply_button(page, "It fails here too").click()
+        expect(self.comment(page, "It fails here too").locator("textarea")).to_be_focused()
+        expect(page.locator(".replying")).to_have_count(1)
+        expect(page.locator(".replying textarea")).to_have_value("From its page")
+        self.reloads(page, lambda: page.keyboard.press("ControlOrMeta+Enter"))
+        self.assertEqual(self.sent_to(), [("issues/11/comments", "From its page")])
+
+    def test_what_you_type_right_before_leaving_is_kept(self) -> None:
+        page = self.visit()
+        for text, address in (("One", "/?view=reviews"), ("Two", "/review/acme/app/7")):
+            self.reply(page, 7, "Because").locator("textarea").fill(text)
+            page.goto(address)
+            self.wait_for(page, lambda: self.texts(7) == {"PRRT_100": text})
+            page.wait_for_timeout(500)  # It may load itself again.
+
+    def test_a_damaged_draft_is_said_and_nothing_opens(self) -> None:
+        self.save("PRRT_100", "Mine")
+        self.rewrite("drafts", lambda content: "{", 7)
+        page = self.visit()
+        self.row(page, 7).locator(".comments-toggle").click()
+        self.reply_button(page, "Because").click()
+        expect(page.locator("#toast")).to_be_visible()
+        expect(page.locator(".replying:not([hidden])")).to_have_count(0)
+
+    # The focus and the keys.
+
+    def test_the_focus_goes_into_the_box_and_back(self) -> None:
+        page = self.visit("/?view=reviews&q=acme")
+        closes: tuple[Callable[[], None], ...] = (lambda: page.keyboard.press("Escape"), lambda: page.get_by_role("button", name="Close").click())
+        for close in closes:
+            form = self.reply(page, 7, "Because", "Half a thought")
+            expect(self.reply_button(page, "Because")).to_be_hidden()
+            close()
+            expect(form).to_be_hidden()
+            expect(self.reply_button(page, "Because")).to_be_focused()
+        expect(page.locator("#q")).to_have_value("acme")  # Esc clears the filter elsewhere.
+        self.assertEqual((self.texts(7), self.github.sent), ({"PRRT_100": "Half a thought"}, []))
+
+    def test_escape_closes_it_from_its_toolbar_and_its_preview_too(self) -> None:
+        page = self.visit()
+        for name in ("Bold", "Preview"):
+            form = self.reply(page, 7, "Because", "Half a thought")
+            if name == "Preview":
+                form.get_by_role("tab", name=name).click()
+                expect(form.locator(".preview .markdown")).to_be_visible()
+            else:
+                self.tool(form, name).focus()
+            page.keyboard.press("Escape")
+            expect(form).to_be_hidden()
+            expect(self.reply_button(page, "Because")).to_be_focused()
+
+    def test_the_list_s_keys_are_only_letters_in_it(self) -> None:
+        page = self.visit()
+        form = self.reply(page, 7, "Because")
+        page.keyboard.type("jksm1234?/")
+        expect(form.locator("textarea")).to_have_value("jksm1234?/")
+        expect(form.locator("textarea")).to_be_focused()
+        expect(page.locator("dialog[open]")).to_have_count(0)
+        self.assertTrue(page.url.endswith("view=reviews"))
+
+    def test_once_sent_it_goes_to_the_next_comment_then_to_the_next_row(self) -> None:
+        self.add_pull(9, self.origin.head, title="Next")
+        self.refresh()
+        page = self.visit(height=500)
+        form = self.reply(page, 7, "Because", "I see")
+        self.reloads(page, lambda: form.locator("textarea").press("ControlOrMeta+Enter"))
+        expect(self.reply_button(page, "another look")).to_be_focused()
+        expect(self.reply_button(page, "another look")).to_be_in_viewport()
+        page.keyboard.press("Enter")
+        expect(page.locator(".replying textarea")).to_be_focused()
+        page.keyboard.type("Looking")
+        self.reloads(page, lambda: page.keyboard.press("ControlOrMeta+Enter"))
+        expect(self.row(page, 9).locator(".line1 > .title")).to_be_focused()
+        expect(self.row(page, 9).locator(".line1 > .title")).to_be_in_viewport()
+
+    def test_the_focus_stays_where_you_went_while_it_was_sent(self) -> None:
+        page = self.visit("/")
+        held: list[Route] = []
+        page.route(re.compile(r"/reply$"), held.append)
+        first = self.reply(page, 7, "Because", "I see")
+        first.locator("textarea").press("ControlOrMeta+Enter")
+        expect(first.locator("[type=submit]")).to_have_text("Sending…")
+        second = self.reply(page, 8, "Is this needed?", "Ye")
+        self.mark(page)
+        held[0].continue_()
+        expect(self.comment(page, "Because").locator(".replied")).to_have_text("Sent")
+        page.keyboard.type("s")
+        expect(second.locator("textarea")).to_have_value("Yes")
+        expect(page.locator("#refresh")).to_have_text("Show new data")
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+
+    # When the page reloads.
+
+    def test_it_never_reloads_while_a_box_is_open(self) -> None:
+        self.add_pull(9, self.origin.head, title="Next")
+        self.refresh()
+        page = self.visit()
+        self.mark(page)
+        form = self.reply(page, 7, "Because", "Half a thought")
+        self.add_pull(10, self.origin.head, title="New")
+        self.refresh()
+        self.come_back(page)
+        expect(page.locator("#refresh")).to_have_text("Show new data")
+        for ask in (page.locator("#refresh").click, self.row(page, 9).locator(".snooze").click):
+            ask()
+            expect(page.locator("#toast")).to_contain_text("You’re replying to a comment")
+        page.wait_for_timeout(300)
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        expect(form.locator("textarea")).to_have_value("Half a thought")
+        form.get_by_role("button", name="Close").click()
+        expect(form).to_be_hidden()
+        self.reloads(page, page.locator("#refresh").click)
+        expect(self.row(page, 10)).to_be_visible()
+
+    def test_it_never_reloads_while_it_is_sent(self) -> None:
+        page = self.visit()
+        held: list[Route] = []
+        page.route(re.compile(r"/reply$"), held.append)
+        form = self.reply(page, 7, "Because", "I see")
+        self.press_send(form)
+        expect(form.locator("[type=submit]")).to_have_text("Sending…")
+        expect(form.locator("textarea")).not_to_be_editable()
+        self.mark(page)
+        page.keyboard.press("Escape")  # It stays open too.
+        self.row(page, 7).locator(".comments-toggle").click()  # Even out of sight.
+        self.add_pull(10, self.origin.head, title="New")
+        self.refresh()
+        self.come_back(page)
+        expect(page.locator("#refresh")).to_have_text("Show new data")
+        page.locator("#refresh").click()
+        expect(page.locator("#toast")).to_contain_text("You’re replying to a comment")
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        self.reloads(page, lambda: held[0].continue_())
+        self.assertEqual(self.sent_to(), [("pulls/7/comments/100/replies", "I see")])
+
+    # Never twice, and never lost.
+
+    def test_however_many_times_you_ask(self) -> None:
+        page = self.visit()
+        asked: list[str] = []
+        page.on("request", lambda request: asked.append(request.url) if re.search(r"/(reply|comment)$", request.url) else None)
+        form = self.reply(page, 7, "Because", "I see")
+        self.reloads(page, form.locator("[type=submit]").dblclick)
+        self.reply(page, 7, "another look").locator("textarea").fill("Looking")
+
+        def press_twice() -> None:
+            page.keyboard.press("ControlOrMeta+Enter")
+            page.keyboard.press("ControlOrMeta+Enter")
+
+        self.reloads(page, press_twice)
+        self.assertEqual((self.sent_to(), len(asked)), ([("pulls/7/comments/100/replies", "I see"), ("issues/7/comments", "Looking")], 2))
+
+    def test_in_two_tabs(self) -> None:
+        one, other = self.visit(), self.visit("/review/acme/app/7")
+        other.locator(".thread .reply").click()
+        other.locator(".thread textarea").fill("From the review")
+        expect(other.locator(".thread .saved")).to_have_text(SAVED)
+        form = self.reply(one, 7, "Because")
+        other.locator(".thread [type=submit]").click()
+        expect(other.locator(".thread textarea")).to_be_hidden()
+        self.press_send(form)
+        expect(form.locator(".refusal")).to_contain_text(OTHER_TAB)
+        expect(form.locator("textarea")).to_have_value("From the review")
+        form.locator("textarea").fill("From the list")
+        expect(form.locator(".saved")).to_have_text(f"Not saved. {OTHER_TAB}")
+        one.keyboard.press("Escape")  # It would be lost.
+        expect(form).to_be_visible()
+        self.assertEqual(self.sent_to(), [("pulls/7/comments/100/replies", "From the review")])
+
+    def test_what_is_being_sent_already(self) -> None:
+        arrived, answered = threading.Event(), threading.Event()
+
+        def wait() -> None:
+            arrived.set()
+            answered.wait(30)
+
+        page = self.visit()
+        form = self.reply(page, 7, "Because", "I see")
+        self.github.on_write = wait
+        self.press_send(form)
+        try:
+            self.assertTrue(arrived.wait(30))
+            page.reload()  # It is still being sent.
+            form = self.reply(page, 7, "Because")
+            expect(form.locator("textarea")).to_have_value("I see")
+            self.press_send(form)
+            expect(form.locator(".refusal")).to_contain_text(BEING_SENT)
+        finally:
+            answered.set()
+        self.wait_for(page, lambda: not self.texts(7))
+        self.press_send(form)
+        expect(form.locator(".refusal")).to_contain_text(OTHER_TAB)
+        self.assertEqual(self.sent_to(), [("pulls/7/comments/100/replies", "I see")])
+
+    def test_a_refusal_keeps_it_and_links_to_the_page(self) -> None:
+        for view, number, to, name in (("/?view=reviews", 7, "Because", "Open the review"), ("/?view=issues", 11, "Any news?", "Open the issue")):
+            with self.subTest(view):
+                self.github.refusal = "This conversation was locked"
+                page = self.visit(view)
+                form = self.reply(page, number, to, "On it")
+                self.press_send(form)
+                expect(form.locator(".refusal")).to_contain_text("GitHub refused it: ")
+                expect(form.locator(".refusal")).to_contain_text("This conversation was locked")
+                expect(form.locator("textarea")).to_have_value("On it")
+                expect(form.locator("textarea")).to_be_focused()
+                form.locator("textarea").fill("On it!")
+                form.get_by_role("link", name=name).click()
+                expect(page.locator(".thread textarea" if number == 7 else "#answer textarea")).to_have_value("On it!")
+                self.assertEqual(self.github.sent, [])
+
+    def test_a_lost_answer(self) -> None:
+        self.lose("replies", "comments", arrives=False)
+        page = self.visit()
+        form = self.reply(page, 7, "Because", "I see")
+        self.press_send(form)
+        expect(form.locator(".refusal")).to_contain_text(NOT_FOUND)
+        expect(form.locator("textarea")).to_have_value("I see")
+        self.assertEqual(self.github.sent, [])
+        self.lose("replies", "comments")
+        self.reloads(page, lambda: self.press_send(form))  # It is there: it counts as sent.
+        expect(self.comment(page, "Because")).to_have_count(0)
+        self.assertEqual((self.sent_to(), self.texts(7)), ([("pulls/7/comments/100/replies", "I see")], {}))
+
+    def test_without_a_connection(self) -> None:
+        page = self.visit()
+        form = self.reply(page, 7, "Because", "I see")
+        self.github.down = NO_CONNECTION
+        self.press_send(form)
+        expect(form.locator(".refusal")).to_contain_text("GitHub can’t be reached")
+        expect(form.locator("textarea")).to_have_value("I see")
+        self.assertEqual((self.github.sent, self.texts(7)), ([], {"PRRT_100": "I see"}))
+
+    def test_without_gh_tracker_then_after_a_restart(self) -> None:
+        page = self.visit()
+        self.row(page, 7).locator(".comments-toggle").click()
+        self.stop()
+        self.reply_button(page, "Because").click()
+        expect(page.locator("#toast")).to_have_text(SILENT)
+        self.restart()
+        form = self.reply(page, 7, "Because", "I see")
+        self.stop()
+        self.press_send(form)
+        expect(form.locator(".refusal")).to_have_text(SILENT)
+        form.locator("textarea").fill("I see now")
+        page.keyboard.press("Escape")
+        expect(form.locator(".saved")).to_have_text(f"Not saved. {SILENT}")
+        expect(form).to_be_visible()
+        self.restart()
+        self.reloads(page, lambda: self.press_send(form))
+        self.assertEqual(self.sent_to(), [("pulls/7/comments/100/replies", "I see now")])
+
+    # The box.
+
+    def test_it_loads_what_it_takes_to_write_only_then(self) -> None:
+        page = self.visit()
+        loaded = "performance.getEntriesByType('resource').map(({ name }) => name.split('/assets/')[1]).filter((name) => name && name !== 'icon.svg')"
+        self.row(page, 7).locator(".comments-toggle").click()
+        self.assertEqual(page.evaluate(loaded), [])
+        self.reply(page, 7, "Because")
+        names = ["writing.css", "reading.js", "composing.js", "attaching.js", "completing.js", "writing.js", "replying.js"]
+        self.assertEqual(page.evaluate(loaded), names)
+        self.reply(page, 7, "another look")
+        self.assertEqual(page.evaluate(loaded), names)
+
+    def test_it_has_the_toolbar_the_suggestions_the_preview_and_images(self) -> None:
+        page = self.visit("/?view=issues&q=sync")
+        form = self.reply(page, 11, "Any news?")
+        area = form.locator("textarea")
+        self.select(area, "On it", "it")
+        self.tool(form, "Bold").click()
+        expect(area).to_have_value("On **it**")
+        area.press("End")
+        page.keyboard.type(" @")
+        expect(page.locator(".completions [role=option]").first).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator(".completions:popover-open")).to_have_count(0)
+        expect(form).to_be_visible()
+        expect(page.locator("#q")).to_have_value("sync")
+        area.fill("See")
+        self.paste(area, ("shot.png", "image/png", "pixels"))
+        expect(area).to_have_value(re.compile(r"See.*!\[shot\]\(https://github.com/user-attachments/assets/", re.DOTALL))
+        form.get_by_role("tab", name="Preview").click()
+        expect(form.locator(".preview .markdown")).to_be_visible()
+
+    def test_the_preview_looks_as_on_the_other_pages(self) -> None:
+        html = '<div class="markdown"><h3>Steps</h3><ul><li>One</li></ul></div>'
+        looks = []
+        for address in ("/?view=issues", "/issue/acme/app/11"):
+            page = self.visit(address)
+            page.route("**/preview", lambda route: route.fulfill(json={"html": html}))
+            box = self.reply(page, 11, "Any news?") if address == "/?view=issues" else page.locator("#answer")
+            box.locator("textarea").fill("x")
+            box.get_by_role("tab", name="Preview").click()
+            expect(box.locator(".preview li")).to_be_visible()
+            looks.append([box.locator(f".preview {tag}").evaluate("(el) => { const look = getComputedStyle(el); return [look.textTransform, el.matches('h3') || look.listStyleType, look.display, look.paddingLeft] }") for tag in ("h3", "ul", "li")])
+        self.assertEqual(looks[0], looks[1])
+
+    def test_a_file_on_its_way_keeps_the_page(self) -> None:
+        release = self.hold()
+        page = self.visit()
+        form = self.reply(page, 7, "Because")
+        self.paste(form.locator("textarea"), ("shot.png", "image/png", "pixels"))
+        expect(form.locator(".attaching")).to_contain_text("shot.png")
+        self.press_send(form)
+        expect(form.locator(".refusal")).to_have_text(STILL)
+        page.keyboard.press("Escape")
+        expect(form).to_be_hidden()
+        self.mark(page)
+        page.locator("#refresh").click()
+        expect(page.locator("#refresh")).to_have_text("Show new data")
+        page.locator("#refresh").click()
+        expect(page.locator("#toast")).to_contain_text("You’re replying to a comment")
+        release()
+        self.wait_for(page, lambda: "shot" in self.texts(7).get("PRRT_100", ""))
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        expect(self.reply(page, 7, "Because").locator("textarea")).to_have_value(re.compile("shot"))
+
+    def test_it_fits_and_can_be_read(self) -> None:
+        self.github.refusal = "Locked"
+        wide = "| " + " | ".join("column" for _ in range(40)) + " |"
+        for view, number, to in (("/?view=reviews", 7, "Because"), ("/?view=issues", 11, "Any news?"), ("/", 8, "Is this needed?")):
+            page = self.visit(view)
+            form = self.reply(page, number, to, f"{wide}\n{'long' * 100}")
+            self.press_send(form)
+            expect(form.locator(".refusal")).to_be_visible()
+            for width in (1440, 1024, 768, 390):
+                for scheme in ("light", "dark"):
+                    with self.subTest(view, width=width, scheme=scheme):
+                        page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+                        page.set_viewport_size({"width": width, "height": 800})
+                        assert_fits(self, page, "#header h1")
+                        for part in ("textarea", ".buttons button >> nth=0", "[type=submit]", ".refusal"):
+                            self.assertTrue(form.locator(part).evaluate("(el) => { const { left, right } = el.getBoundingClientRect(); return left >= 0 && right <= innerWidth }"), part)
+                        self.assertEqual(page.evaluate(TOO_FAINT), [])

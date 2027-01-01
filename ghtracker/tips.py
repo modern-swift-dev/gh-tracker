@@ -88,7 +88,7 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.COMMENTS: (
         ".pr .comments-toggle",
         "Read comments here",
-        "Click to read the comments still waiting for you, without leaving the page. Click one to answer it in its review.",
+        "Click to read the comments still waiting for you, without leaving the page. Reply answers one from here. Click one to open it in its review.",
     ),
     Tip.UNSEEN_COMMITS: (
         '.pr .unseen[href*="since=review"]',

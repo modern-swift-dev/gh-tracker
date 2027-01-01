@@ -337,6 +337,7 @@ def _page(title: str, header: str, body: str, scripts: tuple[str, ...] = ("readi
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/style.css">
 <link rel="stylesheet" href="/assets/review.css">
+<link rel="stylesheet" href="/assets/writing.css">
 </head>
 <body class="review one-issue">
 <header id="header"{header_attrs}><a class="back" href="/?view=issues" title="Back to the list">← Issues</a>

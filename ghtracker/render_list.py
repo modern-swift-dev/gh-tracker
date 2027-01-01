@@ -87,6 +87,11 @@ class Listing:
     note: str = ""  # Said under the sections, or in their place when there are none.
 
 
+def scripts() -> list[str]:
+    """Those in the page itself, in order. The others, for writing, are only loaded once you reply: see app.js."""
+    return [(ASSETS / name).read_text() for name in ("requests.js", "run.js", "check-logs.js", "merge.js", "ticking.js", "app.js")]
+
+
 def render_list(listing: Listing, viewer: str, generated_at: datetime | None, controls: Controls) -> str:
     """The page for controls.view, or only the rows of the section controls.rows_of names. `generated_at` is when the
     oldest data it shows was fetched; None without any."""
@@ -159,13 +164,7 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
 {run_menu(_targets(controls.view), controls.actions, controls.agents, controls.default_agent)}
 {_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
-<script>{(ASSETS / "requests.js").read_text()}</script>
-<script>{(ASSETS / "run.js").read_text()}</script>
-<script>{(ASSETS / "check-logs.js").read_text()}</script>
-<script>{(ASSETS / "merge.js").read_text()}</script>
-<script>{(ASSETS / "ticking.js").read_text()}</script>
-<script>{(ASSETS / "app.js").read_text()}</script>
-</body>
+{"".join(f"<script>{script}</script>{chr(10)}" for script in scripts())}</body>
 </html>
 """
 
@@ -475,15 +474,17 @@ def comments_panel(panel_id: str, heading: str, comments: str) -> str:
 
 
 def comment_item(comment: PendingComment, url: str, tip: str, where: str) -> str:
-    """One that waits for you, linking to `url`. `where` is HTML: the place it was written in."""
+    """One that waits for you, linking to `url`, where replying.js sends your reply. `where` is HTML: the place it was written in."""
     body = comment.body.strip() or "(no text)"
     if len(body) > _MAX_COMMENT_CHARS:
         body = body[:_MAX_COMMENT_CHARS].rstrip() + "…"
+    thread = f' data-thread="{escape(comment.thread.id)}" data-first="{comment.thread.first_comment}"' if comment.thread else ""
+    reply = f'<button type="button" class="action reply"{thread} aria-label="Reply to @{escape(comment.author)}">Reply</button>' if comment.can_answer else ""
     return (
         f'<li><a class="comment" href="{escape(url)}" title="{tip}">'
         f'<span class="comment-head"><strong>@{escape(comment.author)}</strong>{where}'
         f'<span class="sep">·</span>{time_tag(comment.created_at)}</span>'
-        f'<span class="comment-body">{escape(body)}</span></a></li>'
+        f'<span class="comment-body">{escape(body)}</span></a>{reply}</li>'
     )
 
 

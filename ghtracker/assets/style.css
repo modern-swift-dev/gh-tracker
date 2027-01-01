@@ -339,7 +339,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .chev { margin-left: auto; width: 16px; height: 16px; fill: none; stroke: var(--faint); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
 .lane:not([open]) > summary .chev { transform: rotate(-90deg); }
 
-.lane ul { list-style: none; margin: 0; padding: 0; }
+.lane ul:where(:not(.markdown ul)) { list-style: none; margin: 0; padding: 0; }
 .left-out { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; color: var(--muted); }
 .left-out p { margin: 0; }
 .left-out button[hidden] { display: none; }
@@ -526,10 +526,10 @@ a.badge:hover { border-color: var(--tone); }
 /* Panels opened from line 3 */
 .panel[hidden] { display: none; }
 .panel { grid-column: 2 / -1; display: grid; gap: 0; margin: 2px 0 4px; padding: 12px 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }
-.panel h3 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; color: var(--faint); font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
-.panel h3 a { color: var(--info); font-weight: 600; letter-spacing: 0; text-transform: none; }
-.panel h3 a:hover { text-decoration: underline; }
-.panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.panel > h3 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; color: var(--faint); font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.panel > h3 a { color: var(--info); font-weight: 600; letter-spacing: 0; text-transform: none; }
+.panel > h3 a:hover { text-decoration: underline; }
+.panel > ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 
 .check { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; color: var(--text); font-weight: 500; }
 .check svg { width: 13px; height: 13px; flex: none; fill: none; stroke: var(--danger); stroke-width: 2; stroke-linecap: round; }
@@ -564,6 +564,8 @@ a.badge:hover { border-color: var(--tone); }
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
   white-space: pre-line; overflow-wrap: anywhere;
 }
+.comments .reply { margin: 4px 0 2px; }
+.replied { margin: 4px 0 2px; color: var(--success); font-size: 12px; font-weight: 600; }
 
 /* Row actions: the next step, snooze, and the Run menu's button */
 .actions { display: flex; gap: 6px; }

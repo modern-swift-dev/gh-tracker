@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 import unittest
+from base64 import b64encode
 from collections.abc import Sequence
 from html import escape
 from pathlib import Path
@@ -42,6 +43,29 @@ class SingleDiffTests(ReviewCase):
         for asset in ("style.css", "review.css", "review.js"):
             self.assertEqual(self.get(f"/assets/{asset}")[0], 200)
         self.assertEqual(self.get("/assets/../server.py")[0], 404)
+
+    def test_only_the_list_s_own_scripts_run_there(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1))
+        self.refresh()
+        _, body, headers = self.fetch("GET", "/?view=reviews")
+        rules = dict(rule.strip().split(" ", 1) for rule in headers["Content-Security-Policy"].split(";"))
+        scripts = re.findall(rb"<script>(.*?)</script>", body, re.DOTALL)
+        hashes = [f"'sha256-{b64encode(hashlib.sha256(script).digest()).decode()}'" for script in scripts]
+        self.assertEqual(rules["script-src"].split(), [f"http://localhost:{self.port}/assets/", *hashes])
+        others = dict(rule.strip().split(" ", 1) for rule in self.fetch("GET", "/review/acme/app/1")[2]["Content-Security-Policy"].split(";"))
+        for policy in (rules, others):
+            del policy["script-src"], policy["style-src"]
+        self.assertEqual(rules, others)
+
+    def test_the_list_comes_without_what_it_takes_to_write(self) -> None:
+        self.add_pull(1, self.origin.open_pull(1))
+        self.refresh()
+        page = self.get("/?view=reviews")[1]
+        self.assertNotIn("<script src=", page)
+        for asset in ("writing.css", "reading.js", "composing.js", "attaching.js", "completing.js", "writing.js", "replying.js"):
+            status, text = self.get(f"/assets/{asset}")
+            self.assertEqual(status, 200)
+            self.assertNotIn(text, page)
 
     def test_no_other_site_can_show_a_page_in_a_frame(self) -> None:
         self.add_pull(1, self.origin.open_pull(1))

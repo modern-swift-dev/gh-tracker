@@ -14,12 +14,14 @@ import sys
 import tempfile
 import threading
 import traceback
+from base64 import b64encode
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from hashlib import sha256
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -67,7 +69,7 @@ from .render_conversation import github_html
 from .render_issue import AgentControls, render_issue_page, render_issue_problem, render_new_issue_page
 from .render_issues import render_issues_page
 from .render_needs import render_needs_page
-from .render_list import ASSETS, Controls
+from .render_list import ASSETS, Controls, scripts
 from .render_settings import render_settings_page
 from .review import Arrangement, Shown, image_type
 from .review_app import PullKey, Reviews
@@ -100,9 +102,9 @@ _NEW_ISSUE_PATH = re.compile(r"/new-issue/(?P<part>text|create)")
 _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/issues/(?P<number>[1-9]\d{0,9})")
 # Where the images of descriptions and comments come from: those of private repositories included.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
-# The files the pages of a review and of an issue load: what they run is only ever one of these.
+# The files that pages load: what they run is only ever one of these, or what the list has in its page.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "settings.js": "text/javascript", "writing.js": "text/javascript", "completing.js": "text/javascript", "attaching.js": "text/javascript", "pickers.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "writing.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "replying.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "settings.js": "text/javascript", "writing.js": "text/javascript", "completing.js": "text/javascript", "attaching.js": "text/javascript", "pickers.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript", "icon.svg": "image/svg+xml",
 }
@@ -833,6 +835,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._review(PullKey(match["repo"], int(match["number"])), match["part"], parse_qs(url.query, errors="surrogateescape"))
             elif (match := _ISSUE_PATH.fullmatch(url.path)) and match["part"] is None:
                 self._issue(match["repo"], int(match["number"]))
+            elif match and match["part"] == "drafts":
+                self._issue_drafts(IssueKey(match["repo"], int(match["number"])))
             elif match := _PULL_PATH.fullmatch(url.path):
                 self._redirect(_pull_address(app, PullKey(match["repo"], int(match["number"]))))
             elif url.path == "/new-issue":
@@ -910,6 +914,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._found(key, partial(app.reviews.search, key, shown, _arrangement(query), text))
                 case _:
                     self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
+
+        def _issue_drafts(self, key: IssueKey) -> None:
+            """What you wrote there and haven't sent, as a review's page gets it."""
+            if self._from_another_site():
+                self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
+                return
+            self._answer(lambda: {"texts": dict(app.issues.drafts(key).texts)})
 
         def _issue(self, repo: str, number: int) -> None:
             # Each time asks GitHub: another site may link here, but not make this server ask by embedding it.
@@ -1084,12 +1095,14 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _redirect(self, address: str) -> None:
             self._send(HTTPStatus.FOUND, "text/plain", b"", {"Location": address})
 
-        def _page_of_github(self, status: HTTPStatus, html: str) -> None:
+        def _page_of_github(self, status: HTTPStatus, html: str, inline: Sequence[str] = ()) -> None:
             """A page that shows what GitHub rendered: only gh-tracker's own scripts run there, and images only come from
-            GitHub's servers."""
+            GitHub's servers. `inline` are the scripts in the page itself, as the list's: its styles are there too."""
             assets = f"http://{self.headers['Host']}/assets/"
+            own = "".join(f" 'sha256-{b64encode(sha256(script.encode()).digest()).decode()}'" for script in inline)
+            styles = f"{assets} 'unsafe-inline'" if inline else assets
             policy = (
-                f"default-src 'none'; script-src {assets}; style-src {assets}; connect-src 'self'; img-src 'self' {_GITHUB_IMAGES}; "
+                f"default-src 'none'; script-src {assets}{own}; style-src {styles}; connect-src 'self'; img-src 'self' {_GITHUB_IMAGES}; "
                 f"media-src {_GITHUB_IMAGES}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             )
             self._send(status, "text/html; charset=utf-8", html.encode(), {"Content-Security-Policy": policy})
@@ -1132,7 +1145,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _serve_page(self, query: PageQuery) -> None:
             """Requires _cache_ready()."""
             refreshing = app.store.refresh_in_background_if_stale()
-            self._send(HTTPStatus.OK, "text/html; charset=utf-8", _page(app, query, refreshing, _now()).encode())
+            self._page_of_github(HTTPStatus.OK, _page(app, query, refreshing, _now()), inline=scripts())
 
         def _rows(self, query: str) -> None:
             """Those a page left out of one of its sections: its filters are in the address, as the page's were."""

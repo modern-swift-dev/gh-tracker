@@ -1058,6 +1058,26 @@ class WrittenTests(AnswerCase):
         self.assertEqual(self.redirect("/issue/Acme/App/7"), (200, None))
 
 
+class DraftsTests(AnswerCase):
+    """What the list reads to reply there."""
+
+    def test_they_are_given_as_a_review_s_are(self) -> None:
+        self.assertEqual(self.get("/issue/acme/app/7/drafts"), (200, '{"texts": {}}'))
+        self.assertEqual(self.post("/issue/acme/app/7/text", {"title": "Fix it", "body": "Half a thought", "was": [""]})[0], 200)
+        self.assertEqual(json.loads(self.get("/issue/acme/app/7/drafts")[1]), {"texts": {"comment": "Half a thought"}})
+        self.assertEqual(self.get("/issue/acme/app/7/text")[0], 404)
+
+    def test_another_site_cannot_ask_for_them(self) -> None:
+        self.assertEqual(self.get("/issue/acme/app/7/drafts", {"Sec-Fetch-Site": "cross-site"})[0], 403)
+
+    def test_damaged_ones_are_said(self) -> None:
+        self.post("/issue/acme/app/7/text", {"title": "Fix it", "body": "Half a thought", "was": [""]})
+        self.rewrite("drafts", lambda content: "{", 7)
+        status, body = self.get("/issue/acme/app/7/drafts")
+        self.assertEqual(status, 502)
+        self.assertTrue(json.loads(body)["error"])
+
+
 class CommentTests(AnswerCase):
     def test_it_is_sent_and_forgotten_and_the_page_shows_it(self) -> None:
         self.save("On it")

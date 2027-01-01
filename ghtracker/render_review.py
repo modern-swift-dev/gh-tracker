@@ -45,6 +45,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/style.css">
 <link rel="stylesheet" href="/assets/review.css">
+<link rel="stylesheet" href="/assets/writing.css">
 </head>
 <body class="review" data-review="{escape(review_path(repo, number))}">
 <header id="header">{render_header(repo, number, item, cached.details.state if cached else None, merge)}</header>{unreadable}

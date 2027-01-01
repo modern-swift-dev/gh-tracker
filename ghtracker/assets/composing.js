@@ -83,7 +83,8 @@ const composing = (() => {
     return Object.assign(saving, { startFrom, wasSent, was: () => known, drop, status });
   };
   // What you typed right before leaving is sent as the page closes, which is once the next one has come. A page that you
-  // reloaded then lacks it: it makes sure that gh-tracker has it, and loads itself again.
+  // reloaded then lacks it, as does the page of what you were replying to on the list: it makes sure that gh-tracker has it,
+  // and loads itself again.
   addEventListener("pagehide", () => {
     for (const saving of unsaved) saving.leave();
     const sent = server.sentLeaving();
@@ -91,7 +92,8 @@ const composing = (() => {
   });
   const left = JSON.parse(reading.recall(sessionStorage, "ght-left"));
   reading.remember(sessionStorage, "ght-left", null);
-  if (left?.page === location.pathname && left.at >= performance.timeOrigin) { // This one was asked for before that.
+  const isHere = left?.page === location.pathname || left?.sent.some(([address]) => address.startsWith(`${location.pathname}/`));
+  if (isHere && left.at >= performance.timeOrigin) { // This one was asked for before that.
     Promise.allSettled(left.sent.map(([address, body]) => server.post(address, body))).then(() => location.reload());
   }
   addEventListener("beforeunload", (event) => [...unsaved].some((saving) => saving.problem) && event.preventDefault());
