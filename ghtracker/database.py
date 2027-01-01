@@ -97,12 +97,15 @@ class Database:
             if path.exists():
                 self._check_version()
             self._connection = sqlite3.connect(path, autocommit=True, check_same_thread=False)
+            self._connection.text_factory = _text
             try:
                 self._check_content()
                 self._upgrade()
             except BaseException:
                 self.close()
                 raise
+        except UnicodeDecodeError as error:  # Of what SQLite says is wrong, which quotes the file.
+            raise self._damaged("It has text that isn’t UTF-8") from error
         except (OSError, sqlite3.Error) as error:
             if isinstance(error, sqlite3.Error) and error.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
                 raise self._damaged(str(error)) from error
@@ -137,7 +140,7 @@ class Database:
     def _check_content(self) -> None:
         (found,) = self._connection.execute("PRAGMA integrity_check(1)").fetchone()
         if found != "ok":
-            raise self._damaged(found)
+            raise self._damaged(str(found))
 
     def _upgrade(self) -> None:
         """All or nothing. It writes even when there is nothing to upgrade: better to know now that the file can't be."""
@@ -148,6 +151,14 @@ class Database:
 
     def _damaged(self, why: str) -> NotOpened:
         return NotOpened(f"{self.path} is damaged, and is left as it is: {' '.join(why.split())}.")
+
+
+def _text(saved: bytes) -> str | bytes:
+    """As it is when it isn't UTF-8: json.loads then says so to what reads it, which knows what can't be read."""
+    try:
+        return saved.decode()
+    except UnicodeDecodeError:
+        return saved
 
 
 def _version(connection: sqlite3.Connection) -> int:

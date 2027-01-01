@@ -60,6 +60,11 @@ class Snapshot:
     searched: frozenset[Role]  # Whose pull requests these are: those of a search that never succeeded are missing.
     teams: frozenset[str]  # Yours, as `org/slug`. Empty until fetched.
 
+    @property
+    def is_complete(self) -> bool:
+        """Whether each search has data."""
+        return self.searched == frozenset(Role)
+
     def find(self, url: str) -> TriagedPR | None:
         return next((item for item in self.items if item.pr.url == url), None)
 

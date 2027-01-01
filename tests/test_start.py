@@ -182,7 +182,8 @@ class DatabaseTests(StartCase):
 
     def test_a_damaged_one(self) -> None:
         good = self.made()
-        for content in (b"Not a database, but longer than the header of one is.\n" * 100, good[: len(good) // 2], good[:4096] + b"\xff" * 4096 + good[8192:]):
+        for content in (b"Not a database, but longer than the header of one is.\n" * 100, good[: len(good) // 2], good[:4096] + b"\xff" * 4096 + good[8192:],
+                        good.replace(b"tabledrafts", b"tabledraf\xffs")):
             with self.subTest(content[:20]):
                 self.file.write_bytes(content)
                 self.assert_refused("damaged")

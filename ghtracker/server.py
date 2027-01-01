@@ -1,4 +1,4 @@
-"""A local web server for the page: cached data, a refresh button and actions that launch agents."""
+"""A local web server for the page: saved data, a refresh button and actions that launch agents."""
 
 from __future__ import annotations
 
@@ -1169,7 +1169,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._stale()
                 return
             with app.watch.acting_on([item.pr.id]):
-                app.snoozes.snooze(item, shown, app.store.snapshot().items)
+                snapshot = app.store.snapshot()
+                app.snoozes.snooze(item, shown, snapshot.items if snapshot.is_complete and not app.store.last_error else None)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 
@@ -1186,7 +1187,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._stale()
                 return
             with app.watch.acting_on([item.issue.id]):
-                app.issue_snoozes.snooze(item, shown, fetched)
+                app.issue_snoozes.snooze(item, shown, fetched.issues if fetched.is_complete and not app.store.last_error else None)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 

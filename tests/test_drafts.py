@@ -328,6 +328,8 @@ class DamagedTests(DraftCase):
             self.assertIn("https://github.com/acme/app/pull/7", page)
             self.assertIn("Merged since", page)
             self.assertNotIn("1 unsent comment</a>", page)
+        self.rewrite("drafts", lambda _: b"{\xff}", 7)
+        self.assertIn(f"Your draft on acme/app#7, in {self.database.path}, can’t be read. It isn’t UTF-8.", self.get("/?view=reviews")[1])
         self.rewrite("drafts", lambda _: content, 7)
         page = self.get("/?view=reviews")[1]
         self.assertNotIn("can’t be read", page)

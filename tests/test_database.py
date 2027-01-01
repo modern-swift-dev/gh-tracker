@@ -14,6 +14,7 @@ from unittest import mock
 
 from ghtracker import database
 
+from .review_case import ME, SAML, user
 from .test_issues import SnoozeCase
 from .test_start import StartCase
 
@@ -75,6 +76,13 @@ class DamagedSnoozeTests(SnoozedCase):
                 self.rewrite("snoozes", lambda _: content)
                 self.assertIn(f"Your snooze of acme/app#1, in {self.database.path}, can’t be read. It isn’t what gh-tracker saves.", self.get("/")[1])
 
+    def test_one_that_is_not_text(self) -> None:
+        self.press_on("snooze", 1)
+        self.press_on("snooze", 2)
+        self.rewrite("snoozes", lambda _: b"{\xff}", 1)
+        self.assertIn(f"Your snooze of acme/app#1, in {self.database.path}, can’t be read. It isn’t UTF-8.", self.get("/")[1])
+        self.assertEqual(self.snoozed(), [2])
+
     def test_snoozing_it_again_replaces_it(self) -> None:
         self.press_on("snooze", 1)
         self.damage("snoozes")
@@ -84,6 +92,26 @@ class DamagedSnoozeTests(SnoozedCase):
 
 
 class ChangedQueriesTests(SnoozedCase):
+    def test_a_snooze_outlives_what_could_not_be_fetched_again(self) -> None:
+        """Snoozing something forgets the snoozes of what isn't open anymore, which only a whole fetch can tell."""
+        self.add_pull(5, self.origin.head, "author:@me", author=user(ME), title="Mine", mergeStateStatus="CLEAN", reviewDecision="APPROVED")
+        self.add_issue(21, "ready-for-human", repo="acme/lib", title="Issue 21")
+        self.refresh()
+        self.press_on("snooze", 1)
+        self.assertEqual(self.press_on_issue("snooze", 21, repo="acme/lib"), (200, {}))
+        self.change_queries()
+        self.github.failing_search = "review-requested:@me"
+        self.github.refused_repositories["acme/lib"] = SAML
+        self.store.refresh()
+        self.assertIsNotNone(self.store.last_error)
+        self.press_on("snooze", 5)
+        self.press_on("snooze", 11)
+        self.github.failing_search = None
+        del self.github.refused_repositories["acme/lib"]
+        self.refresh()
+        self.assertEqual(self.snoozed(), [1, 11])
+        self.assertIn('data-ref="acme/lib#21"', self.get("/?view=issues")[1].split('<details class="lane" data-lane="issue-snoozed"')[1])
+
     def test_what_you_wrote_and_snoozed_stays(self) -> None:
         self.press_on("snooze", 1)
         self.press_on("snooze", 11)

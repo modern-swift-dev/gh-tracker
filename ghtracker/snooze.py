@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -192,11 +192,12 @@ class Snoozes:
     def unreadable(self) -> list[Unreadable]:
         return self._rows.read()[1]
 
-    def snooze(self, item: TriagedPR, shown: Snoozed, items: Sequence[TriagedPR]) -> None:
-        """`shown` is what you saw: what came since is new. `items` are all the ones known: snoozes of pull requests that
-        aren't open anymore are forgotten."""
+    def snooze(self, item: TriagedPR, shown: Snoozed, open_ones: Collection[TriagedPR] | None) -> None:
+        """`shown` is what you saw: what came since is new. Snoozes of others than the `open_ones` are forgotten, unless it
+        isn't known which those are."""
         with self._rows.lock:
-            self._rows.forget_others({one.pr.id for one in items})
+            if open_ones is not None:
+                self._rows.forget_others({one.pr.id for one in open_ones})
             self._rows.add(item.pr.id, item.pr.repo, item.pr.number, shown)
 
     def wake(self, item: TriagedPR) -> None:
@@ -232,12 +233,11 @@ class IssueSnoozes:
     def unreadable(self) -> list[Unreadable]:
         return self._rows.read()[1]
 
-    def snooze(self, item: TriagedIssue, shown: SnoozedIssue, fetched: FetchedIssues) -> None:
-        """`shown` is what you saw: what came since is new. Snoozes of issues that aren't open anymore are forgotten, when
-        `fetched` can tell."""
+    def snooze(self, item: TriagedIssue, shown: SnoozedIssue, open_ones: Collection[TriagedIssue] | None) -> None:
+        """As Snoozes.snooze."""
         with self._rows.lock:
-            if fetched.is_complete:
-                self._rows.forget_others({one.issue.id for one in fetched.issues})
+            if open_ones is not None:
+                self._rows.forget_others({one.issue.id for one in open_ones})
             self._rows.add(item.issue.id, item.issue.repo, item.issue.number, shown)
 
     def wake(self, item: TriagedIssue) -> None:

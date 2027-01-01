@@ -1387,12 +1387,12 @@ class ReviewCase(RepositoryCase):
         self.addCleanup(changed.stop)
         self.addCleanup(wait_for, "prefetch")
 
-    def rewrite(self, table: str, change: Callable[[str], str], number: int | None = None) -> list[str]:
+    def rewrite(self, table: str, change: Callable[[str], str | bytes], number: int | None = None) -> list[str]:
         """Changes what you wrote, or snoozed, behind the server's back, on all pull requests and issues or on that one.
         Returns what was there."""
         with self.database.transaction() as db:
             rows = db.execute(f"SELECT rowid, content FROM {table}" + (f" WHERE number = {number}" if number else "")).fetchall()
-            db.executemany(f"UPDATE {table} SET content = ? WHERE rowid = ?", [(change(content), rowid) for rowid, content in rows])
+            db.executemany(f"UPDATE {table} SET content = CAST(? AS TEXT) WHERE rowid = ?", [(change(content), rowid) for rowid, content in rows])
         self.assertTrue(rows)
         return [content for _, content in rows]
 
