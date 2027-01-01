@@ -1,4 +1,4 @@
-// Ticking issues under To triage, and giving those ticked one triage label. Only Issues has them.
+// Ticking issues under To triage, and giving those ticked one triage label. Only Issues and Needs you have them.
 const ticking = (() => {
   const bar = document.getElementById("ticked");
   if (!bar) return { sync: () => {}, holds: () => false, setUp: () => {} };
@@ -8,11 +8,13 @@ const ticking = (() => {
   const menu = document.getElementById("ticked-label");
   const note = document.getElementById("ticked-note");
   const untick = document.getElementById("untick");
-  const boxes = [...document.querySelectorAll(".tick")];
-  const groups = [...document.querySelectorAll(".tick-group")].map((all) => ({ all, boxes: [...all.closest("li").querySelectorAll(".tick")] }));
+  // Asked each time: a long section that starts folded gets its rows later (see app.js).
+  const everyBox = () => [...document.querySelectorAll(".tick")];
+  const everyGroup = () => [...document.querySelectorAll(".tick-group")];
+  const boxesOf = (group) => [...group.closest("li").querySelectorAll(".tick")];
   const rowOf = (box) => box.closest("[data-ref]");
   const repoOf = (box) => rowOf(box).dataset.ref.split("#")[0];
-  const ticked = () => boxes.filter((box) => box.checked);
+  const ticked = () => everyBox().filter((box) => box.checked);
   const isShown = (box) => !box.closest("[hidden]"); // The filter hides a row, its group or its section.
   let sending = false;
 
@@ -28,8 +30,8 @@ const ticking = (() => {
   };
 
   const show = () => {
-    for (const { all, boxes } of groups) {
-      const shown = boxes.filter(isShown);
+    for (const all of everyGroup()) {
+      const shown = boxesOf(all).filter(isShown);
       const checked = shown.filter((box) => box.checked).length;
       all.checked = checked > 0 && checked === shown.length;
       all.indeterminate = checked > 0 && checked < shown.length;
@@ -59,15 +61,12 @@ const ticking = (() => {
     menu.replaceChildren(placeholder, ...common.map(({ value, name }) => new Option(name, value)));
   };
 
-  for (const box of boxes) box.addEventListener("change", show);
-  for (const group of groups) {
-    group.all.addEventListener("change", () => {
-      for (const box of group.boxes.filter(isShown)) box.checked = group.all.checked;
-      show();
-    });
-  }
+  document.addEventListener("change", ({ target }) => {
+    if (target.matches(".tick-group")) for (const box of boxesOf(target).filter(isShown)) box.checked = target.checked;
+    if (target.matches(".tick, .tick-group")) show();
+  });
   const untickAll = () => {
-    for (const box of boxes) box.checked = false;
+    for (const box of everyBox()) box.checked = false;
     show();
   };
   untick.addEventListener("click", untickAll);
@@ -99,7 +98,7 @@ const ticking = (() => {
   const setUp = ({ ask, reload }) => {
     const lock = (isLocked) => {
       sending = isLocked;
-      for (const control of [...boxes, ...groups.map((group) => group.all), menu, untick]) control.disabled = isLocked;
+      for (const control of [...everyBox(), ...everyGroup(), menu, untick]) control.disabled = isLocked;
     };
     menu.addEventListener("change", async () => {
       const label = menu.value;
@@ -135,7 +134,7 @@ const ticking = (() => {
   // reloading the page would lose your ticks.
   const sync = () => {
     if (sending) return;
-    for (const box of boxes) if (!isShown(box)) box.checked = false;
+    for (const box of everyBox()) if (!isShown(box)) box.checked = false;
     show();
   };
   return { sync, holds: () => ticked().length > 0, setUp };
