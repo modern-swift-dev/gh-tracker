@@ -235,6 +235,15 @@ class SavedTests(CompletionsCase):
         self.github.down = None
         self.assertNotIn("isSaved", self.ask("references")[1])
 
+    def test_what_cannot_be_read_of_what_is_saved_is_left_out(self) -> None:
+        """Pull request #2 is on the list too, which doesn't name erin, and issue #3 is nowhere else."""
+        for damaged in (b"{\xff}", "{", "{}"):
+            with self.subTest(damaged):
+                for table, number in (("issue_pages", 3), ("details", 2)):
+                    self.rewrite(table, lambda _: damaged, number)
+                self.assertEqual(self.numbers(), [2, 1])
+                self.assertEqual(self.logins(), ["dave", "alice", "carol", "bob"])
+
     def test_why_when_nothing_is_saved_or_github_can_be_reached(self) -> None:
         for down, repo in ((NO_NAME, "acme/lib"), ("gh: Bad Gateway (HTTP 502)", "acme/app")):
             for kind in ("people", "references"):

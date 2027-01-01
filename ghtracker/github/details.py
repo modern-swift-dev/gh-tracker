@@ -78,11 +78,21 @@ class Details:
             return None
 
     def of_repository(self, repo: str) -> list[SavedItem]:
-        """What is saved of its pull requests whose review pages were read."""
+        """What is saved of its pull requests whose review pages were read, but for what can't be read."""
         with self._database.transaction() as db:
             rows = db.execute("SELECT number, content FROM details WHERE repo = ? AND digest = ?", (repo, self._digest())).fetchall()
-        saved = [(number, json.loads(content)) for number, content in rows]
-        return [SavedItem(ReferenceKind.PULL, number, node) for number, content in saved for node in (content["details"], content["unlisted"]) if node]
+        items: list[SavedItem] = []
+        for number, content in rows:
+            try:
+                saved = json.loads(content)
+                details, unlisted = saved["details"], saved["unlisted"]
+                parse_details(details)  # These raise when it can't be read.
+                if unlisted:
+                    parse_pull_request(unlisted, self._long_lived_branches)
+            except UNREADABLE:
+                continue
+            items += [SavedItem(ReferenceKind.PULL, number, node) for node in (details, unlisted) if node]
+        return items
 
     def viewed(self, repo: str, number: int) -> dict[str, ViewedState]:
         """Whether you marked each file of the pull request as viewed, by path. Asks GitHub each time. Raises FetchError."""

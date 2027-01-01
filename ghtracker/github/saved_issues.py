@@ -74,11 +74,17 @@ class SavedIssues:
         return SavedCopy(issue, read_at, why)
 
     def of_repository(self, repo: str) -> list[SavedItem]:
-        """Its issues as the lists have them, and the saved copies of their pages."""
+        """Its issues as the lists have them, and the saved copies of their pages, but for those that can't be read."""
         listed = [node for (name, _), node in self._listed()[0].items() if name == repo.lower()]
         with self._database.transaction() as db:
             rows = db.execute("SELECT content FROM issue_pages WHERE repo = ? AND digest = ?", (repo, self._digest())).fetchall()
-        copies = [json.loads(content)["node"] for (content,) in rows]
+        copies: list[dict[str, Any]] = []
+        for (content,) in rows:
+            try:
+                saved_issue(content)  # Raises when it can't be read.
+                copies.append(json.loads(content)["node"])
+            except UNREADABLE:
+                continue
         return [SavedItem(ReferenceKind.ISSUE, node["number"], node) for node in (*listed, *copies)]
 
     def read_in_background(self) -> None:
