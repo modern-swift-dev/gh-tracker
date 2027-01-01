@@ -50,7 +50,7 @@ The server listens on 127.0.0.1 only. What GitHub said is saved in [the database
 
 - **Data from…** next to your login, at the top, is the age of the oldest data on the page, kept current every minute. On [Issues](#issues) it's the age of the issues, on [Needs you](#needs-you) that of whichever of both is older, and elsewhere that of the pull requests and statistics. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
 - **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't. It then shows whatever changed since: what a fetch brought or failed to, whoever started it, and what you did in another tab.
-- **It never reloads under your hands:** with text in the filter, a section you focused, a menu or a dialog open, comments, failing checks or a log open, issues you ticked, an agent that is starting, a [long section](#filters-and-rows) unfolded without its rows, or a message on screen, new data waits behind **Show new data**, also after **Refresh**. Once you're done, the page reloads at its next check. A reload you ask for waits only for an agent that is starting, or anything else that hasn't answered yet. The filter's text and the section you focused stay in the address (`?q=` and `?section=`), so they are still there after any reload.
+- **It never reloads under your hands:** with text in the filter, a section you focused, a menu or a dialog open, comments, failing checks or a log open, a [reply](#replying-from-the-list) you are writing, issues you ticked, an agent that is starting, a [long section](#filters-and-rows) unfolded without its rows, or a message on screen, new data waits behind **Show new data**, also after **Refresh**. Once you're done, the page reloads at its next check. A reload you ask for waits only for a reply's box that is open or being sent, an agent that is starting, or anything else that hasn't answered yet. The filter's text and the section you focused stay in the address (`?q=` and `?section=`), so they are still there after any reload.
 - **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well. An error there is printed in its terminal, and the next minute it checks again.
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own, unless GitHub [couldn't be reached](#without-a-connection).
 - **Issues are kept by repository:** when GitHub refuses one you [follow](#followed-repositories), or some issues in it, those stay as last fetched and the banner names the repository. One that you don't follow anymore, that was archived or deleted, or has no open issue left, disappears. Without the list of your repositories, or with all those you follow refused, their issues stay as last fetched. The next fetch asks again for everything that changed since in what was refused. Those elsewhere are a download of their own: when GitHub refuses some of them, or all, they stay as last fetched.
@@ -325,7 +325,7 @@ Under **To triage**, tick issues to give them all one [triage label](#issues). T
 
 A comment waits for you when a person wrote it after your last one. Bots' comments don't count. A comment written with your login is yours, even when an agent wrote it. On an issue you neither opened nor are assigned to, comments wait only when the last one @mentions you, unless it's in a followed repository that you administer, where every comment does. Until you comment there, only those that @mention you do. When none does, the description waits if it @mentions you, also until you comment.
 
-The row says how many wait, or that the description mentions you. Click that to read them, and one of them to open it in the [issue's page](#reading-an-issue). Only the last 5 comments of an issue are read.
+The row says how many wait, or that the description mentions you. Click that to read them, one of them to open it in the [issue's page](#reading-an-issue), or **Reply** under it to [answer it there](#replying-from-the-list). Only the last 5 comments of an issue are read.
 
 #### How they are read
 
@@ -426,7 +426,7 @@ Two badges in **Review requested** say when your review unblocks more than itsel
 
 **The filter** (`/`) looks for its text in what a row shows: title, `owner/repo#number`, `@author`, labels and an issue's status, and in the branch's name. A pull request's or an issue's address on GitHub finds that one. The counts of sections and tiles follow the text, and the headline doesn't: it says how many need you. When nothing matches, **Clear the filter** does what `Esc` does: it empties the filter and shows every section again.
 
-Click a comment count to read them; click one to open the review at its [thread](#threads), or in the [conversation](#conversation). Click the failing-checks count to list every failing check, to [read why it failed](#why-a-check-failed) or go to its page.
+Click a comment count to read them; click one to open the review at its [thread](#threads), or in the [conversation](#conversation), or **Reply** under it to [answer it there](#replying-from-the-list). Click the failing-checks count to list every failing check, to [read why it failed](#why-a-check-failed) or go to its page.
 
 **Unseen commits** are the commits pushed since your last review. GitHub makes a review of an answer in a thread too, but that alone doesn't count as one: a review has a verdict, a summary or a new comment on the code. They are only counted once you reviewed the PR. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
 
@@ -437,6 +437,17 @@ The icon in front of each pull request is its merge status, but in [Nobody is re
 - **Gray clock**: something is missing: approval, running checks, an update from the base branch, or it's a draft. Also a PR in a merge queue.
 
 GitHub's status is about merging into the PR's base branch. For a stacked PR, that's the branch of the PR under it, so the tooltip also says to merge that one first.
+
+### Replying from the list
+
+**Reply**, under each comment that waits for you, opens a box there, on every view. **Reply on GitHub** answers in the thread of a comment on the code, and **Comment on GitHub** in the conversation of the pull request or the issue. `⌘Enter` does too. Either sends it at once, without asking you to confirm, and [never twice](#sending-your-review).
+
+- **It is the same draft as on the review's or the [issue's page](#answering-and-closing-it),** saved as you type: start it here and finish it there, or the other way round. All the comments of an issue share one. **Close**, or `Esc`, closes the box and keeps it.
+- **It has the small toolbar,** the preview, what `#` and `@` suggest, and [images and videos](#images-and-videos), as [everywhere](#writing-in-markdown).
+- **Once sent,** the pull request or the issue is read again, and leaves its section when nothing else waits for you there. It doesn't notify you. The focus goes to the next comment that waits on the row, or else to the next row.
+- **The list doesn't reload** while a box is open or a reply is being sent.
+- **Only what GitHub lets you do is offered,** as far as the list knows: a locked conversation has no **Reply** unless you have triage or write access. When GitHub refuses, the box says why, keeps what you wrote, and links to the page. When its answer is lost, that goes as for [a review](#sending-your-review).
+- **Resolving a thread, closing an issue and editing** are on their pages.
 
 ### Keys on the list
 
@@ -683,6 +694,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form, `v` for
 - your review and its comments, when you send it
 - your replies to threads, and marking them as resolved or not
 - your general comments
+- your [replies from the list](#replying-from-the-list), in threads, pull requests' conversations and issues
 - your new issues, with the labels and assignees you picked, from [their form](#writing-a-new-issue)
 - your comments on issues, and closing or reopening them, from [an issue's page](#answering-and-closing-it)
 - the [status](#its-status) of an issue, which can close or reopen it
@@ -714,7 +726,7 @@ The code is read from your clone of the repository, found through `GHT_WORKDIR` 
 
 ### Safety
 
-What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description and the comments, and the [preview](#writing-in-markdown) of what you write, shown as GitHub rendered them: GitHub leaves scripts out, and the page's content security policy only runs gh-tracker's own scripts and only loads images from GitHub's servers. A file is only sent as one of a fixed list of image types, which run nothing even when opened on their own, or as a download.
+What is in a pull request is written by someone else, so everything from it is shown as text. The one exception is the description and the comments, and the [preview](#writing-in-markdown) of what you write, shown as GitHub rendered them: GitHub leaves scripts out, and the page's content security policy, the list's included, only runs gh-tracker's own scripts and only loads images from GitHub's servers. A file is only sent as one of a fixed list of image types, which run nothing even when opened on their own, or as a download.
 
 Other sites can't show gh-tracker's pages in a frame, where they could lead your clicks to its buttons.
 
@@ -800,7 +812,7 @@ The pickers of assignees and reviewers, on an [issue's page](#triaging-and-takin
 
 ## Writing in Markdown
 
-The boxes that take Markdown have a toolbar: comments on issues, the description of a new issue, the edit of a description or a comment, and in a review, comments on lines, replies, the general comment and the summary. On lines and replies it is small, and only shows while you are there.
+The boxes that take Markdown have a toolbar: comments on issues, the description of a new issue, the edit of a description or a comment, [replies from the list](#replying-from-the-list), and in a review, comments on lines, replies, the general comment and the summary. On lines and replies it is small, and only shows while you are there.
 
 - **Its buttons** are heading, bold, italic, quote, code, link, bulleted list, numbered list and task list. Each acts on what you selected, or where the cursor is. Heading, bold, italic, quote, code and lists come off again when what is selected has them. Code over several lines makes a block. `⌘Z` undoes what a button did, and what it writes is saved as what you type is.
 - **Shortcuts:** `⌘B` is bold, `⌘I` italic, `⌘E` code and `⌘K` a link.
@@ -966,7 +978,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/needs.py`: gathers what needs you in the views into the sections of [Needs you](#needs-you), and orders them
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_needs.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py`, `ghtracker/render_settings.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, of what to confirm before a merge, and of the settings page. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `pickers.js` is the picker of labels and of people, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, `new-issue.js` is that form's, and `settings.js` is the settings page's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
+- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_needs.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py`, `ghtracker/render_settings.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, of what to confirm before a merge, and of the settings page. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `pickers.js` is the picker of labels and of people, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `replying.js` is the box of a reply on the list, which loads it and what it needs to write (`writing.css` too) only once you open one, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, `new-issue.js` is that form's, and `settings.js` is the settings page's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs no browser
 - `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands
