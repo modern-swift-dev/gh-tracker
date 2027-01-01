@@ -123,6 +123,8 @@ The PRs you opened. Each goes into the first section that matches:
 
 Rows show the **unanswered comments** from others, **failing checks** and the merge status, and a badge when the PR is in a merge queue (with its position) or has auto-merge on.
 
+What moves a PR forward is a button on the right of its row: **Merge…** (or the link to GitHub where there is a merge queue), **Move to main…**, **Ask @reviewer to review again** or **Re-run failed checks**. The first of these that a row has, in this order, is green.
+
 Once you push commits after a reviewer requested changes, the row offers to **Ask @reviewer to review again**. It asks you to confirm, then requests the review on GitHub, only of those the button names. It first checks on GitHub that they weren't asked, and didn't review, in the meantime. Bots aren't asked.
 
 #### Why a check failed
@@ -190,7 +192,7 @@ Others' PRs. The ones you're only involved in are limited to those updated durin
 | Nobody is reviewing | it's open in a repository you follow, and [nobody has picked it up](#nobody-is-reviewing). Collapsed and not counted as needing you |
 | Snoozed | you [snoozed](#snooze) it. Collapsed |
 
-Rows show the **replies to you**, **unseen commits** and the merge status.
+Rows show the **replies to you**, **unseen commits** since your last review and the merge status.
 
 #### Nobody is reviewing
 
@@ -367,8 +369,10 @@ On My Reviews, the **Authors** dropdown lists everyone with a PR there: untick t
 Each pull request is three lines (an [issue](#issues) has the same ones, without what only a pull request has):
 
 1. Merge status icon, title. Click the title to [review](#reviewing-a-pull-request) the pull request. The rows of [Nobody is reviewing](#nobody-is-reviewing) have less, and say where their title goes
-2. `owner/repo#number` (just `#number` with one repository picked), which opens its review too, **↗** to open it on GitHub, size, author, last update
-3. Comments (and, in My Reviews, unseen commits), labels, then failing checks (My PRs) and a few badges (re-review requested, via which of your teams, merge conflicts, draft)
+2. `owner/repo#number` (just `#number` with one repository picked), which opens its review too, **↗** to open it on GitHub, size, author (not on your own PRs, though the filter still finds them by `@you`), last update
+3. Comments (and, in My Reviews, unseen commits), labels, then failing checks (My PRs) and a few badges (re-review requested, via which of your teams, merge conflicts, draft). Nothing is said of comments, replies or unseen commits when there are none
+
+Beside them, or under them on a narrow screen, are the buttons: [what moves it forward](#my-prs), **Snooze** and **Run**. A [re-run](#re-run-failed-checks) that is off, and why, is on the third line.
 
 The **size** chip says how many lines the PR changes, added plus deleted: **S** up to 50, **M** up to 250, **L** up to 1,000, **H** (huge) above. Hover it for the exact figures.
 
@@ -383,7 +387,7 @@ Two badges in **Review requested** say when your review unblocks more than itsel
 
 Click a comment count to read them; click one to open the review at its [thread](#threads), or in the [conversation](#conversation). Click the failing-checks count to list every failing check, to [read why it failed](#why-a-check-failed) or go to its page.
 
-**Unseen commits** are the commits pushed since your last review. GitHub makes a review of an answer in a thread too, but that alone doesn't count as one: a review has a verdict, a summary or a new comment on the code. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
+**Unseen commits** are the commits pushed since your last review. GitHub makes a review of an answer in a thread too, but that alone doesn't count as one: a review has a verdict, a summary or a new comment on the code. They are only counted once you reviewed the PR. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
 
 The icon in front of each pull request is its merge status, but in [Nobody is reviewing](#nobody-is-reviewing), where it isn't read. Hover it to see why.
 

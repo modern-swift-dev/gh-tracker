@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from html import escape
 from urllib.parse import urlsplit
 
@@ -399,14 +400,14 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
     search_text = " ".join([pr.title, f"{pr.repo}#{pr.number}", f"@{author}", pr.head_ref, *(lbl.name for lbl in pr.labels)])
     panel_id = escape(f"pr-{pr.repo}-{pr.number}")
     mine = item.role is Role.AUTHOR
+    author_tag = "" if mine else f'<span class="sep">·</span><span class="author">@{escape(author)}</span>'  # Yours say who in the filter's text only.
     line3 = "".join(
         [
             _comments_stat(item, panel_id),
             "" if mine else _commits_stat(item),
             unsent_link(drafts) if (drafts := rows.drafts.get(pr.url)) else "",
             label_tags(pr.labels),
-            _checks_toggle(item, panel_id) + rerun_button(item) if mine else "",
-            _ask_again(item),
+            _checks_toggle(item, panel_id) + (rerun_button(item) if _is_rerun_off(item) else "") if mine else "",
             run_badges(pr.url, rows.runs),
             _wait(item, item.wait, rows) if item.wait else "",
             extras,
@@ -418,10 +419,10 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
           {status_icon(item)}
           <div class="main">
             <div class="line1">{_level(level)}<a class="title" href="{escape(review_path(pr.repo, pr.number))}" title="Review it here">{escape(pr.title)}</a></div>
-            <div class="line2">{number_links(f"{pr.repo}#{pr.number}", ref, review_path(pr.repo, pr.number), "Review it here", pr.url)}{size_chip(pr)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
+            <div class="line2">{number_links(f"{pr.repo}#{pr.number}", ref, review_path(pr.repo, pr.number), "Review it here", pr.url)}{size_chip(pr)}{author_tag}<span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
-          <div class="actions">{merge_button(rows.merges.get(pr.url), "action")}{move_button(item, "action")}{_snooze(item)}{run_button(pr.number)}</div>{_panels(item, panel_id)}
+          <div class="actions">{_next_steps(item, rows)}{_snooze(item)}{run_button(pr.number)}</div>{_panels(item, panel_id)}
         </li>"""
 
 
@@ -465,12 +466,32 @@ def _snooze(item: TriagedPR) -> str:
     return f'<button class="action snooze" type="button" data-shown="{escape(json.dumps(Snoozed.of(item).saved()))}" title="{tip}">Snooze</button>'
 
 
-def _ask_again(item: TriagedPR) -> str:
+def _is_rerun_off(item: TriagedPR) -> bool:
+    return bool(item.failed_runs and rerun_obstacle(item.failed_runs))
+
+
+def _next_steps(item: TriagedPR, rows: _RowContext) -> str:
+    """The buttons that move it forward. The first stands out, the others look like those after them."""
+    steps: list[Callable[[str], str]] = [
+        partial(merge_button, rows.merges.get(item.pr.url)),
+        partial(move_button, item),
+        partial(_ask_again, item),
+    ]
+    if item.role is Role.AUTHOR and not _is_rerun_off(item):  # One that is off says why on line 3.
+        steps.append(partial(rerun_button, item))
+    buttons, style = "", "action next"
+    for step in steps:
+        if button := step(style):
+            buttons, style = buttons + button, "action"
+    return buttons
+
+
+def _ask_again(item: TriagedPR, style: str) -> str:
     if not item.ask_again:
         return ""
     names = ", ".join(f"@{login}" for login in item.ask_again)
     tip = f"You pushed commits since {names} requested changes. Requests another review on GitHub"
-    return f'<button type="button" class="toggle ask-again" data-shown="{escape(json.dumps(item.ask_again))}" title="{escape(tip)}">{_ICON_AGAIN}Ask {escape(names)} to review again</button>'
+    return f'<button type="button" class="{style} ask-again" data-shown="{escape(json.dumps(item.ask_again))}" title="{escape(tip)}">{_ICON_AGAIN}Ask {escape(names)} to review again</button>'
 
 
 def _wait(item: TriagedPR, wait: Wait, rows: _RowContext) -> str:
@@ -496,33 +517,22 @@ def size_chip(pr: PullRequest | UnpickedPull) -> str:
     return f'<span class="size size-{size.value}" title="{escape(tip)}">{size.value}</span>'
 
 
-def _comments_text(item: TriagedPR) -> str:
-    count = len(item.pending_comments)
-    if item.role is Role.AUTHOR:
-        return plural(count, "unanswered comment")
-    return f"{count} {'reply' if count == 1 else 'replies'} to you"
-
-
 def _comments_stat(item: TriagedPR, panel_id: str) -> str:
     count = len(item.pending_comments)
-    text = _comments_text(item)
     if not count:
-        return f'<span class="stat zero">{ICON_COMMENT}{text}</span>'
+        return ""
+    text = plural(count, "unanswered comment") if item.role is Role.AUTHOR else f"{count} {'reply' if count == 1 else 'replies'} to you"
     return comments_toggle(panel_id, text)
 
 
 def _commits_stat(item: TriagedPR) -> str:
+    """Those pushed since your last review; nothing when there are none, or you never reviewed it."""
     unseen = item.unseen_commits
-    if unseen is None:
+    if unseen is None or unseen.last_review is None or not unseen.count:
         return ""
     text = f"{unseen.count}+ unseen commits" if unseen.at_least else plural(unseen.count, "unseen commit")
-    if not unseen.count:
-        return f'<span class="stat zero" title="{escape(unseen.hint)}">{_ICON_COMMIT}{text}</span>'
-    url = review_path(item.pr.repo, item.pr.number) + ("?since=review" if unseen.last_review else "")
-    return (
-        f'<a class="stat unseen" href="{escape(url)}" title="{escape(unseen.hint)}">'
-        f"{_ICON_COMMIT}{text}</a>"
-    )
+    url = review_path(item.pr.repo, item.pr.number) + "?since=review"
+    return f'<a class="stat unseen" href="{escape(url)}" title="{escape(unseen.hint)}">{_ICON_COMMIT}{text}</a>'
 
 
 def _checks_toggle(item: TriagedPR, panel_id: str) -> str:
@@ -553,14 +563,15 @@ def failed_checks(item: TriagedPR) -> str:
     return f'<ul class="checks">{items}</ul>' if items else ""
 
 
-def rerun_button(item: TriagedPR) -> str:
-    """Off, and saying why, while one of the workflows that failed still runs. None when no failing check can be re-run."""
+def rerun_button(item: TriagedPR, style: str = "toggle") -> str:
+    """Off, and saying why, while one of the workflows that failed still runs. None when no failing check can be re-run.
+    `style` is the CSS class of the page's buttons."""
     if not item.failed_runs:
         return ""
     obstacle = rerun_obstacle(item.failed_runs)
     names = ", ".join(sorted({run.workflow for run in item.failed_runs}))
     off = f' disabled title="{escape(obstacle)}"' if obstacle else f' title="Re-runs, on GitHub, the jobs that failed in {escape(names)}"'
-    return f'<button type="button" class="toggle rerun"{off}>{_ICON_AGAIN}Re-run failed checks</button>' + (f'<span class="rerun-off">{escape(obstacle)}</span>' if obstacle else "")
+    return f'<button type="button" class="{style} rerun"{off}>{_ICON_AGAIN}Re-run failed checks</button>' + (f'<span class="rerun-off">{escape(obstacle)}</span>' if obstacle else "")
 
 
 _STATUS_TEXT: dict[MergeStatus, str] = {

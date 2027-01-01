@@ -100,12 +100,12 @@ class IssueSection(Enum):
 
 _SECTION_TEXT: dict[IssueSection, tuple[str, str]] = {
     IssueSection.AWAITING_REPLY: ("Awaiting your reply", "Comments or a mention that you haven’t answered."),
-    IssueSection.ASSIGNED_TO_YOU: ("Assigned to you", "Yours, and nobody said yet what comes next."),
-    IssueSection.TO_TRIAGE: ("To triage", "Nobody said yet who they wait for."),
+    IssueSection.ASSIGNED_TO_YOU: ("Assigned to you", "Yours, with no next step decided yet."),
+    IssueSection.TO_TRIAGE: ("To triage", "Nobody has said yet who should act on these."),
     IssueSection.READY_FOR_YOU: ("Ready for you", "Yours to do. Blocked ones come last."),
     IssueSection.READY_FOR_AGENTS: ("Ready for agents", "An agent can start on these."),
     IssueSection.BLOCKED: ("Blocked", "Waiting for another issue, or delayed."),
-    IssueSection.WAITING: ("Waiting on others", "A pull request, sub-issues or somebody else has them, they need information, or won’t be done."),
+    IssueSection.WAITING: ("Waiting on others", "In progress elsewhere, waiting for someone else or for information, or won’t be done."),
     IssueSection.SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
 }
 

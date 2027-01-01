@@ -3029,7 +3029,8 @@ class FilterTests(UiCase, MergeCase):
         self.github.listed = {"review-requested:@me": self.github.listed.pop("author:@me")}
         self.refresh()
         page = self.open_list("/?view=reviews", has_tips=True)
-        expect(page.locator(".pr .unseen")).to_have_count(1)  # All its commits.
+        expect(page.locator(".pr")).to_have_count(1)
+        expect(page.locator(".pr .unseen")).to_have_count(0)  # You never reviewed it: nothing is said of its commits.
         said = []
         while page.locator("#tip-next").is_visible():
             said.append(page.locator("#tip-title").inner_text())

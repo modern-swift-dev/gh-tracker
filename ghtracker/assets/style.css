@@ -284,9 +284,9 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 [data-lane="replies"] { --lane: var(--reply); }
 [data-lane="commits"] { --lane: var(--info); }
 [data-lane="review-checks"] { --lane: var(--checks); }
-[data-lane="issue-reply"] { --lane: var(--checks); }
+[data-lane="issue-reply"] { --lane: var(--reply); }
 [data-lane="issue-assigned"] { --lane: var(--following); }
-[data-lane="issue-triage"] { --lane: var(--reply); }
+[data-lane="issue-triage"] { --lane: var(--checks); }
 [data-lane="issue-you"] { --lane: var(--review); }
 [data-lane="issue-agents"] { --lane: var(--info); }
 [data-lane="issue-blocked"] { --lane: var(--rebase); }
@@ -333,7 +333,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 /* Pull request and issue rows */
 .pr, .issue {
   position: relative;
-  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start;
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) fit-content(45%); gap: 4px 12px; align-items: start;
   padding: 12px 16px 12px 18px;
   border-top: 1px solid var(--border);
 }
@@ -363,7 +363,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .family ul .issue::before { left: 16px; }
 
 /* The boxes that tick issues to triage. Only their rows make room for one. */
-.issue:has(> .tick) { grid-template-columns: 16px 20px minmax(0, 1fr) auto; }
+.issue:has(> .tick) { grid-template-columns: 16px 20px minmax(0, 1fr) fit-content(45%); }
 .issue:has(> .tick) .panel { grid-column: 3 / -1; }
 .tick, .tick-group { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--focus); cursor: pointer; }
 .tick:disabled, .tick-group:disabled { cursor: default; }
@@ -464,8 +464,7 @@ a.ref:hover, .out:hover { color: var(--focus); text-decoration: underline; text-
 .line3:empty { display: none; }
 
 .stat, .toggle { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; white-space: nowrap; }
-.stat svg, .toggle svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.stat.zero { color: var(--faint); font-weight: 500; }
+.stat svg, .toggle svg, .action.ask-again svg, .action.rerun svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 a.stat { color: var(--info); }
 a.stat:hover { text-decoration: underline; text-underline-offset: 2px; }
 .toggle {
@@ -479,7 +478,7 @@ a.stat:hover { text-decoration: underline; text-underline-offset: 2px; }
 .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .comments-toggle { color: var(--reply); }
 .checks-toggle { color: var(--danger); }
-.ask-again, .rerun { color: var(--info); }
+.toggle.ask-again, .toggle.rerun { color: var(--info); }
 .rerun:disabled { color: var(--faint); background: none; cursor: default; }
 .rerun-off { color: var(--muted); }
 
@@ -550,8 +549,9 @@ a.badge:hover { border-color: var(--tone); }
   white-space: pre-line; overflow-wrap: anywhere;
 }
 
-/* Row actions: snooze, and the Run menu's button */
+/* Row actions: the next step, snooze, and the Run menu's button */
 .actions { display: flex; gap: 6px; }
+.pr > .actions, .issue > .actions { flex-wrap: wrap; justify-content: flex-end; }
 .action {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 3px 9px 3px 7px;
@@ -560,6 +560,8 @@ a.badge:hover { border-color: var(--tone); }
   font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
 }
 .action:hover, .action:focus-visible { color: var(--text); border-color: var(--focus); }
+.action.next { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); border-color: color-mix(in srgb, var(--success) 45%, transparent); }
+.action.next:hover, .action.next:focus-visible { color: var(--success); border-color: var(--success); }
 .run svg { width: 12px; height: 12px; fill: currentColor; }
 .menu {
   position: fixed; inset: auto; margin: 0;
@@ -655,6 +657,7 @@ footer .link:hover { text-decoration: underline; }
   .issue:has(> .tick) { grid-template-columns: 16px 20px minmax(0, 1fr); }
   .line1 { flex-wrap: wrap; gap: 0 8px; }
   .actions { grid-column: 2; justify-self: start; }
+  .pr > .actions, .issue > .actions { justify-content: flex-start; }
   .issue:has(> .tick) .actions { grid-column: 3; }
   .hint { flex-basis: 100%; order: 5; }
   .charts { grid-template-columns: minmax(0, 1fr); }

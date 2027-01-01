@@ -169,9 +169,9 @@ class Reasons:
 
 
 _LANE_TEXT: dict[Lane, tuple[str, str]] = {
-    Lane.READY_TO_MERGE: ("Ready to merge", "Approved, green and conflict-free. Ship it."),
+    Lane.READY_TO_MERGE: ("Ready to merge", "GitHub would merge these now."),
     Lane.CHANGES_REQUESTED: ("Changes requested", "Reviewers asked for changes on your pull request."),
-    Lane.NEEDS_REBASE: ("Needs rebase", "Conflicts with, or is behind, the base branch, or is still based on a merged pull request’s."),
+    Lane.NEEDS_REBASE: ("Needs rebase", "Conflicts with its base branch, is behind it, or is based on a branch that was already merged."),
     Lane.CHECKS_FAILING: ("Checks failing", "CI or other status checks are red."),
     Lane.AWAITING_REPLY: ("Awaiting your reply", "Unresolved review threads or new comments from others."),
     Lane.WAITING: ("Waiting on others", "Reviews or checks still in progress. Nothing to do yet."),

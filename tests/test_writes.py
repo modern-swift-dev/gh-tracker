@@ -3,6 +3,7 @@ review_case.py runs. Reviews, replies, comments and merges, which must not be do
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from copy import deepcopy
 from functools import partialmethod
@@ -28,13 +29,13 @@ class LostAnswerTests(DraftCase):
         self.refresh()
         self.assertIn("1 reply to you", self.get("/?view=reviews")[1])
         for write, on_the_list, part, body in (
-            ("Resolve", "0 replies to you", "resolve", {"thread": "PRRT_100", "resolved": True}),
-            ("Unresolve", "1 reply to you", "resolve", {"thread": "PRRT_100", "resolved": False}),
+            ("Resolve", [], "resolve", {"thread": "PRRT_100", "resolved": True}),  # A row without any says nothing of them.
+            ("Unresolve", ["1"], "resolve", {"thread": "PRRT_100", "resolved": False}),
         ):
             with self.subTest(write):
                 self.lose(write)
                 self.assertEqual(self.post(f"{REVIEW}/{part}", body), (409, {"error": UNANSWERED}))
-                self.assertIn(on_the_list, self.get("/?view=reviews")[1])  # It was read again.
+                self.assertEqual(re.findall(r"(\d+) repl(?:y|ies) to you", self.get("/?view=reviews")[1]), on_the_list)  # It was read again.
                 self.github.lost_answer, self.github.refusal = None, "Resource not accessible"
                 self.assertEqual(self.post(f"{REVIEW}/{part}", body), (409, {"error": "GitHub refused it: Resource not accessible"}))
                 self.github.refusal = None

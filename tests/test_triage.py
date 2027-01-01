@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import re
 import unittest
 from collections.abc import Sequence
+from dataclasses import replace
 from html import escape
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
 from ghtracker.issues import IssueSection, Meanings, SubIssueGroup, TriagedIssue, group_sub_issues, parse_issue, triage_issues, within_period, without_headers
-from ghtracker.model import MergeState, PullRequest, StackedOn, parse_pull_request
+from ghtracker.model import LeftOn, MergeState, PullRequest, StackedOn, parse_pull_request
 from ghtracker.render import render_page
 from ghtracker.render_list import Controls
 from ghtracker.stats import Goals, review_stats
@@ -16,6 +18,7 @@ from ghtracker.tips import Tip
 from ghtracker.triage import (
     FollowWindow,
     Lane,
+    Merge,
     MergeStatus,
     Role,
     Size,
@@ -1018,7 +1021,7 @@ class RenderTests(unittest.TestCase):
             NO_STATS,
         )
         self.assertIn("1 failing check", mine)
-        self.assertIn("0 unanswered comments", mine)
+        self.assertNotRegex(mine, r"\d unanswered comment")  # Nothing is said of none.
         self.assertNotIn("unseen commit", mine)
         self.assertIn('id="days"', mine)  # The period also applies to the statistics, in both views.
 
@@ -1030,7 +1033,7 @@ class RenderTests(unittest.TestCase):
             NO_STATS,
         )
         self.assertIn("2 unseen commits", theirs)
-        self.assertIn("0 replies to you", theirs)
+        self.assertNotRegex(theirs, r"\d repl(y|ies) to you")
         self.assertNotIn('class="toggle checks-toggle"', theirs)  # Only the merge status tooltip mentions them.
         self.assertIn('id="days"', theirs)
         self.assertIn('<a class="view" href="/">My PRs<span class="count" title="3 need you">3</span></a>', theirs)
@@ -1130,6 +1133,68 @@ def part_of(number: int, total: int = 1, done: int = 0, repo: str = "acme/app", 
     """What GitHub says of a sub-issue of `repo`#`number`, which has `done` of its `total` closed."""
     parent = {"id": f"I_{repo}_{number}", "number": number, "title": title or f"Work {number}", "url": f"https://github.com/{repo}/issues/{number}", "repository": {"nameWithOwner": repo}}
     return {"parent": parent | split_into(total, done)}
+
+
+def controls_for(view: View = View.MY_PRS, **more: Any) -> Controls:
+    controls = Controls(token="t", stamp="", actions=(), agents=("claude",), default_agent="claude", error=None, refreshing=False, cache_ttl_seconds=900, follow_window=FollowWindow.MONTH,
+                        repositories=(), selected_repos=frozenset(), authors=(), hidden_authors=frozenset(), view=view, review_target=timedelta(hours=8), now=datetime.now(UTC), needs_you={})
+    return replace(controls, **more)
+
+
+def row_of(page: str) -> str:
+    """The only row of a page, without its panels."""
+    return page.split('<li class="pr"')[1].split('<div class="actions">')[0]
+
+
+class RowTests(unittest.TestCase):
+    def page(self, role: Role, pr: PullRequest, view: View = View.MY_PRS) -> str:
+        return render_page(triage_all([(role, [pr])], ME), ME, datetime.now(UTC), controls_for(view), NO_STATS)
+
+    def test_yours_say_who_you_are_only_to_the_filter(self) -> None:
+        row = row_of(self.page(Role.AUTHOR, make_pr()))
+        self.assertIn('data-search="add feature acme/app#1 @me feature"', row)
+        self.assertNotIn('class="author"', row)
+        theirs = row_of(self.page(Role.REVIEWER, make_pr(author=user("bob")), View.MY_REVIEWS))
+        self.assertIn('<span class="author">@bob</span>', theirs)
+
+    def test_unseen_commits_are_only_said_when_there_are_some_since_a_review_of_yours(self) -> None:
+        def row(*reviews: dict[str, Any]) -> str:
+            return row_of(self.page(Role.REVIEWER, make_pr(author=user("bob"), reviews={"nodes": list(reviews)}), View.MY_REVIEWS))
+
+        self.assertNotIn("unseen commit", row())  # You never reviewed it.
+        self.assertNotIn("unseen commit", row(review(ME, "COMMENTED", on="c3")))  # None since.
+        self.assertIn('href="/review/acme/app/1?since=review"', row(review(ME, "COMMENTED", on="c2")))
+        self.assertIn("1 unseen commit<", row(review(ME, "COMMENTED", on="c2")))
+
+    def actions(self, item: TriagedPR, merge: Merge | None = None) -> list[str]:
+        """The classes of a row's buttons, in order."""
+        page = render_page([item], ME, datetime.now(UTC), controls_for(merges={} if merge is None else {item.pr.url: merge}), NO_STATS)
+        buttons = page.split('<div class="actions">')[1].split("</div>")[0]
+        return re.findall(r'<(?:button|a)\b[^>]*?class="([^"]*)"', buttons)
+
+    def test_the_next_step_comes_first_and_only_it_stands_out(self) -> None:
+        failing = rollup("FAILURE", actions_check("build", 7))
+        changes = {"reviewDecision": "CHANGES_REQUESTED", "reviews": {"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]}}
+        (item,) = triage_all([(Role.AUTHOR, [make_pr(commits=failing, **changes)])], ME)
+        self.assertEqual(item.ask_again, ("alice",))
+        moved = replace(item, pr=replace(item.pr, left_on=LeftOn(2, "https://github.com/acme/app/pull/2", "main", False)))
+        ready = replace(moved, merge_status=MergeStatus.MERGEABLE)
+        rest = ["action snooze", "action run"]
+        self.assertEqual(self.actions(ready, Merge((ready,), ())), ["action next merge-button", "action move-button", "action ask-again", "action rerun", *rest])
+        queued = replace(ready, pr=replace(ready.pr, has_merge_queue=True))
+        self.assertEqual(self.actions(queued, Merge((queued,), ()))[:2], ["action next", "action move-button"])  # The link to GitHub.
+        self.assertEqual(self.actions(moved), ["action next move-button", "action ask-again", "action rerun", *rest])
+        self.assertEqual(self.actions(item), ["action next ask-again", "action rerun", *rest])
+        self.assertEqual(self.actions(replace(item, ask_again=())), ["action next rerun", *rest])
+        (green,) = triage_all([(Role.AUTHOR, [make_pr(**changes)])], ME)
+        self.assertEqual(self.actions(replace(green, ask_again=())), rest)
+
+    def test_a_re_run_that_is_off_stays_on_line_3_and_says_why(self) -> None:
+        page = self.page(Role.AUTHOR, make_pr(commits=rollup("FAILURE", actions_check("build", 7, running=True))))
+        line3 = row_of(page).split('<div class="line3">')[1]
+        self.assertIn('<button type="button" class="toggle rerun" disabled', line3)
+        self.assertIn('<span class="rerun-off">', line3)
+        self.assertNotIn("rerun", page.split('<div class="actions">')[1].split("</div>")[0])
 
 
 class IssueTests(unittest.TestCase):

@@ -206,12 +206,12 @@ class AnswerTests(ThreadCase):
         self.assertEqual(self.reply(), (200, {}))
         self.assertEqual(self.github.sent, [{"path": "repos/acme/app/pulls/7/comments/100/replies", "body": "I see"}])
         self.assertIn("I see", self.text())
-        self.assertIn("0 replies to you", self.get("/?view=reviews")[1])
+        self.assertNotRegex(self.get("/?view=reviews")[1], r"\d repl(y|ies) to you")
 
     def test_it_is_resolved_and_unresolved(self) -> None:
         self.assertEqual(self.resolve(), (200, {}))
         self.assertIn("Resolved", self.text())
-        self.assertIn("0 replies to you", self.get("/?view=reviews")[1])
+        self.assertNotRegex(self.get("/?view=reviews")[1], r"\d repl(y|ies) to you")
         self.assertEqual(self.resolve(False), (200, {}))
         self.assertNotIn("Resolved", self.text())
         self.assertEqual([sent["operation"] for sent in self.github.sent], ["Resolve", "Unresolve"])
@@ -232,7 +232,7 @@ class AnswerTests(ThreadCase):
         self.lose("replies")
         self.assertEqual(self.reply(), (200, {}))
         self.assertEqual((len(self.github.sent), self.drafts()["texts"]), (1, {}))
-        self.assertIn("0 replies to you", self.get("/?view=reviews")[1])
+        self.assertNotRegex(self.get("/?view=reviews")[1], r"\d repl(y|ies) to you")
 
     def test_a_reply_that_cannot_be_found_is_kept_and_can_be_sent_again(self) -> None:
         self.github.discuss(7, 100, ME, "I see")  # The same words, from GitHub's page.
