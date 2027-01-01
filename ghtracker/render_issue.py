@@ -14,6 +14,7 @@ from .config import Action, Target
 from .drafts import GENERAL_COMMENT, Edit, Edited, Field, ItemDrafts, NewIssue, Wording, edit_json, wording_json
 from .github.issue import IssueDetails, IssueLink
 from .github.issue_writes import CloseReason
+from .github.saved_issues import SavedCopy
 from .issues import ClosingPull, IssueStatus, LinkedIssue, TriageLabel, named, work_badges
 from .model import Label, PullRequestState, StateReason, StatusKey
 from .render_conversation import EditParts, conversation, description, login
@@ -63,9 +64,9 @@ class AgentControls:
     runs: tuple[Run, ...]  # Running, or started lately, on anything, oldest first.
 
 
-def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: AgentControls, drafts: ItemDrafts, drafts_problem: str) -> str:
+def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: AgentControls, drafts: ItemDrafts, drafts_problem: str, copy: SavedCopy | None) -> str:
     """`is_listed` is None until your issues were fetched. `drafts` is what you haven't sent, and `drafts_problem` why it
-    can't be read, if it can't."""
+    can't be read, if it can't. `copy` is the saved copy that `issue` is from, if it is."""
     name = f"{issue.repo}#{issue.number}"
     header = f"""<div class="heading">
     <h1><span>{escape(issue.title)}</span></h1>
@@ -91,7 +92,7 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
     ))
     unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t sent can’t be read, and nothing you write here is saved.</strong> Repair or delete it in the database, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
     body = f"""<div class="columns-issue">
-  <main>{note}{unreadable}
+  <main><div id="saved-copy">{_saved_copy(copy)}</div>{note}{unreadable}
 <div id="thread">
 {description(issue.body_html, _issue_edit(issue, drafts.edits.get(None)))}
 {conversation(issue.comments, older, _comment_edits(issue, drafts))}
@@ -112,6 +113,13 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
         f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "pickers.js", "attaching.js", "completing.js", "writing.js", "issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(controls.token)}">', header_attrs=f' data-url="{escape(issue.url)}" data-ref="{escape(name)}"',
     )
+
+
+def _saved_copy(copy: SavedCopy | None) -> str:
+    """That what is shown is a saved copy, from when, and why."""
+    if copy is None:
+        return ""
+    return f'<p class="error" role="status"><strong>Saved copy,</strong> read {time_tag(copy.read_at)}. {escape(copy.why)}</p>'
 
 
 def _status(issue: IssueDetails) -> str:

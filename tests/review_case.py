@@ -213,6 +213,9 @@ class GitHub(Gh):
         self.change_reads: list[str] = []  # The repository of each page of what changed there.
         self.pull_reads: list[str] = []  # The repository of each page of pull requests that changed there.
         self.reads_by_id: list[int] = []  # The numbers of the issues read by id, in order.
+        self.page_reads: list[list[int]] = []  # The numbers of the issues whose pages each request read by id.
+        self.on_pages_read: Callable[[list[int]], object] = lambda numbers: None  # What happens before that answer arrives.
+        self.on_page_read: Callable[[int], object] = lambda number: None  # And before it answers about one issue's page.
         self.on_issues_read: Callable[[], object] = lambda: None  # What happens there once a page was read.
         self.on_list_read: Callable[[], object] = lambda: None  # And once the list of repositories was, before the issues.
         self.involving: list[dict[str, Any]] = []  # The open issues elsewhere that involve you.
@@ -281,6 +284,9 @@ class GitHub(Gh):
         if variables["query"] == "labels.graphql":
             return self._labels(f"{variables['owner']}/{variables['name']}", int(variables.get("endCursor", "0")))
         if variables["query"].endswith("issue.graphql"):
+            if variables["operationName"] == "ById":
+                return self._issue_pages_by_id([part.removeprefix("ids[]=") for part in command if part.startswith("ids[]=")])
+            self.on_page_read(int(variables["number"]))
             return self._issue_or_pull(f"{variables['owner']}/{variables['name']}", int(variables["number"]))
         if variables["query"].endswith("opened.graphql"):
             assert variables["viewer"] == ME
@@ -382,6 +388,24 @@ class GitHub(Gh):
             "repository": found["repository"] | {"planningStatuses": {"nodes": self.statuses}},
             "comments": found["comments"] | {"nodes": said},
         }
+
+    def _issue_pages_by_id(self, ids: list[str]) -> bytes:
+        """Those of issue_pages; of the others, it says that there is no such thing."""
+        numbers = [int(id.rpartition("_")[2]) for id in ids]
+        self.page_reads.append(numbers)
+        nodes: list[dict[str, Any] | None] = []
+        errors = []
+        for at, id in enumerate(ids):
+            repo, _, number = id.removeprefix("I_").rpartition("_")
+            found = self.issue_pages.get((repo, int(number)))
+            nodes.append(found and found | self._asked_of_an_issue(found))
+            if not found:
+                errors.append({"type": "NOT_FOUND", "path": ["nodes", at], "message": f"Could not resolve to a node with the global id of '{id}'"})
+        answer = json.dumps({"data": {"viewer": {"login": ME}, "nodes": nodes}} | ({"errors": errors} if errors else {})).encode()
+        self.on_pages_read(numbers)
+        if errors:
+            raise FetchError(f"gh: {errors[0]['message']}", answer)
+        return answer
 
     def _labels(self, repo: str, start: int) -> bytes:
         """A page of 100, by name."""
@@ -1292,6 +1316,8 @@ class ReviewCase(RepositoryCase):
     def start_with(self, database: Path) -> None:
         self.database = Database(database)
         self.addCleanup(self.database.close)
+        self.addCleanup(wait_for, "issue")
+        self.addCleanup(wait_for, "saved-issues")
         self.addCleanup(wait_for, "prefetch")
         self.addCleanup(wait_for, "fetch")
         self.store = Store(self.github, self.database, self.config.cache_ttl_seconds, self.config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
@@ -1382,6 +1408,7 @@ class ReviewCase(RepositoryCase):
         self.store.refresh()
         self.assertIsNone(self.store.last_error)
         wait_for("prefetch")
+        wait_for("saved-issues")
 
     @property
     def notified(self) -> list[Notification]:

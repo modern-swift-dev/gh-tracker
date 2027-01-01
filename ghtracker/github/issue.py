@@ -1,8 +1,9 @@
-"""One issue, read from GitHub each time its page is asked for, whether it is on the list or not."""
+"""What an issue's page shows, as queries/issue.graphql reads it, of one issue by its number or of several by their ids."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import json
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -112,23 +113,60 @@ class IsPullRequest:
     number: int
 
 
+@dataclass(frozen=True)
+class IssueAnswer:
+    """An issue as GitHub answered about it."""
+
+    issue: IssueDetails
+    content: str  # JSON, which saved_issue makes the same issue of.
+
+
 def read_issue(gh: Gh, repo: str, number: int) -> IssueDetails | IsPullRequest:
     """Raises FetchError, with status 404 when GitHub finds nothing there."""
+    found = ask_about(gh, repo, number)
+    return found if isinstance(found, IsPullRequest) else found.issue
+
+
+def ask_about(gh: Gh, repo: str, number: int) -> IssueAnswer | IsPullRequest:
+    """Like read_issue, with what GitHub answered."""
     owner, name = repo.split("/")
     try:
-        data, problems = gh.graphql("issue.graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}")
+        data, problems = gh.graphql("issue.graphql", "-f", "operationName=One", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}")
         node = data["repository"]["issueOrPullRequest"]
         if node is None:
             raise FetchError(joined([problem.message for problem in problems]) or "GitHub did not say anything about it")
         if node["__typename"] == "PullRequest":
             return IsPullRequest(node["repository"]["nameWithOwner"], node["number"])
-        return _details(node, data["viewer"]["login"])
+        return _answer(node, data["viewer"]["login"])
     except FetchError as error:
         if _NOT_THERE in str(error):
             raise FetchError(str(error), error.output, 404) from error
         raise
     except UNREADABLE as error:
         raise unreadable(error) from error
+
+
+def read_issues(gh: Gh, ids: Sequence[str]) -> dict[str, IssueAnswer]:
+    """Those issues, by id, at most 50, but for those that GitHub didn't give. Raises FetchError."""
+    data, _ = gh.graphql("issue.graphql", "-f", "operationName=ById", *(arg for id in ids for arg in ("-f", f"ids[]={id}")))
+    answers: dict[str, IssueAnswer] = {}
+    try:
+        viewer, nodes = data["viewer"]["login"], list(data["nodes"])
+    except UNREADABLE as error:
+        raise unreadable(error) from error
+    for node in filter(None, nodes):
+        try:
+            answer = _answer(node, viewer)
+        except UNREADABLE:
+            continue  # It doesn't keep the others from being saved.
+        answers[answer.issue.id] = answer
+    return answers
+
+
+def saved_issue(content: str) -> IssueDetails:
+    """Of an IssueAnswer's content. Raises one of UNREADABLE when it isn't that."""
+    saved = json.loads(content)
+    return _details(saved["node"], saved["viewer"])
 
 
 def read_labels(gh: Gh, repo: str) -> tuple[RepositoryLabel, ...] | None:
@@ -149,6 +187,10 @@ def read_labels(gh: Gh, repo: str) -> tuple[RepositoryLabel, ...] | None:
             cursor = ("-f", f"endCursor={page['pageInfo']['endCursor']}")
     except UNREADABLE as error:
         raise unreadable(error) from error
+
+
+def _answer(node: dict[str, Any], viewer: str) -> IssueAnswer:
+    return IssueAnswer(_details(node, viewer), json.dumps({"viewer": viewer, "node": node}))
 
 
 def _details(node: dict[str, Any], viewer: str) -> IssueDetails:

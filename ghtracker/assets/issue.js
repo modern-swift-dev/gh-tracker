@@ -15,7 +15,7 @@
   const number = Number(location.pathname.split("/")[4]);
   const dress = (area) => writing.dress(area, { repo: () => repo, number });
   // What an edit can change. The rest stays, as buttons there may be waiting for what was asked of them.
-  const showText = () => show("#header .heading", "#thread");
+  const showText = () => show("#header .heading", "#saved-copy", "#thread");
   let answering = null; // What saves the comment under the conversation.
   const edits = new WeakMap(); // Of each edit's form: what saves it, and what keeps it up with GitHub.
   // All that is written is saved before the page is read again.
@@ -171,7 +171,7 @@
 
   // All that changes the issue on GitHub. While one of them is sent, none can be used.
   const controls = () => [...document.querySelectorAll("#header .status-button, .about .labels-edit, .about .assign, .about .people-edit, #answer [type=submit]")];
-  const showIssue = () => show("#header .heading", "#thread", ".about", "#answer .buttons");
+  const showIssue = () => show("#header .heading", "#saved-copy", "#thread", ".about", "#answer .buttons");
 
   // Its status, labels and who is assigned. What holds them is replaced once they changed, so they are listened to from
   // above. `shown` is what says that it is being sent.

@@ -1735,6 +1735,29 @@ def status(name: str) -> dict[str, Any]:
     return next(found for found in STATUSES if found["name"] == name)
 
 
+class SavedCopyTests(UiCase):
+    """The page of an issue while GitHub can't be asked."""
+
+    def test_you_write_on_it_and_it_is_gone_once_github_answers(self) -> None:
+        self.add_issue(7, "ready-for-human")
+        self.add_issue_page(7)
+        self.refresh()
+        self.github.down = "error connecting to api.github.com"
+        page = self.open("/issue/acme/app/7")
+        note = page.locator("#saved-copy")
+        expect(note).to_contain_text("Saved copy, read just now. error connecting to api.github.com")
+        page.locator("#answer textarea").fill("On it")
+        expect(page.locator("#answer .saved")).to_have_text(SAVED)
+        page.get_by_role("button", name="Assign to me").click()
+        expect(page.locator('.refusal[data-of="assign"]')).to_contain_text("GitHub can’t be reached")
+        expect(note).to_contain_text("Saved copy")
+        self.github.down = None
+        page.get_by_role("button", name="Assign to me").click()
+        expect(page.get_by_role("button", name="Unassign me")).to_be_visible()
+        expect(note).to_be_empty()
+        expect(page.locator("#answer textarea")).to_have_value("On it")
+
+
 class StatusTests(UiCase):
     """The menu of an issue's status, on its page."""
 

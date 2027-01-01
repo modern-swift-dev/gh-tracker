@@ -63,6 +63,19 @@ _UPGRADES = (
         content TEXT NOT NULL -- JSON.
     ) STRICT;
     """,
+    """
+    -- What GitHub says. The saved copies of issues' pages: what it said of each last.
+    CREATE TABLE issue_pages (
+        repo TEXT NOT NULL COLLATE NOCASE,
+        number INTEGER NOT NULL,
+        digest TEXT NOT NULL, -- Of the query it was read with.
+        read_at REAL NOT NULL, -- When it was asked for.
+        listed TEXT, -- A digest of the issue as the lists had it then, to tell what changed there since: NULL when they hadn't it.
+        kept_since REAL, -- When its two weeks started: NULL while its issue is on the lists.
+        content TEXT NOT NULL, -- JSON.
+        PRIMARY KEY (repo, number)
+    ) STRICT;
+    """,
 )
 
 # In the file's header, as https://sqlite.org/fileformat.html says.

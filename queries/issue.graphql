@@ -1,5 +1,7 @@
+# Two operations, picked with operationName.
+
 # What the page of one issue needs. Asked for by number alone, an address can turn out to be a pull request's.
-query($owner: String!, $name: String!, $number: Int!) {
+query One($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     issueOrPullRequest(number: $number) {
@@ -8,53 +10,61 @@ query($owner: String!, $name: String!, $number: Int!) {
         number
         repository { nameWithOwner }
       }
-      ... on Issue {
-        id
-        number
-        title
-        url
-        # What you may do to it: a locked conversation, or an archived repository, takes no comment from everybody.
-        repository {
-          nameWithOwner
-          viewerPermission
-          isArchived
-          # Those an issue there can have, in the order to show them.
-          planningStatuses(first: 20) { nodes { ...status } }
-        }
-        locked
-        viewerCanClose
-        viewerCanReopen
-        viewerCanLabel
-        viewerCanAssign
-        viewerCanUpdate
-        state
-        stateReason(enableDuplicate: true)
-        status { ...status }
-        viewerCanSetStatus
-        duplicateOf { id number title url repository { nameWithOwner } }
-        issueDependenciesSummary { blockedBy }
-        createdAt
-        updatedAt
-        author { __typename login }
-        # GitHub allows no more of either on an issue.
-        labels(first: 100) { nodes { name color } }
-        assignees(first: 10) { nodes { login name } }
-        # The Markdown, to edit it.
-        body
-        # Rendered from Markdown and made safe by GitHub. Addresses of images in private repositories expire.
-        bodyHTML
-        comments(last: 100) {
-          totalCount
-          nodes { databaseId author { __typename login } body bodyHTML createdAt url viewerCanUpdate viewerDidAuthor }
-        }
-        parent { number title url state repository { nameWithOwner } }
-        subIssues(first: 100) { totalCount nodes { number title url state repository { nameWithOwner } } }
-        blockedBy(first: 50) { totalCount nodes { number title url state repository { nameWithOwner } } }
-        # Merged and closed ones too.
-        closedByPullRequestsReferences(first: 50, includeClosedPrs: true) { totalCount nodes { number title url state repository { nameWithOwner } } }
-      }
+      ...page
     }
   }
+}
+
+# The same of up to 50 issues of any repositories, to save their pages. It costs 4 points for 50.
+query ById($ids: [ID!]!) {
+  viewer { login }
+  nodes(ids: $ids) { ...page }
+}
+
+fragment page on Issue {
+  id
+  number
+  title
+  url
+  # What you may do to it: a locked conversation, or an archived repository, takes no comment from everybody.
+  repository {
+    nameWithOwner
+    viewerPermission
+    isArchived
+    # Those an issue there can have, in the order to show them.
+    planningStatuses(first: 20) { nodes { ...status } }
+  }
+  locked
+  viewerCanClose
+  viewerCanReopen
+  viewerCanLabel
+  viewerCanAssign
+  viewerCanUpdate
+  state
+  stateReason(enableDuplicate: true)
+  status { ...status }
+  viewerCanSetStatus
+  duplicateOf { id number title url repository { nameWithOwner } }
+  issueDependenciesSummary { blockedBy }
+  createdAt
+  updatedAt
+  author { __typename login }
+  # GitHub allows no more of either on an issue.
+  labels(first: 100) { nodes { name color } }
+  assignees(first: 10) { nodes { login name } }
+  # The Markdown, to edit it.
+  body
+  # Rendered from Markdown and made safe by GitHub. Addresses of images in private repositories expire.
+  bodyHTML
+  comments(last: 100) {
+    totalCount
+    nodes { databaseId author { __typename login } body bodyHTML createdAt url viewerCanUpdate viewerDidAuthor }
+  }
+  parent { number title url state repository { nameWithOwner } }
+  subIssues(first: 100) { totalCount nodes { number title url state repository { nameWithOwner } } }
+  blockedBy(first: 50) { totalCount nodes { number title url state repository { nameWithOwner } } }
+  # Merged and closed ones too.
+  closedByPullRequestsReferences(first: 50, includeClosedPrs: true) { totalCount nodes { number title url state repository { nameWithOwner } } }
 }
 
 fragment status on PlanningStatus { id name category { key state } }

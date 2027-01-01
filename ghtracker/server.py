@@ -43,6 +43,7 @@ from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_iss
 from .github.markdown import render_markdown
 from .github.merging import Merging
 from .github.posting import PeopleList
+from .github.saved_issues import SavedCopy, SavedIssues
 from .github.store import Snapshot, Store
 from .github.uploads import TAKEN, MediaKind, MediaType, NotUploaded, label, upload
 from .github.writes import Writes
@@ -108,6 +109,7 @@ class App:
     issue_snoozes: IssueSnoozes
     reviews: Reviews
     issues: Issues
+    saved_issues: SavedIssues
     merges: Merges
     drafts: Drafts
     worktrees: Worktrees
@@ -133,8 +135,14 @@ def make_app(config: Config, store: Store, database: Database, build_dir: Path, 
     merging = Merging(store.gh, config.long_lived_branches)
     writes = Writes(store.gh, store, details, checks, merging, watch.acting_on)
     reviews = Reviews(store, details, writes, checks, clones, worktrees, lfs, drafts, build_dir / "runs")
+    saved_issues = SavedIssues(store.gh, store, database)
+
+    def fetched() -> None:
+        watch.fetched()
+        saved_issues.read_in_background()
+
     store.on_page_saved = reviews.prefetch_in_background
-    store.on_fetched = watch.fetched
+    store.on_fetched = fetched
     drafts.on_changed = store.mark_changed
     return App(
         config=config,
@@ -143,6 +151,7 @@ def make_app(config: Config, store: Store, database: Database, build_dir: Path, 
         issue_snoozes=issue_snoozes,
         reviews=reviews,
         issues=Issues(IssueWrites(store.gh, store, watch.acting_on, partial(_keeping_snoozed, store, issue_snoozes), watch.opening), drafts),
+        saved_issues=saved_issues,
         merges=Merges(store, merging, writes, drafts, build_dir / "runs"),
         drafts=drafts,
         worktrees=worktrees,
@@ -687,11 +696,14 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
                 return
             try:
-                found = read_issue(app.store.gh, repo, number)
+                found = app.saved_issues.open(repo, number)
             except FetchError as error:
                 status = HTTPStatus.NOT_FOUND if error.status == HTTPStatus.NOT_FOUND else HTTPStatus.BAD_GATEWAY
                 self._page_of_github(status, render_issue_problem(repo, number, str(error)))
                 return
+            copy = None
+            if isinstance(found, SavedCopy):
+                copy, found = found, found.issue
             if isinstance(found, IsPullRequest):
                 self._redirect(_pull_address(app, PullKey(found.repo, found.number)))
                 return
@@ -714,7 +726,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 drafts, drafts_problem = app.issues.drafts(IssueKey(found.repo, found.number)), ""
             except Unreadable as error:
                 drafts, drafts_problem = ItemDrafts(found.repo, found.number), str(error)
-            self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls, drafts, drafts_problem))
+            self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls, drafts, drafts_problem, copy))
 
         def _new_issue_page(self, picked: str) -> None:
             """`picked` is the repository the address names, which doesn't replace the one of an issue you started."""

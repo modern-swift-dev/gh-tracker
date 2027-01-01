@@ -187,7 +187,11 @@ class UpgradeTests(SnoozedCase):
                 make_version_1(file, self.origin.head)
                 self.stop()
                 self.start_with(file)
+                self.add_issue_page(11)
                 self.refresh()
+                self.github.down = "error connecting to api.github.com"
+                self.assertIn("Saved copy", self.get("/issue/acme/app/11")[1])
+                self.github.down = None
                 self.assertEqual(self.snoozed(), [1, 11])
                 self.assertIn("Unsent summary</a>", self.get("/?view=reviews")[1])
                 issues = self.get("/?view=issues")[1]

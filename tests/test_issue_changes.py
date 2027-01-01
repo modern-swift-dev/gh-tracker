@@ -31,7 +31,7 @@ class ChangeCase(IssueCase):
     def setUp(self) -> None:
         super().setUp()
         self.clock = time.time()
-        for module in ("store", "issues"):
+        for module in ("store", "issues", "saved_issues"):
             clock = self.enterContext(mock.patch(f"ghtracker.github.{module}.time", wraps=time))
             clock.time.side_effect = lambda: self.clock
         self.config = replace(self.config, cache_ttl_seconds=15 * _MINUTE)
@@ -44,6 +44,7 @@ class ChangeCase(IssueCase):
         self.clock += seconds
         self.assertTrue(json.loads(self.get("/status")[1])["refreshing"])
         wait_for("fetch")
+        wait_for("saved-issues")
         if refused:
             self.assertIn(refused, self.banner())
         else:
