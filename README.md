@@ -70,7 +70,7 @@ What GitHub said, [saved copies](#saved-copies) of issues and repositories' labe
 
 ## What you see
 
-The top of the page is the same in the three [views](#views): the switch between them, then your login, the [age of the data](#how-fresh-is-it), **New issue** on Issues, **Refresh** and **Settings**. Under it are the banners of what went wrong, [your reviews](#your-reviews), then how many PRs or issues need you, next to what narrows the list: the filter, **Repositories**, on My Reviews **Authors** and **Hide failing checks**, and the **Period**. The tab is named after the view, with that number in front of it, as in **(7) My PRs · gh-tracker**.
+The top of the page is the same in the three [views](#views): the switch between them, then your login, the [age of the data](#how-fresh-is-it), **New issue** on Issues, **Refresh**, **Settings** and **?**, for the [keys](#keys-on-the-list). Under it are the banners of what went wrong, [your reviews](#your-reviews), then how many PRs or issues need you, next to what narrows the list: the filter, **Repositories**, on My Reviews **Authors** and **Hide failing checks**, and the **Period**. The tab is named after the view, with that number in front of it, as in **(7) My PRs · gh-tracker**.
 
 Three GitHub searches feed the pull requests: open PRs **you authored**, open PRs **where your review is requested** (directly or through a team), and others' open PRs **you're involved in**: you commented on them (code review comments included), they mention you, or they're assigned to you. A PR found by several searches counts as yours first, then as a review request. Those of [Nobody is reviewing](#nobody-is-reviewing) are none of these: they are read from the repositories you follow.
 
@@ -399,6 +399,21 @@ The icon in front of each pull request is its merge status, but in [Nobody is re
 
 GitHub's status is about merging into the PR's base branch. For a stacked PR, that's the branch of the PR under it, so the tooltip also says to merge that one first.
 
+### Keys on the list
+
+| Key | |
+| --- | --- |
+| `j` `k` | Next or previous row, of those you can see: not those filtered out, nor in a folded section or stack |
+| `Enter` | Open it |
+| `s` | [Snooze](#snooze) or unsnooze it, then go to the next row, or the one before if it was the last |
+| `m` | [Merge…](#merge), when the row has it |
+| `1` `2` `3` | My PRs, My Reviews, Issues, with your filters |
+| `/` | Filter |
+| `Esc` | Clear the filter |
+| `?` | List these keys, as the **?** button and **Keyboard shortcuts**, at the bottom of the page, do |
+
+They do nothing while you type, with `⌘`, `Ctrl` or `Alt` held, or while a menu or a dialog is open. The row whose title has the focus keeps it across reloads, and when you come back from its review or its issue. The first stop of `Tab` is **Skip to the list**.
+
 ### Stacks
 
 A PR is **stacked** on another when its base branch is the head branch of an open PR in the same repository (as Graphite, git-town or plain branches make them; ghstack's separate base branches are not recognised). A PR into a long-lived branch isn't stacked on that branch's own PR, such as a release from `develop` to `main`: long-lived are the repository's default branch and those in `GHT_LONG_LIVED_BRANCHES` (`main,master,develop` by default). Stacked PRs are reviewed and merged bottom first, so they're shown together:
@@ -422,7 +437,7 @@ Links to an issue or a pull request open it here, and the ones marked **↗** le
 
 ### Tips
 
-On your first visit, a tip points at the view switch and explains it. **Next tip** moves on to the next part of the page: sections, merge status, waits, comments, unseen commits, stacks, snoozing, the Run menu, filters, statistics and how fresh the data is. A tip only shows once what it explains is on the page, so the stack tip, for example, waits for your first stack: later visits show the tips not seen yet when you scroll to what they explain. **Hide tips** stops them, and **Show tips again**, in the footer, starts them over. This browser remembers which tips you've seen (`localStorage`). The tips are in `ghtracker/tips.py`.
+On your first visit, a tip points at the view switch and explains it. **Next tip** moves on to the next part of the page: sections, merge status, waits, comments, unseen commits, stacks, snoozing, the Run menu, filters, statistics and how fresh the data is. The last one mentions `?`, for the [keys](#keys-on-the-list). A tip only shows once what it explains is on the page, so the stack tip, for example, waits for your first stack: later visits show the tips not seen yet when you scroll to what they explain. **Hide tips** stops them, and **Show tips again**, in the footer, starts them over. This browser remembers which tips you've seen (`localStorage`). The tips are in `ghtracker/tips.py`.
 
 ## Reviewing a pull request
 

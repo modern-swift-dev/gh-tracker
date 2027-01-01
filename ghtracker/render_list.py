@@ -118,6 +118,7 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
 <style>{(ASSETS / "style.css").read_text()}</style>
 </head>
 <body{" data-refreshing" if controls.refreshing else ""} data-stamp="{controls.stamp}" data-running="{escape(" ".join(run.id for run in controls.runs if run.is_running))}" data-problem="{escape(controls.notifications_problem)}">
+<a class="skip" href="#list">Skip to the list</a>
 <div class="wrap">
   <header class="top">
     <h1 class="visually-hidden">{escape(controls.view.title)}</h1>
@@ -130,6 +131,7 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
       <span>Refresh</span>
     </button>
     <a class="button" href="/settings" title="Choose the repositories you follow">Settings</a>
+    <button class="button help opens-keys" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
     </div>
   </header>{error}
   {listing.before}
@@ -146,11 +148,12 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
     </div>
   </div>
   <nav class="tiles" aria-label="Sections">{tiles}</nav>
-  <main>{sections}{note}
+  <main id="list">{sections}{note}
     <div class="empty" id="empty" hidden><p>No {escape(listing.noun)}s match this filter.</p><button type="button" class="button" id="clear-filter">Clear the filter</button></div>
   </main>{listing.after}
-  <footer>Fetched from GitHub every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
+  <footer>Fetched from GitHub every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. <button class="link opens-keys" type="button">Keyboard shortcuts</button> <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
 </div>
+{_keys_dialog()}
 {run_menu(Target.ISSUE if controls.view is View.ISSUES else Target.PULL_REQUEST, controls.actions, controls.agents, controls.default_agent)}
 {_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
@@ -317,6 +320,28 @@ def _tips() -> str:
   </div>
 </div>
 <template id="tips">{tips}</template>"""
+
+
+# The keys of the list, which app.js acts on, and what each does.
+_KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("j", "k"), "Next or previous row"),
+    (("Enter",), "Open it"),
+    (("s",), "Snooze or unsnooze it"),
+    (("m",), "Merge…, when the row has it"),
+    (("1", "2", "3"), "My PRs, My Reviews, Issues"),
+    (("/",), "Filter"),
+    (("Esc",), "Clear the filter"),
+    (("?",), "Show these shortcuts"),
+)
+
+
+def _keys_dialog() -> str:
+    listed = "".join(f'<dt>{" ".join(f"<kbd>{escape(key)}</kbd>" for key in keys)}</dt><dd>{escape(does)}</dd>' for keys, does in _KEYS)
+    return f"""<dialog class="box shortcuts" id="shortcuts" aria-labelledby="shortcuts-title">
+  <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+  <dl>{listed}</dl>
+  <form method="dialog" class="buttons"><button class="button">Close</button></form>
+</dialog>"""
 
 
 def _section(section: Section, controls: Controls) -> str:

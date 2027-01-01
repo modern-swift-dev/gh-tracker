@@ -161,6 +161,6 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         "#tips-replay",
         "More as you go",
         "Other tips show up the first time what they explain does, such as a stack or new commits. Show them all "
-        "again from here.",
+        "again from here. <kbd>?</kbd> lists the keyboard shortcuts.",
     ),
 }

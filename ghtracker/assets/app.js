@@ -107,6 +107,7 @@
       setFolds(lane);
       addRunButtons(lane.querySelectorAll(".run"));
       if (input.value) apply();
+      restoreFocus(); // It may have been on one of these.
     } catch (error) {
       say(error.message, "Try again", () => {
         requested.delete(lane);
@@ -191,6 +192,90 @@
       clearFilter();
     }
   });
+
+  // The rows you can see: not filtered out, nor in a folded section or group.
+  const visibleRows = () => [...document.querySelectorAll(`main ${ROW}`)].filter((row) => !row.closest("[hidden], details:not([open])"));
+  const titleOf = (row) => row.querySelector(".line1 > .title");
+  const bringOnScreen = (row) => {
+    const { top, bottom } = row.getBoundingClientRect();
+    const edge = innerHeight - (document.querySelector(".dock")?.offsetHeight ?? 0); // What to do with ticked issues covers the bottom.
+    if (top < 0) scrollBy(0, top);
+    else if (bottom > edge) scrollBy(0, Math.min(bottom - edge, top));
+  };
+  const goTo = (row) => {
+    titleOf(row).focus({ preventScroll: true });
+    bringOnScreen(row);
+  };
+  const focusedRow = () => document.activeElement?.closest(ROW);
+  const step = (by) => {
+    const rows = visibleRows();
+    const at = rows.indexOf(focusedRow());
+    const next = rows.at(at < 0 ? (by > 0 ? 0 : -1) : Math.max(at + by, 0));
+    if (next) goTo(next);
+  };
+  // Snoozing moves the row away: the focus goes to the next one, or to the one before the last.
+  const snoozeOrWake = () => {
+    const row = focusedRow();
+    const button = row?.querySelector(".snooze, .wake");
+    if (!button || button.disabled) return;
+    const rows = visibleRows();
+    const at = rows.indexOf(row);
+    const next = rows[at + 1] ?? rows[at - 1];
+    button.click();
+    if (next) goTo(next);
+  };
+  const shortcuts = document.getElementById("shortcuts");
+  const showShortcuts = () => shortcuts.showModal();
+  for (const button of document.querySelectorAll(".opens-keys")) button.addEventListener("click", showShortcuts);
+  const views = document.querySelectorAll(".view");
+  const keys = new Map([
+    ["j", () => step(1)],
+    ["k", () => step(-1)],
+    ["s", snoozeOrWake],
+    ["m", () => focusedRow()?.querySelector(".merge-button")?.click()],
+    ["1", () => views[0].click()],
+    ["2", () => views[1].click()],
+    ["3", () => views[2].click()],
+    ["?", showShortcuts],
+  ]);
+  const TYPED_IN = "input:not([type=checkbox], [type=radio]), textarea, select";
+  document.addEventListener("keydown", (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.target.matches(TYPED_IN) || isOverlaid()) return;
+    const act = keys.get(event.key);
+    if (!act || (event.repeat && event.key !== "j" && event.key !== "k")) return;
+    event.preventDefault();
+    act();
+  });
+
+  document.querySelector(".skip").addEventListener("click", (event) => {
+    const [first] = visibleRows();
+    if (!first) return; // The link goes to where they would be.
+    event.preventDefault();
+    goTo(first);
+  });
+
+  // The row whose title has the focus keeps it across reloads, and when you come back from its review or its issue. The
+  // page only scrolls to it if it was on screen when you left: you may have scrolled away.
+  let leftRow = null;
+  try { leftRow = JSON.parse(sessionStorage.getItem("ght-row")); } catch {}
+  addEventListener("pagehide", () => {
+    const row = document.activeElement?.matches(".line1 > .title") && focusedRow();
+    try {
+      if (!row) return sessionStorage.removeItem("ght-row");
+      const { top, bottom } = row.getBoundingClientRect();
+      sessionStorage.setItem("ght-row", JSON.stringify({ ref: row.dataset.ref, wasOnScreen: bottom > 0 && top < innerHeight }));
+    } catch {}
+  });
+  const restoreFocus = () => {
+    const row = leftRow && document.activeElement === document.body && visibleRows().find((each) => each.dataset.ref === leftRow.ref);
+    if (!row) return;
+    const { wasOnScreen } = leftRow;
+    leftRow = null;
+    titleOf(row).focus({ preventScroll: true });
+    if (!wasOnScreen) return;
+    if (document.readyState === "complete") bringOnScreen(row);
+    else addEventListener("pageshow", () => setTimeout(() => bringOnScreen(row)), { once: true }); // Once the browser put the page back where it was.
+  };
 
   // The period is applied by the server, so picking one reloads the page with it.
   const days = document.getElementById("days");
@@ -515,6 +600,8 @@
   addEventListener("resize", update);
   addEventListener("scroll", () => current || showTip(false), { passive: true });
   showTip(seen.size === 0); // The first visit starts at the first tip.
+
+  restoreFocus(); // Once the statistics are as you left them, which moves the rows.
 
   // Once it started, it shows running on its row when the message is gone.
   const addRunButtons = runs.setUp({ buttons: document.querySelectorAll(".run"), ask, started: () => setTimeout(check, 6000) });

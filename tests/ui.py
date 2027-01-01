@@ -3073,7 +3073,7 @@ class FilterTests(UiCase, MergeCase):
 
 
 class ListPageTests(UiCase, MergeCase):
-    """The header and statistics of the list."""
+    """The header, statistics, keys and focus of the list."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -3100,6 +3100,15 @@ class ListPageTests(UiCase, MergeCase):
     def rows(self, page: Page) -> list[str]:
         """Those you can see, in order."""
         return [str(ref) for ref in page.locator(".pr:visible").evaluate_all("(rows) => rows.map((row) => row.dataset.ref)")]
+
+    def title(self, page: Page, ref: str) -> Locator:
+        return page.locator(f'[data-ref="{ref}"] .line1 > .title')
+
+    def reloads(self, page: Page, act: Callable[[], object]) -> None:
+        self.mark(page)
+        act()
+        expect(page.locator("body:not([data-is-same])")).to_have_count(1)
+        page.wait_for_load_state()
 
     def test_the_switch_between_views_stays_where_it_is(self) -> None:
         self.some()
@@ -3132,6 +3141,171 @@ class ListPageTests(UiCase, MergeCase):
         page.wait_for_function("localStorage.getItem('ght-stats') === 'closed'")
         page.reload()
         expect(tiles).to_be_hidden()
+
+    def test_j_and_k_go_through_the_rows_you_can_see(self) -> None:
+        self.some()
+        page = self.visit()
+        first, second, third = self.rows(page)
+        for key, focused in (("j", first), ("j", second), ("j", third), ("j", third), ("k", second), ("k", first), ("k", first)):
+            page.keyboard.press(key)
+            expect(self.title(page, focused)).to_be_focused()
+        page.keyboard.press("Control+j")
+        page.keyboard.press("Alt+j")
+        expect(self.title(page, first)).to_be_focused()
+        page.keyboard.press("/")
+        page.keyboard.type("mine 2j")  # What you type is typed.
+        expect(page.locator("#q")).to_have_value("mine 2j")
+        page.locator("#q").fill("mine 2")
+        page.locator("#q").blur()
+        for key in ("j", "j", "k"):
+            page.keyboard.press(key)
+            expect(self.title(page, "acme/app#2")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator("#q")).to_have_value("")
+
+    def test_k_starts_from_the_last_row_and_brings_it_on_screen(self) -> None:
+        self.some(6)
+        page = self.visit(height=400)
+        page.keyboard.press("k")
+        expect(self.title(page, self.rows(page)[-1])).to_be_focused()
+        expect(self.title(page, self.rows(page)[-1])).to_be_in_viewport()
+
+    def test_s_snoozes_and_goes_to_the_next_row_or_the_one_before(self) -> None:
+        self.some()
+        page = self.visit()
+        first, second, third = self.rows(page)
+        page.keyboard.press("j")
+        page.keyboard.press("j")
+        self.reloads(page, lambda: page.keyboard.press("s"))
+        self.assertEqual(self.rows(page), [first, third])
+        expect(self.title(page, third)).to_be_focused()
+        self.reloads(page, lambda: page.keyboard.press("s"))  # The last one: the focus goes to the one before.
+        self.assertEqual(self.rows(page), [first])
+        expect(self.title(page, first)).to_be_focused()
+        page.locator('.lane[data-lane="snoozed"] > summary').click()
+        self.title(page, second).focus()
+        self.reloads(page, lambda: page.keyboard.press("s"))  # Unsnoozes.
+        self.assertIn(second, self.rows(page))
+
+    def test_m_opens_merge_and_other_keys_wait_for_the_dialog(self) -> None:
+        self.mine(1)
+        self.mine(2, mergeStateStatus="BLOCKED", reviewDecision="REVIEW_REQUIRED", reviewRequests=asking({"login": "bob"}))
+        self.refresh()
+        page = self.visit()
+        page.locator('.lane[data-lane="waiting"] > summary').click()
+        self.title(page, "acme/app#2").focus()
+        page.keyboard.press("m")  # It has no button.
+        expect(page.locator("dialog[open]")).to_have_count(0)
+        self.title(page, "acme/app#1").focus()
+        page.keyboard.press("m")
+        expect(page.get_by_role("button", name="Merge on GitHub")).to_be_visible()
+        url = page.url
+        for key in ("j", "2", "s"):
+            page.keyboard.press(key)
+        self.assertEqual(page.url, url)
+        page.keyboard.press("Escape")
+        expect(self.title(page, "acme/app#1")).to_be_focused()
+        self.assertEqual(self.github.sent, [])
+
+    def test_1_2_and_3_go_to_the_views_with_the_filters(self) -> None:
+        self.some()
+        page = self.visit("/?repo=acme%2Fapp&days=7")
+        page.locator("#days").focus()
+        page.keyboard.press("2")  # In a menu you type in, it's yours.
+        expect(page).to_have_url(re.compile("/\\?repo=acme%2Fapp&days=7$"))
+        page.locator("#days").blur()
+        for key, view in (("2", "view=reviews&"), ("3", "view=issues&"), ("1", "")):
+            page.keyboard.press(key)
+            expect(page).to_have_url(re.compile(f"/\\?{view}repo=acme%2Fapp&days=7$"))
+
+    def test_the_shortcuts_are_listed_in_a_dialog(self) -> None:
+        self.some()
+        page = self.visit()
+        dialog = page.get_by_role("dialog", name="Keyboard shortcuts")
+        openers: tuple[Callable[[], object], ...] = (lambda: page.keyboard.press("?"), page.locator(".help").click, page.locator("footer .opens-keys").click)
+        for open_it in openers:
+            expect(dialog).to_be_hidden()
+            open_it()
+            expect(dialog).to_contain_text("Snooze or unsnooze it")
+            page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        expect(page.locator(".help")).to_have_attribute("aria-label", "Keyboard shortcuts")
+
+    def test_the_first_stop_of_tab_skips_to_the_list(self) -> None:
+        self.some()
+        page = self.visit()
+        skip = page.get_by_role("link", name="Skip to the list")
+        hidden = skip.bounding_box()
+        assert hidden
+        self.assertLessEqual(hidden["width"], 1)
+        page.keyboard.press("Tab")
+        expect(skip).to_be_focused()
+        shown = skip.bounding_box()
+        assert shown
+        self.assertGreater(shown["width"], 50)
+        page.keyboard.press("Enter")
+        expect(self.title(page, self.rows(page)[0])).to_be_focused()
+
+    def test_the_row_keeps_the_focus_across_reloads_and_from_its_review(self) -> None:
+        self.some()
+        page = self.visit()
+        second = self.rows(page)[1]
+        page.keyboard.press("j")
+        page.keyboard.press("j")
+        self.reloads(page, page.reload)
+        expect(self.title(page, second)).to_be_focused()
+        self.mine(9)
+        self.refresh()
+        self.reloads(page, lambda: self.come_back(page))  # A title with the focus doesn't hold new data back.
+        expect(self.title(page, second)).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page).to_have_url(re.compile("/review/acme/app/"))
+        page.locator(".back").click()
+        expect(self.title(page, second)).to_be_focused()
+        page.locator(f'[data-ref="{second}"] .snooze').focus()
+        self.reloads(page, page.reload)  # It wasn't on a title.
+        self.assertEqual(page.evaluate("document.activeElement.tagName"), "BODY")
+
+    def test_the_focus_comes_back_without_moving_the_page(self) -> None:
+        self.some(8)
+        page = self.visit(height=400)
+        ref = self.rows(page)[3]
+        title = self.title(page, ref)
+        title.evaluate("(title) => { title.scrollIntoView({ block: 'center' }); title.focus({ preventScroll: true }); }")
+        for where in ("on screen", "scrolled away"):
+            with self.subTest(where):
+                if where == "scrolled away":
+                    page.evaluate("scrollTo(0, 0)")
+                before = page.evaluate("scrollY")
+                self.reloads(page, page.reload)
+                expect(title).to_be_focused()
+                page.wait_for_timeout(300)  # For the page to move, if it does.
+                self.assertEqual(page.evaluate("scrollY"), before)
+        title.evaluate("(title) => { title.scrollIntoView({ block: 'center' }); title.focus({ preventScroll: true }); }")
+        page.keyboard.press("Enter")
+        page.locator(".back").click()  # A new page, at its top.
+        expect(title).to_be_focused()
+        expect(title).to_be_in_viewport()
+
+    def test_the_next_step_comes_first_and_stands_out(self) -> None:
+        self.mine(1)
+        failing = rollup("FAILURE", actions_check("test", 7))
+        self.mine(2, commits=failing, reviewDecision="CHANGES_REQUESTED", mergeStateStatus="BLOCKED", reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]}, reviewRequests=asking())
+        self.refresh()
+        page = self.visit()
+        for ref, steps in (("acme/app#1", ["Merge…"]), ("acme/app#2", ["Ask @alice to review again", "Re-run failed checks"])):
+            with self.subTest(ref):
+                buttons = page.locator(f'[data-ref="{ref}"] .actions > *')
+                expect(buttons).to_have_text([*steps, "Snooze", "Run"])
+                expect(page.locator(f'[data-ref="{ref}"] .next')).to_have_text(steps[0])
+                colors = buttons.evaluate_all("(buttons) => buttons.map((button) => getComputedStyle(button).color)")
+                self.assertEqual(len(set(colors[1:])), 1)  # The others look like Snooze.
+                self.assertNotIn(colors[0], colors[1:])
+        page.keyboard.press("j")  # Its row is coloured too.
+        for scheme in ("light", "dark"):
+            with self.subTest(scheme):
+                page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+                self.assertEqual(page.evaluate(TOO_FAINT), [])
 
     def test_the_tab_says_the_view_and_how_many_need_you(self) -> None:
         self.some()

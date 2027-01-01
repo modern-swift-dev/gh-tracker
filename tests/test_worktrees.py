@@ -485,7 +485,7 @@ class IssueLaunchTests(WorktreeCase):
 
     def test_the_issue_says_which_agents_run_on_it(self) -> None:
         self.add_issue_page(7)
-        self.assertNotIn("agent-run", self.get("/?view=issues")[1].split("<main>")[1].split("</main>")[0])
+        self.assertNotIn("agent-run", self.get("/?view=issues")[1].split('<main id="list">')[1].split("</main>")[0])
         self.started()
         self.scripts[0].write_text("#!/bin/zsh\nread\n")
         agent = subprocess.Popen([str(self.scripts[0])], stdin=subprocess.PIPE)

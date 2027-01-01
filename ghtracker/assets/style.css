@@ -102,7 +102,8 @@ kbd {
 /* Header: the switch between views stays where it is, whatever the view has next to it. */
 .top { display: flex; gap: 10px 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
 h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.visually-hidden, .skip:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip:focus { position: absolute; top: 8px; left: 8px; z-index: 3; padding: 8px 12px; background: var(--surface); color: var(--text); border: 2px solid var(--focus); border-radius: 10px; font-weight: 600; }
 .sub { margin: 0 8px 0 0; color: var(--muted); }
 /* The data's age, kept current by app.js: amber once older than the refresh interval, red once much older or after a failed fetch. */
 [data-generated].age-old { color: var(--warning); font-weight: 600; }
@@ -110,6 +111,7 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 
 .tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; min-height: 44px; margin-left: auto; }
 .top .button, .filters > .window, .filters > .search { height: 36px; }
+.help { justify-content: center; width: 36px; }
 .button {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 8px 12px;
@@ -349,6 +351,8 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .pr:first-child, .issue:first-child { border-top: 0; }
 .pr::before, .issue::before { content: ""; position: absolute; inset: 10px auto 10px 0; width: 3px; border-radius: 0 3px 3px 0; background: var(--lane); opacity: .7; }
 .pr:hover, .issue:hover { background: var(--surface-hover); }
+/* The one the keys act on. */
+.pr:has(> .main > .line1 > .title:focus-visible), .issue:has(> .main > .line1 > .title:focus-visible) { --faint: var(--on-tint); background: color-mix(in srgb, var(--focus) 9%, transparent); box-shadow: inset 0 0 0 2px var(--focus); }
 /* Rows and stacks set their own display, which would otherwise win over the filter's `hidden`. */
 .pr[hidden], .issue[hidden], .stack[hidden] { display: none; }
 
@@ -614,6 +618,9 @@ a.badge:hover { border-color: var(--tone); }
 .empty { padding: 40px 0; text-align: center; color: var(--muted); }
 .empty p { margin: 0 0 12px; }
 .empty[hidden] { display: none; }
+.shortcuts dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; }
+.shortcuts dt { white-space: nowrap; }
+.shortcuts dd { margin: 0; }
 footer { margin-top: 32px; color: var(--faint); font-size: 12.5px; text-align: center; }
 footer .link { padding: 0; background: none; border: 0; color: var(--focus); font: inherit; cursor: pointer; }
 footer .link:hover { text-decoration: underline; }
