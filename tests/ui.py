@@ -3194,6 +3194,29 @@ class ReviewTests(ReviewUiCase):
         page.goto("about:blank")
         self.assert_soon_saved({"comment": "Nice"})
 
+    def test_the_times_of_threads_are_told_however_late_they_show(self) -> None:
+        self.push({"app.py": NEW, "package-lock.json": "{}\n"})
+        self.github.discuss(7, 200, "bob", "Locked?", path="package-lock.json", line=1)
+        page = self.open("about:blank")
+        page.clock.set_fixed_time(datetime(2026, 12, 29, tzinfo=UTC))  # Nine days after they were written.
+        held: list[Route] = []
+        page.route("**/review/acme/app/7/diff?*", held.append)
+        page.goto("/review/acme/app/7")
+        expect(page.locator("#details")).to_contain_text("2 threads")  # The code comes after them.
+        page.route("**/review/acme/app/7/diff?*", lambda route: route.continue_())  # Takes the place of the other.
+        for route in held:
+            route.continue_()
+
+        def assert_told(thread: Locator) -> None:
+            expect(thread.locator("time")).to_have_text(["last week", "last week"])
+            self.assertTrue(thread.locator("time").evaluate_all("(times) => times.every((time) => time.title === new Date(time.dateTime).toLocaleString())"))
+
+        assert_told(page.locator('.thread[data-file="app.py"]'))
+        lock = page.locator('.file[data-file="package-lock.json"]')
+        expect(lock.locator(".thread")).to_have_count(0)  # Its lines aren't read while it is folded.
+        lock.locator(".unfold").click()
+        assert_told(lock.locator(".thread"))
+
     def test_without_gh_tracker_a_button_can_be_used_again(self) -> None:
         page = self.review()
         thread = page.locator(".thread")

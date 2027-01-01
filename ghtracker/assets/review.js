@@ -1065,6 +1065,7 @@
     }
     listLeftThreads();
     listLostFindings();
+    updateTimes(); // A thread that was kept aside until now still has the server's.
   };
   const countDrafts = () => {
     const count = written().length;
