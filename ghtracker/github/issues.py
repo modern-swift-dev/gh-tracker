@@ -265,7 +265,7 @@ class _Pull:
 
 
 @dataclass(frozen=True)
-class _Copy:
+class _IssueById:
     """An issue read by its id."""
 
     node: dict[str, Any]  # As a fetch saves it.
@@ -284,7 +284,7 @@ class _YourIssues:
         self._saved = {node["id"]: node for node in saved if _repo(node) in administered}
         self._now = dict(self._saved)  # The open ones, by id.
         self._read: set[str] = set()  # The ids of those GitHub answered about.
-        self._copies: dict[str, _Copy] = {}  # Those read by their ids.
+        self._found: dict[str, _IssueById] = {}  # Those read by their ids.
         self._changed: dict[str, dict[str, datetime]] = {}  # When each issue that changed did, by id, in each repository.
         self._pulls: dict[str, list[_Pull]] = {}  # The pull requests that changed, in each repository.
         self.refused: dict[str, list[str]] = {}  # The repositories it refused something of, and why.
@@ -326,8 +326,8 @@ class _YourIssues:
         many more or less as have changed since can be right."""
         if repository.name in self.refused:
             return False
-        copies = [self._copies.get(id) for id in self._changed.get(repository.name, ())]
-        since = sum(copy is None or _changed_at(copy.node) > repository.changed_at for copy in copies)
+        found = [self._found.get(id) for id in self._changed.get(repository.name, ())]
+        since = sum(issue is None or _changed_at(issue.node) > repository.changed_at for issue in found)
         return abs(sum(_repo(node) == repository.name for node in self._now.values()) - repository.open_issues) > since
 
     def read_related(self) -> None:
@@ -335,7 +335,7 @@ class _YourIssues:
         if self._now.keys() <= self._read:
             return
         # One that isn't there anymore: GitHub still says which issues it blocks.
-        self._read_by_id(self._saved.keys() - self._now.keys() - self._copies.keys())
+        self._read_by_id(self._saved.keys() - self._now.keys() - self._found.keys())
         self._read_by_id(self._related())
         self._read_by_id(self._with_old_parent())
 
@@ -344,10 +344,10 @@ class _YourIssues:
         changed closes, or closed."""
         changed = {id for ids in self._changed.values() for id in ids}
         changed |= {id for id in self._saved.keys() | self._read if self._saved.get(id) != self._now.get(id)}
-        copies = [copy for id in changed if (copy := self._copies.get(id))]
-        nodes = [node for id in changed for node in (self._saved.get(id), self._now.get(id)) if node] + [copy.node for copy in copies]
+        found = [issue for id in changed if (issue := self._found.get(id))]
+        nodes = [node for id in changed for node in (self._saved.get(id), self._now.get(id)) if node] + [issue.node for issue in found]
         parents = {node["parent"]["url"] for node in nodes if node["parent"]}
-        blocked = {id for copy in copies for id in copy.blocks}
+        blocked = {id for issue in found for id in issue.blocks}
         blockers = {node["url"] for node in nodes}
         pulls = [pull for changed in self._pulls.values() for pull in changed]
         closed = {id for pull in pulls for id in pull.closes}
@@ -361,8 +361,8 @@ class _YourIssues:
         }
 
     def _with_old_parent(self) -> set[str]:
-        """Those whose copy doesn't say of their parent what was read of it since: it has their group's title and progress."""
-        nodes = [node for id, node in self._now.items() if id in self._read] + [copy.node for copy in self._copies.values()]
+        """Those that don't say of their parent what was read of it since: they have their group's title and progress."""
+        nodes = [node for id, node in self._now.items() if id in self._read] + [issue.node for issue in self._found.values()]
         parents = {node["parent"]["url"]: node["parent"] for node in nodes if node["parent"]} | {node["url"]: node for node in nodes}
         return {
             id for id, node in self._unread()
@@ -422,17 +422,17 @@ class _YourIssues:
 
     def _read_by_id(self, ids: Collection[str]) -> None:
         batches = list(batched(sorted(ids), _PAGE))
-        for batch, (copies, problems) in zip(batches, self._pool.map(partial(_by_id, self._gh), batches), strict=True):
-            self._copies |= copies
+        for batch, (found, problems) in zip(batches, self._pool.map(partial(_by_id, self._gh), batches), strict=True):
+            self._found |= found
             if problems:
                 self._is_refused = True
-                for repo in {self._repo_of(id) for id in batch if id not in copies}:
+                for repo in {self._repo_of(id) for id in batch if id not in found}:
                     self.refused.setdefault(repo, []).extend(problems)
-            for id, copy in copies.items():
+            for id, issue in found.items():
                 self._read.add(id)
                 self._now.pop(id, None)
-                if copy.is_open and _repo(copy.node) in self._administered:
-                    self._now[id] = copy.node
+                if issue.is_open and _repo(issue.node) in self._administered:
+                    self._now[id] = issue.node
 
     def _repo_of(self, id: str) -> str:
         """Of one that is saved, or that changed."""
@@ -564,7 +564,7 @@ def _changed_pulls(gh: Gh, repository: _Repository, since: datetime) -> tuple[li
         cursor = ("-f", f"endCursor={page['pageInfo']['endCursor']}")
 
 
-def _by_id(gh: Gh, ids: Sequence[str]) -> tuple[dict[str, _Copy], list[str]]:
+def _by_id(gh: Gh, ids: Sequence[str]) -> tuple[dict[str, _IssueById], list[str]]:
     """Those issues, by id, a page of them at most, and why GitHub refused some. One that was deleted is only missing: it goes
     once the number of open issues says so."""
     try:
@@ -572,13 +572,13 @@ def _by_id(gh: Gh, ids: Sequence[str]) -> tuple[dict[str, _Copy], list[str]]:
     except FetchError as error:
         return {}, [str(error)]
     lacking = incomplete(problems, "nodes")
-    copies = {id: _copy(node) for at, (id, node) in enumerate(zip(ids, data["nodes"], strict=True)) if node and at not in lacking}
-    return copies, [problem.message for problem in problems if not problem.is_not_found]
+    found = {id: _issue_by_id(node) for at, (id, node) in enumerate(zip(ids, data["nodes"], strict=True)) if node and at not in lacking}
+    return found, [problem.message for problem in problems if not problem.is_not_found]
 
 
-def _copy(node: dict[str, Any]) -> _Copy:
+def _issue_by_id(node: dict[str, Any]) -> _IssueById:
     state, blocks = node.pop("state"), node.pop("blocking")
-    return _Copy(node, state == "OPEN", frozenset(blocked["id"] for blocked in blocks["nodes"] if blocked))
+    return _IssueById(node, state == "OPEN", frozenset(blocked["id"] for blocked in blocks["nodes"] if blocked))
 
 
 def _page(gh: Gh, repo: str, direction: _Direction, cursor: tuple[str, ...]) -> tuple[dict[str, Any], list[str]]:
