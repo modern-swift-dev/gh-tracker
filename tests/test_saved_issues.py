@@ -4,6 +4,7 @@ can't be asked, and deleted in time."""
 from __future__ import annotations
 
 import json
+import json
 import re
 import threading
 from typing import Any
@@ -11,7 +12,7 @@ from unittest import mock
 
 from ghtracker.github.command import FetchError
 
-from .review_case import SAML, not_answered
+from .review_case import ME, SAML, not_answered
 from .test_issue_changes import ChangeCase
 from .test_issues import IssueCase
 from .test_server import wait_for
@@ -142,6 +143,25 @@ class FetchedTests(SavedIssueCase):
         self.github.on_pages_read = lambda numbers: _raise(_BAD_GATEWAY if len(numbers) > 10 else FetchError(OFFLINE))
         self.refresh()
         self.assertEqual([len(numbers) for numbers in self.github.page_reads], [50, 10])
+
+    def test_what_github_cuts_short_is_read_in_smaller_ones(self) -> None:
+        """It answers then, but leaves parts of the issues out, and says so."""
+        for number in range(1, 31):
+            self.add(number)
+
+        def cut_short(numbers: list[int]) -> None:
+            if len(numbers) > 10:
+                pages = [self.github.issue_pages[("acme/app", number)] for number in numbers]
+                nodes = [page | self.github._asked_of_an_issue(page) | {"title": "Cut short"} for page in pages]
+                errors = [{"path": ["nodes", at, "parent"], "message": "Resource limits for this query exceeded."} for at in range(1, len(numbers))]
+                raise FetchError("gh: Resource limits for this query exceeded.", json.dumps({"data": {"viewer": {"login": ME}, "nodes": nodes}, "errors": errors}).encode())
+
+        self.github.on_pages_read = cut_short
+        self.refresh()
+        self.assertEqual([len(numbers) for numbers in self.github.page_reads], [30, 10, 10, 9])
+        first = self.github.page_reads[0][0]
+        for number in range(1, 31):
+            self.assertIn("<span>Cut short</span>" if number == first else f"<span>Issue {number}</span>", self.offline_page(number))
 
     def test_one_that_github_refuses_does_not_keep_the_others_from_being_saved(self) -> None:
         self.add(1)

@@ -18,6 +18,7 @@ from .. import commands
 # What reading an answer of another shape than expected raises, such as an error page instead of JSON.
 UNREADABLE = (ValueError, KeyError, TypeError, IndexError, AttributeError)
 
+_TOO_MUCH = "Resource limits for this query exceeded"  # GitHub left out what is beyond them.
 _TIMED_OUT = "Something went wrong while executing your query"  # GitHub's GraphQL API gave up waiting, and may go on.
 # What gh prints when no connection to GitHub could be made: its own words when the name can't be looked up, else Go's.
 # Nothing was sent then. A connection lost or left unanswered afterwards isn't among them.
@@ -55,7 +56,7 @@ class FetchError(Exception):
         if self.status is not None:
             return self.status >= HTTPStatus.INTERNAL_SERVER_ERROR
         try:
-            return any(str(error["message"]).startswith(_TIMED_OUT) for error in json.loads(self.output)["errors"])
+            return any(str(error["message"]).startswith((_TIMED_OUT, _TOO_MUCH)) for error in json.loads(self.output)["errors"])
         except UNREADABLE:
             return False
 
@@ -67,6 +68,11 @@ class Problem:
     message: str
     path: tuple[str | int, ...]  # From the answer's data to what is missing; empty when GitHub doesn't say.
     is_not_found: bool = False  # There is no such thing, as once it was deleted: GitHub didn't refuse it.
+
+    @property
+    def is_too_much(self) -> bool:
+        """Whether that is only because too much was asked for at once."""
+        return self.message.startswith(_TOO_MUCH)
 
 
 class Gh:

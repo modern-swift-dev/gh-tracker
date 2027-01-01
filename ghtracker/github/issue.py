@@ -12,7 +12,7 @@ from typing import Any
 from ..drafts import unix_lines
 from ..issues import ClosingPull, IssueStatus, LinkedIssue, parse_closing_pull, parse_linked, parse_status
 from ..model import TRIAGE_OR_MORE, Actor, Label, Person, Remark, StateReason, parse_actor, parse_labels, parse_people
-from .command import UNREADABLE, FetchError, Gh, joined, unreadable
+from .command import UNREADABLE, FetchError, Gh, incomplete, joined, unreadable
 
 _NOT_THERE = "Could not resolve to"  # How GitHub's GraphQL API says that there is nothing by that name, or that you can't see it.
 
@@ -146,21 +146,26 @@ def ask_about(gh: Gh, repo: str, number: int) -> IssueAnswer | IsPullRequest:
         raise unreadable(error) from error
 
 
-def read_issues(gh: Gh, ids: Sequence[str]) -> dict[str, IssueAnswer]:
-    """Those issues, by id, at most 50, but for those that GitHub didn't give. Raises FetchError."""
-    data, _ = gh.graphql("issue.graphql", "-f", "operationName=ById", *(arg for id in ids for arg in ("-f", f"ids[]={id}")))
+def read_issues(gh: Gh, ids: Sequence[str]) -> tuple[dict[str, IssueAnswer], bool]:
+    """Those issues, by id, at most 50, but for those that GitHub didn't give, and whether it cut some short because that
+    was too much at once. Raises FetchError."""
+    data, problems = gh.graphql("issue.graphql", "-f", "operationName=ById", *(arg for id in ids for arg in ("-f", f"ids[]={id}")))
     answers: dict[str, IssueAnswer] = {}
     try:
         viewer, nodes = data["viewer"]["login"], list(data["nodes"])
     except UNREADABLE as error:
         raise unreadable(error) from error
-    for node in filter(None, nodes):
+    cut_short = [problem for problem in problems if problem.is_too_much]
+    lacking = incomplete(cut_short, "nodes")
+    for at, node in enumerate(nodes):
+        if not node or at in lacking:
+            continue
         try:
             answer = _answer(node, viewer)
         except UNREADABLE:
             continue  # It doesn't keep the others from being saved.
         answers[answer.issue.id] = answer
-    return answers
+    return answers, bool(cut_short)
 
 
 def saved_issue(content: str) -> IssueDetails:

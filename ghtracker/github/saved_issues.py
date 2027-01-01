@@ -104,21 +104,24 @@ class SavedIssues:
                     return  # The next fetch asks again.
 
     def _read_batch(self, batch: Sequence[dict[str, Any]]) -> bool:
-        """Reads the pages of these issues, as the lists have them, and saves them as they arrive; in smaller batches when
-        GitHub gives up on them together. Returns whether to go on with others: not when GitHub can't be reached, or
+        """Reads the pages of these issues, as the lists have them, and saves them as they arrive; in smaller batches those
+        that GitHub gives up on together. Returns whether to go on with others: not when GitHub can't be reached, or
         refuses."""
         asked_at = time.time()
+        answers: Mapping[str, IssueAnswer] = {}
         try:
-            answers = read_issues(self._gh, [node["id"] for node in batch])
+            answers, is_cut_short = read_issues(self._gh, [node["id"] for node in batch])
         except FetchError as error:
             if not error.is_given_up:
                 return False
-            # What it still gives up on waits for the next fetch, and holds nothing else back.
-            return len(batch) <= _SMALLER_BATCH or all(self._read_batch(smaller) for smaller in batched(batch, _SMALLER_BATCH))
+            is_cut_short = True
         for node in batch:
             if answer := answers.get(node["id"]):
                 self._save(answer, asked_at, node, kept_since=None)
-        return True
+        if not is_cut_short or len(batch) <= _SMALLER_BATCH:
+            return True  # What it still gives up on waits for the next fetch, and holds nothing else back.
+        left = [node for node in batch if node["id"] not in answers]
+        return all(self._read_batch(smaller) for smaller in batched(left, _SMALLER_BATCH))
 
     def _listed(self) -> tuple[dict[_Key, dict[str, Any]], bool]:
         """The issues on the lists as last fetched, and whether both lists are there, so that one that isn't in them isn't
