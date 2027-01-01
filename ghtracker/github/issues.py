@@ -254,7 +254,7 @@ def _fetch(gh: Gh, followed: Followed, before: Saved | None, is_full: bool) -> F
     previous = coverage(before) if before else Coverage()
     has_read = previous.read | {_repo(node) for node in saved} | {repository.name for repository in repositories if not repository.open_issues} | issues.answered
     has_read -= unfollowed  # Followed again, it is new to this download.
-    messages = [f"{_named(of)}: {reason}" for reason, of in issues.reasons().items()] + list_problems
+    messages = [f"{in_words(of)}: {reason}" for reason, of in issues.reasons().items()] + list_problems
     unread = (previous.unread | issues.refused.keys()) - has_read - unfollowed
     with_issues = {repository.name for repository in repositories if repository.open_issues}
     # With nothing read, it is saved again only to record one more unread repository.
@@ -617,7 +617,7 @@ def _repo(node: dict[str, Any]) -> str:
     return name
 
 
-def _named(names: list[str]) -> str:
+def in_words(names: list[str]) -> str:
     """`a`, `a and b`, or `a, b and 3 others`: a whole organization can be refused."""
     if len(names) > 3:
         return f"{names[0]}, {names[1]} and {len(names) - 2} others"

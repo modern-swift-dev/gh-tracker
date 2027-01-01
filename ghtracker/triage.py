@@ -27,6 +27,7 @@ from .model import (
     ReviewState,
     RollupState,
     StackedOn,
+    UnpickedPull,
     WorkflowRun,
     failed_jobs,
     runs_of,
@@ -36,6 +37,11 @@ from .model import (
 def review_path(repo: str, number: int) -> str:
     """The address of a pull request's review page."""
     return f"/review/{quote(repo)}/{number}"
+
+
+def pull_path(repo: str, number: int) -> str:
+    """Where a link to a pull request goes: its review, or GitHub (see server.py)."""
+    return f"/pull/{quote(repo)}/{number}"
 
 
 def issue_path(repo: str, number: int) -> str:
@@ -105,6 +111,7 @@ class Lane(Enum):
     FOLLOWING = "following"
     REVIEW_QUIET = "review-quiet"
     REVIEW_CHECKS_FAILING = "review-checks"
+    NOBODY_REVIEWING = "nobody"  # Of model.UnpickedPull, not of a TriagedPR.
     REVIEW_SNOOZED = "review-snoozed"
 
     @property
@@ -129,10 +136,10 @@ class Lane(Enum):
 
 
 _REVIEW_LANES = frozenset(
-    {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_QUIET, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED}
+    {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_QUIET, Lane.REVIEW_CHECKS_FAILING, Lane.NOBODY_REVIEWING, Lane.REVIEW_SNOOZED}
 )
 _QUIET_LANES = frozenset(
-    {Lane.WAITING, Lane.DRAFT, Lane.SNOOZED, Lane.FOLLOWING, Lane.REVIEW_QUIET, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED}
+    {Lane.WAITING, Lane.DRAFT, Lane.SNOOZED, Lane.FOLLOWING, Lane.REVIEW_QUIET, Lane.REVIEW_CHECKS_FAILING, Lane.NOBODY_REVIEWING, Lane.REVIEW_SNOOZED}
 )
 _QUIET_AFTER = timedelta(days=30)  # Without an update, a review request has gone quiet.
 
@@ -176,6 +183,7 @@ _LANE_TEXT: dict[Lane, tuple[str, str]] = {
     Lane.FOLLOWING: ("Following", "Pull requests you commented on or were mentioned in. Nothing new for you."),
     Lane.REVIEW_QUIET: ("Review requested, gone quiet", "Nobody updated these for 30 days. Back in Review requested once they are."),
     Lane.REVIEW_CHECKS_FAILING: ("Checks failing", "Not worth reviewing until CI is green."),
+    Lane.NOBODY_REVIEWING: ("Nobody is reviewing", "Open pull requests of the repositories you follow that nobody has picked up."),
     Lane.REVIEW_SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
 }
 
@@ -809,6 +817,12 @@ def within_window(items: Sequence[TriagedPR], window: FollowWindow, now: datetim
     """Drops pull requests you only commented on or were mentioned in that nobody updated within the window."""
     cutoff = now - timedelta(days=window)
     return [item for item in items if item.role is not Role.PARTICIPANT or item.pr.updated_at >= cutoff]
+
+
+def updated_within(pulls: Sequence[UnpickedPull], window: FollowWindow, now: datetime) -> list[UnpickedPull]:
+    """Those that somebody updated within the window."""
+    cutoff = now - timedelta(days=window)
+    return [pull for pull in pulls if pull.updated_at >= cutoff]
 
 
 def is_gone_quiet(item: TriagedPR, now: datetime) -> bool:

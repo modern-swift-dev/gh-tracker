@@ -122,6 +122,24 @@ class ActorKind(_GraphQLEnum):
     UNRECOGNIZED = "UNRECOGNIZED"
 
 
+class AuthorAssociation(_GraphQLEnum):
+    """What an author has to do with a repository."""
+
+    OWNER = "OWNER"
+    MEMBER = "MEMBER"
+    COLLABORATOR = "COLLABORATOR"
+    CONTRIBUTOR = "CONTRIBUTOR"  # Has a commit there.
+    FIRST_TIME_CONTRIBUTOR = "FIRST_TIME_CONTRIBUTOR"  # Has none there yet.
+    FIRST_TIMER = "FIRST_TIMER"  # Has none anywhere on GitHub yet.
+    MANNEQUIN = "MANNEQUIN"
+    NONE = "NONE"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+    @property
+    def is_new(self) -> bool:
+        return self in (AuthorAssociation.FIRST_TIME_CONTRIBUTOR, AuthorAssociation.FIRST_TIMER, AuthorAssociation.NONE)
+
+
 class CheckOutcome(StrEnum):
     PASSED = "PASSED"
     FAILED = "FAILED"
@@ -382,6 +400,29 @@ class PullRequest:
     def awaits_mergeability(self) -> bool:
         """GitHub still works out whether it can be merged. It never says of one in a merge queue."""
         return self.merge_queue is None and (self.mergeable is Mergeable.UNKNOWN or self.merge_state is MergeState.UNKNOWN)
+
+
+@dataclass(frozen=True)
+class UnpickedPull:
+    """An open pull request that nobody has picked up, as far as it is read for its row."""
+
+    id: str
+    number: int
+    title: str
+    url: str
+    repo: str
+    updated_at: datetime
+    additions: int
+    deletions: int
+    head_ref: str
+    author: Actor | None
+    association: AuthorAssociation  # Its author's with the repository.
+    labels: tuple[Label, ...]
+
+    @property
+    def author_login(self) -> str:
+        """GitHub shows deleted accounts as `ghost`."""
+        return self.author.login if self.author else "ghost"
 
 
 @dataclass(frozen=True)
@@ -732,6 +773,24 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         review_timeline=tuple(
             e for e in (_event(n) for n in _nodes(node["timelineItems"])) if isinstance(e, ReviewRequested | ReadyForReview)
         ),
+    )
+
+
+def parse_unpicked(node: dict[str, Any]) -> UnpickedPull:
+    """Reads what Store saves of one: what queries/unpicked.graphql says of it, with its repository."""
+    return UnpickedPull(
+        id=node["id"],
+        number=node["number"],
+        title=node["title"],
+        url=node["url"],
+        repo=node["repository"]["nameWithOwner"],
+        updated_at=_date(node["updatedAt"]),
+        additions=node["additions"],
+        deletions=node["deletions"],
+        head_ref=node["headRefName"],
+        author=parse_actor(node["author"]),
+        association=AuthorAssociation(node["authorAssociation"]),
+        labels=parse_labels(node["labels"]),
     )
 
 

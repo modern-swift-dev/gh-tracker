@@ -10,6 +10,9 @@ from html import escape
 from urllib.parse import urlsplit
 
 from .drafts import ItemDrafts
+from .github.issues import in_words
+from .github.unpicked import NO_UNPICKED, UnpickedPulls
+from .model import PullRequest, UnpickedPull
 from .render_list import (
     CHEVRON,
     ICON_COMMENT,
@@ -34,21 +37,23 @@ from .render_merge import merge_button, move_button
 from .runs import Run
 from .snooze import Snoozed
 from .stats import GOAL_WEEKS, WORKDAY_END, WORKDAY_START, WORKDAYS, Outcome, ReviewStats, Turnaround, p95, working_time
-from .triage import Lane, Merge, MergeStatus, PendingComment, Role, Stack, Tone, TriagedPR, View, Wait, group_stacks, rerun_obstacle, review_path
+from .triage import Lane, Merge, MergeStatus, PendingComment, Role, Size, Stack, Tone, TriagedPR, View, Wait, group_stacks, pull_path, rerun_obstacle, review_path
 
 
-def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats | None) -> str:
-    """The page for controls.view; items must already be narrowed to that view. stats is None until fetched."""
+def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, controls: Controls, stats: ReviewStats | None, unpicked: UnpickedPulls = NO_UNPICKED) -> str:
+    """The page for controls.view; items and unpicked must already be narrowed to that view. stats is None until
+    fetched."""
     # A stack is shown once, whole, in the first lane of any of its pull requests: lanes count the rows they show.
-    by_lane: dict[Lane, list[TriagedPR | Stack]] = {lane: [] for lane in Lane}
+    by_lane: dict[Lane, list[TriagedPR | Stack | UnpickedPull]] = {lane: [] for lane in Lane}
     for group in group_stacks(items):
         by_lane[group.lane].append(group)
+    by_lane[Lane.NOBODY_REVIEWING] += unpicked.pulls
     rows = _RowContext(show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts, merges=controls.merges)
     listing = Listing(
         title="Pull requests",
         noun="pull request",
         needs_you=sum(1 for item in items if item.lane.needs_you),
-        sections=tuple(_section(lane, by_lane[lane], rows) for lane in Lane if lane.view is controls.view),
+        sections=tuple(_section(lane, by_lane[lane], rows, unpicked.more) for lane in Lane if lane.view is controls.view),
         filter_hint="Filter by title, repo, author, branch…",
         tools=_author_picker(controls.authors, controls.hidden_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else "",
         before=_stats(stats, controls.refreshing) if stats else _stats_missing(controls.refreshing),
@@ -293,17 +298,23 @@ def _outcomes_text(outcomes: tuple[tuple[Outcome, int], ...]) -> str:
     return ", ".join(f"{o.label}: {count}" for o, count in outcomes)
 
 
-def _section(lane: Lane, groups: list[TriagedPR | Stack], rows: _RowContext) -> Section:
+def _section(lane: Lane, groups: list[TriagedPR | Stack | UnpickedPull], rows: _RowContext, more: frozenset[str]) -> Section:
+    """`more` are the repositories that have more open pull requests than were read for Nobody is reviewing."""
     def items() -> str:
         return "".join(
-            _stack(group, rows) if isinstance(group, Stack) else _row(group, rows, _stacked_on_badge(group))
+            _stack(group, rows) if isinstance(group, Stack)
+            else _unpicked_row(group, rows) if isinstance(group, UnpickedPull)
+            else _row(group, rows, _stacked_on_badge(group))
             for group in groups
         )
 
-    return Section(id=lane.value, title=lane.title, summary=lane.summary, needs_you=lane.needs_you, is_open=lane.needs_you, rows=items, count=_row_count(groups))
+    summary = lane.summary
+    if lane is Lane.NOBODY_REVIEWING and more:
+        summary += f" Only the 100 updated last of each repository are read: there are more in {in_words(sorted(more, key=str.lower))}."
+    return Section(id=lane.value, title=lane.title, summary=summary, needs_you=lane.needs_you, is_open=lane.needs_you, rows=items, count=_row_count(groups))
 
 
-def _row_count(groups: list[TriagedPR | Stack]) -> int:
+def _row_count(groups: list[TriagedPR | Stack | UnpickedPull]) -> int:
     return sum(len(group.entries) if isinstance(group, Stack) else 1 for group in groups)
 
 
@@ -407,10 +418,36 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
           {status_icon(item)}
           <div class="main">
             <div class="line1">{_level(level)}<a class="title" href="{escape(review_path(pr.repo, pr.number))}" title="Review it here">{escape(pr.title)}</a></div>
-            <div class="line2">{number_links(f"{pr.repo}#{pr.number}", ref, review_path(pr.repo, pr.number), "Review it here", pr.url)}{size_chip(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
+            <div class="line2">{number_links(f"{pr.repo}#{pr.number}", ref, review_path(pr.repo, pr.number), "Review it here", pr.url)}{size_chip(pr)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
           <div class="actions">{merge_button(rows.merges.get(pr.url), "action")}{move_button(item, "action")}{_snooze(item)}{run_button(pr.number)}</div>{_panels(item, panel_id)}
+        </li>"""
+
+
+def _unpicked_row(pull: UnpickedPull, rows: _RowContext) -> str:
+    """Like _row, with what is read of one that nobody has picked up: no merge status, and nothing to do on it here. Its
+    title goes where a link to it does."""
+    ref = f"{pull.repo}#{pull.number}" if rows.show_repo else f"#{pull.number}"
+    search_text = " ".join([pull.title, f"{pull.repo}#{pull.number}", f"@{pull.author_login}", pull.head_ref, *(lbl.name for lbl in pull.labels)])
+    address = pull_path(pull.repo, pull.number)
+    new = '<span class="badge tone-info" title="GitHub knows of no commit of theirs in this repository">New to the project</span>' if pull.association.is_new else ""
+    line3 = "".join(
+        [
+            unsent_link(drafts) if (drafts := rows.drafts.get(pull.url)) else "",
+            label_tags(pull.labels),
+            run_badges(pull.url, rows.runs),
+            new,
+        ]
+    )
+    return f"""
+        <li class="pr" data-search="{escape(search_text.lower())}" data-url="{escape(pull.url)}" data-ref="{escape(f"{pull.repo}#{pull.number}")}">
+          <span></span>
+          <div class="main">
+            <div class="line1"><a class="title" href="{escape(address)}">{escape(pull.title)}</a></div>
+            <div class="line2">{number_links(f"{pull.repo}#{pull.number}", ref, address, "Open it", pull.url)}{size_chip(pull)}<span class="sep">·</span><span class="author">@{escape(pull.author_login)}</span><span class="sep">·</span><span>updated {time_tag(pull.updated_at)}</span></div>
+            <div class="line3">{line3}</div>
+          </div>
         </li>"""
 
 
@@ -453,8 +490,8 @@ def _wait(item: TriagedPR, wait: Wait, rows: _RowContext) -> str:
     return f'<span class="badge wait tone-{tone.value}" title="{escape(tip)}">{escape(label)}</span>'
 
 
-def size_chip(item: TriagedPR) -> str:
-    size, pr = item.size, item.pr
+def size_chip(pr: PullRequest | UnpickedPull) -> str:
+    size = Size.of_lines(pr.additions + pr.deletions)
     tip = f"{size.title}: +{pr.additions} −{pr.deletions} lines"
     return f'<span class="size size-{size.value}" title="{escape(tip)}">{size.value}</span>'
 

@@ -229,7 +229,7 @@ def _window_picker(selected: FollowWindow, view: View) -> str:
     title = (
         "How far back the issues outside the repositories you follow are listed, by their last update"
         if view is View.ISSUES
-        else "Period of the review statistics, and how far back My Reviews lists pull requests you only commented on or were mentioned in"
+        else "Period of the review statistics, and how far back My Reviews lists pull requests you only commented on or were mentioned in, and those nobody is reviewing"
     )
     return f'<label class="window" title="{title}"><span>Period</span><select id="days">{options}</select></label>'
 

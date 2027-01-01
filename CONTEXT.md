@@ -5,7 +5,7 @@ Shows one person the open GitHub pull requests and issues that need their attent
 ## Language
 
 **Needs you**:
-A pull request or an issue in a section that asks something of you, such as Review requested or Checks failing. One that is waiting on others, a draft, snoozed or a review request gone quiet doesn't.
+A pull request or an issue in a section that asks something of you, such as Review requested or Checks failing. One that is waiting on others, a draft, snoozed, a review request gone quiet or a pull request nobody has picked up doesn't.
 _Avoid_: Pending, actionable
 
 **Newly needs you**:

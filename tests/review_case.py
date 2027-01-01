@@ -29,7 +29,7 @@ from ghtracker.config import ROOT, Config
 from ghtracker.database import Database
 from ghtracker.github.command import FetchError, Gh
 from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES
-from ghtracker.github.store import Store
+from ghtracker.github.store import Download, Store
 from ghtracker.issues import Meaning
 from ghtracker.notifier import Notifier, NotifierError
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
@@ -226,6 +226,12 @@ class GitHub(Gh):
         self.rendered: list[dict[str, str]] = []  # The Markdown it was asked to render.
         self.unrendered: str | None = None  # Why it refuses to render it, if it does.
         self.unrendered_output: bytes | None = None  # What it answers then, if not the usual.
+        self.open_pulls: dict[str, list[dict[str, Any]]] = {}  # The open ones of each, as queries/unpicked.graphql reads them, with their line counts.
+        self.refused_open_pulls: dict[str, str] = {}  # Why it refuses the page of those of one.
+        self.unread_open_pulls: set[int] = set()  # Those it refuses to read there.
+        self.unsized: set[int] = set()  # Those whose line counts it refuses.
+        self.open_pull_reads: list[str] = []  # The repository of each page of open pull requests read.
+        self.size_reads: list[list[int]] = []  # The numbers of those whose line counts each request asked for.
         self.issue_reads: list[tuple[str, str]] = []  # The repository and direction of each page of issues read.
         self.change_reads: list[str] = []  # The repository of each page of what changed there.
         self.pull_reads: list[str] = []  # The repository of each page of pull requests that changed there.
@@ -308,6 +314,10 @@ class GitHub(Gh):
         if variables["query"].endswith("opened.graphql"):
             assert variables["viewer"] == ME
             return self._opened(f"{variables['owner']}/{variables['name']}")
+        if variables["query"].endswith("unpicked.graphql"):
+            if variables["operationName"] == "Sizes":
+                return self._sizes([part.removeprefix("ids[]=") for part in command if part.startswith("ids[]=")])
+            return self._open_pulls(f"{variables['owner']}/{variables['name']}")
         if variables["query"].endswith("repositories.graphql"):
             operation = variables["operationName"]
             asked = [part.removeprefix("ids[]=") for part in command if part.startswith("ids[]=")]
@@ -778,8 +788,25 @@ class GitHub(Gh):
             "isArchived": name in self.archived, "hasIssuesEnabled": name not in self.without_issues,
             "issues": {"totalCount": len(self.issues.get(name, []))},
             "latest": {"nodes": [{"updatedAt": node["updatedAt"]} for node in self._by_change(name)[-1:]]},
-            "latestPull": {"nodes": [{"updatedAt": pull["updatedAt"]} for pull in self.pulls.get(name, [])[:1]]},
+            "latestPull": {"nodes": [{"updatedAt": pull["updatedAt"]} for pull in sorted((*self.pulls.get(name, []), *self.open_pulls.get(name, [])), key=lambda pull: pull["updatedAt"])[-1:]]},
         }
+
+    def _open_pulls(self, repo: str) -> bytes:
+        """The 100 updated last, without their line counts."""
+        self.open_pull_reads.append(repo)
+        if reason := self.refused_open_pulls.get(repo):
+            raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"message": reason, "path": ["repository"]}]}).encode())
+        latest = sorted(self.open_pulls.get(repo, []), key=lambda pull: pull["updatedAt"], reverse=True)
+        nodes = [{name: value for name, value in pull.items() if name not in ("additions", "deletions")} for pull in latest[:100]]
+        refused = [() if pull["number"] in self.unread_open_pulls else None for pull in latest[:100]]
+        page = {"pageInfo": {"hasNextPage": len(latest) > 100}, "nodes": nodes}
+        return _without({"repository": {"pullRequests": page}}, ("repository", "pullRequests", "nodes"), refused)
+
+    def _sizes(self, ids: list[str]) -> bytes:
+        known = {pull["id"]: pull for pulls in self.open_pulls.values() for pull in pulls}
+        self.size_reads.append([known[id]["number"] for id in ids])
+        nodes = [{name: known[id][name] for name in ("id", "additions", "deletions")} for id in ids]
+        return _without({"nodes": nodes}, ("nodes",), [() if known[id]["number"] in self.unsized else None for id in ids])
 
     def _repositories(self, names: list[str], operation: str, start: int) -> bytes:
         """A page of those you may access, or contributed to. The first leaves out what can't be followed, as asked."""
@@ -1347,6 +1374,8 @@ class RepositoryCase(unittest.TestCase):
 class ReviewCase(RepositoryCase):
     """The same, on the pretend GitHub, with gh-tracker's server running. Tests add pull requests."""
 
+    others: tuple[Download, ...] = (YOUR_ISSUES, ISSUES_ELSEWHERE)  # What a fetch brings besides the pull requests.
+
     def setUp(self) -> None:
         super().setUp()
         hold_today(self)
@@ -1388,7 +1417,7 @@ class ReviewCase(RepositoryCase):
         self.addCleanup(wait_for, "saved-issues")
         self.addCleanup(wait_for, "prefetch")
         self.addCleanup(wait_for, "fetch")
-        self.store = Store(self.github, self.database, self.config.cache_ttl_seconds, self.config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
+        self.store = Store(self.github, self.database, self.config.cache_ttl_seconds, self.config.long_lived_branches, others=self.others)
         self.serve()
 
     def serve(self) -> None:

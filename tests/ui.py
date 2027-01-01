@@ -27,7 +27,9 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect, s
 from ghtracker.config import Agent
 from ghtracker.drafts import NewIssue
 from ghtracker.github.command import FetchError
+from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES
 from ghtracker.github.store import Store
+from ghtracker.github.unpicked import UNPICKED_PULLS
 from ghtracker.issues import Meaning
 from ghtracker.launch import LaunchError
 from ghtracker.review_app import PullKey
@@ -42,6 +44,7 @@ from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
 from .test_triage import STATUSES, TODAY, actions_check, asking, check_run, comments, connection, issue_node, linked, part_of, repository, review, rollup
+from .test_unpicked import open_pull
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -1262,6 +1265,42 @@ class LongPullSectionTests(LongSectionCase, MergeCase):
         page.get_by_role("button", name="Merge on GitHub").click()
         expect(page.locator('[data-review$="/1"]')).to_have_count(0)
         self.assertEqual([sent["number"] for sent in self.github.sent if sent.get("operation") == "merge"], [1])
+
+
+class NobodyReviewingSectionTests(LongSectionCase):
+    """Nobody is reviewing, with more rows than a folded section comes with."""
+
+    others = (YOUR_ISSUES, ISSUES_ELSEWHERE, UNPICKED_PULLS)
+
+    def setUp(self) -> None:
+        super().setUp()
+        for repo in ("acme/app", "acme/lib"):
+            self.github.repositories[repo] = "ADMIN"
+            self.github.open_pulls[repo] = [open_pull(number, repo) for number in range(1, 61)]
+        self.refresh()
+
+    def test_its_rows_come_once_it_is_unfolded_and_work_as_the_others_do(self) -> None:
+        page = self.open_list("/?view=reviews")
+        section = self.lane(page, "nobody")
+        expect(section.locator("h2")).to_have_text("Nobody is reviewing")
+        expect(section.locator(".pill")).to_have_text("120")
+        expect(page.locator(".pr")).to_have_count(0)
+        expect(page.locator('.tile[data-lane="nobody"] .count')).to_have_text("120")
+        self.unfold(page, "nobody")
+        expect(section.locator(".pr:visible")).to_have_count(120)
+        expect(section.locator(".left-out")).to_have_count(0)
+        row = section.locator('.pr[data-ref="acme/lib#7"]')
+        expect(row.locator(".title")).to_have_attribute("href", "/pull/acme/lib/7")
+        expect(row.locator("time")).not_to_contain_text("-")  # How long ago, not the date it came with.
+        self.assertEqual(len(self.requested), 1)
+
+    def test_the_filter_loads_them_and_finds_among_them(self) -> None:
+        page = self.open_list("/?view=reviews")
+        page.locator("#q").fill("acme/lib#7")
+        expect(page.locator(".pr:visible")).to_have_count(1)
+        expect(self.lane(page, "nobody").locator(".pill")).to_have_text("1")
+        page.locator("#q").fill("")
+        expect(self.lane(page, "nobody").locator(".pill")).to_have_text("120")
 
 
 class OneIssueTests(UiCase):

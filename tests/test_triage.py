@@ -32,6 +32,7 @@ from ghtracker.triage import (
     without_failing_checks,
     triage,
     triage_all,
+    updated_within,
     View,
     within_window,
 )
@@ -47,6 +48,7 @@ def hold_today(test: unittest.TestCase) -> None:
     for module in ("server", "watch"):
         test.enterContext(mock.patch(f"ghtracker.{module}.within_window", lambda items, window, _: within_window(items, window, TODAY)))
     test.enterContext(mock.patch("ghtracker.server.set_quiet_aside", lambda items, _: set_quiet_aside(items, TODAY)))
+    test.enterContext(mock.patch("ghtracker.server.updated_within", lambda pulls, window, _: updated_within(pulls, window, TODAY)))
     test.enterContext(mock.patch("ghtracker.watch.is_gone_quiet", lambda item, _: is_gone_quiet(item, TODAY)))
     for module in ("server", "issue_watch"):
         test.enterContext(mock.patch(f"ghtracker.{module}.within_period", lambda issues, window, _: within_period(issues, window, TODAY)))
@@ -540,7 +542,7 @@ class MyReviewsTests(unittest.TestCase):
         self.assertNotIn(Lane.REVIEW_REQUESTED, mine)
         self.assertEqual(
             {lane for lane in Lane if lane.view is View.MY_REVIEWS},
-            {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_QUIET, Lane.REVIEW_CHECKS_FAILING, Lane.REVIEW_SNOOZED},
+            {Lane.REVIEW_REQUESTED, Lane.REPLIES, Lane.NEW_COMMITS, Lane.FOLLOWING, Lane.REVIEW_QUIET, Lane.REVIEW_CHECKS_FAILING, Lane.NOBODY_REVIEWING, Lane.REVIEW_SNOOZED},
         )
 
 

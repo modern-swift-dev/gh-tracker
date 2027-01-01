@@ -1,6 +1,6 @@
 # gh-tracker
 
-A local web page showing the open pull requests and issues that need your attention, built from GitHub data with the `gh` CLI. You [read, answer and close issues](#reading-an-issue) there too, [also without a connection](#without-a-connection), and [review pull requests](#reviewing-a-pull-request), from your local clones. From each pull request or issue you can start a coding agent (Claude Code, Codex, Copilot or your own command) with a prompt you control.
+A local web page showing the open pull requests and issues that need your attention, built from GitHub data with the `gh` CLI. You [read, answer and close issues](#reading-an-issue) there too, [also without a connection](#without-a-connection), and [review pull requests](#reviewing-a-pull-request), from your local clones. From each pull request or issue you can start a coding agent (Claude Code, Codex, Copilot or your own command) with a prompt you control, but for those [nobody is reviewing](#nobody-is-reviewing).
 
 ```sh
 make        # serve http://127.0.0.1:8765
@@ -33,6 +33,7 @@ The server listens on 127.0.0.1 only. What GitHub said is saved in [the database
 - **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well. An error there is printed in its terminal, and the next minute it checks again.
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own, unless GitHub [couldn't be reached](#without-a-connection).
 - **Issues are kept by repository:** when GitHub refuses one you [follow](#followed-repositories), or some issues in it, those stay as last fetched and the banner names the repository. One that you don't follow anymore, that was archived or deleted, or has no open issue left, disappears. Without the list of your repositories, or with all those you follow refused, their issues stay as last fetched. The next fetch asks again for everything that changed since in what was refused. Those elsewhere are a download of their own: when GitHub refuses some of them, or all, they stay as last fetched.
+- **So are the pull requests [nobody is reviewing](#nobody-is-reviewing):** a download of their own, kept by repository when GitHub refuses one, or the list of your repositories.
 - **What could be read is kept:** when GitHub refuses or gives up on only some PRs of a download, such as one organization's, or refuses a part of a PR, such as its reviews, the others are updated, and those stay as last fetched, on the list and in the statistics. One that was never fetched before is missing until it can be read whole. GitHub doesn't always say which ones it refused: until a search is complete again, PRs it no longer finds stay too, unless they were closed or merged. An answer that can't be read never replaces what's saved.
 - **What you do stays:** when you review or answer a PR, or comment on, close, reopen or edit an issue, while a fetch runs, the fetch doesn't put back what it had read of it before.
 - **Merge status is asked twice:** GitHub works out whether a PR can be merged only once asked. PRs it didn't know about yet are read again 3 seconds later, at the end of the fetch.
@@ -43,14 +44,17 @@ The server listens on 127.0.0.1 only. What GitHub said is saved in [the database
   - **Commits:** only the last 100 are read, so the count shows `100+` when your last review is older than those.
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
+  - **Nobody is reviewing:** only the 100 PRs updated last in each repository are read, and the section says when there are more.
 
-Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 10 at a time, and 5 at a time those that GitHub gives up on together, as it does after about 10 seconds: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 10 PRs 9 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point, and its [saved copy](#without-a-connection), read in the background, less than a tenth of one. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue, or picking its status, reads it before and after, again until what you did shows, for 1 point each time. A status is first checked against the issue's page, read once more for 1 point, and so is the issue a duplicate names. Saving an [edit](#editing) reads it once more, between the two. [Picking labels](#triaging-and-taking-it) on an issue's page costs 1 point per 100 labels of the repository when the picker first opens, and **Apply** the same again, and 1 point before and after. Unfolding [the labels of a repository](#what-labels-mean) on the settings page costs 1 point per 100 of them, once a page. **Apply** on its [picker of assignees](#picking-people) costs 1 point before and after too, and **Assign to me** as much. A picker of people costs 5 points when a page first opens it, and 1 each time GitHub is asked about what you typed in it. A [new issue](#writing-a-new-issue) costs 1 point per 100 labels for each repository you pick in its form, and 2 or 3 to create.
+Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues and the PRs [nobody is reviewing](#nobody-is-reviewing), all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 10 at a time, and 5 at a time those that GitHub gives up on together, as it does after about 10 seconds: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 10 PRs 9 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point, and its [saved copy](#without-a-connection), read in the background, less than a tenth of one. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue, or picking its status, reads it before and after, again until what you did shows, for 1 point each time. A status is first checked against the issue's page, read once more for 1 point, and so is the issue a duplicate names. Saving an [edit](#editing) reads it once more, between the two. [Picking labels](#triaging-and-taking-it) on an issue's page costs 1 point per 100 labels of the repository when the picker first opens, and **Apply** the same again, and 1 point before and after. Unfolding [the labels of a repository](#what-labels-mean) on the settings page costs 1 point per 100 of them, once a page. **Apply** on its [picker of assignees](#picking-people) costs 1 point before and after too, and **Assign to me** as much. A picker of people costs 5 points when a page first opens it, and 1 each time GitHub is asked about what you typed in it. A [new issue](#writing-a-new-issue) costs 1 point per 100 labels for each repository you pick in its form, and 2 or 3 to create.
 
 Of followed repositories, a fetch only reads the issues that [changed](#how-they-are-read). The list of your repositories costs 2 points for each 100 that you may access, and also says where an issue or a pull request changed: when none did, that is all. Each repository where an issue did costs 1 point for each 100 that changed, or part of 100, and so does each one where a pull request did. The next fetch asks each of them once more, which makes sure that nothing was missed. The issues that changed are then read together, whatever their repository, and after them the ones related to them: 6 points for each 100, and at least 1 each time.
 
 Once a day, and when you press **Refresh**, every open issue of followed repositories is read again: 5 points for each 100 issues of each, or part of 100. They are read 4 repositories at a time, and one with more than 100 open issues from both ends at once, oldest and newest first, which halves the time and can read one page twice. So 1,000 open issues in one repository then cost about 60 points and take some 15 seconds, which the page doesn't wait for. Issues elsewhere are read whole at each fetch: 5 points for each 100 that involve you, or part of 100, and 1 for the search for your comments on issues that mention you.
 
-[Following](#followed-repositories) a repository costs what is above: 5 points for each 100 of its open issues when you start, once a day and on each **Refresh**, and in between only what changes there. Those you follow that the list of your repositories doesn't have are asked for together, by id, for 1 or 2 points for up to 100 of them at each fetch. Each 50 that you stopped following add a search to each fetch, for the issues there that involve you: 5 points for each 100 found, and at least 1. The settings page costs 2 points for each 100 repositories you may access, and as much for those you contributed to, each time you open it. Following another by its name costs 1.
+[Following](#followed-repositories) a repository costs what is above: 5 points for each 100 of its open issues when you start, once a day and on each **Refresh**, and in between only what changes there. Its pull requests cost what is below. Those you follow that the list of your repositories doesn't have are asked for together, by id, for 1 or 2 points for up to 100 of them at each fetch. Each 50 that you stopped following add a search to each fetch, for the issues there that involve you: 5 points for each 100 found, and at least 1. The settings page costs 2 points for each 100 repositories you may access, and as much for those you contributed to, each time you open it. Following another by its name costs 1.
+
+[Nobody is reviewing](#nobody-is-reviewing) reads the list of your repositories too, for the same points again, then the followed repositories where a pull request changed: 3 points for each, 4 at a time, and once more at the next fetch, which makes sure that nothing was missed. One repository takes 2 to 4 seconds when it is busy. Line counts are asked apart, for the listed PRs that are new or changed: 1 point for up to 50. The first fetch and each **Refresh** read every followed repository: 20 of them cost about 60 points, and a few more for the line counts.
 
 After a fetch, the [pages of the issues](#saved-copies) without a saved copy, or that changed on the lists since theirs was read, are read in the background: 4 points for 50 of them, and 1 for a few. So the first time, 1,000 open issues cost about 80 points and take a minute or two, which nothing waits for. An update of gh-tracker that reads more of an issue costs that again.
 
@@ -66,7 +70,7 @@ What GitHub said, [saved copies](#saved-copies) of issues and repositories' labe
 
 ## What you see
 
-Three GitHub searches feed the pull requests: open PRs **you authored**, open PRs **where your review is requested** (directly or through a team), and others' open PRs **you're involved in**: you commented on them (code review comments included), they mention you, or they're assigned to you. A PR found by several searches counts as yours first, then as a review request.
+Three GitHub searches feed the pull requests: open PRs **you authored**, open PRs **where your review is requested** (directly or through a team), and others' open PRs **you're involved in**: you commented on them (code review comments included), they mention you, or they're assigned to you. A PR found by several searches counts as yours first, then as a review request. Those of [Nobody is reviewing](#nobody-is-reviewing) are none of these: they are read from the repositories you follow.
 
 ### Your reviews
 
@@ -183,9 +187,20 @@ Others' PRs. The ones you're only involved in are limited to those updated durin
 | Checks failing | your review isn't requested, and any of its checks is failing, optional ones included. Shown last, collapsed and not counted as needing you |
 | New commits | you reviewed it before, and commits were pushed since |
 | Following | nothing new for you. Collapsed |
+| Nobody is reviewing | it's open in a repository you follow, and [nobody has picked it up](#nobody-is-reviewing). Collapsed and not counted as needing you |
 | Snoozed | you [snoozed](#snooze) it. Collapsed |
 
 Rows show the **replies to you**, **unseen commits** and the merge status.
+
+#### Nobody is reviewing
+
+The open pull requests of the [repositories you follow](#followed-repositories) that nobody has picked up: not a draft, not yours or a bot's, nobody asked to review it (a person or a team, one you can't see too), nobody assigned, and no person but its author reviewed it. Only those updated during the **Period**, newest first, and none that another section has. The section is collapsed, doesn't count as needing you, and never [notifies](#notifications).
+
+A row has the title, number, **↗**, size, author, last update and labels, and says **New to the project** when GitHub knows of no commit of its author in that repository. It also says what you haven't sent there, and what an agent did there. Nothing else of the PR is read, so it has no merge status, checks, comments or wait, doesn't stack, has no **Run** or **Snooze**, and **Hide failing checks** leaves it. The filter and the **Repositories** and **Authors** menus work on it as elsewhere.
+
+The title goes where a [link](#links) to a pull request does: its review, if you have a clone of the repository or it has a PR or an issue elsewhere on your lists, else GitHub. Its code isn't [fetched ahead](#fetched-ahead).
+
+Only the 100 PRs updated last in each repository are read: when one has more, the section says so and names it, as the banner names repositories.
 
 ### Issues
 
@@ -217,12 +232,12 @@ Click a title to [read the issue](#reading-an-issue). Its row, or its title over
 
 #### Followed repositories
 
-A **followed repository** is one whose every open issue is on the page. Until you say otherwise of one, you follow it when you administer it. **Settings**, at the top of the list, opens the page where you choose:
+A **followed repository** is one whose every open issue is on the page, as are the open pull requests [nobody is reviewing](#nobody-is-reviewing) there. Until you say otherwise of one, you follow it when you administer it. **Settings**, at the top of the list, opens the page where you choose:
 
 - **It lists** the repositories you may access through your account, those you contributed to lately and those you follow already, each with your permission there and how many issues are open. Archived ones, and those whose issues are turned off, are left out. The filter finds one by name.
 - **Tick one** to follow it, untick it to stop. **Follow another** adds any other, by `owner/name` or its address on GitHub. One that can't be read says why, and isn't added.
 - **Only what you said is kept,** so a repository you create later is followed, and renaming one changes nothing.
-- **Following one fetches its issues.** Stopping drops them from the list at once, but for those that involve you, which then follow the rules of those elsewhere. Neither [notifies](#notifications) you of what was already there.
+- **Following one fetches its issues** and the pull requests nobody is reviewing. Stopping drops them from the list at once, but for the issues that involve you, which then follow the rules of those elsewhere. Neither [notifies](#notifications) you of what was already there.
 - **It is gh-tracker's own choice:** it changes nothing on GitHub, and isn't watching the repository there.
 
 #### What labels mean
@@ -351,7 +366,7 @@ On My Reviews, the **Authors** dropdown lists everyone with a PR there: untick t
 
 Each pull request is three lines (an [issue](#issues) has the same ones, without what only a pull request has):
 
-1. Merge status icon, title. Click the title to [review](#reviewing-a-pull-request) the pull request
+1. Merge status icon, title. Click the title to [review](#reviewing-a-pull-request) the pull request. The rows of [Nobody is reviewing](#nobody-is-reviewing) have less, and say where their title goes
 2. `owner/repo#number` (just `#number` with one repository picked), which opens its review too, **↗** to open it on GitHub, size, author, last update
 3. Comments (and, in My Reviews, unseen commits), labels, then failing checks (My PRs) and a few badges (re-review requested, via which of your teams, merge conflicts, draft)
 
@@ -370,7 +385,7 @@ Click a comment count to read them; click one to open the review at its [thread]
 
 **Unseen commits** are the commits pushed since your last review. GitHub makes a review of an answer in a thread too, but that alone doesn't count as one: a review has a verdict, a summary or a new comment on the code. On a PR you only commented on or were mentioned in, they're hidden until you review it. The count opens the review on [what changed since](#since-your-last-review). If the branch was force-pushed since the review, every commit counts as unseen.
 
-The icon in front of each pull request is its merge status. Hover it to see why.
+The icon in front of each pull request is its merge status, but in [Nobody is reviewing](#nobody-is-reviewing), where it isn't read. Hover it to see why.
 
 - **Green check**: GitHub would merge it now, optional checks failing or not.
 - **Red cross**: something is wrong: changes requested, merge conflicts or failing checks.
@@ -396,7 +411,7 @@ The filter shows a whole stack when any of its PRs matches, unfolded while the f
 Links to an issue or a pull request open it here, and the ones marked **↗** leave for GitHub. In descriptions and comments, they are in GitHub's own text, without the mark, and open in a new tab, so that what you were reading stays where it was:
 
 - **An issue** (`#12`, `owner/repo#12` or its full address) opens [its page](#reading-an-issue), at the comment if the link is to one.
-- **A pull request** opens its [review](#reviewing-a-pull-request), if you have a clone of the repository or it is one on your lists. Any other opens on GitHub, as its review would first download the whole repository.
+- **A pull request** opens its [review](#reviewing-a-pull-request), if you have a clone of the repository or it is one on your lists, [Nobody is reviewing](#nobody-is-reviewing) aside. Any other opens on GitHub, as its review would first download the whole repository.
 - **The rest** opens on GitHub or its own site, such as a commit, a wiki page or a place in a diff.
 
 ### Tips
@@ -625,13 +640,13 @@ A [preview](#writing-in-markdown) changes nothing, but it does send your text to
 
 ### Fetched ahead
 
-After each refresh, the code of every open pull request on the page is fetched in the background with the latest commit of its base branch, in one fetch per repository, along with the descriptions, threads and conversations of those that changed. Opening one then doesn't wait for the network; one still being fetched says so, and shows its diff once it's there. A repository that fails doesn't stop the others, and keeps what it had: its reviews say why, and show the commits last fetched.
+After each refresh, the code of every open pull request on the page, but those [nobody is reviewing](#nobody-is-reviewing), is fetched in the background with the latest commit of its base branch, in one fetch per repository, along with the descriptions, threads and conversations of those that changed. Opening one then doesn't wait for the network; one still being fetched says so, and shows its diff once it's there. A repository that fails doesn't stop the others, and keeps what it had: its reviews say why, and show the commits last fetched.
 
 A refresh never reloads an open review. When new commits arrive, a line at the top says so, and shows them when you ask. The description is read again each time a review is opened, as the addresses of images in private repositories expire.
 
 ### Clones
 
-The code is read from your clone of the repository, found through `GHT_WORKDIR` as for [actions](#actions). When there is none, a broken or a shallow one, gh-tracker makes its own in `build/clones/`: bare, with every commit but only the file contents that the pull requests need, all downloaded in one request. It is deleted once the page had no open pull request of that repository for two weeks, unless an agent has a [folder](#repositories-you-havent-cloned) of it; your clones never are. The page says when a clone is being made. When that or a fetch fails, it says why and links to the pull request on GitHub.
+The code is read from your clone of the repository, found through `GHT_WORKDIR` as for [actions](#actions). When there is none, a broken or a shallow one, gh-tracker makes its own in `build/clones/`: bare, with every commit but only the file contents that the pull requests need, all downloaded in one request. It is deleted once the page had no open pull request of that repository, [Nobody is reviewing](#nobody-is-reviewing) aside, for two weeks, unless an agent has a [folder](#repositories-you-havent-cloned) of it; your clones never are. The page says when a clone is being made. When that or a fetch fails, it says why and links to the pull request on GitHub.
 
 - **Your clone is left as it is:** only objects and refs under `refs/gh-tracker/` are added to it, and the refs are deleted once their pull request leaves the page. Its branches, tags, index, working files, stashes and `FETCH_HEAD` don't change, and no maintenance is started.
 - **Fetches use HTTPS and your `gh` login,** whatever the clone's remote, and never ask for a password: they fail with a message instead.
@@ -752,7 +767,7 @@ gh-tracker is then for reading: what you write is kept as you type, and nothing 
 
 - **The list** shows what was fetched, and says in one line that GitHub can't be reached, and from when that is, in place of an error for each download. The next fetch starts about a minute later, and the line goes once one gets through. What GitHub refuses is still named, and so are its server errors and timeouts: after those alone, `GHT_CACHE_TTL` passes.
 - **Issues** on your lists open, as [saved copies](#saved-copies).
-- **Reviews** of the pull requests on the list open, with their code, description, threads and conversation, as [fetched ahead](#fetched-ahead). The page says from when the description, threads and conversation are.
+- **Reviews** of the pull requests on the list, those [nobody is reviewing](#nobody-is-reviewing) aside, open, with their code, description, threads and conversation, as [fetched ahead](#fetched-ahead). The page says from when the description, threads and conversation are.
 - **`#` and `@`** suggest the saved issues and pull requests of the repository, and those who wrote or are assigned in them.
 - **The pickers of labels** offer those last read of the repository, and say when that was. Those never read aren't known. So does the [settings page](#what-labels-mean), which then lists the repositories you follow whose labels were read.
 - **What needs GitHub doesn't work:** sending, merging and everything else that changes something there (the page says that GitHub can't be reached, and keeps what you wrote: nothing was sent, so there is nothing to look for there), **Refresh**, **Preview**, adding images and videos, the images in what others wrote, **Viewed** marks, checks' logs, the pickers of assignees and reviewers, labelling several issues at once, and GitHub's list of repositories on the [settings page](#followed-repositories).
@@ -824,6 +839,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/opened.graphql`: the query of your latest issues in a repository, to find the one just created when GitHub's answer is lost
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
 - `queries/history.graphql`: the query of the review statistics' history
+- `queries/unpicked.graphql`: the queries of the open pull requests of one repository that nobody may have picked up, and of the line counts of some by their ids
 - `queries/review.graphql`: the query of what the review page needs besides code, for one pull request
 - `queries/viewed.graphql`: the query of the files you marked as viewed on GitHub
 - `queries/checks.graphql`: the query of every check of one pull request, to re-run those that failed
@@ -837,6 +853,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `store.py`: runs the searches, and saves your pull requests and what else a fetch downloads
   - `repositories.py`: reads the repositories: those a fetch reads the issues of, and those the settings page offers to follow
   - `issues.py`: reads the open issues of followed repositories, all of them or what changed, and those elsewhere that involve you, and one of them again
+  - `unpicked.py`: reads the open pull requests of followed repositories that nobody has picked up
   - `issue.py`: reads what an issue's page shows, and the labels of a repository
   - `saved_issues.py`: the saved copies of issues' pages: reads them in the background, shows one when GitHub can't be asked, and deletes the old ones
   - `saved_labels.py`: the labels of each repository as last read, which the pickers and the settings page offer when GitHub can't be reached

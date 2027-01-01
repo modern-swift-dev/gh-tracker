@@ -17,7 +17,7 @@ import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from html import escape
@@ -47,6 +47,7 @@ from .github.repositories import named, offered
 from .github.saved_issues import SavedCopy, SavedIssues
 from .github.saved_labels import Labels
 from .github.store import Snapshot, Store
+from .github.unpicked import UNPICKED_PULLS, UnpickedPulls, unpicked_pulls
 from .github.uploads import TAKEN, MediaKind, MediaType, NotUploaded, label, upload
 from .github.writes import Writes
 from .git.clones import Clones
@@ -71,7 +72,7 @@ from .runs import recent_runs
 from .sending import NotSent
 from .snooze import IssueSnoozes, Snoozed, SnoozedIssue, Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
-from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, issue_path, merges_by_url, review_path, set_quiet_aside, within_window, without_authors, without_failing_checks
+from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, issue_path, merges_by_url, review_path, set_quiet_aside, updated_within, within_window, without_authors, without_failing_checks
 from .unreadable import Unreadable
 from .watch import Watch
 from .whitespace import WhitespaceView
@@ -221,7 +222,7 @@ def serve(config: Config) -> None:
         database = Database(DATABASE)
     except NotOpened as error:
         raise NotStarted(str(error)) from error
-    store = Store(Gh(ROOT / "queries"), database, config.cache_ttl_seconds, config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
+    store = Store(Gh(ROOT / "queries"), database, config.cache_ttl_seconds, config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE, UNPICKED_PULLS))
     address = f"http://127.0.0.1:{config.port}"
     notifier = Notifier(BUILD_DIR, address) if config.notifications else None
     app = make_app(config, store, database, BUILD_DIR, PROMPTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
@@ -381,15 +382,28 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
         windowed = without_failing_checks(windowed)
     in_view = [item for item in windowed if item.lane.view is query.view]
     picked = without_authors(in_repositories(windowed, query.repos), query.hidden_authors)
+    unpicked = _nobody_reviewing(app, snapshot, query.window, now)
+    # They are all on My Reviews.
+    unpicked_here = unpicked.pulls if query.view is View.MY_REVIEWS else ()
     # Each menu counts what the other one leaves.
     repositories = _counts(
-        (item.issue.repo for item in issues or ()) if query.view is View.ISSUES else (item.pr.repo for item in without_authors(in_view, query.hidden_authors)),
+        (item.issue.repo for item in issues or ()) if query.view is View.ISSUES else chain(
+            (item.pr.repo for item in without_authors(in_view, query.hidden_authors)),
+            (pull.repo for pull in unpicked_here if pull.author_login not in query.hidden_authors),
+        ),
         query.repos,
     )
-    authors = _counts((item.pr.author_login for item in in_repositories(in_view, query.repos)), query.hidden_authors)
+    authors = _counts(
+        chain(
+            (item.pr.author_login for item in in_repositories(in_view, query.repos)),
+            (pull.author_login for pull in unpicked_here if not query.repos or pull.repo in query.repos),
+        ),
+        query.hidden_authors,
+    )
     all_drafts, damaged_drafts = app.drafts.all()
     kind = DraftKind.ISSUE if query.view is View.ISSUES else DraftKind.PULL
-    drafts, left = _view_drafts(all_drafts, kind, [item.issue.url for item in issues or ()] if kind is DraftKind.ISSUE else [item.pr.url for item in listed])
+    listed_urls = [item.issue.url for item in issues or ()] if kind is DraftKind.ISSUE else [*(item.pr.url for item in listed), *(pull.url for pull in unpicked.pulls)]
+    drafts, left = _view_drafts(all_drafts, kind, listed_urls)
     actions, unreadable_prompts = load_actions(app.prompts_dir)
     needs_you: dict[View, int] = Counter(item.lane.view for item in picked if item.lane.needs_you)
     if picked_issues is not None:
@@ -426,7 +440,19 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
     if query.view is View.ISSUES:
         return render_issues_page(picked_issues, snapshot.viewer, fetched.fetched_at if fetched else None, controls, _has_new_issue(app))
     items = [item for item in picked if item.lane.view is query.view]
-    return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
+    shown = tuple(pull for pull in unpicked_here if (not query.repos or pull.repo in query.repos) and pull.author_login not in query.hidden_authors)
+    more = frozenset(repo for repo in unpicked.more if not query.repos or repo in query.repos)
+    # The oldest of what the page shows.
+    fetched_at = min(filter(None, (snapshot.fetched_at, unpicked.fetched_at if query.view is View.MY_REVIEWS else None)))
+    return render_page(items, snapshot.viewer, fetched_at, controls, _stats(app.config, snapshot, query.window, now), UnpickedPulls(shown, more, unpicked.fetched_at))
+
+
+def _nobody_reviewing(app: App, snapshot: Snapshot, window: FollowWindow, now: datetime) -> UnpickedPulls:
+    """Those updated within the window that aren't in another section."""
+    found = unpicked_pulls(app.store)
+    elsewhere = {item.pr.url for item in snapshot.items}
+    pulls = [pull for pull in updated_within(found.pulls, window, now) if pull.url not in elsewhere]
+    return replace(found, pulls=tuple(pulls))
 
 
 def _now() -> datetime:

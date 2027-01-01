@@ -1,0 +1,36 @@
+# The open pull requests of a repository that nobody may have picked up. Two operations, picked with operationName.
+
+# The 100 updated last, with what tells whether somebody picked them up and what their rows show. Nothing takes more than
+# reading the repository. Without their line counts, which GitHub takes long enough to work out for so many that it gives
+# up on the whole page.
+query Page($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage }
+      nodes {
+        id
+        number
+        title
+        url
+        isDraft
+        updatedAt
+        headRefName
+        viewerDidAuthor
+        authorAssociation
+        author { __typename login }
+        labels(first: 10) { nodes { name color } }
+        assignees { totalCount }
+        # Only whether there are any: a team's name takes more than reading the repository.
+        reviewRequests(first: 20) { nodes { requestedReviewer { __typename } } }
+        # One for each reviewer, so that a bot's many don't hide a person's. It leaves out whoever is asked to review
+        # again, and then somebody is asked.
+        latestReviews(first: 20) { nodes { author { __typename login } } }
+      }
+    }
+  }
+}
+
+# The line counts of those that are listed, up to 100 of them: 1 point.
+query Sizes($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on PullRequest { id additions deletions } }
+}

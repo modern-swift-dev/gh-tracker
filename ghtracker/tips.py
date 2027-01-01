@@ -50,8 +50,8 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         ".views",
         "Three views",
         "<strong>My PRs</strong> lists the pull requests you opened; <strong>My Reviews</strong>, others' that ask "
-        "for your review or that you're involved in; <strong>Issues</strong>, the open issues of the repositories you "
-        "follow, and those elsewhere that involve you. The number on each is how many need you there.",
+        "for your review, that you're involved in or that nobody is reviewing; <strong>Issues</strong>, the open issues "
+        "of the repositories you follow, and those elsewhere that involve you. The number on each is how many need you there.",
     ),
     Tip.SECTIONS: (
         ".tiles",
@@ -61,7 +61,7 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         "and most of them start folded.",
     ),
     Tip.REVIEW: (
-        ".pr .title",
+        ".pr > .status + .main .title",  # Not those without a merge status, whose title can go to GitHub.
         "Review it here",
         "Click a title to read the pull request's code without going to GitHub. The number under it opens it there.",
     ),
@@ -140,7 +140,8 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         "#days",
         "Period",
         "How far back your review statistics go, and how long My Reviews keeps pull requests you only commented on "
-        "or were mentioned in. On Issues, how long it keeps those outside the repositories you follow.",
+        "or were mentioned in, and those nobody is reviewing. On Issues, how long it keeps those outside the repositories "
+        "you follow.",
     ),
     Tip.STATS: (
         "#stats > summary h2",

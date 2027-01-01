@@ -120,6 +120,7 @@ class Download:
     fetch: Callable[[Gh, Followed, Saved | None, bool], Fetched]  # Given what you follow, what it last brought, if anything, and whether to read everything again. Raises FetchError.
     parse: Callable[[Fetched], object]  # How what it brings is read later: an answer it can't read isn't saved.
     shown: Callable[[bytes], object] = lambda content: content  # Of its content, what can change what a page shows.
+    notifies: bool = True  # Whether notifications can be about what it brings.
 
 
 @dataclass(frozen=True)
@@ -404,7 +405,8 @@ class Store:
         """When GitHub last gave one of what notifications are about, in seconds since 1970; 0 before it did."""
         with self._database.transaction() as db:
             usable = self._usable(db)
-        return max((usable[name] for name in (*_PAGE, *self._others) if name in usable), default=0.0)
+        told = (*_PAGE, *(name for name, other in self._others.items() if other.notifies))
+        return max((usable[name] for name in told if name in usable), default=0.0)
 
     def has_cache(self) -> bool:
         """Whether the page can be shown: one of its searches succeeded once, and none is outdated.
