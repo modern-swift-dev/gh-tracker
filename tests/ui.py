@@ -2869,7 +2869,7 @@ class PreferenceUiTests(UiCase, PreferenceCase):
         self.refresh()
         page = self.open("/settings")
         page.get_by_role("checkbox", name="Notifications on this Mac").uncheck()
-        for name, typed in (("Reviews a day", "3"), ("Reviews a week", "12"), ("Reviews a pull request needs", "1"), ("Working hours a review should wait", "4"), ("Minutes between fetches", "020")):
+        for name, typed in (("Review goal per day", "3"), ("Review goal per week", "12"), ("Reviews a pull request needs", "1"), ("Longest wait for a review, in working hours", "4"), ("Minutes between fetches", "020")):
             field = page.get_by_role("textbox", name=name, exact=True)
             field.fill(typed)
             field.press("Tab")

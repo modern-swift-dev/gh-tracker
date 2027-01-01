@@ -114,7 +114,7 @@ def _written(preference: Preference, typed: str, config: Config) -> str:
                 raise NotSaved("Notifications are on or off.")
             return typed
         case Preference.DAILY_GOAL | Preference.WEEKLY_GOAL:
-            return str(_number(typed, 0, ", or nothing to have it worked out")) if typed else ""
+            return str(_number(typed, 0, ", or leave it empty")) if typed else ""
         case Preference.REVIEWS_PER_PR | Preference.REVIEW_TARGET:
             return str(_number(typed, 0))
         case Preference.AGENT:

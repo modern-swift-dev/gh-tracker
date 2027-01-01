@@ -30,9 +30,9 @@ cp config.env.example ~/.config/ghtracker/config.env
 | On the page | In `config.env` |
 | --- | --- |
 | Notifications on this Mac | `GHT_NOTIFICATIONS` |
-| Reviews a day, and a week: worked out while empty | `GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL` |
+| Review goal per day, and per week: worked out while empty | `GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL` |
 | Reviews a pull request needs | `GHT_REVIEWS_PER_PR` |
-| Working hours a review should wait | `GHT_REVIEW_TARGET_HOURS` |
+| Longest wait for a review, in working hours | `GHT_REVIEW_TARGET_HOURS` |
 | Agent picked first in the Run menu | `GHT_AGENT` |
 | Minutes between fetches | `GHT_CACHE_TTL`, in seconds there |
 

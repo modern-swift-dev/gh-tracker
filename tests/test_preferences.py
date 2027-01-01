@@ -167,7 +167,7 @@ class PreferenceTests(PreferenceCase):
         whole = "Write a whole number from 0 to 9999"
         for preference, value, why in (
             (Preference.NOTIFICATIONS, "maybe", "Notifications are on or off."), (Preference.NOTIFICATIONS, "", "Notifications are on or off."),
-            (Preference.DAILY_GOAL, "-1", f"{whole}, or nothing to have it worked out."), (Preference.WEEKLY_GOAL, "1.5", whole), (Preference.WEEKLY_GOAL, "10000", whole),
+            (Preference.DAILY_GOAL, "-1", f"{whole}, or leave it empty."), (Preference.WEEKLY_GOAL, "1.5", whole), (Preference.WEEKLY_GOAL, "10000", whole),
             (Preference.REVIEWS_PER_PR, "", whole), (Preference.REVIEWS_PER_PR, "two", whole), (Preference.REVIEWS_PER_PR, "٣", whole), (Preference.REVIEW_TARGET, "8h", whole),
             (Preference.REVIEW_TARGET, "9" * 5000, whole), (Preference.CACHE_TTL, "0", "Write a whole number from 1 to 9999."), (Preference.CACHE_TTL, "", "Write a whole number from 1 to 9999."),
             (Preference.AGENT, "nope", "No such agent."), (Preference.AGENT, "", "No such agent."), (Preference.AGENT, "rm -rf ~", "No such agent."),

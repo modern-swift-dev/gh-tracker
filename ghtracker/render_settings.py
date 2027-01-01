@@ -73,12 +73,12 @@ _WORKED_OUT = "worked out"
 # What each is called, and what it does.
 _ABOUT: dict[Preference, tuple[str, str]] = {
     Preference.NOTIFICATIONS: ("Notifications on this Mac", "Tells you when a pull request or an issue newly needs you. gh-tracker then fetches by itself, even with no page open."),
-    Preference.DAILY_GOAL: ("Reviews a day", "Your goal for a workday: 0 for none, or nothing to have it worked out."),
-    Preference.WEEKLY_GOAL: ("Reviews a week", "Your goal for a workweek: 0 for none, or nothing to have it worked out."),
-    Preference.REVIEWS_PER_PR: ("Reviews a pull request needs", "Goals that are worked out count on that many."),
-    Preference.REVIEW_TARGET: ("Working hours a review should wait", "At most. Past it, how long a review has waited turns amber, and red past twice that. A working day has 8."),
+    Preference.DAILY_GOAL: ("Review goal per day", "Leave it empty to have your fair share worked out, or type 0 for no goal."),
+    Preference.WEEKLY_GOAL: ("Review goal per week", "Leave it empty to have your fair share worked out, or type 0 for no goal."),
+    Preference.REVIEWS_PER_PR: ("Reviews a pull request needs", "Used to work out the goals you leave empty."),
+    Preference.REVIEW_TARGET: ("Longest wait for a review, in working hours", "A review that has waited longer turns amber, then red after twice as long. A working day has 8."),
     Preference.AGENT: ("Agent picked first in the Run menu", "You can still pick another one there."),
-    Preference.CACHE_TTL: ("Minutes between fetches", "How old what GitHub said gets before it is asked again, while a page is open or notifications are on."),
+    Preference.CACHE_TTL: ("Minutes between fetches", "How often GitHub is asked for what changed, while a page is open or notifications are on."),
 }
 
 

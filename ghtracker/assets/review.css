@@ -491,7 +491,7 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .preferences input[type="checkbox"] { justify-self: end; margin: 0; accent-color: var(--focus); }
 .preferences select { max-width: 150px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--field); border-radius: 8px; padding: 6px 8px; }
 .preferences :is(input, select):disabled { color: var(--muted); background: var(--bg); }
-.preferences [aria-invalid="true"] { border-color: var(--danger); }
+.settings .preferences [aria-invalid="true"] { border-color: var(--danger); }
 .preferences .said { grid-column: 1 / -1; margin: 6px 0 0; color: var(--success); font-size: 13px; }
 .preferences .said.refusal { color: var(--text); }
 .preferences .said:empty { margin: 0; }
