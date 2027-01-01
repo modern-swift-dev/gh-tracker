@@ -85,17 +85,20 @@ class SavedIssues:
             changed = [node for key, node in listed.items() if read_for.get(key) != _mark(node)]
             for batch in _batches(changed, _BATCH):
                 if not self._read_batch(batch):
-                    for smaller in _batches(batch, _SMALLER_BATCH):
-                        self._read_batch(smaller)  # What still fails is asked for again after the next fetch.
+                    return  # The next fetch asks again.
 
     def _read_batch(self, batch: Sequence[dict[str, Any]]) -> bool:
-        """Reads the pages of these issues, as the lists have them, and saves them as they arrive. Returns whether GitHub
-        answered."""
+        """Reads the pages of these issues, as the lists have them, and saves them as they arrive; in smaller batches when
+        GitHub gives up on them together. Returns whether to go on with others: not when GitHub can't be reached, or
+        refuses."""
         asked_at = time.time()
         try:
             answers = read_issues(self._gh, [node["id"] for node in batch])
-        except FetchError:
-            return False
+        except FetchError as error:
+            if not error.is_given_up:
+                return False
+            # What it still gives up on waits for the next fetch, and holds nothing else back.
+            return len(batch) <= _SMALLER_BATCH or all(self._read_batch(smaller) for smaller in _batches(batch, _SMALLER_BATCH))
         for node in batch:
             if answer := answers.get(node["id"]):
                 self._save(answer, asked_at, node, kept_since=None)

@@ -3,6 +3,7 @@ can't be asked, and deleted in time."""
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from typing import Any
@@ -18,6 +19,7 @@ from .test_triage import blocked_by, linked
 
 OFFLINE = "error connecting to api.github.com"
 _DAY = 24 * 60 * 60
+_TIMED_OUT = "Something went wrong while executing your query. This may be the result of a timeout."
 
 
 class SavedIssueCase(IssueCase):
@@ -46,8 +48,20 @@ class SavedIssueCase(IssueCase):
         return found[1]
 
 
+_BAD_GATEWAY = FetchError("gh: Bad Gateway (HTTP 502)")
+
+
+def _graphql_error(reason: str) -> FetchError:
+    """How gh says that GitHub's GraphQL API answered with an error alone: without a status."""
+    return FetchError(f"gh: {reason}", json.dumps({"data": None, "errors": [{"message": reason}]}).encode())
+
+
+def _raise(error: Exception) -> None:
+    raise error
+
+
 def _fail(numbers: list[int]) -> None:
-    raise FetchError("gh: Bad Gateway (HTTP 502)")
+    raise _BAD_GATEWAY
 
 
 class FetchedTests(SavedIssueCase):
@@ -95,11 +109,39 @@ class FetchedTests(SavedIssueCase):
         """As it does of one with too many long issues."""
         for number in range(1, 61):
             self.add(number)
-        self.github.on_pages_read = lambda numbers: _fail(numbers) if len(numbers) > 10 else None
+        for error in (_BAD_GATEWAY, _graphql_error(_TIMED_OUT)):
+            with self.subTest(str(error)):
+                self.start_over()
+                self.github.page_reads.clear()
+                self.github.on_pages_read = mock.Mock(side_effect=lambda numbers, error=error: _raise(error) if len(numbers) > 10 else None)
+                self.refresh()
+                self.assertEqual([len(numbers) for numbers in self.github.page_reads], [50, 10, 10, 10, 10, 10, 10])
+                for number in (1, 50, 60):
+                    self.offline_page(number)
+
+    def test_after_another_failure_nothing_more_is_asked_until_the_next_fetch(self) -> None:
+        for number in range(1, 111):
+            self.add(number)
+        for error in (FetchError(OFFLINE), not_answered(401, "Bad credentials"), not_answered(403, SAML), _graphql_error("API rate limit exceeded")):
+            with self.subTest(str(error)):
+                self.start_over()
+                self.github.page_reads.clear()
+                self.github.on_pages_read = mock.Mock(side_effect=error)
+                self.refresh()
+                self.assertEqual([len(numbers) for numbers in self.github.page_reads], [50])
+                self.github.page_reads.clear()
+                self.github.on_pages_read = lambda numbers: None
+                self.refresh()
+                self.assertEqual([len(numbers) for numbers in self.github.page_reads], [50, 50, 10])
+                for number in (1, 60, 110):
+                    self.offline_page(number)
+
+    def test_also_in_the_middle_of_the_smaller_ones(self) -> None:
+        for number in range(1, 111):
+            self.add(number)
+        self.github.on_pages_read = lambda numbers: _raise(_BAD_GATEWAY if len(numbers) > 10 else FetchError(OFFLINE))
         self.refresh()
-        self.assertEqual([len(numbers) for numbers in self.github.page_reads], [50, 10, 10, 10, 10, 10, 10])
-        for number in (1, 50, 60):
-            self.offline_page(number)
+        self.assertEqual([len(numbers) for numbers in self.github.page_reads], [50, 10])
 
     def test_one_that_github_refuses_does_not_keep_the_others_from_being_saved(self) -> None:
         self.add(1)

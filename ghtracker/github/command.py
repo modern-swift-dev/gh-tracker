@@ -41,6 +41,16 @@ class FetchError(Exception):
             return False
         return bool(reasons) and not is_done and not any(reason.startswith(_TIMED_OUT) for reason in reasons)
 
+    @property
+    def is_given_up(self) -> bool:
+        """Whether GitHub gave up on what was asked, as it does of too much at once: something smaller may work."""
+        if self.status is not None:
+            return self.status >= HTTPStatus.INTERNAL_SERVER_ERROR
+        try:
+            return any(str(error["message"]).startswith(_TIMED_OUT) for error in json.loads(self.output)["errors"])
+        except UNREADABLE:
+            return False
+
 
 @dataclass(frozen=True)
 class Problem:
