@@ -5401,3 +5401,118 @@ class NewIssuePeopleTests(Picking):
     def test_the_picker_fits_a_phone(self) -> None:
         page = self.form()
         self.assert_fits_a_phone(page, "Assignees", self.choose(page))
+
+
+class ReviewPeopleTests(Picking, ReviewUiCase):
+    """The pickers of reviewers and of assignees on a review's page: #7, by bob, assigned to dave, with a review asked of
+    carol, dave and a team."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.github.nodes[7] |= {
+            "assignees": people(person("dave", "Dave Away")),
+            "reviewRequests": {"nodes": [{"requestedReviewer": who} for who in (user("carol"), user("dave"), {"__typename": "Team", "slug": "core"})]},
+        }
+
+    def edit(self, page: Page, what: str) -> Locator:
+        return page.get_by_role("button", name=f"Edit {what}")
+
+    def listed(self, page: Page, what: str) -> Locator:
+        return page.locator(f"#details .{what} .author")
+
+    def refusal(self, page: Page, what: str) -> Locator:
+        return page.locator(f'#details .refusal[data-of="{what}"]')
+
+    def pick(self, page: Page, what: str, *logins: str) -> None:
+        self.edit(page, what).click()
+        for login in logins:
+            self.box(page, login, what.title()).click()
+        self.apply(page, what.title()).click()
+
+    def test_teams_are_only_shown_and_the_author_is_not_asked(self) -> None:
+        page = self.watch(self.review())
+        expect(page.get_by_role("heading", name="Asked to review")).to_be_visible()
+        expect(self.listed(page, "reviewers")).to_have_text(["@carol", "@dave", "@acme/core"])
+        self.edit(page, "reviewers").click()
+        expect(self.rows(page, "Reviewers")).to_have_text(["@carol Carol Sample", "@dave", "@alice Alice Example"])
+        self.filter(page, "Reviewers").fill("bob")
+        expect(self.picker(page, "Reviewers")).to_contain_text("Nobody matches.")
+        expect(self.rows(page, "Reviewers")).to_have_count(0)
+        self.assertEqual(self.searched(), ["bob"])
+
+    def test_several_are_asked_and_unasked_at_once(self) -> None:
+        page = self.watch(self.review())
+        _, area = self.reply(page, "Half a thought")
+        self.mark(page)
+        self.edit(page, "reviewers").click()
+        self.box(page, "alice", "Reviewers").check()
+        self.box(page, "carol", "Reviewers").uncheck()
+        self.filter(page, "Reviewers").fill("erin")
+        self.box(page, "erin", "Reviewers").check()
+        self.apply(page, "Reviewers").click()
+        expect(self.listed(page, "reviewers")).to_have_text(["@dave", "@alice", "@erin", "@acme/core"])
+        expect(self.edit(page, "reviewers")).to_be_focused()
+        expect(area).to_have_value("Half a thought")
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        self.assertEqual(self.changes(), [("DELETE", "requested_reviewers", ["carol"]), ("POST", "requested_reviewers", ["alice", "erin"])])
+
+    def test_assignees_are_picked_with_the_keyboard_and_its_keys_do_nothing_else(self) -> None:
+        page = self.watch(self.review())
+        self.edit(page, "assignees").press("Enter")
+        expect(self.filter(page)).to_be_focused()
+        expect(self.rows(page)).to_have_text(["@dave Dave Away", "@alice Alice Example", "@bob", "@carol Carol Sample"])
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Space")
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Space")
+        page.keyboard.press("a")  # Would open the form that finishes the review.
+        page.keyboard.press("h")  # And this would close the description.
+        expect(page.locator("#finishing form")).to_be_hidden()
+        expect(self.picker(page)).to_be_visible()
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Space")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(self.picker(page)).to_be_hidden()
+        expect(self.listed(page, "assignees")).to_have_text(["@alice", "@carol"])
+        expect(self.edit(page, "assignees")).to_be_focused()
+        self.assertEqual(self.changes(), [("DELETE", "assignees", ["dave"]), ("POST", "assignees", ["alice", "carol"])])
+
+    def test_what_github_did_not_do_is_said(self) -> None:
+        page = self.watch(self.review())
+        self.github.refused_reviewers = "Reviews may only be requested from collaborators."
+        self.pick(page, "reviewers", "alice")
+        expect(self.refusal(page, "reviewers")).to_have_text("GitHub refused to ask @alice: Reviews may only be requested from collaborators.")
+        expect(self.listed(page, "reviewers")).to_have_text(["@carol", "@dave", "@acme/core"])
+        expect(self.edit(page, "reviewers")).to_be_focused()
+        self.github.unassignable = {"carol"}
+        self.pick(page, "assignees", "alice", "carol")
+        expect(self.refusal(page, "assignees")).to_have_text("GitHub didn’t assign @carol." + NO_ASSIGN)
+        expect(self.listed(page, "assignees")).to_have_text(["@dave", "@alice"])
+        self.github.refused_reviewers, self.github.unassignable = None, set()
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"requested_reviewers"}, False
+        self.pick(page, "reviewers", "alice")
+        expect(self.refusal(page, "reviewers")).to_have_text("GitHub didn’t answer about asking @alice: look there before you try again.")
+        self.github.arrives = True
+        self.pick(page, "reviewers", "alice")
+        expect(self.listed(page, "reviewers")).to_have_text(["@carol", "@dave", "@alice", "@acme/core"])
+        expect(self.refusal(page, "reviewers")).to_be_hidden()
+
+    def test_there_are_no_buttons_where_you_may_not_change_them(self) -> None:
+        self.github.repositories["acme/app"], self.github.can_assign = "READ", False
+        page = self.watch(self.review())
+        expect(self.listed(page, "reviewers")).to_have_text(["@carol", "@dave", "@acme/core"])
+        expect(self.listed(page, "assignees")).to_have_text(["@dave"])
+        expect(page.locator("#details .people-edit")).to_have_count(0)
+
+    def test_nobody_is_asked_of_a_closed_pull_request(self) -> None:
+        self.github.details[7]["state"] = "CLOSED"
+        page = self.watch(self.review())
+        expect(self.edit(page, "assignees")).to_be_visible()
+        expect(self.edit(page, "reviewers")).to_have_count(0)
+
+    def test_the_pickers_fit_a_phone(self) -> None:
+        page = self.watch(self.review())
+        self.assert_fits_a_phone(page, "Reviewers", self.edit(page, "reviewers"))
+        page.keyboard.press("Escape")
+        self.assert_fits_a_phone(page, "Assignees", self.edit(page, "assignees"))

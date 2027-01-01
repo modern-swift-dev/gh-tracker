@@ -225,8 +225,10 @@ class GitHub(Gh):
         self.failing_completions: str | None = None  # Why it answers none of those.
         self.on_completions: Callable[[dict[str, str]], object] = lambda variables: None  # What happens before it answers one.
         self.ignores_assignees = False  # As it silently does with an assignment you may not make.
-        self.unassignable: set[str] = set()  # Those it silently leaves as they are, when assigned.
+        self.unassignable: set[str] = set()  # Those it silently leaves as they are, when assigned or asked to review.
         self.assignable: dict[str, list[dict[str, str]]] = {}  # Who can be assigned in each repository.
+        self.can_assign = True  # Whether you may change the assignees of a pull request.
+        self.refused_reviewers: str | None = None  # Why it refuses to ask anybody for a review, if it does.
         self.opened: dict[str, list[dict[str, Any]]] = {}  # Your latest issues in each, newest first, as queries/opened.graphql reads them.
         self.upload_permission = "WRITE"  # Yours, on any repository a file is added for.
         self.uploaded: list[dict[str, str]] = []  # What the address of each file sent said, in order.
@@ -291,7 +293,7 @@ class GitHub(Gh):
             self.reads.append(number)
             if number not in self.details:
                 raise FetchError(f"Could not resolve to a PullRequest with the number of {number}.")
-            return _answer({"repository": {"pullRequest": self.details[number]}})
+            return _answer({"repository": {"pullRequest": self._people_of(number) | self.details[number]}})
         if variables["query"].endswith("merged-from.graphql"):
             merged = [node for _, node in sorted(self.nodes.items(), reverse=True) if node["state"] == "MERGED" and node["headRefName"] == variables["branch"]]
             return _answer({"repository": {"pullRequests": {"nodes": [{name: node[name] for name in ("headRefOid", "mergedAt", "isCrossRepository", "mergeCommit")} for node in merged[:10]]}}})
@@ -418,6 +420,17 @@ class GitHub(Gh):
                     answers[f"l{at}"] = {"nodes": [{"login": one["login"]} for one in of_these[:10]]}
                 return _answer({"repository": answers})
         raise AssertionError(f"Unknown operation: {asked}")
+
+    def _people_of(self, number: int) -> dict[str, Any]:
+        """Who queries/review.graphql says is assigned and asked to review, and what you may do about it."""
+        node = self.nodes.get(number, {})
+        asked = [request["requestedReviewer"] for request in node.get("reviewRequests", {"nodes": []})["nodes"]]
+        return {
+            "repository": {"viewerPermission": self.repositories.get("acme/app", "WRITE")},
+            "viewerCanAssign": self.can_assign,
+            "assignees": node.get("assignees", {"nodes": []}),
+            "reviewRequests": {"nodes": [{"requestedReviewer": _with_combined_slug(reviewer)} for reviewer in asked]},
+        }
 
     def _without_number(self, repository: dict[str, Any], number: int) -> bytes:
         """As GitHub says that there is no issue or pull request of that number, beside the rest."""
@@ -599,9 +612,24 @@ class GitHub(Gh):
         self._touch(repo, number)
         return b"[]"
 
+    def _request_reviews(self, path: str, number: int, method: str, logins: list[str]) -> bytes:
+        if self.refused_reviewers and method == "POST":
+            raise FetchError("gh: Unprocessable Entity (HTTP 422)", json.dumps({"message": self.refused_reviewers}).encode())
+        self.sent.append({"path": path} | ({"method": method} if method != "POST" else {}) | {"reviewers": logins})
+        named = {login for login in logins if login not in self.unassignable}
+        asked = [request for request in self.nodes[number]["reviewRequests"]["nodes"] if request["requestedReviewer"].get("login") not in named]
+        if method == "POST":
+            asked += [{"requestedReviewer": user(login)} for login in logins if login in named]
+        self.nodes[number]["reviewRequests"] = {"nodes": asked}
+        users = [{"login": request["requestedReviewer"]["login"]} for request in asked if request["requestedReviewer"].get("login")]
+        return json.dumps({"requested_reviewers": users}).encode()
+
     def _assign(self, path: str, repo: str, number: int, method: str, logins: list[str]) -> bytes:
         self.sent.append({"path": path, "method": method, "assignees": logins})
         nodes = self._copies(repo, number)
+        if not nodes and repo == "acme/app" and number in self.nodes:  # A pull request's.
+            self.nodes[number].setdefault("assignees", {"nodes": []})
+            nodes = [self.nodes[number]]
         before = [node["assignees"] for node in nodes]
         now: list[str] = []
         for node in nodes:
@@ -743,6 +771,8 @@ class GitHub(Gh):
             return self._label(path, match[1], int(match[2]), None if match[3] is None else unquote(match[3]), body)
         if match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/assignees", path):
             return self._assign(path, match[1], int(match[2]), method, body["assignees"])
+        if match := re.fullmatch(r"repos/acme/app/pulls/(\d+)/requested_reviewers", path):
+            return self._request_reviews(path, int(match[1]), method, body["reviewers"])
         self.sent.append({"path": path} | body)
         if (match := re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)/comments", path)) and self.find_issue(match[1], int(match[2])):
             self.comment_on_issue(match[1], int(match[2]), ME, body["body"])
@@ -752,9 +782,6 @@ class GitHub(Gh):
             return b"{}"
         if "/issues/" in path:
             self.converse(int(path.split("/")[4]), ME, body["body"])
-            return b"{}"
-        if path.endswith("/requested_reviewers"):
-            self.nodes[int(path.split("/")[4])]["reviewRequests"]["nodes"] += [{"requestedReviewer": user(login)} for login in body["reviewers"]]
             return b"{}"
         self._reviewed(int(path.split("/")[4]), body["event"], body["commit_id"], body["body"], on_lines=[line["body"] for line in body["comments"]])
         return b"{}"
@@ -989,6 +1016,13 @@ class GitHub(Gh):
             self.details[number]["reviews"]["nodes"][-1]["id"] = id
         node["reviews"] = {"nodes": [*node["reviews"]["nodes"], review(ME, state, on=commit, summary=body, starts=len(on_lines))]}
         node["reviewRequests"] = {"nodes": [request for request in node["reviewRequests"]["nodes"] if request["requestedReviewer"].get("login") != ME]}
+
+
+def _with_combined_slug(reviewer: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A team's, which queries/review.graphql asks for in the place of its slug. None is a reviewer you can't see."""
+    if not reviewer or reviewer.get("__typename") != "Team":
+        return reviewer
+    return reviewer | {"combinedSlug": f"acme/{reviewer['slug']}"}
 
 
 def _refused(reason: str) -> FetchError:

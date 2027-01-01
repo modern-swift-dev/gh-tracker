@@ -20,7 +20,7 @@ from .model import CheckOutcome, Place, PullRequestDetails, PullRequestState, Si
 from .moved import Move, Moves
 from .render import failed_checks, rerun_button, size_chip, status_icon, status_text
 from .render_conversation import conversation, description, github_html, login
-from .render_list import plural, time_tag
+from .render_list import people_tags, pick_menu, plural, time_tag
 from .render_merge import merge_button, move_button
 from .review import Arrangement, Became, CommitStrip, FileDiff, Folder, Found, Gap, Layout, Ranges, ReviewedFile, Shown, SubmoduleUpdate, changed_words, is_image
 from .triage import Merge, Role, TriagedPR, review_path
@@ -81,10 +81,13 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
   <p class="buttons"><button type="button" class="button cancel">Not now</button><button type="submit" class="button primary"></button></p>
 </form></dialog>
 <dialog id="keys" class="keys" aria-label="Keyboard shortcuts"></dialog>
+{pick_menu("reviewer-menu", "Reviewers", "people", applies=True)}
+{pick_menu("assignee-menu", "Assignees", "people", applies=True)}
 <script src="/assets/requests.js"></script>
 <script src="/assets/check-logs.js"></script>
 <script src="/assets/reading.js"></script>
 <script src="/assets/composing.js"></script>
+<script src="/assets/pickers.js"></script>
 <script src="/assets/attaching.js"></script>
 <script src="/assets/completing.js"></script>
 <script src="/assets/writing.js"></script>
@@ -123,13 +126,34 @@ def render_header(repo: str, number: int, item: TriagedPR | None, state: PullReq
 
 
 def render_details(detailed: DetailedPR) -> str:
-    """The merge status, the checks, the description and the conversation."""
+    """The merge status, the checks, who reviews and is assigned, the description and the conversation."""
     item, state = detailed.item, detailed.details.state
     merge = f'<p class="merge">{status_icon(item)}<span>{escape(status_text(item))}</span></p>' if state is PullRequestState.OPEN else ""
     older = f'<p class="none">Older ones are on GitHub: <a href="{escape(item.pr.url)}" target="_blank" rel="noopener">see them all ↗</a></p>' if detailed.details.has_older_remarks else ""
-    return f"""{merge}{_checks(item)}{_threads(detailed.details, item.pr.url)}
+    return f"""{merge}{_checks(item)}{_reviewers(detailed)}{_assignees(detailed.details)}{_threads(detailed.details, item.pr.url)}
 {description(detailed.details.body_html)}
 {conversation(detailed.details.conversation, older)}"""
+
+
+def _reviewers(detailed: DetailedPR) -> str:
+    """Who is asked to review now. Its author, whom the picker leaves out, can't be asked."""
+    asked = detailed.details.asked
+    tags = people_tags(asked.people, (*asked.teams, *asked.bots))
+    if asked.unseen:
+        tags += f'<span class="none">{"and " if tags else ""}{asked.unseen} you can’t see</span>'
+    return _people("reviewers", "Asked to review", tags, "Nobody is asked to review.", "reviewer-menu", "Edit reviewers" if detailed.details.can_request else "", f' data-author="{escape(detailed.item.pr.author_login)}"')
+
+
+def _assignees(details: PullRequestDetails) -> str:
+    return _people("assignees", "Assignees", people_tags(details.assignees), "Nobody is assigned.", "assignee-menu", "Edit assignees" if details.can_assign else "")
+
+
+def _people(part: str, title: str, tags: str, none: str, menu: str, edit: str, attributes: str = "") -> str:
+    """A section of people. `edit` names the button that opens their picker, empty when you may not change them, and `part`
+    is where review.js sends the changes, and says why one wasn't made. `attributes` are HTML."""
+    shown = f'<p class="tags">{tags}</p>' if tags else f'<p class="none">{none}</p>'
+    button = f'<p><button type="button" class="action people-edit" popovertarget="{menu}">{edit}</button></p>' if edit else ""
+    return f'\n<section class="{part}"{attributes}><h2>{title}</h2>{shown}{button}<div class="refusal" role="alert" data-of="{part}" hidden></div></section>'
 
 
 def _threads(details: PullRequestDetails, url: str) -> str:

@@ -5,6 +5,21 @@ query($owner: String!, $name: String!, $number: Int!) {
       id
       state
       updatedAt
+      # Who is assigned and asked to review, and what lets you change that.
+      repository { viewerPermission }
+      viewerCanAssign
+      assignees(first: 10) { nodes { login name } }
+      reviewRequests(first: 100) {
+        nodes {
+          requestedReviewer {
+            __typename
+            ... on User { login name }
+            ... on Team { combinedSlug }
+            ... on Bot { login }
+            ... on Mannequin { login }
+          }
+        }
+      }
       # Rendered from Markdown and made safe by GitHub. Addresses of images in private repositories expire.
       bodyHTML
       headRefOid

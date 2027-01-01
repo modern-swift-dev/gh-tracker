@@ -26,14 +26,14 @@ from .github.checks import Checks
 from .github.command import FetchError
 from .github.details import DetailedPR, Details
 from .github.store import Store
-from .github.posting import NotDone, Refused, Unread
+from .github.posting import NotDone, PeopleList, PeopleUnchanged, Refused, Unread
 from .github.writes import Writes
 from .model import MergedPull, PullRequest, PullRequestState, Side, Span, Thread, Verdict, ViewedState, failed_jobs, runs_of
 from .placing import Placing
 from .render_review import Notice, file_key, render_became, render_details, render_diff, render_file, render_header, render_problem, render_review_page, render_search, render_submodule, render_unchanged
 from .review import Arrangement, CommitStrip, Layout, Shown, became
 from .runs import recent_runs, runs_on
-from .sending import NOT_FOUND, OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent
+from .sending import NOT_FOUND, OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent, people_unchanged
 from .triage import Merge, Role, TriagedPR, merges_by_url, rerun_obstacle, review_path
 from .unreadable import Unreadable
 from .whitespace import WhitespaceView
@@ -369,6 +369,17 @@ class Reviews:
             self._writes.ask_again(item.pr, logins)
         except NotDone as error:
             raise _not_done(error) from error
+
+    def change_people(self, key: PullKey, which: PeopleList, add: Sequence[str], remove: Sequence[str]) -> None:
+        """Changes who is assigned, or who is asked to review: adds and removes those, by login. Raises NotSent."""
+        pr = self._pull(key)
+        with self._sending.once_at_a_time(key.url, which.name):
+            try:
+                self._writes.change_people(pr, which, add, remove)
+            except PeopleUnchanged as error:
+                raise NotSent(people_unchanged(which, error)) from error
+            except NotDone as error:
+                raise _not_done(error) from error
 
     def log(self, key: PullKey, job: int) -> dict[str, str]:
         """Why a GitHub Actions job of the pull request's repository failed. Raises ReviewError."""

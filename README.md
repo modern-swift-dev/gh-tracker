@@ -336,7 +336,7 @@ On your first visit, a tip points at the view switch and explains it. **Next tip
 
 ## Reviewing a pull request
 
-Click a pull request's title, on either view, to open its review: title, checks, merge status, description, the files it changes and its diff. Each review has its own address, `/review/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for pull requests that aren't on the list, and for merged and closed ones, and says so. **← Pull requests** goes back to the list you came from, with its filters.
+Click a pull request's title, on either view, to open its review: title, checks, merge status, [reviewers and assignees](#reviewers-and-assignees), description, the files it changes and its diff. Each review has its own address, `/review/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for pull requests that aren't on the list, and for merged and closed ones, and says so. **← Pull requests** goes back to the list you came from, with its filters.
 
 ### The diff
 
@@ -490,6 +490,13 @@ Beside the diff, under the description, is what was said of the pull request as 
 
 The form at the end adds a general comment. It is saved as you type, like your other comments, and **Comment on GitHub**, or `⌘Enter`, sends it at once, without waiting for your review. When GitHub refuses, the form says why and your comment stays. When its answer is lost, that goes as for [a review](#sending-your-review).
 
+### Reviewers and assignees
+
+Above the description, **Asked to review** names the people and teams asked now, and **Assignees** who the pull request is assigned to. **Edit reviewers** and **Edit assignees** open a [picker of people](#picking-people): **Apply** asks them or removes the request, or assigns or unassigns them, at once. What you are writing stays.
+
+- **Teams and bots are only shown:** you neither add nor remove them here. The author can't be asked to review, so the picker leaves them out.
+- **Edit reviewers** is offered on open pull requests where your permission is Triage or more, and **Edit assignees** where GitHub lets you assign.
+
 ### What agents find
 
 An [action](#actions) can ask its agent to write what it finds to a file, and the page shows it on the lines it is about once it is there: when you come back to the page, or within a minute. Each finding says which agent made it and how severe it is, and has a dashed border, unlike your own comments.
@@ -540,6 +547,7 @@ Only what you ask for, with a button that says so, `⌘Enter` in a form, `v` for
 - marking files as viewed or not
 - the [images and videos](#images-and-videos) you add to a box, uploaded as soon as you paste, drop or pick them
 - a request for another review, from the button on [your pull requests](#my-prs)
+- who is asked to review a pull request and who it is assigned to, from [its review](#reviewers-and-assignees)
 - [re-running failed checks](#re-run-failed-checks)
 - [changing the base branch](#left-on-a-merged-branch) of a pull request left on a merged one's
 - [merging your pull requests](#merge), and deleting their branches. For a stack, registering it on GitHub first; GitHub then rebases what is left of it
@@ -620,9 +628,9 @@ The box under the conversation comments on the issue, in Markdown, with **Commen
 
 ### Picking people
 
-The picker of assignees, on an [issue's page](#triaging-and-taking-it) and in the form for a [new issue](#writing-a-new-issue), ticks and unticks several people at once.
+The pickers of assignees and reviewers, on an [issue's page](#triaging-and-taking-it), in the form for a [new issue](#writing-a-new-issue) and on a [review](#reviewers-and-assignees), tick and untick several people at once.
 
-- **Who it lists:** first, ticked, those assigned now. Then those who can be assigned in the repository and were active there in the last 30 days: they opened an issue or pull request, commented, reviewed or committed, and only the 100 latest are looked at.
+- **Who they list:** first, ticked, those assigned or asked now. Then those who can be assigned in the repository and were active there in the last 30 days: they opened an issue or pull request, commented, reviewed or committed, and only the 100 latest are looked at.
 - **Anyone else** who can be assigned is only looked for when what you type matches none of those, by login or name. Once ticked, they stay listed.
 - **The keys are those of the labels' picker,** and so is **Apply**: only what you ticked or unticked is sent. There can be 10 assignees at most.
 - **When GitHub doesn't do all of it,** because it refused, silently ignored it or its answer was lost, the page says so under the button, and names whom. After a lost answer, it counts as done if it shows there. Nothing is sent again by itself.
@@ -742,11 +750,11 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `issue.py`: reads one issue for its page, and the labels of a repository
   - `completions.py`: reads what `#` and `@` suggest, and what the pickers of people offer
   - `details.py`: what a review page needs of a pull request besides code, cached too
-  - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches
+  - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, changes who is asked to review and who is assigned, re-runs checks, registers stacks, merges, changes base branches and deletes branches
   - `issue_writes.py`: what you do to issues there: creates them, comments, closes and reopens them, sets their status, changes their labels and assignees
   - `uploads.py`: uploads the images and videos you add to a box
   - `markdown.py`: has GitHub render a Markdown text, for the preview of a box
-  - `posting.py`: what both need: posting, telling GitHub's refusals from its lost answers, and looking for what was sent. Also changes a list of people, such as assignees
+  - `posting.py`: what both need: posting, telling GitHub's refusals from its lost answers, and looking for what was sent. Also changes a list of people, assignees or reviewers
   - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server

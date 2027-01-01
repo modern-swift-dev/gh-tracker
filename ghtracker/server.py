@@ -41,6 +41,7 @@ from .github.issue_writes import CloseReason, IssueWrites
 from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues, parse_repositories
 from .github.markdown import render_markdown
 from .github.merging import Merging
+from .github.posting import PeopleList
 from .github.store import Snapshot, Store
 from .github.uploads import TAKEN, MediaKind, MediaType, NotUploaded, label, upload
 from .github.writes import Writes
@@ -884,6 +885,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._change, partial(app.reviews.reply, key, _id(request["thread"]), int(request["comment"]), str(request["body"]), _was(request)))
                 case "comment":
                     return partial(self._change, partial(app.reviews.comment, key, str(request["body"]), _was(request)))
+                case "assignees" | "reviewers":
+                    which = PeopleList.ASSIGNEES if part == "assignees" else PeopleList.REVIEWERS
+                    return partial(self._change, partial(app.reviews.change_people, key, which, _names(request["add"]), _names(request["remove"])))
                 case "viewed":
                     return partial(self._change, partial(app.reviews.mark_viewed, key, _file(request), request["viewed"] is True))
                 case "resolve":

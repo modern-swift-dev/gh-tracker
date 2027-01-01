@@ -20,7 +20,7 @@ from .command import UNREADABLE, FetchError, Gh, unreadable
 from .checks import Checks
 from .details import Details
 from .merging import Merging
-from .posting import NotDone, Poster, Refused, Unanswered, Unread, find_said, newly_said, reading_after, said_on, same_words
+from .posting import NotDone, PeopleList, Poster, Refused, Unanswered, Unread, change_people, find_said, newly_said, reading_after, said_on, same_words
 from .store import Store
 
 _MERGE_READS = 180  # How many times the result of a merge is asked for, at most.
@@ -100,6 +100,19 @@ class Writes:
         """Asks those reviewers for another review. Raises NotDone."""
         with self._rereading(pr) as github:
             github.post(f"repos/{pr.repo}/pulls/{pr.number}/requested_reviewers", {"reviewers": logins})
+
+    def change_people(self, pr: PullRequest, which: PeopleList, add: Sequence[str], remove: Sequence[str]) -> None:
+        """Changes who is assigned, or who is asked to review: adds and removes those, by login, and leaves the others.
+        Raises PeopleUnchanged."""
+
+        def listed() -> list[str]:
+            details = self._details.read(pr.repo, pr.number).details
+            return [person.login for person in (details.assignees if which is PeopleList.ASSIGNEES else details.asked.people)]
+
+        with self._rereading(pr) as github:
+            unchanged = change_people(self._gh, github, which, pr.repo, pr.number, add, remove, listed)
+        if unchanged:
+            raise unchanged
 
     def rerun(self, pr: PullRequest, failed: Collection[Job]) -> dict[WorkflowRun, NotDone]:
         """Re-runs the failed jobs of each workflow run that those are in. Returns the runs that weren't, or may not be,

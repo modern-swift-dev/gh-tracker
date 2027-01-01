@@ -154,6 +154,16 @@ class Person:
 
 
 @dataclass(frozen=True)
+class AskedReviewers:
+    """Who is asked to review a pull request now."""
+
+    people: tuple[Person, ...] = ()
+    teams: tuple[str, ...] = ()  # `org/slug`
+    bots: tuple[str, ...] = ()  # And mannequins: nobody picks them.
+    unseen: int = 0  # Those GitHub doesn't let you see.
+
+
+@dataclass(frozen=True)
 class Comment:
     author: Actor | None  # None when the account was deleted.
     body: str  # Plain text, Markdown already rendered away by GitHub.
@@ -392,6 +402,10 @@ class PullRequestDetails:
     thread_count: int
     conversation: tuple[Remark, ...]  # Oldest first: the last 100 comments, and what the last 100 reviews say.
     has_older_remarks: bool
+    assignees: tuple[Person, ...]
+    asked: AskedReviewers
+    can_assign: bool  # Whether GitHub lets you change its assignees,
+    can_request: bool  # and whom it asks to review.
 
 
 class Side(Enum):
@@ -756,6 +770,8 @@ def parse_details(node: dict[str, Any]) -> PullRequestDetails:
         pending_review_url=next((review["url"] for review in _nodes(node["pendingReviews"])), None),
         threads=threads, thread_count=node["reviewThreads"]["totalCount"] - (len(read) - len(threads)),  # Without those of a review you haven't sent.
         conversation=_conversation(node), has_older_remarks=any(node[kind]["totalCount"] > len(_nodes(node[kind])) for kind in ("comments", "reviews")),
+        assignees=parse_people(node["assignees"]), asked=_asked_reviewers(node["reviewRequests"]), can_assign=node["viewerCanAssign"],
+        can_request=state is PullRequestState.OPEN and node["repository"]["viewerPermission"] in TRIAGE_OR_MORE,
     )
 
 
@@ -765,6 +781,17 @@ def parse_person(node: dict[str, Any]) -> Person:
 
 def parse_people(connection: dict[str, Any]) -> tuple[Person, ...]:
     return tuple(map(parse_person, _nodes(connection)))
+
+
+def _asked_reviewers(connection: dict[str, Any]) -> AskedReviewers:
+    reviewers = [request["requestedReviewer"] for request in _nodes(connection)]
+    seen = [reviewer for reviewer in reviewers if reviewer]
+    return AskedReviewers(
+        people=tuple(parse_person(reviewer) for reviewer in seen if reviewer["__typename"] == ActorKind.USER),
+        teams=tuple(reviewer["combinedSlug"] for reviewer in seen if reviewer["__typename"] == "Team"),
+        bots=tuple(reviewer["login"] for reviewer in seen if reviewer["__typename"] in (ActorKind.BOT, ActorKind.MANNEQUIN)),
+        unseen=len(reviewers) - len(seen),
+    )
 
 
 def parse_merged_from(nodes: Iterable[dict[str, Any]], until: datetime) -> MergedPull | None:

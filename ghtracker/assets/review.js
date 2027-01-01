@@ -1501,6 +1501,36 @@
     refusal.hidden = !problem;
   });
 
+  // Who is asked to review and who is assigned, which the pickers change: see render_review.py. The description is read
+  // again then, and what you write stays.
+  const listed = (part) => [...$("details").querySelectorAll(`.${part} [data-login]`)].map(({ dataset }) => ({ ...dataset }));
+  const changePeople = async (part, menu, changes) => {
+    const buttons = () => [...$("details").querySelectorAll(".people-edit")];
+    if (buttons().some((button) => button.disabled)) return;
+    for (const button of buttons()) button.disabled = true;
+    const opener = () => $("details").querySelector(`[popovertarget="${menu}"]`);
+    const label = opener()?.textContent;
+    if (opener()) opener().textContent = "Applying…";
+    const answer = await post(part, changes).catch(() => ({ error: SILENT }));
+    if ("ok" in answer) await loadDetails(); // Also when it wasn't done: something may have been all the same.
+    // What follows matters when they couldn't be read again: otherwise the buttons were replaced.
+    for (const button of buttons()) button.disabled = false;
+    if (opener()?.textContent === "Applying…") opener().textContent = label;
+    const refusal = $("details").querySelector(`.refusal[data-of="${part}"]`);
+    if (!refusal && answer.error) say(answer.error);
+    if (refusal) {
+      refusal.textContent = answer.error ?? "";
+      refusal.hidden = !answer.error;
+    }
+    if (document.activeElement === document.body) opener()?.focus({ preventScroll: true });
+  };
+  for (const [part, menu, more] of [
+    ["reviewers", "reviewer-menu", { except: () => $("details").querySelector(".reviewers")?.dataset.author }],
+    ["assignees", "assignee-menu", { most: 10 }],
+  ]) {
+    peoplePicker(menu, { repo: () => repo, ticked: () => listed(part), apply: (changes) => changePeople(part, menu, changes), ...more });
+  }
+
   // The conversation is beside the diff, with a form that stays when it is read again.
   const general = $("general");
   dress(general.querySelector("textarea"));
@@ -1825,6 +1855,7 @@
   document.addEventListener("keydown", (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape" && whitespaceMenu.matches(":popover-open")) return; // It closes by itself.
+    if (event.target.closest(".choose-menu")) return; // Its keys are its own.
     const isSlider = event.target.matches("input[type=range]"); // It only takes these keys.
     const typing = isSlider ? /^(Arrow|Page|Home$|End$|Escape$)/.test(event.key) : event.target.matches("input, textarea, select, [contenteditable]");
     if (typing) {

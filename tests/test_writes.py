@@ -202,6 +202,8 @@ class SilentTests(MergeCase):
         self.write("reply", {"thread": "PRRT_100", "comment": 100, "body": "Because", "was": [""]})
         self.write("resolve", {"thread": "PRRT_100", "resolved": False})
         self.write("resolve", {"thread": "PRRT_100", "resolved": True})
+        self.write("assignees", {"add": ["alice"], "remove": []})
+        self.write("reviewers", {"add": ["alice"], "remove": []})
         self.notified.clear()
         for is_viewed in (True, False):  # It changes nothing on the list: checks that fail meanwhile are news.
             self.assertEqual(self.post("/review/acme/app/1/viewed", {"file": "1.txt", "viewed": is_viewed})[0], 200)

@@ -1842,3 +1842,106 @@ class PrefetchTests(ReviewCase):
     @staticmethod
     def _fetches(trace: Path) -> int:
         return sum("built-in: git fetch " in line for line in trace.read_text().splitlines())
+
+
+class PeopleCase(ReviewCase):
+    """#1, by bob, assigned to alice, with a review asked of carol and of a team."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_pull(
+            1, self.origin.open_pull(1), assignees={"nodes": [{"login": "alice", "name": "Alice <Example>"}]},
+            reviewRequests={"nodes": [{"requestedReviewer": user("carol")}, {"requestedReviewer": {"__typename": "Team", "slug": "core"}}]},
+        )
+        self.refresh()
+
+    def section(self, part: str) -> str:
+        status, body = self.get("/review/acme/app/1/details")
+        self.assertEqual(status, 200, body)
+        return json.loads(body)["details"].split(f'<section class="{part}"')[1].split("</section>")[0]  # type: ignore[no-any-return]
+
+    def tags(self, part: str) -> list[str]:
+        return re.findall(r'<span class="(?:author|none)"[^>]*>([^<]*)</span>', self.section(part))
+
+    def change(self, part: str, add: Sequence[str] = (), remove: Sequence[str] = ()) -> tuple[int, dict[str, Any]]:
+        return self.post(f"/review/acme/app/1/{part}", {"add": list(add), "remove": list(remove)})
+
+    def sent(self) -> list[tuple[str, str, list[str]]]:
+        """The method, what of the pull request, and whom."""
+        return [(sent.get("method", "POST"), sent["path"].rpartition("/")[2], sent.get("assignees") or sent["reviewers"]) for sent in self.github.sent]
+
+
+class PeopleShownTests(PeopleCase):
+    def test_who_is_asked_to_review_and_who_is_assigned(self) -> None:
+        self.assertEqual(self.tags("reviewers"), ["@carol", "@acme/core"])
+        self.assertEqual(self.tags("assignees"), ["@alice"])
+        self.assertIn('data-login="alice" data-name="Alice &lt;Example&gt;"', self.section("assignees"))
+        self.assertIn('data-login="carol"', self.section("reviewers"))
+        self.assertNotIn('data-login="acme/core"', self.section("reviewers"))  # Teams are only shown.
+        self.assertIn('data-author="bob"', self.section("reviewers"))
+        self.assertIn(">Edit reviewers</button>", self.section("reviewers"))
+        self.assertIn(">Edit assignees</button>", self.section("assignees"))
+
+    def test_bots_are_shown_and_those_you_cannot_see_are_counted(self) -> None:
+        self.github.nodes[1]["reviewRequests"] = {"nodes": [{"requestedReviewer": user("copilot", "Bot")}, {"requestedReviewer": None}]}
+        self.assertEqual(self.tags("reviewers"), ["@copilot", "and 1 you can’t see"])
+        self.assertNotIn("data-login", self.section("reviewers"))
+        self.github.nodes[1]["reviewRequests"] = {"nodes": [{"requestedReviewer": None}]}
+        self.assertEqual(self.tags("reviewers"), ["1 you can’t see"])
+
+    def test_nobody(self) -> None:
+        self.github.nodes[1] |= {"reviewRequests": {"nodes": []}, "assignees": {"nodes": []}}
+        self.assertIn("Nobody is asked to review.", self.section("reviewers"))
+        self.assertIn("Nobody is assigned.", self.section("assignees"))
+
+    def test_buttons_only_where_you_may(self) -> None:
+        self.github.can_assign = False
+        for permission, may_ask in (("ADMIN", True), ("MAINTAIN", True), ("WRITE", True), ("TRIAGE", True), ("READ", False)):
+            with self.subTest(permission):
+                self.github.repositories["acme/app"] = permission
+                self.assertEqual("Edit reviewers" in self.section("reviewers"), may_ask)
+                self.assertNotIn("Edit assignees", self.section("assignees"))
+        self.github.repositories["acme/app"] = "ADMIN"
+        self.github.details[1]["state"] = "MERGED"
+        self.assertNotIn("Edit reviewers", self.section("reviewers"))
+        self.assertEqual(self.tags("reviewers"), ["@carol", "@acme/core"])
+
+
+class PeopleChangeTests(PeopleCase):
+    def test_only_those_changed_are_asked_and_unasked(self) -> None:
+        self.assertEqual(self.change("reviewers", ["alice", "dave"], ["carol"]), (200, {}))
+        self.assertEqual(self.sent(), [("DELETE", "requested_reviewers", ["carol"]), ("POST", "requested_reviewers", ["alice", "dave"])])
+        self.assertEqual(self.tags("reviewers"), ["@alice", "@dave", "@acme/core"])
+
+    def test_the_assignees_of_a_pull_request(self) -> None:
+        self.assertEqual(self.change("assignees", ["dave"], ["alice"]), (200, {}))
+        self.assertEqual(self.sent(), [("DELETE", "assignees", ["alice"]), ("POST", "assignees", ["dave"])])
+        self.assertEqual(self.tags("assignees"), ["@dave"])
+
+    def test_those_github_ignores_are_said(self) -> None:
+        self.github.unassignable = {"dave", "alice", "carol"}
+        self.assertEqual(self.change("assignees", ["dave"]), (409, {"error": "GitHub didn’t assign @dave. You or they may not be allowed to in this repository."}))
+        self.assertEqual(self.change("reviewers", ["dave"]), (409, {"error": "GitHub didn’t ask @dave. You or they may not be allowed to in this repository."}))
+        self.assertEqual(self.change("reviewers", remove=["carol"]), (409, {"error": "GitHub didn’t remove the request to @carol. You or they may not be allowed to in this repository."}))
+
+    def test_one_refused_leaves_what_was_removed(self) -> None:
+        self.github.refused_reviewers = "Reviews may only be requested from collaborators."
+        self.assertEqual(self.change("reviewers", ["dave", "erin"], ["carol"]), (409, {"error": "GitHub refused to ask @dave and @erin: Reviews may only be requested from collaborators."}))
+        self.assertEqual(self.tags("reviewers"), ["@acme/core"])
+
+    def test_a_lost_answer_counts_as_done_when_github_has_it(self) -> None:
+        self.github.lost_answer, self.github.lost = "gh: timeout", {"requested_reviewers", "assignees"}
+        self.assertEqual(self.change("reviewers", ["dave"], ["carol"]), (200, {}))
+        self.assertEqual(self.change("assignees", ["dave"], ["alice"]), (200, {}))
+
+    def test_one_that_did_not_arrive_is_not_called_done(self) -> None:
+        self.github.lost_answer, self.github.lost, self.github.arrives = "gh: timeout", {"requested_reviewers", "assignees"}, False
+        self.assertEqual(self.change("reviewers", ["dave"]), (409, {"error": "GitHub didn’t answer about asking @dave: look there before you try again."}))
+        self.assertEqual(self.change("assignees", remove=["alice"]), (409, {"error": "GitHub didn’t answer about unassigning @alice: look there before you try again."}))
+
+    def test_a_malformed_request(self) -> None:
+        requests: tuple[dict[str, Any], ...] = ({"add": "dave", "remove": []}, {"add": [""], "remove": []}, {"remove": []})
+        for request in requests:
+            with self.subTest(request=request):
+                self.assertEqual(self.post("/review/acme/app/1/reviewers", request), (400, {"error": "Malformed request"}))
+        self.assertEqual(self.github.sent, [])
