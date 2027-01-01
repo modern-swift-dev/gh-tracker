@@ -54,7 +54,7 @@ from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
 from .issue_app import Issues, NotClosed, NotReplaced
-from .issues import FetchedIssues, IssueKey, TriagedIssue, TriageLabel, parse_issue, triage_issues, typed_repository, within_period, without_headers
+from .issues import FetchedIssues, IssueKey, IssueSection, TriagedIssue, TriageLabel, parse_issue, triage_issues, typed_repository, within_period, without_headers
 from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Person, Side, Span, Verdict
@@ -368,11 +368,11 @@ def _view(value: str) -> View:
         return View.default()
 
 
-def _page(app: App, query: PageQuery, refreshing: bool) -> str:
-    """The page, from the cache. Requires app.store.has_cache()."""
-    stamp = app.store.stamp
+def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: str | None = None) -> str:
+    """The page as of `now`, a whole second, from the cache; or only the rows of the section `rows_of` names, which has
+    some. Requires app.store.has_cache()."""
+    stamp, rows_stamp = app.store.stamp, app.store.rows_stamp  # Before what they are about.
     snapshot = app.snoozes.apply(app.store.snapshot)
-    now = datetime.now(UTC)
     fetched = _issues(app, snapshot.viewer)
     issues = None if fetched is None else within_period(fetched.issues, query.window, now)
     picked_issues = None if issues is None else without_headers(item for item in issues if not query.repos or item.issue.repo in query.repos)
@@ -397,6 +397,8 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
     controls = Controls(
         token=app.token,
         stamp=stamp,
+        rows_stamp=rows_stamp,
+        rows_of=rows_of,
         actions=actions,
         agents=tuple(a.name for a in app.config.agents),
         default_agent=app.config.default_agent,
@@ -425,6 +427,24 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         return render_issues_page(picked_issues, snapshot.viewer, fetched.fetched_at if fetched else None, controls, _has_new_issue(app))
     items = [item for item in picked if item.lane.view is query.view]
     return render_page(items, snapshot.viewer, snapshot.fetched_at, controls, _stats(app.config, snapshot, query.window, now))
+
+
+def _now() -> datetime:
+    """To the second, as the address of the rows a page left out says it."""
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+def _moment(value: str) -> datetime | None:
+    """The one that many seconds after 1970; None when it isn't such a number."""
+    return datetime.fromtimestamp(int(value), UTC) if re.fullmatch(r"[0-9]{1,10}", value) else None
+
+
+def _left_out(app: App, query: PageQuery, section: str, stamp: str, now: datetime) -> str | None:
+    """The rows a page left out of a section, as it would have had them. None when what it was made from changed since."""
+    if app.store.rows_stamp != stamp or not app.store.has_cache():
+        return None
+    rows = _page(app, query, False, now, rows_of=section)
+    return rows if app.store.rows_stamp == stamp else None
 
 
 def _has_new_issue(app: App) -> bool:
@@ -659,6 +679,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             elif url.path == "/":
                 if self._cache_ready():
                     self._serve_page(PageQuery.parse(url.query))
+            elif url.path == "/rows":
+                self._rows(url.query)
             elif (name := url.path.removeprefix("/assets/")) in _ASSET_TYPES:
                 self._send(HTTPStatus.OK, f"{_ASSET_TYPES[name]}; charset=utf-8", (ASSETS / name).read_bytes())
             elif match := _REVIEW_PATH.fullmatch(url.path):
@@ -928,7 +950,19 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _serve_page(self, query: PageQuery) -> None:
             """Requires _cache_ready()."""
             refreshing = app.store.refresh_in_background_if_stale()
-            self._send(HTTPStatus.OK, "text/html; charset=utf-8", _page(app, query, refreshing).encode())
+            self._send(HTTPStatus.OK, "text/html; charset=utf-8", _page(app, query, refreshing, _now()).encode())
+
+        def _rows(self, query: str) -> None:
+            """Those a page left out of one of its sections: its filters are in the address, as the page's were."""
+            values = parse_qs(query)
+            section, stamp, at = (values.get(name, [""])[0] for name in ("section", "stamp", "at"))
+            picked = PageQuery.parse(query)
+            sections = {one.value for one in IssueSection} if picked.view is View.ISSUES else {lane.value for lane in Lane if lane.view is picked.view}
+            if section not in sections or (now := _moment(at)) is None:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            rows = _left_out(app, picked, section, stamp, now)
+            self._json(HTTPStatus.OK, {"isStale": True} if rows is None else {"rows": rows})
 
         def do_POST(self) -> None:
             if not self._host_ok():

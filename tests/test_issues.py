@@ -19,7 +19,7 @@ from .review_case import ME, SAML, ReviewCase, user
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import BEING_SENT, OTHER_TAB
 from .test_server import fetched_at, shown_by
-from .test_triage import STATUSES, TODAY, assigned, blocked_by, closed_by, comments, connection, linked, part_of, planning_status, split_into
+from .test_triage import STATUSES, TODAY, assigned, blocked_by, check_run, closed_by, comments, connection, linked, part_of, planning_status, rollup, split_into
 from .test_writes import UNANSWERED
 
 
@@ -2726,3 +2726,171 @@ class CreateIssueTests(NewIssueCase):
         self.create(was=written())
         self.assertEqual(self.create(was=written()), (409, {"error": OTHER_TAB}))
         self.assertEqual(len(self.github.sent), 1)
+
+
+class LongSectionCase(IssueCase):
+    def sections(self, page: str) -> dict[str, tuple[int, int, str]]:
+        """Of each section of the page, by title: the count it says, how many rows it came with, and the address of those
+        it left out, if it did."""
+        found = {}
+        for lane in page.split('<details class="lane"')[1:]:
+            lane = lane.split("\n  </main>")[0]
+            address = re.search(r' data-rows="([^"]*)"', lane.split(">")[0])
+            count = int(lane.split('<span class="pill">')[1].split("<")[0])
+            found[lane.split("<h2>")[1].split("</h2>")[0]] = (count, len(re.findall(r'<li class="(?:issue|pr)"', lane)), unescape(address[1]) if address else "")
+        return found
+
+    def address(self, title: str, page: str = "/?view=issues") -> str:
+        """Where the rows are that the page left out of that section."""
+        return self.sections(self.get(page)[1])[title][2]
+
+    def rows(self, address: str) -> dict[str, Any]:
+        status, answer = self.get(address)
+        self.assertEqual(status, 200, answer)
+        return dict(json.loads(answer))
+
+    def named(self, address: str) -> list[str]:
+        return re.findall(r'data-ref="([^"]+)"', self.rows(address)["rows"])
+
+    def short(self, most: int = 0) -> None:
+        """From here on, a section that starts folded leaves out its rows when it has more than so many."""
+        fewer = mock.patch("ghtracker.render_list._MOST_ROWS_FOLDED", most)
+        fewer.start()
+        self.addCleanup(fewer.stop)
+
+
+class LongSectionTests(LongSectionCase):
+    def test_a_long_page_leaves_out_what_is_folded(self) -> None:
+        for number in range(1, 10_001):
+            self.add_issue(number, "needs-info" if number > 500 else "ready-for-human")
+        self.refresh()
+        page = self.get("/?view=issues")[1]
+        self.assertLess(len(page.encode()), 3_000_000)
+        sections = self.sections(page)
+        self.assertEqual({title: (count, sent) for title, (count, sent, _) in sections.items()}, {"Ready for you": (500, 500), "Waiting on others": (9500, 0)})
+        self.assertIn('<span class="count">9500</span><span class="name">Waiting on others</span>', page)
+        self.assertEqual(len(self.named(sections["Waiting on others"][2])), 9500)
+
+    def test_only_a_folded_section_of_more_than_100_leaves_its_rows_out(self) -> None:
+        for number in range(1, 101):
+            self.add_issue(number, "needs-info")
+        for number in range(101, 202):
+            self.add_issue(number, "ready-for-agent")  # Unfolded.
+        self.refresh()
+        page = self.get("/?view=issues")[1]
+        self.assertEqual({title: sent for title, (_, sent, _) in self.sections(page).items()}, {"Ready for agents": 101, "Waiting on others": 100})
+        self.assertNotIn("data-rows=", page.split("<script>")[0])
+        self.assertNotIn('<div class="left-out">', page)
+        self.add_issue(202, "needs-info")
+        self.refresh()
+        count, sent, address = self.sections(self.get("/?view=issues")[1])["Waiting on others"]
+        self.assertEqual((count, sent), (101, 0))
+        self.assertEqual(len(self.named(address)), 101)
+
+    def test_the_rows_are_those_the_page_would_have_had(self) -> None:
+        plan = part_of(100, total=2, title="The plan")
+        self.add_issue(1, "delayed", **plan)
+        self.add_issue(2, "delayed", comments={"nodes": comments(("alice", "Why?"))["comments"]["nodes"]}, **plan)
+        self.add_issue(3, "delayed", repo="acme/lib")
+        self.add_issue(4, "needs-info")
+        self.refresh()
+        whole = self.get("/?view=issues")[1]
+        self.short()
+        for title in ("Blocked", "Waiting on others"):
+            with self.subTest(title):
+                rows = self.rows(self.address(title))["rows"]
+                self.assertIn(f"<ul>{rows}</ul>", whole)
+
+    def test_the_rows_are_of_what_the_filters_pick(self) -> None:
+        self.add_issue(1, "needs-info")
+        self.add_issue(2, "needs-info", repo="acme/lib")
+        self.add_involving_issue(3, updated=(TODAY - timedelta(days=20)).isoformat())
+        self.refresh()
+        self.short()
+        for filters, found in {
+            "": ["acme/app#1", "acme/lib#2", "other/tool#3"], "&days=7": ["acme/app#1", "acme/lib#2"],
+            "&repo=acme%2Flib": ["acme/lib#2"], "&repo=acme%2Flib&repo=acme%2Fapp": ["acme/app#1", "acme/lib#2"],
+        }.items():
+            with self.subTest(filters):
+                address = self.address("Waiting on others", f"/?view=issues{filters}")
+                self.assertCountEqual(self.named(address), found)
+
+    def test_the_rows_of_pull_requests_are_of_what_the_filters_pick(self) -> None:
+        head = self.origin.commit_aside({"a.txt": "a\n"})
+        for number, author in ((1, "alice"), (2, "bob"), (3, "carol")):
+            failing = rollup("FAILURE", check_run("build", "FAILURE")) if number == 3 else rollup("SUCCESS")
+            self.add_pull(number, self.origin.open_pull(number, head), "involves:@me", author=user(author), commits=failing)
+        self.refresh()
+        self.short()
+        self.assertEqual(self.named(self.address("Following", "/?view=reviews")), ["acme/app#1", "acme/app#2"])
+        self.assertEqual(self.named(self.address("Following", "/?view=reviews&hide-author=alice")), ["acme/app#2"])
+        self.assertEqual(self.named(self.address("Checks failing", "/?view=reviews")), ["acme/app#3"])
+        self.assertNotIn("Checks failing", [title for title, (count, _, _) in self.sections(self.get("/?view=reviews&failing=hide")[1]).items() if count])
+
+    def test_rows_of_data_that_changed_since_are_not_given(self) -> None:
+        self.add_issue(1, "needs-info")
+        self.add_issue(2, "ready-for-human")
+        self.refresh()
+        self.short()
+        address = self.address("Waiting on others")
+        self.assertEqual(list(self.rows(address)), ["rows"])
+        page = self.get("/?view=issues")[1]
+        url = "https://github.com/acme/app/issues/2"
+        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, page)}), (200, {}))
+        self.assertEqual(self.rows(address), {"isStale": True})
+        address = self.address("Waiting on others")
+        self.add_issue(3, "needs-info")
+        self.refresh()
+        self.assertEqual(self.rows(address), {"isStale": True})
+        self.assertEqual(len(self.named(self.address("Waiting on others"))), 2)
+        address = self.address("Waiting on others")
+        self.store.mark_changed()
+        self.assertEqual(self.rows(address), {"isStale": True})
+
+    def test_rows_are_not_given_once_a_running_fetch_saved_something_else(self) -> None:
+        self.add_issue(1, "needs-info")
+        self.refresh()
+        self.short()
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                address = self.address("Waiting on others")
+                stamp = self.store.stamp
+                if changed:
+                    self.add_issue(2, "needs-info")
+                is_saved, release = threading.Event(), threading.Event()
+                self.addCleanup(release.set)
+                self.store.on_fetched = lambda: (is_saved.set(), release.wait(30))  # type: ignore[func-returns-value,assignment]
+                fetch = threading.Thread(target=self.store.refresh)
+                fetch.start()
+                self.assertTrue(is_saved.wait(30))
+                self.assertEqual(self.store.stamp, stamp)  # The fetch hasn't ended.
+                self.assertEqual(self.rows(address).get("isStale", False), changed)
+                release.set()
+                fetch.join(30)
+
+    def test_rows_are_not_given_once_a_running_fetch_read_mergeability_again(self) -> None:
+        head = self.origin.commit_aside({"a.txt": "a\n"})
+        self.add_pull(1, self.origin.open_pull(1, head), "author:@me", author=user(ME), isDraft=True)
+        self.refresh()
+        self.short()
+        self.github.nodes[1]["mergeable"] = "UNKNOWN"
+        addresses: list[str] = []
+        answers: list[dict[str, Any]] = []
+
+        def works_it_out(seconds: float) -> None:
+            addresses.append(self.address("Drafts", "/"))  # What the fetch saved, before it reads it again.
+            self.github.nodes[1]["mergeable"] = "CONFLICTING"
+
+        self.store.on_fetched = lambda: answers.append(self.rows(addresses[0]))
+        with mock.patch.object(self.github, "wait", works_it_out):
+            self.store.refresh()
+        self.assertEqual(answers, [{"isStale": True}])
+
+    def test_rows_are_asked_for_as_the_page_does(self) -> None:
+        self.add_issue(1, "needs-info")
+        self.refresh()
+        self.short()
+        address = self.address("Waiting on others")
+        for wrong in (address.replace("section=issue-waiting", "section=waiting"), re.sub(r"&at=\d+", "&at=now", address), "/rows"):
+            with self.subTest(wrong):
+                self.assertEqual(self.get(wrong)[0], 400)

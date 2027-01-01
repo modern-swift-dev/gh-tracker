@@ -222,7 +222,7 @@ class Store:
         self._ttl = ttl_seconds
         self._long_lived_branches = long_lived_branches
         self._merged: set[str] = set()  # The ids of those merged here: a fetch that started before still finds them open.
-        self._stamp = ""
+        self._stamp = self._rows_stamp = ""
         self.mark_changed()
         self._state_lock = threading.Lock()  # Guards the fields below.
         self._running: _Fetch | None = None  # One fetch at a time.
@@ -254,9 +254,19 @@ class Store:
         worst, a page then takes what it has for outdated."""
         return self._stamp
 
+    @property
+    def rows_stamp(self) -> str:
+        """As `stamp`, but also another one as soon as a running fetch saves something else: rows asked for later would then
+        not come from what the page was made from."""
+        return self._rows_stamp
+
     def mark_changed(self) -> None:
         """Pages left open are then behind."""
         self._stamp = uuid4().hex
+        self._mark_rows_changed()
+
+    def _mark_rows_changed(self) -> None:
+        self._rows_stamp = uuid4().hex
 
     @property
     def is_refreshing(self) -> bool:
@@ -346,8 +356,16 @@ class Store:
         can be in other words each time too, and the list doesn't say it."""
         with self._database.transaction() as db:
             brought = {name: saved for name in self._downloads if (saved := self._read(db, name))}
-        shown = [(self._others[name].shown(saved.content) if name in self._others else saved.content, saved.rows) for name, saved in brought.items()]
-        return self.unreached is not None, re.sub(r"\S*\d\S*", "", self.last_error or ""), _oldest(brought.values()), shown
+        return self.unreached is not None, re.sub(r"\S*\d\S*", "", self.last_error or ""), _oldest(brought.values()), self._shown(brought)
+
+    def _shown(self, saved: Mapping[str, Saved]) -> list[tuple[object, tuple[str, ...]]]:
+        """What of those downloads can change what a page shows."""
+        return [(self._others[name].shown(found.content) if name in self._others else found.content, found.rows) for name, found in saved.items()]
+
+    def _listed(self, db: sqlite3.Connection, names: Iterable[str]) -> list[tuple[object, tuple[str, ...]]]:
+        """Of those among them that the rows of the list are made from."""
+        listed = _PAGE | {_TEAMS} | self._others.keys()
+        return self._shown({name: saved for name in names if name in listed and (saved := self._read(db, name))})
 
     def snapshot(self) -> Snapshot:
         """What is saved, as of each download's last success; a download that never succeeded counts as empty.
@@ -485,7 +503,9 @@ class Store:
                 results.append(fetched)
                 if fetched.problem:  # GitHub was reached, whatever the problem says.
                     failures.append(_Failure(f"Could not fetch all {label}: {fetched.problem}"))
+        names = [download.name for download in downloads]
         with self._database.transaction() as db:
+            before = self._listed(db, names)
             outdated = self._outdated(db)
             for download, digest, result in zip(downloads, digests, results, strict=True):
                 if result is not None or download.name in outdated:  # Can't be read anymore: better shown as missing, with the error.
@@ -502,6 +522,8 @@ class Store:
                 self._put(db, {pr_id: reread.node for pr_id, reread in fetch.reread.items()}, fetch.reviewed)
                 for id, amended in fetch.amended.items():
                     self._amend(db, id, amended.change)
+            if self._listed(db, names) != before:
+                self._mark_rows_changed()  # Before others can read it.
         return failures
 
     def _pulls(self, name: str, search: str) -> Fetched:
@@ -570,8 +592,11 @@ class Store:
         except UNREADABLE as error:
             raise unreadable(error) from error
         with self._database.transaction() as db:
-            if self._put(db, self._latest(fetch, nodes, asked_at)) and not in_fetch:
-                self.mark_changed()
+            if self._put(db, self._latest(fetch, nodes, asked_at)):
+                if in_fetch:
+                    self._mark_rows_changed()
+                else:
+                    self.mark_changed()
         if not nodes.keys() >= set(ids):
             raise FetchError(joined(problems) or "it left some of them out")
 

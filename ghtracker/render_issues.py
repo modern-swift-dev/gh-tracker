@@ -82,10 +82,12 @@ def _new_issue_link(selected_repos: frozenset[str], is_started: bool) -> str:
 
 def _section(section: IssueSection, issues: list[TriagedIssue], controls: Controls) -> Section:
     show_repo = len(controls.selected_repos) != 1  # With one repository picked, every row would repeat it.
-    rows = "".join(
-        _group(entry, section, show_repo, controls) if isinstance(entry, SubIssueGroup) else _row(entry, show_repo, controls)
-        for entry in group_sub_issues(issues)
-    )
+    def rows() -> str:
+        return "".join(
+            _group(entry, section, show_repo, controls) if isinstance(entry, SubIssueGroup) else _row(entry, show_repo, controls)
+            for entry in group_sub_issues(issues)
+        )
+
     return Section(id=section.value, title=section.title, summary=section.summary, needs_you=section.needs_you, is_open=section.is_open, rows=rows, count=len(issues))
 
 

@@ -16,7 +16,8 @@ const runs = (() => {
 
   // One shared "Run" menu, placed under whichever button opened it. Each of `buttons` is in an element that names what an
   // agent runs on, with its address on GitHub in data-url and its name in data-ref, and that has the .line3 its agents'
-  // badges are in. `ask` sends a request to gh-tracker, and `started` is called once an agent did start.
+  // badges are in. `ask` sends a request to gh-tracker, and `started` is called once an agent did start. Returns what
+  // sets up the buttons that come later.
   const setUp = ({ buttons, ask, started }) => {
     const target = "[data-ref]";
     const menu = document.getElementById("run-menu");
@@ -40,17 +41,20 @@ const runs = (() => {
       menu.style.left = `${Math.max(8, Math.min(rect.right - width, innerWidth - width - 8))}px`;
       menu.querySelector("button").focus();
     };
-    for (const button of buttons) {
-      button.setAttribute("popovertarget", "run-menu");
-      button.addEventListener("click", (event) => {
-        const switching = isOpen() && opener !== button;
-        opener = button;
-        if (switching) {
-          event.preventDefault(); // Keep the menu open and move it, instead of closing it.
-          place();
-        }
-      });
-    }
+    const add = (added) => {
+      for (const button of added) {
+        button.setAttribute("popovertarget", "run-menu");
+        button.addEventListener("click", (event) => {
+          const switching = isOpen() && opener !== button;
+          opener = button;
+          if (switching) {
+            event.preventDefault(); // Keep the menu open and move it, instead of closing it.
+            place();
+          }
+        });
+      }
+    };
+    add(buttons);
     menu.addEventListener("toggle", (event) => {
       if (event.newState === "open") place();
     });
@@ -94,6 +98,7 @@ const runs = (() => {
         starting.remove();
       }
     });
+    return add;
   };
 
   return { notify, setUp };

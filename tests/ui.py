@@ -1002,6 +1002,267 @@ class IssuesViewTests(UiCase):
         expect(folded).to_have_count(1)
 
 
+class LongSectionCase(UiCase):
+    """Every section that starts folded leaves its rows out, however few it has."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        fewer = mock.patch("ghtracker.render_list._MOST_ROWS_FOLDED", 0)
+        fewer.start()
+        self.addCleanup(fewer.stop)
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+        self.requested: list[str] = []  # The addresses of the rows that pages asked for.
+        self.held: list[Route] = []
+
+    def open_list(self, address: str) -> Page:
+        """Without tips, and tall enough that nothing scrolls, which closes the Run menu."""
+        context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}", viewport={"width": 1280, "height": 2000})
+        self.addCleanup(context.close)
+        context.add_init_script("localStorage.setItem('ght-tips-off', '1')")
+        page = context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.on("request", lambda request: self.requested.append(request.url) if "/rows?" in request.url else None)
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(address)
+        return page
+
+    def lane(self, page: Page, id: str) -> Locator:
+        return page.locator(f'.lane[data-lane="{id}"]')
+
+    def unfold(self, page: Page, id: str) -> Locator:
+        lane = self.lane(page, id)
+        lane.locator("> summary").click()
+        return lane
+
+    def hold(self, page: Page) -> None:
+        """Keeps the answers about rows until release()."""
+        page.route("**/rows?*", self.held.append)
+
+    def release(self, page: Page, count: int) -> None:
+        for _ in range(500):
+            if len(self.held) >= count:
+                break
+            page.wait_for_timeout(10)
+        self.assertEqual(len(self.held), count)
+        for route in self.held:
+            route.continue_()
+        page.unroute("**/rows?*")
+        self.held.clear()
+
+
+class LongIssueSectionTests(LongSectionCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.config = replace(self.config, agents=(Agent("claude", "true"),))
+        self.serve()
+        (self.tmp / "prompts" / "fix.md").write_text("---\nname: Fix it\nfor: issue\n---\nFix {{url}}")
+        self.add_issue(1, "ready-for-human", title="Parse the file")
+        self.add_issue(2, "needs-info", title="Parse the reply")
+        self.add_issue(3, "needs-info", title="Write the file")
+        self.add_issue(4, "delayed", title="Parse it back", **part_of(100, total=2))
+        self.add_issue(5, "delayed", title="Release", **part_of(100, total=2))
+        self.refresh()
+
+    def shown(self, page: Page) -> list[str]:
+        return [str(ref).rpartition("#")[2] for ref in page.locator(".issue:visible").evaluate_all("(rows) => rows.map((row) => row.dataset.ref)")]
+
+    def counts(self, page: Page, id: str, count: int) -> None:
+        expect(page.locator(f'.tile[data-lane="{id}"] .count')).to_have_text(str(count))
+        expect(self.lane(page, id).locator(".pill")).to_have_text(str(count))
+
+    def test_a_section_asks_for_its_rows_once_it_is_unfolded(self) -> None:
+        page = self.open_list("/?view=issues")
+        self.counts(page, "issue-waiting", 2)
+        expect(self.lane(page, "issue-waiting").locator("h2")).to_have_text("Waiting on others")
+        expect(page.locator(".issue")).to_have_count(1)
+        self.assertEqual(self.requested, [])
+        self.hold(page)
+        waiting = self.unfold(page, "issue-waiting")
+        expect(waiting.locator(".left-out p")).to_have_text("Loading…")
+        expect(waiting.locator(".left-out p")).to_be_visible()
+        expect(waiting.locator(".left-out button")).to_be_hidden()
+        self.release(page, 1)
+        expect(waiting.locator(".issue")).to_have_count(2)
+        expect(waiting.locator(".left-out")).to_have_count(0)
+        updated = waiting.locator(".issue time").first
+        expect(updated).to_have_attribute("title", re.compile(r"\d:\d\d"))  # As every time on the page.
+        expect(updated).not_to_contain_text("-")  # How long ago, not the date it came with.
+        self.unfold(page, "issue-waiting")  # Folds it.
+        self.unfold(page, "issue-waiting")
+        self.assertEqual(self.shown(page), ["1", "2", "3"])
+        self.assertEqual(len(self.requested), 1)
+
+    def test_a_tile_and_the_address_that_focus_it_load_it(self) -> None:
+        page = self.open_list("/?view=issues")
+        page.locator('.tile[data-lane="issue-waiting"]').click()
+        expect(page.locator(".issue:visible")).to_have_count(2)
+        self.assertIn("section=issue-waiting", page.url)
+        page.reload()
+        expect(page.locator(".issue:visible")).to_have_count(2)
+        self.counts(page, "issue-waiting", 2)
+        self.assertEqual(len(self.requested), 2)
+
+    def test_the_filter_loads_what_is_missing_and_loses_nothing_you_type(self) -> None:
+        page = self.open_list("/?view=issues")
+        self.hold(page)
+        search = page.locator("#q")
+        search.press_sequentially("par")
+        expect(self.lane(page, "issue-waiting").locator(".left-out p")).to_be_visible()
+        expect(self.lane(page, "issue-blocked").locator(".left-out p")).to_be_visible()
+        self.counts(page, "issue-waiting", 2)  # Not known yet.
+        search.press_sequentially("se")
+        self.release(page, 2)
+        expect(page.locator(".left-out")).to_have_count(0)
+        expect(search).to_have_value("parse")
+        self.assertCountEqual(self.shown(page), ["1", "2", "4"])
+        for id in ("issue-you", "issue-waiting", "issue-blocked"):
+            self.counts(page, id, 1)
+        self.assertEqual(len(self.requested), 2)
+
+    def test_the_filter_says_nothing_matches_only_once_everything_is_there(self) -> None:
+        page = self.open_list("/?view=issues")
+        self.hold(page)
+        page.locator("#q").fill("nothing like it")
+        expect(self.lane(page, "issue-waiting").locator(".left-out p")).to_be_visible()
+        expect(page.locator("#empty")).to_be_hidden()
+        self.release(page, 2)
+        expect(page.locator("#empty")).to_be_visible()
+        self.counts(page, "issue-waiting", 0)
+
+    def test_a_filter_in_the_address_finds_what_was_left_out(self) -> None:
+        page = self.open_list("/?view=issues&q=write")
+        expect(page.locator(".issue:visible")).to_have_count(1)
+        self.assertEqual(self.shown(page), ["3"])
+
+    def test_a_group_of_loaded_rows_folds_and_is_remembered(self) -> None:
+        page = self.open_list("/?view=issues")
+        blocked = self.unfold(page, "issue-blocked")
+        folded = blocked.locator(".family.folds details:not([open])")
+        expect(folded).to_have_count(1)
+        blocked.locator(".family-head .progress").click()
+        expect(folded).to_have_count(0)
+        page.reload()
+        self.unfold(page, "issue-blocked")
+        expect(blocked.locator(".issue:visible")).to_have_count(2)
+        blocked.locator(".family-head .progress").click()
+        page.reload()
+        self.unfold(page, "issue-blocked")
+        expect(folded).to_have_count(1)
+
+    def test_an_agent_starts_on_a_loaded_row(self) -> None:
+        page = self.open_list("/?view=issues")
+        row = self.unfold(page, "issue-waiting").locator('.issue[data-ref="acme/app#2"]')
+        with mock.patch("ghtracker.server.launch"):
+            row.locator(".run").click()
+            expect(page.locator("#run-menu-pr")).to_have_text("acme/app#2")
+            page.get_by_role("button", name="Fix it").click()
+            expect(page.locator("#toast")).to_contain_text("Fix it: started claude on #2 in ")
+
+    def test_a_loaded_row_shows_its_comments_and_is_unsnoozed(self) -> None:
+        self.add_issue(6, title="Ask me", **comments(("alice", "Why?")))
+        self.refresh()
+        page = self.open_list("/?view=issues")
+        page.locator('.issue[data-ref="acme/app#6"] .snooze').click()
+        self.counts(page, "issue-snoozed", 1)
+        snoozed = self.unfold(page, "issue-snoozed")
+        toggle, panel = snoozed.locator(".comments-toggle"), snoozed.locator(".panel")
+        expect(panel).to_be_hidden()
+        toggle.click()
+        expect(panel).to_contain_text("Why?")
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        snoozed.locator(".wake").click()
+        expect(page.locator('.lane[data-lane="issue-reply"] .snooze')).to_be_visible()
+        expect(snoozed).to_have_count(0)
+
+    def test_rows_of_data_that_changed_are_not_shown(self) -> None:
+        page = self.open_list("/?view=issues")
+        self.mark(page)
+        self.add_issue(6, "needs-info")
+        self.refresh()
+        waiting = self.unfold(page, "issue-waiting")
+        expect(waiting.locator(".left-out p")).to_have_text("This changed since the page was loaded.")
+        expect(page.locator("#refresh")).to_have_text("Show new data")
+        self.come_back(page)  # It doesn't reload while you look at it.
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        expect(waiting.locator(".issue")).to_have_count(0)
+        waiting.get_by_role("button", name="Show new data").click()
+        expect(page.locator("body:not([data-is-same])")).to_have_count(1)
+        self.unfold(page, "issue-waiting")
+        expect(waiting.locator(".issue")).to_have_count(3)
+
+    def test_a_page_that_is_behind_reloads_once_the_section_is_folded(self) -> None:
+        page = self.open_list("/?view=issues")
+        self.mark(page)
+        self.store.mark_changed()
+        waiting = self.unfold(page, "issue-waiting")
+        expect(waiting.get_by_role("button", name="Show new data")).to_be_visible()
+        self.unfold(page, "issue-waiting")  # Folds it.
+        page.locator("#q").blur()
+        self.come_back(page)
+        expect(page.locator("body:not([data-is-same])")).to_have_count(1)
+
+    def test_rows_that_cannot_be_loaded_say_why_and_are_tried_again(self) -> None:
+        page = self.open_list("/?view=issues")
+        self.stop()
+        waiting = self.unfold(page, "issue-waiting")
+        expect(waiting.locator(".left-out p")).to_have_text(SILENT)
+        page.locator("#q").fill("write")  # Doesn't ask again by itself.
+        expect(self.lane(page, "issue-blocked").locator(".left-out p")).to_have_text(SILENT)
+        expect(waiting.locator(".left-out")).to_be_visible()
+        self.assertEqual(len(self.requested), 2)
+        self.serve()
+        waiting.get_by_role("button", name="Try again").click()
+        expect(waiting.locator(".issue:visible")).to_have_count(1)
+        self.counts(page, "issue-waiting", 1)
+
+    def test_a_page_without_a_long_folded_section_asks_for_nothing_more(self) -> None:
+        with mock.patch("ghtracker.render_list._MOST_ROWS_FOLDED", 100):
+            page = self.open_list("/?view=issues")
+            self.unfold(page, "issue-waiting")
+            page.locator("#q").fill("parse")
+            self.assertCountEqual(self.shown(page), ["1", "2", "4"])
+        self.assertEqual(self.requested, [])
+
+
+class LongPullSectionTests(LongSectionCase, MergeCase):
+    def test_a_stack_of_loaded_rows_folds_and_is_remembered(self) -> None:
+        self.mine(1, isDraft=True)
+        self.mine(2, isDraft=True, **based_on(1, "topic-1"))
+        self.refresh()
+        page = self.open_list("/")
+        drafts = self.unfold(page, "draft")
+        folded = drafts.locator(".stack details:not([open])")
+        expect(drafts.locator(".pr:visible")).to_have_count(2)
+        drafts.locator(".stack-head").click()
+        expect(folded).to_have_count(1)
+        page.reload()
+        self.unfold(page, "draft")
+        expect(folded).to_have_count(1)
+        page.locator("#q").fill("Mine 2")  # Unfolds it while it matches.
+        expect(folded).to_have_count(0)
+        page.locator("#q").fill("")
+        expect(folded).to_have_count(1)
+
+    def test_the_buttons_of_loaded_rows(self) -> None:
+        self.mine(1)
+        self.mine(2, reviewDecision="CHANGES_REQUESTED", mergeStateStatus="BLOCKED", reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]}, reviewRequests=asking())
+        self.refresh()
+        page = self.open_list("/")
+        for number in (1, 2):
+            page.locator(f'[data-review$="/{number}"] .snooze').click()
+            expect(page.locator('.tile[data-lane="snoozed"] .count')).to_have_text(str(number))
+        snoozed = self.unfold(page, "snoozed")
+        snoozed.locator(".ask-again").click()
+        expect(page.locator(".ask-again")).to_have_count(0)  # It reloaded.
+        self.assertEqual([sent["reviewers"] for sent in self.github.sent], [["alice"]])
+        snoozed = self.unfold(page, "snoozed")
+        snoozed.locator('[data-review$="/1"] .merge-button').click()
+        page.get_by_role("button", name="Merge on GitHub").click()
+        expect(page.locator('[data-review$="/1"]')).to_have_count(0)
+        self.assertEqual([sent["number"] for sent in self.github.sent if sent.get("operation") == "merge"], [1])
+
+
 class OneIssueTests(UiCase):
     """The page of one issue, from the list and back."""
 

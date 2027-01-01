@@ -294,10 +294,12 @@ def _outcomes_text(outcomes: tuple[tuple[Outcome, int], ...]) -> str:
 
 
 def _section(lane: Lane, groups: list[TriagedPR | Stack], rows: _RowContext) -> Section:
-    items = "".join(
-        _stack(group, rows) if isinstance(group, Stack) else _row(group, rows, _stacked_on_badge(group))
-        for group in groups
-    )
+    def items() -> str:
+        return "".join(
+            _stack(group, rows) if isinstance(group, Stack) else _row(group, rows, _stacked_on_badge(group))
+            for group in groups
+        )
+
     return Section(id=lane.value, title=lane.title, summary=lane.summary, needs_you=lane.needs_you, is_open=lane.needs_you, rows=items, count=_row_count(groups))
 
 

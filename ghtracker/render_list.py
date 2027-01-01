@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from html import escape
@@ -18,6 +18,7 @@ from .triage import Badge, FollowWindow, Merge, PendingComment, Tone, View, issu
 from .unreadable import Unreadable
 
 ASSETS = Path(__file__).parent / "assets"
+_MOST_ROWS_FOLDED = 100  # A section that starts folded with more rows comes without them, until they are asked for.
 
 
 @dataclass(frozen=True)
@@ -49,20 +50,23 @@ class Controls:
     unreadable: tuple[Unreadable, ...] = ()  # Prompts, drafts and snoozes left out.
     notifications_problem: str = ""  # Why notifications can't be shown; empty when nothing is to be said.
     is_unreached: bool = False  # The last refresh couldn't reach GitHub.
+    rows_stamp: str = ""  # Of the data the rows come from: what is left out is only given to a page that has the same.
+    rows_of: str | None = None  # The id of a section, to render only its rows, which the page left out.
 
 
 @dataclass(frozen=True)
 class Section:
     """One of a view's, and its rows. Each row is an `<li>` with its address on GitHub in `data-url`, its name in `data-ref`
     and what the filter looks for in `data-search`. Rows in a `<details>` of their own, in an `<li>`, are a group: it can be
-    folded, and the filter shows it whole."""
+    folded, and the filter shows it whole. Those of a long section that starts folded come later, and app.js sets them up
+    then."""
 
     id: str
     title: str
     summary: str
     needs_you: bool  # Those that don't have a gray count.
     is_open: bool  # Whether it is unfolded.
-    rows: str
+    rows: Callable[[], str]  # Renders them.
     count: int  # Of rows. A section without any only has a tile.
 
 
@@ -82,12 +86,15 @@ class Listing:
 
 
 def render_list(listing: Listing, viewer: str, generated_at: datetime | None, controls: Controls) -> str:
-    """The page for controls.view. `generated_at` is when the oldest data it shows was fetched; None without any."""
+    """The page for controls.view, or only the rows of the section controls.rows_of names. `generated_at` is when the
+    oldest data it shows was fetched; None without any."""
+    if controls.rows_of is not None:
+        return next(section.rows() for section in listing.sections if section.id == controls.rows_of)
     headline = "" if listing.needs_you is None else f'\n  <p class="headline">{_headline(listing.needs_you, listing.noun)}.</p>'
     note = f'\n    <p class="empty">{escape(listing.note)}</p>' if listing.note else ""
     age = "" if generated_at is None else f" · data from {time_tag(generated_at, _freshness_attrs(controls))}"
     tiles = "".join(map(_tile, listing.sections))
-    sections = "".join(_section(section) for section in listing.sections if section.count)
+    sections = "".join(_section(section, controls) for section in listing.sections if section.count)
     error = ""
     if controls.is_unreached:
         since = "" if generated_at is None else f" What you see was fetched {time_tag(generated_at)}."
@@ -169,19 +176,25 @@ def _view_switch(controls: Controls) -> str:
     """Links to each view, keeping the filters and the window picked; the count is what needs you there."""
     links = []
     for view in View:
-        params = [] if view is View.default() else [("view", view.value)]
-        params += [("repo", repo) for repo in sorted(controls.selected_repos)]
-        params += [("hide-author", author) for author in sorted(controls.hidden_authors)]
-        if controls.hide_failing:
-            params.append(("failing", "hide"))
-        if controls.follow_window is not FollowWindow.default():
-            params.append(("days", str(controls.follow_window.value)))
+        params = _filters(controls, view)
         href = "?" + urlencode(params) if params else "/"
         current = ' aria-current="page"' if view is controls.view else ""
         count = controls.needs_you.get(view, 0)
         badge = f'<span class="count" title="{count} need you">{count}</span>' if count else ""
         links.append(f'<a class="view" href="{escape(href)}"{current}>{escape(view.title)}{badge}</a>')
     return f'<nav class="views" aria-label="View">{"".join(links)}</nav>'
+
+
+def _filters(controls: Controls, view: View) -> list[tuple[str, str]]:
+    """The address's parameters for `view` with the filters and the window picked."""
+    params = [] if view is View.default() else [("view", view.value)]
+    params += [("repo", repo) for repo in sorted(controls.selected_repos)]
+    params += [("hide-author", author) for author in sorted(controls.hidden_authors)]
+    if controls.hide_failing:
+        params.append(("failing", "hide"))
+    if controls.follow_window is not FollowWindow.default():
+        params.append(("days", str(controls.follow_window.value)))
+    return params
 
 
 def _repo_picker(repositories: tuple[tuple[str, int], ...], selected: frozenset[str]) -> str:
@@ -301,10 +314,16 @@ def _tips() -> str:
 <template id="tips">{tips}</template>"""
 
 
-def _section(section: Section) -> str:
+def _section(section: Section, controls: Controls) -> str:
     is_open = " open" if section.is_open else ""
+    if section.is_open or section.count <= _MOST_ROWS_FOLDED:
+        address, content = "", f"<ul>{section.rows()}</ul>"
+    else:  # app.js asks for them at that address, which has what the page was made with.
+        params = [*_filters(controls, controls.view), ("section", section.id), ("stamp", controls.rows_stamp), ("at", str(int(controls.now.timestamp())))]
+        address = f' data-rows="{escape("/rows?" + urlencode(params))}"'
+        content = '<ul></ul>\n      <div class="left-out"><p role="status">Loading…</p><button type="button" class="action" hidden></button></div>'
     return f"""
-    <details class="lane" data-lane="{section.id}" id="lane-{section.id}"{is_open}>
+    <details class="lane" data-lane="{section.id}" id="lane-{section.id}"{is_open}{address}>
       <summary>
         <span class="dot" aria-hidden="true"></span>
         <h2>{escape(section.title)}</h2>
@@ -312,7 +331,7 @@ def _section(section: Section) -> str:
         <span class="hint">{escape(section.summary)}</span>
         <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
       </summary>
-      <ul>{section.rows}</ul>
+      {content}
     </details>"""
 
 

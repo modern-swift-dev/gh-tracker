@@ -326,6 +326,9 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .lane:not([open]) > summary .chev { transform: rotate(-90deg); }
 
 .lane ul { list-style: none; margin: 0; padding: 0; }
+.left-out { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; color: var(--muted); }
+.left-out p { margin: 0; }
+.left-out button[hidden] { display: none; }
 
 /* Pull request and issue rows */
 .pr, .issue {

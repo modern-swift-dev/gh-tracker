@@ -9,8 +9,10 @@
     }
     return "just now";
   };
-  const times = [...document.querySelectorAll("time.rel")];
-  for (const el of times) el.title = new Date(el.dateTime).toLocaleString();
+  const nameTimes = (root) => {
+    for (const el of root.querySelectorAll("time.rel")) el.title = new Date(el.dateTime).toLocaleString();
+  };
+  nameTimes(document);
 
   // The data's age: amber once older than the refresh interval (with a little time to fetch),
   // red once much older, or when the last fetch failed and some of it couldn't be updated.
@@ -19,7 +21,7 @@
   const minutes = Math.round(ttl / 60000);
   if (generated) generated.title = `Fetched ${new Date(generated.dateTime).toLocaleString()}. Fetched again every ${minutes} minute${minutes === 1 ? "" : "s"} while this page is open.`;
   const updateTimes = () => {
-    for (const el of times) el.textContent = relative(new Date(el.dateTime));
+    for (const el of document.querySelectorAll("time.rel")) el.textContent = relative(new Date(el.dateTime));
     if (!generated) return;
     const age = Date.now() - new Date(generated.dateTime);
     const stale = "failed" in generated.dataset || age > Math.max(60 * 60 * 1000, 2 * ttl);
@@ -57,26 +59,61 @@
   const readUnfolded = () => { try { return new Set(JSON.parse(localStorage.getItem("ght-parents-unfolded")) || []); } catch { return new Set(); } };
   const unfoldedParents = readUnfolded();
   const isFolded = (group) => group.matches(".stack") ? isStackFolded(group) : group.matches(".folds") && !unfoldedParents.has(group.dataset.parent);
-  for (const family of document.querySelectorAll(".family.folds")) {
-    const details = family.querySelector("details");
-    details.open = !isFolded(family);
-    details.querySelector("summary").addEventListener("click", (event) => {
-      if (event.target.closest("a")) return; // The parent's title or number, which open it and fold nothing.
-      const parents = readUnfolded(); // Another tab may have unfolded others since.
-      for (const set of [parents, unfoldedParents]) details.open ? set.delete(family.dataset.parent) : set.add(family.dataset.parent);
-      try { localStorage.setItem("ght-parents-unfolded", JSON.stringify([...parents])); } catch {}
-    });
-  }
-  for (const stack of document.querySelectorAll(".stack")) {
-    const details = stack.querySelector("details");
-    details.open = !isStackFolded(stack);
-    // A click on the header, before it toggles: only your own clicks are remembered, not the filter's unfolding.
-    details.querySelector("summary").addEventListener("click", () => {
+  const setFolds = (root) => {
+    for (const group of root.querySelectorAll(".stack, .family.folds")) group.querySelector("details").open = !isFolded(group);
+  };
+  setFolds(document);
+  // A click on a group's header, before it toggles: only your own clicks are remembered, not the filter's unfolding.
+  document.addEventListener("click", (event) => {
+    const details = event.target.closest("summary")?.parentElement;
+    const group = details?.parentElement;
+    if (group?.matches(".stack")) {
       foldedRefs = readFolded(); // Another tab may have folded others since.
-      for (const ref of stackRefs(stack)) details.open ? foldedRefs.add(ref) : foldedRefs.delete(ref);
+      for (const ref of stackRefs(group)) details.open ? foldedRefs.add(ref) : foldedRefs.delete(ref);
       try { localStorage.setItem("ght-stacks-folded", JSON.stringify([...foldedRefs])); } catch {}
-    });
-  }
+    } else if (group?.matches(".family.folds") && !event.target.closest("a")) { // The parent's title or number open it and fold nothing.
+      const parents = readUnfolded(); // Another tab may have unfolded others since.
+      for (const set of [parents, unfoldedParents]) details.open ? set.delete(group.dataset.parent) : set.add(group.dataset.parent);
+      try { localStorage.setItem("ght-parents-unfolded", JSON.stringify([...parents])); } catch {}
+    }
+  });
+
+  // A long section that starts folded comes without its rows (see render_list.py): data-rows has their address until they
+  // are there. Each is asked for once, and again when you say so after it failed.
+  const requested = new Set(); // The sections whose rows were asked for.
+  const load = async (lane) => {
+    if (!lane.dataset.rows || requested.has(lane)) return;
+    requested.add(lane);
+    const left = lane.querySelector(".left-out");
+    const [note, button] = [left.querySelector("p"), left.querySelector("button")];
+    const say = (text, label = "", act = null) => {
+      note.textContent = text;
+      button.textContent = label;
+      button.hidden = !label;
+      button.onclick = act;
+    };
+    say("Loading…");
+    try {
+      const { rows, isStale } = await server.read(lane.dataset.rows);
+      if (isStale) {
+        say("This changed since the page was loaded.", "Show new data", () => reload());
+        return offerNewData();
+      }
+      lane.querySelector("ul").innerHTML = rows; // Written by render.py or render_issues.py.
+      delete lane.dataset.rows;
+      left.remove();
+      nameTimes(lane);
+      updateTimes();
+      setFolds(lane);
+      addRunButtons(lane.querySelectorAll(".run"));
+      if (input.value) apply();
+    } catch (error) {
+      say(error.message, "Try again", () => {
+        requested.delete(lane);
+        load(lane);
+      });
+    }
+  };
 
   const apply = () => {
     const term = input.value.trim().toLowerCase();
@@ -86,7 +123,10 @@
     let anyVisible = false;
     for (const lane of lanes) {
       const laneMatches = !focusedLane || lane.dataset.lane === focusedLane;
-      let found = 0; // How many rows the text shows, once the section is.
+      const isLeftOut = "rows" in lane.dataset;
+      if (isLeftOut && term) load(lane);
+      // How many rows the text shows, once the section is. Until its rows are there, it says how many it has.
+      let found = isLeftOut ? Number(lane.querySelector(".pill").textContent) : 0;
       // Each item of a lane is a row or a group of rows. A stack is shown whole when any of its rows matches. A parent's
       // sub-issues show those that match, or all of them when the parent does.
       for (const group of lane.querySelectorAll(":scope > ul > li")) {
@@ -116,6 +156,11 @@
   };
   if (input.value || focusedLane) apply();
   else keepInAddress(); // A section that emptied since isn't focused once it fills again.
+  // A long section loads its rows once it is unfolded: by you, a tile, the filter or the address.
+  for (const lane of lanes) {
+    lane.addEventListener("toggle", () => lane.open && load(lane));
+    if (lane.open) load(lane);
+  }
 
   // Focusing a lane unfolds it, folds every other one (so they stay folded once you see them all again),
   // and scrolls to it.
@@ -239,13 +284,18 @@
   }
 
   // Line-3 toggles open the panel of failing checks or unanswered comments under their row.
-  for (const toggle of document.querySelectorAll(".toggle[aria-controls]")) {
-    toggle.addEventListener("click", () => {
-      const panel = document.getElementById(toggle.getAttribute("aria-controls"));
-      panel.hidden = !panel.hidden;
-      toggle.setAttribute("aria-expanded", String(!panel.hidden));
+  // A listener on the document also serves the rows that come later.
+  const onClick = (selector, act) => {
+    document.addEventListener("click", (event) => {
+      const button = event.target.closest(selector);
+      if (button && !button.disabled) act(button);
     });
-  }
+  };
+  onClick(".toggle[aria-controls]", (toggle) => {
+    const panel = document.getElementById(toggle.getAttribute("aria-controls"));
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute("aria-expanded", String(!panel.hidden));
+  });
 
   const toast = document.getElementById("toast");
   const { notify } = runs; // From run.js.
@@ -307,11 +357,11 @@
   });
   ticking.setUp({ ask, reload }); // From ticking.js.
   // The page only reloads by itself when nothing you are doing would be lost: a filter, a section you focused, a menu, a
-  // dialog, comments, checks or a log you opened, issues you ticked, something you asked for, or a message you are
-  // reading. An open tip doesn't count: it shows again after the reload.
+  // dialog, comments, checks or a log you opened, issues you ticked, something you asked for, a long section you unfolded
+  // that doesn't have its rows, or a message you are reading. An open tip doesn't count: it shows again after the reload.
   const isIdle = () =>
     !input.value && document.activeElement !== input && !focusedLane && !asked && toast.hidden && !ticking.holds() &&
-    !document.querySelector(":popover-open:not(#tip), dialog[open], .panel:not([hidden])");
+    !document.querySelector(":popover-open:not(#tip), dialog[open], .panel:not([hidden]), .lane[open] .left-out");
   // Newer data, or a failed fetch to report. The button offers it until you're done.
   const showNewData = () => {
     if (isIdle()) return location.reload();
@@ -359,35 +409,31 @@
     button.disabled = false;
   };
   const onRowButton = (selector, path, whenNotDone, confirmation) => {
-    for (const button of document.querySelectorAll(selector)) {
-      button.addEventListener("click", async () => {
-        const { url, ref } = button.closest(ROW).dataset;
-        if (confirmation && !confirm(confirmation(button, ref))) return;
-        button.disabled = true;
-        try {
-          await ask(path, { url, shown: button.dataset.shown }); // What the row says may not be so anymore.
-          reload();
-        } catch (error) {
-          whenNotDone(error, button);
-        }
-      });
-    }
+    onClick(selector, async (button) => {
+      const { url, ref } = button.closest(ROW).dataset;
+      if (confirmation && !confirm(confirmation(button, ref))) return;
+      button.disabled = true;
+      try {
+        await ask(path, { url, shown: button.dataset.shown }); // What the row says may not be so anymore.
+        reload();
+      } catch (error) {
+        whenNotDone(error, button);
+      }
+    });
   };
   onRowButton(".snooze", "/snooze", sayNotDone); // GitHub has no part in these two: nothing was read again.
   onRowButton(".wake", "/wake", sayNotDone);
   onRowButton(".ask-again", "/ask-again", showChange, (button, ref) => `Ask ${JSON.parse(button.dataset.shown).map((login) => `@${login}`).join(", ")} on GitHub to review ${ref} again?`);
 
-  for (const button of document.querySelectorAll(".rerun")) {
-    button.addEventListener("click", async () => {
-      button.disabled = true;
-      try {
-        const { problem } = await ask(`${button.closest(ROW).dataset.review}/rerun`);
-        reload(problem);
-      } catch (error) {
-        showChange(error, button);
-      }
-    });
-  }
+  onClick(".rerun", async (button) => {
+    button.disabled = true;
+    try {
+      const { problem } = await ask(`${button.closest(ROW).dataset.review}/rerun`);
+      reload(problem);
+    } catch (error) {
+      showChange(error, button);
+    }
+  });
 
   // Tips for first-time users, one at a time, each pointing at what it explains. A tip waits until that is
   // shown on the page (a stack, say), so later visits bring the ones not seen yet. "Hide tips" stops them all,
@@ -466,5 +512,5 @@
   showTip(seen.size === 0); // The first visit starts at the first tip.
 
   // Once it started, it shows running on its row when the message is gone.
-  runs.setUp({ buttons: document.querySelectorAll(".run"), ask, started: () => setTimeout(check, 6000) });
+  const addRunButtons = runs.setUp({ buttons: document.querySelectorAll(".run"), ask, started: () => setTimeout(check, 6000) });
 })();
