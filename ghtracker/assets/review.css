@@ -481,6 +481,21 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .settings form input { flex: 1; min-width: 220px; font-weight: 400; }
 .settings input[type="search"] { width: 100%; }
 .settings .refusal { margin: 0 0 14px; }
+.behind { margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--warning); border-radius: 8px; }
+.preferences { margin: 10px 0 28px; padding: 0; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.preferences li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.preferences li:first-child { border-top: 0; }
+.preferences label { font-weight: 600; }
+.preferences .none { grid-column: 1; font-size: 12.5px; overflow-wrap: anywhere; }
+.settings .preferences input[type="text"] { width: 110px; padding: 6px 8px; }
+.preferences input[type="checkbox"] { justify-self: end; margin: 0; accent-color: var(--focus); }
+.preferences select { max-width: 150px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--field); border-radius: 8px; padding: 6px 8px; }
+.preferences :is(input, select):disabled { color: var(--muted); background: var(--bg); }
+.settings .preferences [aria-invalid="true"] { border-color: var(--danger); }
+.preferences .said { grid-column: 1 / -1; margin: 6px 0 0; color: var(--success); font-size: 13px; }
+.preferences .said.refusal { color: var(--text); }
+.preferences .said:empty { margin: 0; }
+.settings > .none { overflow-wrap: anywhere; }
 .repositories { margin: 10px 0; padding: 0; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
 .repositories > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 14px; border-top: 1px solid var(--border); }
 .repositories > li:first-child { border-top: 0; }

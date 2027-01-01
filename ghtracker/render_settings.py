@@ -1,15 +1,17 @@
-"""Renders the settings page, where you choose the repositories you follow and say what their labels mean. settings.js
-reads the labels of one when you unfold them, and saves what you choose."""
+"""Renders the settings page, where you change a few settings of config.env, choose the repositories you follow and say
+what their labels mean. settings.js reads the labels of one when you unfold them, and saves what you choose."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from html import escape
 
+from .config import DEFAULTS, Preference
 from .followed import Choices
 from .github.repositories import Offered
 from .github.saved_labels import SavedLabels
 from .issues import Meaning
+from .preferences import Shown, shown_value
 from .render_list import plural
 
 
@@ -21,7 +23,7 @@ class _Row:
     says: str  # HTML: what is known of it.
 
 
-def render_settings_page(token: str, choices: Choices, offered: Offered | None, problem: str, read: list[SavedLabels]) -> str:
+def render_settings_page(token: str, preferences: Shown, choices: Choices, offered: Offered | None, problem: str, read: list[SavedLabels]) -> str:
     """`offered` is None when GitHub couldn't say which repositories there are, `problem` why, and `read` are the labels
     that were read of any."""
     errors = _error("The list of repositories couldn’t be read.", problem) if problem else ""
@@ -46,6 +48,7 @@ def render_settings_page(token: str, choices: Choices, offered: Offered | None, 
 <header id="header"><a class="back" href="/" title="Back to the list">← List</a>
   <div class="heading"><h1>Settings</h1></div></header>
 <main class="settings">{errors}
+<h2>Preferences</h2>{_preferences(preferences)}
 <h2>Followed repositories</h2>
 <p class="none">Issues and unreviewed pull requests of the repositories you follow are on your lists. You follow those you administer from the start: untick any you don’t want.</p>
 <p class="none">Unfold a repository’s <strong>Labels</strong> to say what each one means. That decides which section its issues go in.</p>
@@ -63,6 +66,52 @@ def render_settings_page(token: str, choices: Choices, offered: Offered | None, 
 </body>
 </html>
 """
+
+
+_WORKED_OUT = "worked out"
+
+# What each is called, and what it does.
+_ABOUT: dict[Preference, tuple[str, str]] = {
+    Preference.NOTIFICATIONS: ("Notifications on this Mac", "Tells you when a pull request or an issue newly needs you. gh-tracker then fetches by itself, even with no page open."),
+    Preference.DAILY_GOAL: ("Review goal per day", "Leave it empty to have your fair share worked out, or type 0 for no goal."),
+    Preference.WEEKLY_GOAL: ("Review goal per week", "Leave it empty to have your fair share worked out, or type 0 for no goal."),
+    Preference.REVIEWS_PER_PR: ("Reviews a pull request needs", "Used to work out the goals you leave empty."),
+    Preference.REVIEW_TARGET: ("Longest wait for a review, in working hours", "A review that has waited longer turns amber, then red after twice as long. A working day has 8."),
+    Preference.AGENT: ("Agent picked first in the Run menu", "You can still pick another one there."),
+    Preference.CACHE_TTL: ("Minutes between fetches", "How often GitHub is asked for what changed, while a page is open or notifications are on."),
+}
+
+
+def _preferences(shown: Shown) -> str:
+    notes = _error("config.env can’t be used as it is.", shown.problem) if shown.problem else ""
+    if shown.is_behind:
+        notes += '\n<p class="behind"><strong>config.env has changes that aren’t used yet.</strong> Restart gh-tracker to use them.</p>'
+    rows = "".join(_preference(preference, shown) for preference in Preference)
+    return f"""
+<p class="none">What you change here applies at once, and is saved in <code>{escape(str(shown.path))}</code>. The port, <code>GHT_WORKDIR</code>, the long-lived branches and the agents’ commands can only be changed in that file, and take a restart.</p>{notes}
+<ul class="preferences" data-stamp="{escape(shown.stamp)}">{rows}
+</ul>"""
+
+
+def _preference(preference: Preference, shown: Shown) -> str:
+    name, is_fixed = preference.value, preference in shown.fixed
+    title, about = _ABOUT[preference]
+    value, default = shown_value(preference, shown.config), shown_value(preference, DEFAULTS) or _WORKED_OUT
+    fixed = f" <strong>The environment variable <code>{name}</code> sets it, so it can’t be changed here.</strong>" if is_fixed else ""
+    attributes = f'id="{name}" aria-describedby="about-{name} said-{name}" autocomplete="off"{" disabled" if is_fixed else ""}'
+    match preference:
+        case Preference.NOTIFICATIONS:
+            field = f'<input type="checkbox" {attributes}{" checked" if value == "on" else ""}>'
+        case Preference.AGENT:
+            options = "".join(f'<option{" selected" if agent.name == value else ""}>{escape(agent.name)}</option>' for agent in shown.config.agents)
+            field = f"<select {attributes}>{options}</select>"
+        case _:
+            placeholder = f' placeholder="{_WORKED_OUT.capitalize()}"' if default == _WORKED_OUT else ""
+            field = f'<input type="text" inputmode="numeric" value="{escape(value)}"{placeholder} {attributes}>'
+    return f"""
+<li><label for="{name}">{title}</label>{field}
+<p class="none" id="about-{name}">{about} Default: {default}.{fixed}</p>
+<p class="said" id="said-{name}" role="status"></p></li>"""
 
 
 def _error(title: str, reason: str) -> str:

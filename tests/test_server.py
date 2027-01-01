@@ -28,6 +28,7 @@ from ghtracker.github.store import Snapshot, Store, _Fetch, _Failures
 from ghtracker.git.clones import resolve_workdir
 from ghtracker.git.command import GitError
 from ghtracker.launch import Subject, render_prompt
+from ghtracker.notifier import Notifier
 from ghtracker.review_app import Reviews
 from ghtracker.runs import prune_runs, recent_runs, record_run
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
@@ -220,7 +221,7 @@ class ServerTests(unittest.TestCase):
         self.fetched([_pr_node()])
         self.port = _free_port()
         config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template="/nonexistent/{owner}/{name}", agents=(), default_agent="claude",
-                        daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset(), notifications=True)
+                        daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset(), notifications=False)
         self.serve(Store(Gh(Path("unused")), self.database, config.cache_ttl_seconds), config)
 
     def serve(self, store: Store, config: Config | None = None) -> None:
@@ -229,7 +230,7 @@ class ServerTests(unittest.TestCase):
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
-        self.app = make_app(config, store, self.database, self.folder, self.folder / "prompts", token="secret", notifier=None)
+        self.app = make_app(config, self.folder / "config.env", store, self.database, self.folder, self.folder / "prompts", token="secret", notifier=Notifier(self.folder, ""))
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
         run(self.server)
 

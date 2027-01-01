@@ -24,7 +24,7 @@ from uuid import uuid4
 
 from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect, sync_playwright
 
-from ghtracker.config import Agent
+from ghtracker.config import Agent, Preference, load_config
 from ghtracker.drafts import NewIssue
 from ghtracker.github.command import FetchError
 from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES
@@ -43,6 +43,7 @@ from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
+from .test_preferences import PreferenceCase
 from .test_triage import STATUSES, TODAY, actions_check, asking, check_run, comment, comments, connection, issue_node, linked, part_of, repository, requested, review, rollup
 from .test_unpicked import open_pull
 from .test_writes import UNANSWERED, UNREAD
@@ -2853,6 +2854,130 @@ class SettingsTests(UiCase):
         field.fill("pub/tool")
         field.press("Enter")
         expect(page.locator(".refusal")).to_contain_text("GitHub can’t be reached")
+
+
+class PreferenceUiTests(UiCase, PreferenceCase):
+    """Changing a setting of config.env, on the settings page."""
+
+    def field(self, page: Page, preference: Preference) -> Locator:
+        return page.locator(f"#{preference.value}")
+
+    def said(self, page: Page, preference: Preference) -> Locator:
+        return page.locator(f"#said-{preference.value}")
+
+    def test_each_is_found_by_its_label_and_saved(self) -> None:
+        self.refresh()
+        page = self.open("/settings")
+        page.get_by_role("checkbox", name="Notifications on this Mac").uncheck()
+        for name, typed in (("Review goal per day", "3"), ("Review goal per week", "12"), ("Reviews a pull request needs", "1"), ("Longest wait for a review, in working hours", "4"), ("Minutes between fetches", "020")):
+            field = page.get_by_role("textbox", name=name, exact=True)
+            field.fill(typed)
+            field.press("Tab")
+        page.get_by_role("combobox", name="Agent picked first in the Run menu").select_option("codex")
+        expect(page.locator(".preferences .said")).to_have_text(["Saved"] * 7)
+        expect(self.field(page, Preference.CACHE_TTL)).to_have_value("20")
+        self.assertEqual(self.env.read_text(), f"GHT_PORT={self.port}\nGHT_NOTIFICATIONS=off\nGHT_DAILY_REVIEW_GOAL=3\nGHT_WEEKLY_REVIEW_GOAL=12\n"
+                         "GHT_REVIEWS_PER_PR=1\nGHT_REVIEW_TARGET_HOURS=4\nGHT_CACHE_TTL=1200\nGHT_AGENT=codex\n")
+        self.assertEqual(load_config(self.env), self.app.config)
+        page.reload()
+        expect(self.field(page, Preference.NOTIFICATIONS)).not_to_be_checked()
+        expect(self.field(page, Preference.DAILY_GOAL)).to_have_value("3")
+        expect(self.field(page, Preference.AGENT)).to_have_value("codex")
+
+    def test_a_goal_is_worked_out_again_once_emptied(self) -> None:
+        self.start_from("GHT_DAILY_REVIEW_GOAL=3\n")
+        page = self.open("/settings")
+        field = self.field(page, Preference.DAILY_GOAL)
+        field.fill("")
+        field.press("Enter")
+        expect(self.said(page, Preference.DAILY_GOAL)).to_have_text("Saved")
+        expect(field).to_have_attribute("placeholder", "Worked out")
+        self.assertIsNone(self.app.config.daily_review_goal)
+
+    def test_a_wrong_value_is_refused_beside_its_field_until_corrected(self) -> None:
+        before = self.env.read_bytes()
+        page = self.open("/settings")
+        field, said = self.field(page, Preference.CACHE_TTL), self.said(page, Preference.CACHE_TTL)
+        field.fill("0")
+        field.press("Enter")
+        expect(said).to_have_text("Write a whole number from 1 to 9999.")
+        expect(page.locator(".refusal:visible")).to_have_count(1)
+        expect(field).to_have_value("0")
+        expect(field).to_have_attribute("aria-invalid", "true")
+        field.fill("15")  # As it was: there is nothing to save.
+        field.press("Enter")
+        expect(said).to_have_text("")
+        expect(field).to_have_attribute("aria-invalid", "false")
+        self.assertEqual(self.env.read_bytes(), before)
+
+    def test_two_tabs(self) -> None:
+        one, other = self.open("/settings"), self.open("/settings")
+        self.field(one, Preference.NOTIFICATIONS).uncheck()
+        expect(self.said(one, Preference.NOTIFICATIONS)).to_have_text("Saved")
+        self.field(other, Preference.AGENT).select_option("codex")
+        expect(self.said(other, Preference.AGENT)).to_contain_text("config.env changed since this page was loaded, so nothing was saved.")
+        expect(self.field(other, Preference.AGENT)).to_have_value("claude")
+        other.reload()
+        expect(self.field(other, Preference.NOTIFICATIONS)).not_to_be_checked()
+        self.field(other, Preference.AGENT).select_option("codex")
+        expect(self.said(other, Preference.AGENT)).to_have_text("Saved")
+        self.assertEqual(self.env.read_text(), f"GHT_PORT={self.port}\nGHT_NOTIFICATIONS=off\nGHT_AGENT=codex\n")
+
+    def test_after_a_restart_and_without_gh_tracker(self) -> None:
+        page = self.open("/settings")
+        self.stop()
+        box = self.field(page, Preference.NOTIFICATIONS)
+        box.click()
+        expect(self.said(page, Preference.NOTIFICATIONS)).to_have_text(SILENT)
+        expect(box).to_be_checked()
+        self.restart()
+        box.click()
+        expect(self.said(page, Preference.NOTIFICATIONS)).to_have_text("Saved")
+        self.assertFalse(self.app.config.notifications)
+
+    def test_the_agent_comes_first_though_another_was_picked_in_the_menu(self) -> None:
+        self.add_pull(1, self.origin.commit_aside({"a.txt": "a\n"}))
+        self.refresh()
+        page = self.open("/?view=reviews")
+        page.evaluate("localStorage.setItem('ght-agent', 'copilot')")
+        page.reload()
+        expect(page.locator("#agent")).to_have_value("copilot")
+        page.goto("/settings")
+        self.field(page, Preference.AGENT).select_option("codex")
+        expect(self.said(page, Preference.AGENT)).to_have_text("Saved")
+        page.goto("/?view=reviews")
+        expect(page.locator("#agent")).to_have_value("codex")
+
+    def test_one_that_an_environment_variable_sets_cannot_be_changed(self) -> None:
+        os.environ["GHT_NOTIFICATIONS"] = "off"
+        self.restart_from_file()
+        page = self.open("/settings")
+        box = page.get_by_role("checkbox", name="Notifications on this Mac")
+        expect(box).to_be_disabled()
+        expect(box).not_to_be_checked()
+        expect(box).to_have_accessible_description(re.compile("The environment variable GHT_NOTIFICATIONS sets it"))
+
+    def test_it_fits_and_can_be_read(self) -> None:
+        self.add_issue(11)
+        self.refresh()
+        os.environ["GHT_REVIEWS_PER_PR"] = "4"
+        self.start_from(f"GHT_AGENT_{'LONG_' * 12}NAME=x\n")
+        self.env.write_text(self.env.read_text() + "GHT_AGENT_NEW=new\n")
+        page = self.open("/settings")
+        expect(page.locator(".behind")).to_be_visible()
+        self.field(page, Preference.DAILY_GOAL).fill("3")
+        self.field(page, Preference.DAILY_GOAL).press("Enter")
+        expect(self.said(page, Preference.DAILY_GOAL)).to_have_text("Saved")
+        self.field(page, Preference.CACHE_TTL).fill("soon")
+        self.field(page, Preference.CACHE_TTL).press("Enter")
+        expect(self.said(page, Preference.CACHE_TTL)).to_contain_text("Write a whole number")
+        for scheme in ("light", "dark"):
+            page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+            for width in (1440, 1024, 768, 390):
+                with self.subTest(scheme=scheme, width=width):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                    self.assertEqual(page.evaluate(TOO_FAINT), [])
 
 
 class LabelMeaningTests(UiCase):

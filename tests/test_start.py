@@ -3,7 +3,9 @@ fake gh and git commands. They only write down that they were started, and take 
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -161,6 +163,28 @@ class SettingTests(StartCase):
         for name, value in (("GHT_PORT", ""), ("GHT_PORT", "70000"), ("GHT_CACHE_TTL", "15m"), ("GHT_CACHE_TTL", "59"), ("GHT_CACHE_TTL", "0"), ("GHT_REVIEWS_PER_PR", "two"),
                             ("GHT_DAILY_REVIEW_GOAL", "-1"), ("GHT_REVIEW_TARGET_HOURS", "8h"), ("GHT_NOTIFICATIONS", "maybe"), ("GHT_AGENT", "nope")):
             self.assertIn(f"{name}={value}", self.refusal(**{name: value}))
+
+
+class PreferenceTests(StartCase):
+    def test_one_changed_on_the_page_is_in_your_config_env_and_used_after_a_restart(self) -> None:
+        self.commands_take(0)  # GitHub's list of repositories isn't read, and the page comes all the same.
+        process = self.serving()
+        page = self.asked("GET", "/settings")
+        token, stamp = (found[1] for name in ('name="ght-token" content', "data-stamp") if (found := re.search(f'{name}="([^"]+)"', page)))
+        self.asked("POST", "/settings/preference", {"X-GHT-Token": token}, json.dumps({"name": "GHT_REVIEWS_PER_PR", "value": "4", "stamp": stamp}))
+        self.assertEqual((self.tmp / "home" / ".config" / "ghtracker" / "config.env").read_text(), "GHT_REVIEWS_PER_PR=4\n")
+        process.kill()
+        process.wait()
+        self.serving()
+        self.assertRegex(self.asked("GET", "/settings"), r'value="4" id="GHT_REVIEWS_PER_PR"')
+
+    def asked(self, method: str, path: str, headers: dict[str, str] | None = None, body: str | None = None) -> str:
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=30)) as connection:
+            connection.request(method, path, body, headers or {})
+            response = connection.getresponse()
+            answer = response.read().decode()
+        self.assertEqual(response.status, 200, answer)
+        return answer
 
 
 class DatabaseTests(StartCase):
