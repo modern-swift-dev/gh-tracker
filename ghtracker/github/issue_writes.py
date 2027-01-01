@@ -12,7 +12,8 @@ from http import HTTPStatus
 from urllib.parse import quote
 
 from ..drafts import Edit, Edited, Field, Wording, same_text
-from ..issues import TriageLabel
+from ..issues import IssueKey, TriageLabel
+from ..model import StatusKey
 from .command import UNREADABLE, FetchError, Gh, unreadable
 from .issue import IssueDetails, IsPullRequest, read_issue, read_labels
 from .issues import IssueRead, putting, read_one
@@ -32,6 +33,17 @@ class NoSuchLabel(Exception):
 
     def __init__(self, *names: str) -> None:
         super().__init__(f"This repository has no {' and '.join(names)} label{'s' if len(names) > 1 else ''}.")
+
+
+class NoSuchStatus(Exception):
+    """The repository doesn't have it: nothing was done."""
+
+    def __init__(self) -> None:
+        super().__init__("This repository doesn’t have that status anymore.")
+
+
+class NotADuplicate(Exception):
+    """What you named can't be the issue it duplicates: nothing was done."""
 
 
 class CantEdit(Exception):
@@ -143,6 +155,21 @@ class IssueWrites:
     def reopen(self, repo: str, number: int) -> None:
         self._set_state(repo, number, None)
 
+    def set_status(self, repo: str, number: int, status_id: str, original: IssueKey | None) -> None:
+        """Gives it that status of its repository, which closes or reopens it when the status calls for it. `original` is
+        the issue it duplicates, for the status that says it does. Raises NoSuchStatus and NotADuplicate."""
+        found = self._details(repo, number)
+        status = next((one for one in found.statuses if one.id == status_id), None)
+        if status is None:
+            raise NoSuchStatus
+        original_id = self._original_id(original, found.id) if status.key is StatusKey.DUPLICATE else None
+        with self._writing(repo, number) as (github, issue):
+            try:
+                github.mutate("SetStatus", issue=issue.id, status=status.id, **({"duplicate": original_id} if original_id else {}))
+            except Unanswered:
+                look_for(self._gh, lambda: self._found_with_status(repo, number, status.id, original_id))
+            self._acted.add(issue.id)
+
     def set_triage_label(self, repo: str, number: int, label: TriageLabel) -> None:
         """Puts it in the place of every other triage label, and leaves the other labels. Creates none: raises
         NoSuchLabel. Raises LabelsUnchanged when it was added and others stayed."""
@@ -188,6 +215,23 @@ class IssueWrites:
                 if is_assigned != assigned:
                     raise NotAssigned(f"GitHub didn’t {'assign' if assigned else 'unassign'} you. You may not be allowed to in this repository.")
             self._acted.add(issue.id)
+
+    def _original_id(self, original: IssueKey | None, duplicate_id: str) -> str:
+        """Of the issue that the one with `duplicate_id` duplicates. Raises NotADuplicate."""
+        if original is None:
+            raise NotADuplicate("Say which issue this one duplicates.")
+        name = f"{original.repo}#{original.number}"
+        try:
+            found = read_issue(self._gh, original.repo, original.number)
+        except FetchError as error:
+            if error.status == HTTPStatus.NOT_FOUND:
+                raise NotADuplicate(f"{name} isn’t an issue on GitHub, or you can’t see it.") from error
+            raise NotADuplicate(f"{name} can’t be read: {error}") from error
+        if isinstance(found, IsPullRequest):
+            raise NotADuplicate(f"{found.repo}#{found.number} is a pull request, not an issue.")
+        if found.id == duplicate_id:
+            raise NotADuplicate("An issue can’t be a duplicate of itself.")
+        return found.id
 
     def _latest(self, repo: str) -> tuple[_Opened, ...]:
         """Your last 20 issues there, newest first. Raises FetchError."""
@@ -260,6 +304,13 @@ class IssueWrites:
         """The issue, when that person is assigned to it or, unless `assigned`, isn't. Raises FetchError."""
         issue = self._details(repo, number)
         return issue if (login in issue.assignees) == assigned else None
+
+    def _found_with_status(self, repo: str, number: int, status_id: str, original_id: str | None) -> IssueDetails | None:
+        """The issue, when it has that status and, with `original_id`, is a duplicate of that one. Raises FetchError."""
+        issue = self._details(repo, number)
+        if issue.status is None or issue.status.id != status_id:
+            return None
+        return issue if original_id is None or issue.duplicate_of and issue.duplicate_of.id == original_id else None
 
     def _set_state(self, repo: str, number: int, reason: CloseReason | None) -> None:
         """Closes it for that reason, or reopens it without one."""

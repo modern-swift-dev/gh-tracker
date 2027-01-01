@@ -39,7 +39,7 @@ from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
-from .test_triage import actions_check, asking, check_run, comments, connection, linked, part_of, repository, review, rollup
+from .test_triage import STATUSES, actions_check, asking, check_run, comments, connection, linked, part_of, repository, review, rollup
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -1627,7 +1627,7 @@ class AnswerTests(UiCase):
         page = self.issue()
         listing = self.open("/?view=issues")
         self.button(page, "Close as not planned").click()
-        expect(page.locator("#header .state")).to_have_text("Closed")
+        expect(page.locator("#header .state")).to_have_text("Not planned")
         self.assertEqual(self.github.sent[0]["state_reason"], "not_planned")
         self.come_back(listing)
         expect(listing.locator(".issue")).to_have_count(0)
@@ -1658,7 +1658,7 @@ class AnswerTests(UiCase):
         expect(page.locator("#answer textarea")).to_have_value("")
         self.github.refused_state = None
         self.button(page, "Close as completed").click()
-        expect(page.locator("#header .state")).to_have_text("Closed")
+        expect(page.locator("#header .state")).to_have_text("Done")
         self.assertEqual([sent.get("body", sent.get("state")) for sent in self.github.sent], ["Done", "closed"])
 
     def test_after_a_restart(self) -> None:
@@ -1684,6 +1684,152 @@ class AnswerTests(UiCase):
         self.button(other, "Comment").click()
         expect(other.locator("#answer .refusal")).to_have_text(OTHER_TAB)
         self.assertEqual(self.github.sent, [])
+
+
+def status(name: str) -> dict[str, Any]:
+    """One that every repository of the fake GitHub has."""
+    return next(found for found in STATUSES if found["name"] == name)
+
+
+class StatusTests(UiCase):
+    """The menu of an issue's status, on its page."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(7, "ready-for-human", title="Fix it", status=status("Todo"))
+        self.add_issue_page(7, title="Fix it", status=status("Todo"), viewerCanSetStatus=True, viewerCanUpdate=True)
+        self.add_issue_page(12, title="The first")
+        self.refresh()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def issue(self) -> Page:
+        page = self.open("about:blank")
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.goto("/issue/acme/app/7")
+        return page
+
+    def badge(self, page: Page) -> Locator:
+        return page.locator("#header .status-button")
+
+    def option(self, page: Page, name: str) -> Locator:
+        return page.locator("#status-menu").get_by_role("button", name=name, exact=True)
+
+    def pick(self, page: Page, name: str) -> None:
+        self.badge(page).click()
+        self.option(page, name).click()
+
+    def statuses_sent(self) -> list[str]:
+        return [sent["status"] for sent in self.github.sent if sent.get("operation") == "SetStatus"]
+
+    def test_picking_one_with_the_mouse_applies_it_at_once(self) -> None:
+        page = self.issue()
+        expect(self.badge(page)).to_have_text("Todo")
+        expect(page.locator("#status-menu")).to_be_hidden()
+        self.badge(page).click()
+        groups = page.locator("#status-menu").get_by_role("group")
+        expect(groups.first).to_have_accessible_name("Open")
+        expect(groups.nth(1)).to_have_accessible_name("Closed")
+        expect(self.option(page, "Todo")).to_have_attribute("aria-current", "true")
+        menu, badge = page.locator("#status-menu").bounding_box(), self.badge(page).bounding_box()
+        assert menu is not None and badge is not None
+        self.assertGreater(menu["y"], badge["y"] + badge["height"])
+        self.option(page, "In progress").click()
+        expect(self.badge(page)).to_have_text("In progress")
+        expect(page.locator("#status-menu")).to_be_hidden()
+        self.assertEqual(self.statuses_sent(), ["IS_In_progress"])
+        self.pick(page, "In progress")  # The current one.
+        expect(page.locator("#status-menu")).to_be_hidden()
+        self.assertEqual(self.statuses_sent(), ["IS_In_progress"])
+
+    def test_with_the_keyboard(self) -> None:
+        page = self.issue()
+        self.badge(page).focus()
+        page.keyboard.press("Enter")
+        expect(self.option(page, "Todo")).to_be_focused()
+        page.keyboard.press("ArrowUp")
+        expect(self.option(page, "Backlog")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator("#status-menu")).to_be_hidden()
+        expect(self.badge(page)).to_be_focused()
+        page.keyboard.press("Space")
+        expect(self.option(page, "Todo")).to_be_focused()
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+        expect(self.badge(page)).to_have_text("In progress")
+        expect(self.badge(page)).to_be_focused()
+        self.assertEqual(self.statuses_sent(), ["IS_In_progress"])
+
+    def test_an_edit_and_a_comment_being_written_stay(self) -> None:
+        page = self.issue()
+        page.get_by_role("button", name="Edit the title and description").click()
+        form = page.locator('.edit-form[data-of="issue"]')
+        form.locator("input").fill("Fix the crash")
+        form.locator("textarea").fill("It crashes")
+        page.locator("#answer textarea").fill("Half a thought")
+        self.pick(page, "Done")
+        expect(self.badge(page)).to_have_text("Done")
+        expect(page.locator("#answer").get_by_role("button", name="Reopen")).to_be_enabled()
+        expect(form.locator("input")).to_have_value("Fix the crash")
+        expect(form.locator("textarea")).to_have_value("It crashes")
+        expect(page.locator("#answer textarea")).to_have_value("Half a thought")
+        self.assertEqual([sent["operation"] for sent in self.github.sent], ["SetStatus"])
+        self.pick(page, "In review")
+        expect(page.locator("#answer").get_by_role("button", name="Close as completed")).to_be_enabled()
+        expect(page.locator("#answer textarea")).to_have_value("Half a thought")
+
+    def test_while_it_is_sent_nothing_can_be_pressed_again(self) -> None:
+        page = self.issue()
+        held: list[Route] = []
+        page.route(re.compile(r"/status$"), held.append)
+        self.pick(page, "In review")
+        expect(self.badge(page)).to_have_text("Changing…")
+        expect(self.badge(page)).to_be_disabled()
+        for name in ("Close as completed", "Comment"):
+            expect(page.locator("#answer").get_by_role("button", name=name)).to_be_disabled()
+        expect(page.get_by_role("button", name="Assign to me")).to_be_disabled()
+        held[0].continue_()
+        expect(self.badge(page)).to_have_text("In review")
+        expect(self.badge(page)).to_be_enabled()
+
+    def test_a_duplicate_asks_for_the_other_issue(self) -> None:
+        page = self.issue()
+        self.pick(page, "Duplicate")
+        field = page.get_by_role("textbox", name="The issue it duplicates")
+        expect(field).to_be_focused()
+        expect(self.option(page, "Duplicate")).to_have_attribute("aria-expanded", "true")
+        self.assertEqual(self.statuses_sent(), [])
+        page.get_by_role("button", name="Apply").click()  # It asks for one first.
+        expect(field).to_be_visible()
+        page.keyboard.press("Escape")
+        self.badge(page).click()
+        expect(field).to_be_hidden()
+        self.option(page, "Duplicate").click()
+        field.fill("https://github.com/acme/app/issues/12")
+        page.get_by_role("button", name="Apply").click()
+        expect(self.badge(page)).to_have_text("Duplicate")
+        expect(page.locator("#header .duplicate-of")).to_have_text("of #12")
+        expect(page.locator("#header .duplicate-of a")).to_have_attribute("href", "/issue/acme/app/12")
+        self.assertEqual(self.github.sent[-1]["duplicate"], "I_acme/app_12")
+
+    def test_a_refusal_shows_under_the_header(self) -> None:
+        page = self.issue()
+        self.pick(page, "Duplicate")
+        page.get_by_role("textbox", name="The issue it duplicates").fill("99")
+        page.keyboard.press("Enter")
+        refusal = page.locator('#header .refusal')
+        expect(refusal).to_have_text("acme/app#99 isn’t an issue on GitHub, or you can’t see it.")
+        expect(self.badge(page)).to_have_text("Todo")
+        expect(self.badge(page)).to_be_enabled()
+        self.github.refusal = "Resource not accessible"
+        self.pick(page, "Done")
+        expect(refusal).to_have_text("GitHub refused it: Resource not accessible")
+
+    def test_without_the_right_it_opens_nothing(self) -> None:
+        self.github.issue_pages[("acme/app", 7)]["viewerCanSetStatus"] = False
+        page = self.issue()
+        expect(page.locator("#header .state")).to_have_text("Todo")
+        expect(self.badge(page)).to_have_count(0)
 
 
 class EditTests(UiCase):
@@ -4309,6 +4455,23 @@ class ContrastTests(ReviewUiCase):
         self.refresh()
         for address in ("/issue/acme/app/11", "/new-issue?repo=acme%2Fapp"):
             self.assert_readable(self.open(address))
+
+    def test_the_menu_of_an_issue_s_status(self) -> None:
+        for number, name in enumerate(("Draft", "Todo", "In progress", "Duplicate"), 11):
+            self.add_issue(number, "ready-for-human", title=name, status=status(name))
+            self.add_issue_page(number, title=name, status=status(name), viewerCanSetStatus=True, duplicateOf={
+                "id": "I_1", "number": 1, "title": "The first", "url": "https://github.com/acme/app/issues/1", "repository": {"nameWithOwner": "acme/app"},
+            } if name == "Duplicate" else None, state="CLOSED" if name == "Duplicate" else "OPEN", blockedBy=connection(linked(2)), issueDependenciesSummary={"blockedBy": 1})
+        self.refresh()
+        self.assert_readable(self.open("/?view=issues"))
+        for number in range(11, 15):
+            page = self.open(f"/issue/acme/app/{number}")
+            page.locator(".status-button").click()
+            expect(page.locator("#status-menu")).to_be_visible()
+            if number == 11:
+                page.get_by_role("button", name="Duplicate", exact=True).click()
+                page.get_by_role("textbox", name="The issue it duplicates").blur()
+            self.assert_readable(page)
 
     def test_a_review(self) -> None:
         page = self.review()

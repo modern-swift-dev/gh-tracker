@@ -33,7 +33,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
 
 from .test_server import _answer, _free_port, _pr_node, _search_data, shown_by
-from .test_triage import ME, asking, commit, issue_node, issue_page_node, repository, review, reviews_by, user
+from .test_triage import ME, STATUSES, asking, commit, issue_node, issue_page_node, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
 SAML = "Resource protected by organization SAML enforcement."
@@ -177,6 +177,7 @@ class GitHub(Gh):
         self.reopened: set[str] = set()  # The ids of those reopened.
         self.issue_comments: dict[str, list[dict[str, Any]]] = {}  # Those of each issue, by its id, as queries/sent.graphql reads them.
         self.refused_state: str | None = None  # Why it refuses to close or reopen an issue, if it does.
+        self.statuses: list[dict[str, Any]] = deepcopy(list(STATUSES))  # Those of every repository.
         self.repository_labels: dict[str, list[str]] = {}  # Those of one, when it hasn't every triage label.
         self.kept_labels: dict[str, str] = {}  # Why it refuses to remove one from an issue, by name.
         self.label_looks: dict[str, tuple[str, str | None]] = {}  # The colour and description of a label, when not the usual ones.
@@ -307,7 +308,11 @@ class GitHub(Gh):
             return {}
         unsaid = {"body": "", "viewerCanUpdate": False, "viewerDidAuthor": False}
         said = [comment and {"databaseId": at} | unsaid | comment for at, comment in enumerate(found["comments"]["nodes"], 1)]
-        return {"comments": found["comments"] | {"nodes": said}}
+        return {
+            "id": f"I_{found['repository']['nameWithOwner']}_{found['number']}",
+            "repository": found["repository"] | {"planningStatuses": {"nodes": self.statuses}},
+            "comments": found["comments"] | {"nodes": said},
+        }
 
     def _labels(self, repo: str, start: int) -> bytes:
         """A page of 100, by name."""
@@ -410,24 +415,57 @@ class GitHub(Gh):
         raise FetchError("gh: Not Found (HTTP 404)", json.dumps({"message": "Not Found"}).encode())
 
     def _change_issue(self, repo: str, number: int, state: str, reason: str) -> bytes:
+        """As GitHub's REST API closes or reopens one, which moves its status."""
         if self.refused_state:
             raise FetchError("gh: Forbidden (HTTP 403)", json.dumps({"message": self.refused_state}).encode())
-        node = self.find_issue(repo, number)
-        assert node is not None
         self.sent.append({"path": f"repos/{repo}/issues/{number}", "state": state, "state_reason": reason})
-        if state == "closed":
+        self._set_state(repo, number, state, reason.upper())
+        if any(node.get("status") for node in self._copies(repo, number)):
+            name = {"completed": "Done", "not_planned": "Not planned", "reopened": "Backlog"}[reason]
+            self._give_status(repo, number, next(status for status in self.statuses if status["name"] == name))
+        self._touch(repo, number)
+        return b"{}"
+
+    def _set_status(self, issue_id: str, status_id: str, duplicate_id: str | None) -> None:
+        """As GitHub's GraphQL API does, which closes or reopens the issue when the status calls for it."""
+        repo, _, number = issue_id.removeprefix("I_").rpartition("_")
+        status = next(status for status in self.statuses if status["id"] == status_id)
+        key, is_open = status["category"]["key"], status["category"]["state"] == "OPEN"
+        assert (key == "duplicate") == (duplicate_id is not None), status
+        node = self.find_issue(repo, int(number))
+        was_open = node is not None and node["id"] not in self.closed
+        if page := self.issue_pages.get((repo, int(number))):
+            was_open = page["state"] == "OPEN"
+        if not is_open:
+            reason = {"completed": "COMPLETED", "not_planned": "NOT_PLANNED", "duplicate": "DUPLICATE"}[key]
+            self._set_state(repo, int(number), "closed", reason)
+        elif not was_open:
+            self._set_state(repo, int(number), "open", "REOPENED")
+        self._give_status(repo, int(number), status)
+        if duplicate_id and page:
+            of, _, other = duplicate_id.removeprefix("I_").rpartition("_")
+            found = self.issue_pages[(of, int(other))]
+            page["duplicateOf"] = {"id": duplicate_id, "number": int(other), "title": found["title"], "url": found["url"], "repository": {"nameWithOwner": of}}
+        self._touch(repo, int(number))
+
+    def _give_status(self, repo: str, number: int, status: dict[str, Any]) -> None:
+        for node in self._copies(repo, number):
+            node["status"] = status
+
+    def _set_state(self, repo: str, number: int, state: str, reason: str) -> None:
+        """A closed one leaves its list, and comes back once it is open."""
+        node = self.find_issue(repo, number)
+        if node and state == "closed":
             where = self.closed[node["id"]][0] if node["id"] in self.closed else next(nodes for nodes in (*self.issues.values(), self.involving) if node in nodes)
             if node in where:
                 where.remove(node)
-            self.closed[node["id"]] = (where, node, reason.upper())
-        else:
+            self.closed[node["id"]] = (where, node, reason)
+        elif node:
             if closed := self.closed.pop(node["id"], None):
                 closed[0].append(node)
             self.reopened.add(node["id"])
         if page := self.issue_pages.get((repo, number)):
-            page["state"] = state.upper()
-        self._touch(repo, number)
-        return b"{}"
+            page |= {"state": state.upper(), "stateReason": reason, "duplicateOf": None}
 
     def _copies(self, repo: str, number: int) -> list[dict[str, Any]]:
         """The issue as the list reads it and as its page does, those there are."""
@@ -762,6 +800,10 @@ class GitHub(Gh):
             raise _refused(self.refusal)
         if operation == "DeleteBranch":
             self.sent.append({"operation": operation} | variables)
+            return _answer({})
+        if operation == "SetStatus":
+            self.sent.append({"operation": operation} | variables)
+            self._set_status(variables["issue"], variables["status"], variables.get("duplicate"))
             return _answer({})
         if operation in ("Resolve", "Unresolve"):
             self.sent.append({"operation": operation} | variables)

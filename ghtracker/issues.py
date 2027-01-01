@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
-from .model import Actor, Comment, Label, PullRequestState, parse_actor, parse_comments, parse_labels
+from .model import Actor, Comment, Label, PullRequestState, StatusKey, parse_actor, parse_comments, parse_labels
 from .triage import Badge, FollowWindow, PendingComment, Tone, issue_path, mentions, pending_comment, review_path
 
 
@@ -70,6 +71,62 @@ _SECTION_TEXT: dict[IssueSection, tuple[str, str]] = {
     IssueSection.WAITING: ("Waiting on others", "A pull request, sub-issues or somebody else has them, they need information, or won’t be done."),
     IssueSection.SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
 }
+
+
+# An owner and a name, as GitHub allows them.
+_REPOSITORY = r"[A-Za-z0-9][\w-]*/(?!\.\.?(?:[/#]|$))[\w.-]+"
+_NUMBER = r"(?P<number>[1-9]\d{0,9})"
+# How you can name an issue: by its number, as GitHub writes one of another repository, or by its address, which can turn
+# out to be a pull request's.
+_TYPED = tuple(re.compile(pattern, re.ASCII) for pattern in (
+    rf"#?{_NUMBER}",
+    rf"(?P<repo>{_REPOSITORY})#{_NUMBER}",
+    rf"https://github\.com/(?P<repo>{_REPOSITORY})/(?:issues|pull)/{_NUMBER}(?:[/?#]\S*)?",
+))
+
+
+@dataclass(frozen=True)
+class IssueKey:
+    repo: str  # `owner/name`
+    number: int
+
+    @property
+    def url(self) -> str:
+        return f"https://github.com/{self.repo}/issues/{self.number}"
+
+    @classmethod
+    def typed(cls, text: str, here: str) -> IssueKey | None:
+        """The one that `text` names, on an issue of the repository `here`; None when it names none."""
+        match = next(filter(None, (pattern.fullmatch(text.strip()) for pattern in _TYPED)), None)
+        return cls(match.groupdict().get("repo", here), int(match["number"])) if match else None
+
+
+@dataclass(frozen=True)
+class IssueStatus:
+    """A status that GitHub gives issues. Their names can change, so nothing that matters depends on one."""
+
+    id: str
+    name: str
+    is_open: bool  # Whether an issue that has it is open.
+    key: StatusKey
+
+
+def parse_status(node: dict[str, Any] | None) -> IssueStatus | None:
+    """None without one, as on an issue older than statuses."""
+    if not node or not node.get("category"):
+        return None
+    return IssueStatus(node["id"], node["name"], node["category"]["state"] == "OPEN", StatusKey(node["category"]["key"]))
+
+
+# What the list's rows say of a status. Those of other categories say whether it is open.
+_STATUS_TONES: dict[StatusKey, Tone] = {
+    StatusKey.BACKLOG: Tone.NEUTRAL,
+    StatusKey.PLANNED: Tone.INFO,
+    StatusKey.STARTED: Tone.SUCCESS,
+    StatusKey.NOT_PLANNED: Tone.NEUTRAL,
+    StatusKey.DUPLICATE: Tone.NEUTRAL,
+}
+_UNSAID_STATUS = "Backlog"  # Nearly every issue has it, so a row doesn't say it.
 
 
 @dataclass(frozen=True)
@@ -139,6 +196,12 @@ class Issue:
     closing_pulls: tuple[ClosingPull, ...]  # The first 5.
     comments: tuple[Comment, ...]  # The last few, oldest first.
     you_commented: bool  # What GitHub's search says, of those elsewhere that mention you: your comment may be older than the ones read.
+    status: IssueStatus | None
+
+    @property
+    def shown_status(self) -> IssueStatus | None:
+        """The one its row says."""
+        return self.status if self.status and self.status.name != _UNSAID_STATUS else None
 
     @property
     def author_login(self) -> str:
@@ -203,6 +266,7 @@ def parse_issue(node: dict[str, Any]) -> Issue:
         closing_pulls=tuple(parse_closing_pull(pull) for pull in node["closedByPullRequestsReferences"]["nodes"] if pull),
         comments=parse_comments(node["comments"]),
         you_commented=node.get("youCommented", False),  # A fetch adds it: it isn't GitHub's.
+        status=parse_status(node.get("status")),  # Not in what was saved before they were read.
     )
 
 
@@ -265,10 +329,9 @@ def group_sub_issues(issues: Iterable[TriagedIssue]) -> list[TriagedIssue | SubI
 def _triage(issue: Issue, viewer: str, in_your_repository: bool) -> TriagedIssue:
     closing = tuple(pull for pull in issue.closing_pulls if pull.state is PullRequestState.OPEN)
     blockers = tuple(blocker.issue for blocker in issue.blockers if blocker.is_open)
-    badges = [_sub_issues_badge(issue.sub_issues)] if issue.sub_issues.total else []
-    badges += [_closing_badge(issue, pull) for pull in closing]
-    if issue.open_blockers:
-        badges.append(_blocked_badge(issue, blockers))
+    badges = [_status_badge(issue.shown_status)] if issue.shown_status else []
+    badges += [_sub_issues_badge(issue.sub_issues)] if issue.sub_issues.total else []
+    badges += work_badges(issue.repo, issue.url, closing, blockers, issue.open_blockers)
     waiting = _pending_comments(issue, viewer, in_your_repository)
     if closing or issue.assignees and viewer not in issue.assignees:
         without_comments = IssueSection.WAITING
@@ -315,9 +378,23 @@ def _section(issue: Issue, viewer: str, in_your_repository: bool) -> IssueSectio
             return IssueSection.BLOCKED if issue.open_blockers else IssueSection.READY_FOR_AGENTS
 
 
-def _name(issue: Issue, repo: str, number: int) -> str:
-    """How GitHub writes, on that issue, one in `repo`."""
-    return f"{'' if repo == issue.repo else repo}#{number}"
+def work_badges(repo: str, url: str, pulls: Iterable[ClosingPull], blockers: tuple[LinkedIssue, ...], open_blockers: int) -> list[Badge]:
+    """Where the work on the issue of `repo` at `url` is: the open pull requests among `pulls`, which will close it, and
+    what blocks it. `blockers` are the open ones that were read, and `open_blockers` counts them all."""
+    badges = [_closing_badge(repo, pull) for pull in pulls if pull.state is PullRequestState.OPEN]
+    if open_blockers:
+        badges.append(_blocked_badge(repo, url, blockers, open_blockers))
+    return badges
+
+
+def _status_badge(status: IssueStatus) -> Badge:
+    tone = _STATUS_TONES.get(status.key, Tone.SUCCESS if status.is_open else Tone.NEUTRAL)
+    return Badge(status.name, tone, tip="Its status on GitHub")
+
+
+def named(here: str, repo: str, number: int) -> str:
+    """How GitHub writes, in the repository `here`, an issue or a pull request of `repo`."""
+    return f"{'' if repo == here else repo}#{number}"
 
 
 def _sub_issues_badge(sub_issues: SubIssues) -> Badge:
@@ -328,16 +405,15 @@ def _sub_issues_badge(sub_issues: SubIssues) -> Badge:
     return Badge(f"{sub_issues.completed} of {total} sub-issue{'' if total == 1 else 's'} done", Tone.NEUTRAL)
 
 
-def _closing_badge(issue: Issue, pull: ClosingPull) -> Badge:
-    return Badge(f"{_name(issue, pull.repo, pull.number)} will close it", Tone.INFO, review_path(pull.repo, pull.number), pull.title)
+def _closing_badge(repo: str, pull: ClosingPull) -> Badge:
+    return Badge(f"{named(repo, pull.repo, pull.number)} will close it", Tone.INFO, review_path(pull.repo, pull.number), pull.title)
 
 
-def _blocked_badge(issue: Issue, blockers: tuple[LinkedIssue, ...]) -> Badge:
-    """`blockers` are those that were read; without any, the badge links to the issue, where GitHub lists them."""
-    count = issue.open_blockers
+def _blocked_badge(repo: str, url: str, blockers: tuple[LinkedIssue, ...], count: int) -> Badge:
+    """Without a blocker that was read, the badge links to the issue, where GitHub lists them."""
     if not blockers:
-        return Badge(f"Blocked by {count} issue{'' if count == 1 else 's'}", Tone.WARNING, issue.url)
+        return Badge(f"Blocked by {count} issue{'' if count == 1 else 's'}", Tone.WARNING, url)
     first = blockers[0]
     more = f" and {count - 1} more" if count > 1 else ""
-    tip = ", ".join(f"{_name(issue, blocker.repo, blocker.number)} {blocker.title}" for blocker in blockers)
-    return Badge(f"Blocked by {_name(issue, first.repo, first.number)}{more}", Tone.WARNING, issue_path(first.repo, first.number), tip)
+    tip = ", ".join(f"{named(repo, blocker.repo, blocker.number)} {blocker.title}" for blocker in blockers)
+    return Badge(f"Blocked by {named(repo, first.repo, first.number)}{more}", Tone.WARNING, issue_path(first.repo, first.number), tip)

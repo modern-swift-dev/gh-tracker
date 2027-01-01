@@ -169,22 +169,23 @@
   runs.setUp({ buttons: document.querySelectorAll("#header .run"), ask: server.change, started: () => setTimeout(show, 6000, "#runs") });
 
   // All that changes the issue on GitHub. While one of them is sent, none can be used.
-  const controls = () => [...document.querySelectorAll(".about .labels-edit, .about .assign, #answer [type=submit]")];
+  const controls = () => [...document.querySelectorAll("#header .status-button, .about .labels-edit, .about .assign, #answer [type=submit]")];
   const showIssue = () => show("#header .heading", "#thread", ".about", "#answer .buttons");
 
-  // Its labels and who is assigned. Their column is replaced once it changed, so it is listened to from above.
-  const change = async (control, part, body, pending) => {
+  // Its status, labels and who is assigned. What holds them is replaced once they changed, so they are listened to from
+  // above. `shown` is what says that it is being sent.
+  const change = async (control, part, body, pending, shown = control) => {
     const locked = controls();
     if (locked.some((other) => other.disabled)) return;
     for (const other of locked) other.disabled = true;
-    const label = control.textContent;
-    control.textContent = pending;
+    const label = shown.textContent;
+    shown.textContent = pending;
     const { error } = await server.post(`${location.pathname}/${part}`, body).catch(() => ({ error: server.SILENT }));
     await showIssue(); // Something may have been done all the same.
     // What follows matters when the issue couldn't be read again: otherwise all of it was replaced.
     for (const other of locked) other.disabled = false;
-    control.textContent = label;
-    const refusal = document.querySelector(`.about [data-of="${part}"]`);
+    shown.textContent = label;
+    const refusal = document.querySelector(`.refusal[data-of="${part}"]`);
     refusal.textContent = error ?? "";
     refusal.hidden = !error;
   };
@@ -192,6 +193,62 @@
     if (!target.matches(".about .assign")) return;
     const assigned = target.dataset.assigned === "true";
     change(target, "assign", { assigned }, assigned ? "Assigning…" : "Unassigning…");
+  });
+
+  // The menu of statuses, which opens under the badge by the title: see render_issue.py.
+  const statusMenu = () => document.getElementById("status-menu");
+  const statusButton = () => document.querySelector("#header .status-button");
+  const placeStatusMenu = () => {
+    const menu = statusMenu();
+    if (!menu?.matches(":popover-open")) return;
+    const rect = statusButton().getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = menu;
+    const below = rect.bottom + 6;
+    menu.style.top = `${Math.max(8, below + height > innerHeight ? rect.top - 6 - height : below)}px`;
+    menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - width - 8))}px`;
+  };
+  addEventListener("resize", placeStatusMenu);
+  addEventListener("scroll", placeStatusMenu, { passive: true });
+  // It doesn't bubble.
+  document.addEventListener("toggle", ({ target, newState }) => {
+    if (target.id !== "status-menu" || newState !== "open") return;
+    for (const form of target.querySelectorAll(".duplicate-form")) {
+      form.hidden = true;
+      form.reset();
+      form.previousElementSibling.setAttribute("aria-expanded", "false");
+    }
+    placeStatusMenu();
+    (target.querySelector("[aria-current]") ?? target.querySelector(".status-option")).focus();
+  }, true);
+  const setStatus = async (status, duplicate) => {
+    statusMenu().hidePopover();
+    const button = statusButton();
+    await change(button, "status", { status, duplicate }, "Changing…", button.querySelector("span"));
+    if (document.activeElement === document.body) statusButton()?.focus();
+  };
+  document.addEventListener("click", ({ target }) => {
+    const option = target.closest(".status-option");
+    if (!option) return;
+    if (option.hasAttribute("aria-current")) return statusMenu().hidePopover();
+    if (!option.hasAttribute("aria-expanded")) return setStatus(option.dataset.status, "");
+    const form = option.nextElementSibling; // The duplicate one asks for the other issue first.
+    form.hidden = false;
+    option.setAttribute("aria-expanded", "true");
+    placeStatusMenu();
+    form.elements.duplicate.focus();
+  });
+  document.addEventListener("submit", (event) => {
+    if (!event.target.matches(".duplicate-form")) return;
+    event.preventDefault();
+    setStatus(event.target.dataset.status, event.target.elements.duplicate.value);
+  });
+  // The arrows go up and down the menu.
+  document.addEventListener("keydown", (event) => {
+    if ((event.key !== "ArrowDown" && event.key !== "ArrowUp") || !event.target.closest("#status-menu")) return;
+    const stops = [...statusMenu().querySelectorAll("button, input")].filter((stop) => stop.checkVisibility());
+    const at = stops.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1);
+    event.preventDefault();
+    stops[Math.max(0, Math.min(stops.length - 1, at))].focus();
   });
 
   // The repository's labels are read when the picker is first opened, and again after what you applied.

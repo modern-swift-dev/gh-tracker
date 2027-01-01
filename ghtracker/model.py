@@ -25,6 +25,28 @@ class PullRequestState(_GraphQLEnum):
     UNRECOGNIZED = "UNRECOGNIZED"
 
 
+class StateReason(_GraphQLEnum):
+    """Why an issue is closed, or open again."""
+
+    COMPLETED = "COMPLETED"
+    NOT_PLANNED = "NOT_PLANNED"
+    DUPLICATE = "DUPLICATE"
+    REOPENED = "REOPENED"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
+class StatusKey(_GraphQLEnum):
+    """The category of an issue's status. GitHub says to expect new ones."""
+
+    BACKLOG = "backlog"
+    PLANNED = "planned"
+    STARTED = "started"
+    COMPLETED = "completed"
+    NOT_PLANNED = "not_planned"
+    DUPLICATE = "duplicate"
+    UNRECOGNIZED = "UNRECOGNIZED"
+
+
 class Mergeable(_GraphQLEnum):
     MERGEABLE = "MERGEABLE"
     CONFLICTING = "CONFLICTING"

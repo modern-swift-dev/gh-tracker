@@ -46,8 +46,8 @@ from .git.clones import Clones
 from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
-from .issue_app import IssueKey, Issues, NotClosed, NotReplaced
-from .issues import FetchedIssues, TriagedIssue, TriageLabel, parse_issue, triage_issues, within_period, without_headers
+from .issue_app import Issues, NotClosed, NotReplaced
+from .issues import FetchedIssues, IssueKey, TriagedIssue, TriageLabel, parse_issue, triage_issues, within_period, without_headers
 from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Side, Span, Verdict
@@ -841,6 +841,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     return partial(self._close_issue, partial(app.issues.close, key, str(request["title"]), CloseReason(request["reason"]), str(request["body"]), _was(request)))
                 case "reopen":
                     return partial(self._change, partial(app.issues.reopen, key))
+                case "status":
+                    return partial(self._change, partial(app.issues.set_status, key, _id(request["status"]), str(request["duplicate"])))
                 case "triage":
                     return partial(self._change, partial(app.issues.set_triage_label, key, TriageLabel(request["label"])))
                 case "labels":

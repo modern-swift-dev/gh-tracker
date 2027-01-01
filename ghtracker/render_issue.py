@@ -7,19 +7,48 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import Enum
 from html import escape
 
 from .config import Action, Target
 from .drafts import GENERAL_COMMENT, Edit, Edited, Field, ItemDrafts, NewIssue, Wording, edit_json, wording_json
 from .github.issue import IssueDetails, IssueLink
 from .github.issue_writes import CloseReason
-from .issues import ClosingPull, LinkedIssue, TriageLabel
-from .model import Label, PullRequestState
+from .issues import ClosingPull, IssueStatus, LinkedIssue, TriageLabel, named, work_badges
+from .model import Label, PullRequestState, StateReason, StatusKey
 from .render_conversation import EditParts, conversation, description, login
-from .render_list import OPEN_ISSUE_SHAPE, plural, run_badges, run_button, run_menu, time_tag
+from .render_list import OPEN_ISSUE_SHAPE, badge_tag, plural, run_badges, run_button, run_menu, time_tag
 from .runs import Run
 from .triage import issue_path, review_path
 from .unreadable import Unreadable
+
+
+class _Colour(Enum):
+    """Of the badge by the title, as classes of review.css."""
+
+    GRAY = "state-neutral"
+    BLUE = "state-planned"
+    GREEN = "state-open"
+    PURPLE = "state-closed"  # As GitHub shows a closed issue.
+
+
+# Those of other categories go by whether they are open.
+_STATUS_COLOURS: dict[StatusKey, _Colour] = {
+    StatusKey.BACKLOG: _Colour.GRAY,
+    StatusKey.PLANNED: _Colour.BLUE,
+    StatusKey.STARTED: _Colour.GREEN,
+    StatusKey.COMPLETED: _Colour.PURPLE,
+    StatusKey.NOT_PLANNED: _Colour.GRAY,
+    StatusKey.DUPLICATE: _Colour.GRAY,
+}
+# What the badge of a closed issue without a status says, by why it is closed.
+_CLOSED_AS: dict[StateReason, tuple[str, _Colour]] = {
+    StateReason.COMPLETED: ("Done", _Colour.PURPLE),
+    StateReason.NOT_PLANNED: ("Not planned", _Colour.GRAY),
+    StateReason.DUPLICATE: ("Duplicate", _Colour.GRAY),
+}
+_ICON_MENU = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>'
+_ICON_CURRENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 5"/></svg>'
 
 
 @dataclass(frozen=True)
@@ -38,11 +67,11 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
     """`is_listed` is None until your issues were fetched. `drafts` is what you haven't sent, and `drafts_problem` why it
     can't be read, if it can't."""
     name = f"{issue.repo}#{issue.number}"
-    state = "open" if issue.is_open else "closed"
     header = f"""<div class="heading">
     <h1><span>{escape(issue.title)}</span></h1>
-    <p class="line2"><span class="state state-{state}">{state.title()}</span><span class="ref">{escape(name)}</span><span class="author">@{escape(login(issue.author))}</span><span>opened {time_tag(issue.created_at)}</span><span>updated {time_tag(issue.updated_at)}</span></p>
+    <p class="line2">{_status(issue)}{_work(issue)}<span class="ref">{escape(name)}</span><span class="author">@{escape(login(issue.author))}</span><span>opened {time_tag(issue.created_at)}</span><span>updated {time_tag(issue.updated_at)}</span></p>
     <div class="line3" id="runs">{run_badges(issue.url, controls.runs)}</div>
+    {_status_menu(issue)}{_refusal("status")}
   </div>
   {run_button(issue.number)}
   <a class="on-github" href="{escape(issue.url)}" target="_blank" rel="noopener">On GitHub ↗</a>"""
@@ -82,6 +111,68 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
         f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "labels.js", "attaching.js", "writing.js", "issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(controls.token)}">', header_attrs=f' data-url="{escape(issue.url)}" data-ref="{escape(name)}"',
     )
+
+
+def _status(issue: IssueDetails) -> str:
+    """The badge by the title, which opens the menu of statuses when you may set one. A duplicate names the other issue."""
+    open_or_closed = _Colour.GREEN if issue.is_open else _Colour.PURPLE
+    if status := issue.status:
+        text, colour = status.name, _STATUS_COLOURS.get(status.key, _Colour.GREEN if status.is_open else _Colour.PURPLE)
+    elif issue.is_open or issue.state_reason is None:
+        text, colour = "Open" if issue.is_open else "Closed", open_or_closed
+    else:
+        text, colour = _CLOSED_AS.get(issue.state_reason, ("Closed", open_or_closed))
+    if _has_menu(issue):
+        badge = f'<button type="button" class="state {colour.value} status-button" popovertarget="status-menu" aria-haspopup="dialog" title="Change its status"><span>{escape(text)}</span>{_ICON_MENU}</button>'
+    else:
+        badge = f'<span class="state {colour.value}">{escape(text)}</span>'
+    original = _original(issue)
+    return f'<span class="status-of">{badge}{original}</span>' if original else badge
+
+
+def _original(issue: IssueDetails) -> str:
+    """The link to the issue that a duplicate duplicates."""
+    is_duplicate = issue.state_reason is StateReason.DUPLICATE or issue.status is not None and issue.status.key is StatusKey.DUPLICATE
+    if issue.is_open or not is_duplicate or issue.duplicate_of is None:
+        return ""
+    original = issue.duplicate_of.issue
+    number = named(issue.repo, original.repo, original.number)
+    return f'<span class="duplicate-of">of <a href="{escape(issue_path(original.repo, original.number))}" title="{escape(original.title)}">{escape(number)}</a></span>'
+
+
+def _work(issue: IssueDetails) -> str:
+    """Where the work on an open one is, as its row says it."""
+    if not issue.is_open:
+        return ""
+    blockers = tuple(link.issue for link in issue.blockers.read if link.is_open)
+    return "".join(map(badge_tag, work_badges(issue.repo, issue.url, issue.pulls.read, blockers, issue.open_blockers)))
+
+
+def _has_menu(issue: IssueDetails) -> bool:
+    return issue.can_set_status and bool(issue.statuses)
+
+
+def _status_menu(issue: IssueDetails) -> str:
+    """The statuses to pick from, open ones first; nothing when you can't."""
+    if not _has_menu(issue):
+        return ""
+    groups = ""
+    for is_open, title in ((True, "Open"), (False, "Closed")):
+        if options := "".join(_status_option(status, issue) for status in issue.statuses if status.is_open is is_open):
+            groups += f'<div role="group" aria-label="{title}"><p class="menu-pr" aria-hidden="true">{title}</p>{options}</div>'
+    return f'<div class="menu status-menu" id="status-menu" popover role="dialog" aria-label="Status">{groups}</div>'
+
+
+def _status_option(status: IssueStatus, issue: IssueDetails) -> str:
+    """The duplicate one has a field for the other issue, which issue.js shows when it is picked."""
+    is_current = issue.status is not None and issue.status.id == status.id
+    asks = status.key is StatusKey.DUPLICATE and not is_current
+    current = ' aria-current="true"' if is_current else ""
+    expands = ' aria-expanded="false"' if asks else ""
+    option = f'<button type="button" class="status-option" data-status="{escape(status.id)}"{current}{expands}>{_ICON_CURRENT}{escape(status.name)}</button>'
+    if not asks:
+        return option
+    return option + f"""<form class="duplicate-form" data-status="{escape(status.id)}" autocomplete="off" hidden><input name="duplicate" type="text" aria-label="The issue it duplicates" placeholder="12, owner/name#12 or URL" spellcheck="false" required><button type="submit">Apply</button></form>"""
 
 
 def _issue_edit(issue: IssueDetails, saved: Edit | None) -> EditParts:

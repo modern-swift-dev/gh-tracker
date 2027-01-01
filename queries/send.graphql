@@ -38,3 +38,8 @@ mutation UnmarkViewed($pull: ID!, $path: String!) {
 mutation DeleteBranch($repository: ID!, $branch: GitRefname!, $head: GitObjectID!) {
   updateRefs(input: { repositoryId: $repository, refUpdates: [{ name: $branch, beforeOid: $head, afterOid: "0000000000000000000000000000000000000000" }] }) { clientMutationId }
 }
+
+# Closes or reopens the issue when the status calls for it. `duplicate` is the other issue, for a duplicate.
+mutation SetStatus($issue: ID!, $status: ID!, $duplicate: ID) {
+  setIssueStatus(input: { issueId: $issue, statusId: $status, duplicateIssueId: $duplicate }) { issue { id } }
+}

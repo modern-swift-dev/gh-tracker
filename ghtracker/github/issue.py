@@ -9,8 +9,8 @@ from enum import Enum
 from typing import Any
 
 from ..drafts import unix_lines
-from ..issues import ClosingPull, LinkedIssue, parse_closing_pull, parse_linked
-from ..model import Actor, Label, Remark, parse_actor, parse_labels
+from ..issues import ClosingPull, IssueStatus, LinkedIssue, parse_closing_pull, parse_linked, parse_status
+from ..model import Actor, Label, Remark, StateReason, parse_actor, parse_labels
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
 
 _NOT_THERE = "Could not resolve to"  # How GitHub's GraphQL API says that there is nothing by that name, or that you can't see it.
@@ -52,7 +52,16 @@ class OwnComment:
 
 
 @dataclass(frozen=True)
+class Original:
+    """The issue that another one duplicates."""
+
+    id: str
+    issue: LinkedIssue
+
+
+@dataclass(frozen=True)
 class IssueDetails:
+    id: str
     repo: str
     number: int
     title: str
@@ -79,6 +88,12 @@ class IssueDetails:
     can_assign: bool
     can_update: bool  # Whether GitHub lets you edit the title and the description.
     viewer: str  # Your login.
+    status: IssueStatus | None  # None for one older than statuses.
+    statuses: tuple[IssueStatus, ...]  # Those of its repository, in the order to show them.
+    can_set_status: bool
+    state_reason: StateReason | None  # Why it is closed, or open again.
+    duplicate_of: Original | None
+    open_blockers: int  # Also those not among `blockers`.
 
 
 @dataclass(frozen=True)
@@ -142,7 +157,9 @@ def _details(node: dict[str, Any], viewer: str) -> IssueDetails:
         Remark(parse_actor(comment["author"]), None, comment["bodyHTML"], datetime.fromisoformat(comment["createdAt"]), comment["url"])
         for comment in node["comments"]["nodes"] if comment
     )
+    statuses = (node["repository"].get("planningStatuses") or {}).get("nodes") or ()
     return IssueDetails(
+        id=node["id"],
         repo=node["repository"]["nameWithOwner"],
         number=node["number"],
         title=node["title"],
@@ -172,6 +189,12 @@ def _details(node: dict[str, Any], viewer: str) -> IssueDetails:
         can_assign=node["viewerCanAssign"],
         can_update=node["viewerCanUpdate"],
         viewer=viewer,
+        status=parse_status(node.get("status")),
+        statuses=tuple(status for status in map(parse_status, statuses) if status),
+        can_set_status=node["viewerCanSetStatus"],
+        state_reason=StateReason(node["stateReason"]) if node["stateReason"] else None,
+        duplicate_of=Original(node["duplicateOf"]["id"], parse_linked(node["duplicateOf"])) if node["duplicateOf"] else None,
+        open_blockers=node["issueDependenciesSummary"]["blockedBy"],
     )
 
 

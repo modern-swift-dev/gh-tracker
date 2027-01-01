@@ -130,7 +130,8 @@ def _row(item: TriagedIssue, show_repo: bool, controls: Controls) -> str:
     you, what you haven't sent, labels, agents and badges."""
     issue = item.issue
     name = f"{issue.repo}#{issue.number}"
-    search_text = " ".join([issue.title, name, f"@{issue.author_login}", *(label.name for label in issue.labels)])
+    status = (issue.shown_status.name,) if issue.shown_status else ()
+    search_text = " ".join([issue.title, name, f"@{issue.author_login}", *(label.name for label in issue.labels), *status])
     toggle, panel = _waiting(item, escape(f"issue-{issue.repo}-{issue.number}"))
     line3 = toggle + _unsent(controls.drafts.get(issue.url)) + label_tags(issue.labels) + run_badges(issue.url, controls.runs) + "".join(map(badge_tag, item.badges))
     return f"""

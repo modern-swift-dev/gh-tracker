@@ -10,31 +10,22 @@ from functools import partial
 
 from .drafts import GENERAL_COMMENT, DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, Wording
 from .github.command import FetchError
-from .github.issue_writes import CantEdit, ChangedThere, CloseReason, IssueWrites, LabelsUnchanged, NoSuchLabel, NotAssigned
+from .github.issue_writes import CantEdit, ChangedThere, CloseReason, IssueWrites, LabelsUnchanged, NoSuchLabel, NoSuchStatus, NotADuplicate, NotAssigned
 from .github.posting import NotDone, Refused, Unread
-from .issues import TriageLabel
+from .issues import IssueKey, TriageLabel
 from .sending import OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_sent
 from .unreadable import Unreadable
 
 _UNREAD = "GitHub didn’t answer, and the issue couldn’t be read again. Look there before you try again."
 _UNREACHED = "GitHub can’t be reached: {}"
-_STATE = "state"  # Closing and reopening, for Sending: the comment is GENERAL_COMMENT.
+_STATE = "state"  # Closing, reopening and the status, for Sending: the comment is GENERAL_COMMENT.
 _LABELS = "labels"
 _ASSIGNMENT = "assignment"
 _NEW_ISSUE = "new-issue"  # In the place of an address, for Sending: there is one new issue at a time.
+_NOT_AN_ISSUE = "“{}” isn’t an issue: write its number, owner/name#12, or its address on GitHub."
 _CHANGED = "This changed on GitHub since you started, so nothing was sent. Replace it, or cancel."
 _NOT_EDITED = "GitHub didn’t answer, and your edit can’t be found there. It may still show: look there before you save it again."
 _NOT_CREATED = "GitHub didn’t answer, and the issue can’t be found there. It may be there all the same: look there before you create it again."
-
-
-@dataclass(frozen=True)
-class IssueKey:
-    repo: str  # `owner/name`
-    number: int
-
-    @property
-    def url(self) -> str:
-        return f"https://github.com/{self.repo}/issues/{self.number}"
 
 
 class NotClosed(NotSent):
@@ -151,6 +142,18 @@ class Issues:
         """Raises NotSent."""
         with self._sending.once_at_a_time(key.url, _STATE):
             self._change(partial(self._writes.reopen, key.repo, key.number))
+
+    def set_status(self, key: IssueKey, status_id: str, duplicate: str) -> None:
+        """Gives it that status. `duplicate` is what you typed of the issue it duplicates, empty for a status that asks for
+        none. Raises NotSent."""
+        original = IssueKey.typed(duplicate, key.repo)
+        if original is None and duplicate.strip():
+            raise NotSent(_NOT_AN_ISSUE.format(duplicate.strip()))
+        with self._sending.once_at_a_time(key.url, _STATE):
+            try:
+                self._change(partial(self._writes.set_status, key.repo, key.number, status_id, original))
+            except (NoSuchStatus, NotADuplicate) as error:
+                raise NotSent(str(error)) from error
 
     def set_triage_label(self, key: IssueKey, label: TriageLabel) -> None:
         """Raises NotSent."""

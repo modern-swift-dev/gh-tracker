@@ -46,6 +46,7 @@ fragment issue on Issue {
   updatedAt
   author { __typename login }
   labels(first: 10) { nodes { name color } }
+  status { id name category { key state } }
   assignees(first: 10) { nodes { login } }
   parent { id number title url repository { nameWithOwner } subIssuesSummary { total completed } }
   subIssuesSummary { total completed }

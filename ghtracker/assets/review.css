@@ -346,6 +346,27 @@ textarea { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--t
 .columns-issue, .unreadable { max-width: 1120px; margin: 0 auto; padding: 16px 20px 48px; }
 .one-issue #header { padding-inline: max(20px, (100% - 1120px) / 2 + 20px); }
 .one-issue .state-closed { background: #6d4fd8; } /* As GitHub shows a closed issue. */
+/* The status of an issue, by its title: it opens the menu that changes it when you may. The badges of its work follow. */
+.state-neutral { background: #5f6672; }
+.state-planned { background: #3556da; }
+.status-of { display: inline-flex; align-items: baseline; gap: 6px; }
+.duplicate-of a { color: var(--info); font-weight: 600; }
+.duplicate-of a:hover { text-decoration: underline; text-underline-offset: 2px; }
+button.state { display: inline-flex; align-items: center; gap: 3px; padding: 0 5px 0 8px; border: 0; font-family: inherit; cursor: pointer; }
+button.state:hover:not(:disabled) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 35%, transparent); }
+button.state:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+button.state:disabled { cursor: progress; }
+button.state svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.status-menu { width: 300px; max-height: calc(100vh - 16px); overflow-y: auto; }
+.status-menu [role="group"] + [role="group"] { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.menu button.status-option { display: flex; align-items: center; gap: 8px; }
+.status-option svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; visibility: hidden; }
+.status-option[aria-current] { font-weight: 600; }
+.status-option[aria-current] svg { visibility: visible; }
+.duplicate-form { display: flex; gap: 6px; margin: 2px 0 4px; padding: 0 8px 0 30px; }
+.duplicate-form[hidden] { display: none; }
+.duplicate-form input { flex: 1; min-width: 0; padding: 4px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 7px; font: inherit; font-size: 13px; }
+.menu .duplicate-form button { flex: none; width: auto; padding: 4px 10px; background: #1f6f3d; color: #fff; font-weight: 600; }
 .columns-issue { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 24px; align-items: start; }
 .columns-issue #thread > section > h2, .about h2 { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
 .columns-issue .markdown h1 { font-size: 17px; }
@@ -380,6 +401,7 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .about .label { overflow-wrap: anywhere; }
 .about .labels-edit:disabled { cursor: progress; }
 .about .refusal { margin: 0 0 8px; }
+#header .refusal { margin: 8px 0 0; }
 .unlisted { color: var(--muted); }
 .links { margin: 0 0 8px; padding: 0; list-style: none; }
 .links li { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; }

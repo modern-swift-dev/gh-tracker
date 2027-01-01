@@ -20,7 +20,7 @@ from .review_case import ME, SAML, ReviewCase, user
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import BEING_SENT, OTHER_TAB
 from .test_server import shown_by
-from .test_triage import assigned, blocked_by, closed_by, comments, connection, linked, part_of, split_into
+from .test_triage import STATUSES, assigned, blocked_by, closed_by, comments, connection, linked, part_of, planning_status, split_into
 from .test_writes import UNANSWERED
 
 
@@ -2083,6 +2083,288 @@ class ReadAgainTests(AnswerCase):
 
 
 UNFOUND_ISSUE = "GitHub didn’t answer, and the issue can’t be found there. It may be there all the same: look there before you create it again."
+
+
+def status(name: str) -> dict[str, Any]:
+    """One that every repository of the fake GitHub has."""
+    return next(found for found in STATUSES if found["name"] == name)
+
+
+class StatusRowTests(SnoozeCase):
+    """What a row of the list says of an issue's status."""
+
+    def row(self) -> str:
+        return self.issues_page().split('<li class="issue"')[1].split("</li>")[0]
+
+    def test_it_says_the_status_in_the_colour_of_its_category(self) -> None:
+        node = self.add_issue(7)
+        for found, tone in (
+            (status("Draft"), "neutral"), (status("Todo"), "info"), (status("In progress"), "success"), (status("In review"), "success"),
+            (planning_status("Waiting <on> QA", "testing"), "success"),  # A category GitHub added since.
+        ):
+            with self.subTest(found["name"]):
+                node["status"] = found
+                self.refresh()
+                name = found["name"].replace("<", "&lt;").replace(">", "&gt;")
+                self.assertIn(f'<span class="badge tone-{tone}" title="Its status on GitHub">{name}</span>', self.row())
+                self.assertIn(f'data-search="issue 7 acme/app#7 @bob {name.lower()}"', self.row())
+
+    def test_it_says_none_for_the_backlog_or_without_one(self) -> None:
+        node = self.add_issue(7)
+        for name, found in (("Backlog", {"status": status("Backlog")}), ("null", {"status": None}), ("saved before they were read", {})):
+            with self.subTest(name):
+                node.pop("status", None)
+                node |= found
+                self.refresh()
+                self.assertNotIn("Its status", self.row())
+                self.assertIn('data-search="issue 7 acme/app#7 @bob"', self.row())
+
+    def test_a_status_decides_no_section_wakes_no_snooze_and_is_not_news(self) -> None:
+        node = self.add_issue(7, "ready-for-human", status=status("Todo"))
+        self.refresh()
+        self.snooze(7)
+        self.notified.clear()
+        for name in ("In review", "Backlog", "Draft"):
+            with self.subTest(name):
+                self.assertEqual(self.now(node, status=status(name)), "Snoozed")
+        self.assertEqual(self.press_on_issue("wake", 7), (200, {}))
+        self.assertEqual(self.now(node, status=status("In review")), "Ready for you")
+        self.assertEqual(self.notified, [])
+
+
+class StatusPageTests(AnswerCase):
+    """What the page of an issue says of its status, and where the work is."""
+
+    def badge(self, **node: Any) -> tuple[str, str]:
+        """The class and the text of the one by the title."""
+        self.add_issue_page(7, **node)
+        ((colour, text),) = re.findall(r'<span class="state (state-[a-z]+)">([^<]*)</span>', self.get("/issue/acme/app/7")[1])
+        return str(colour), str(text)
+
+    def test_without_a_status_it_says_whether_it_is_open_and_why_not(self) -> None:
+        for state, reason, colour, text in (
+            ("OPEN", None, "open", "Open"), ("OPEN", "REOPENED", "open", "Open"), ("CLOSED", "COMPLETED", "closed", "Done"), ("CLOSED", "NOT_PLANNED", "neutral", "Not planned"),
+            ("CLOSED", "DUPLICATE", "neutral", "Duplicate"), ("CLOSED", None, "closed", "Closed"), ("CLOSED", "SOMETHING_NEW", "closed", "Closed"),
+        ):
+            with self.subTest(state=state, reason=reason):
+                self.assertEqual(self.badge(state=state, stateReason=reason), (f"state-{colour}", text))
+
+    def test_with_one_it_says_its_name_in_the_colour_of_its_category(self) -> None:
+        for found, colour in (
+            (status("Draft"), "neutral"), (status("Backlog"), "neutral"), (status("Todo"), "planned"), (status("In progress"), "open"), (status("Done"), "closed"),
+            (status("Not planned"), "neutral"), (status("Duplicate"), "neutral"), (planning_status("Testing", "testing"), "open"), (planning_status("Shipped", "shipping", "CLOSED"), "closed"),
+        ):
+            with self.subTest(found["name"]):
+                self.assertEqual(self.badge(status=found, state=found["category"]["state"]), (f"state-{colour}", found["name"]))
+
+    def test_a_missing_or_null_status_does_not_break_it(self) -> None:
+        self.add_issue_page(7)
+        page = self.github.issue_pages[("acme/app", 7)]
+        del page["status"]
+        self.assertIn('<span class="state state-open">Open</span>', self.get("/issue/acme/app/7")[1])
+
+    def test_a_duplicate_links_to_the_other_issue(self) -> None:
+        for repo, name in (("acme/app", "#12"), ("other/tool", "other/tool#12")):
+            with self.subTest(repo):
+                original = {"id": "I_1", "number": 12, "title": "The <first>", "url": f"https://github.com/{repo}/issues/12", "repository": {"nameWithOwner": repo}}
+                self.add_issue_page(7, state="CLOSED", stateReason="DUPLICATE", duplicateOf=original)
+                self.assertIn(f'<span class="duplicate-of">of <a href="/issue/{repo}/12" title="The &lt;first&gt;">{name}</a></span>', self.get("/issue/acme/app/7")[1])
+        self.add_issue_page(7, duplicateOf=original)  # Open again.
+        self.assertNotIn("duplicate-of", self.get("/issue/acme/app/7")[1])
+
+    def test_the_menu_has_the_open_ones_then_the_closed_ones_and_marks_the_current(self) -> None:
+        self.add_issue_page(7, viewerCanSetStatus=True, status=status("In progress"))
+        page = self.get("/issue/acme/app/7")[1]
+        self.assertIn('<button type="button" class="state state-open status-button" popovertarget="status-menu" aria-haspopup="dialog" title="Change its status"><span>In progress</span>', page)
+        menu = page.split('id="status-menu"')[1].split('<div class="refusal"')[0]
+        groups = menu.split('<div role="group" ')[1:]
+        self.assertEqual([re.findall(r"</svg>([^<]*)</button>", group) for group in groups], [["Draft", "Backlog", "Todo", "In progress", "In review"], ["Done", "Not planned", "Duplicate"]])
+        self.assertEqual([group.split('"')[1] for group in groups], ["Open", "Closed"])
+        self.assertEqual(re.findall(r'data-status="([^"]+)" aria-current="true"', menu), ["IS_In_progress"])
+        self.assertEqual(re.findall(r'<form class="duplicate-form" data-status="([^"]+)"', menu), ["IS_Duplicate"])
+
+    def test_the_duplicate_one_asks_for_nothing_when_it_is_the_current_one(self) -> None:
+        self.add_issue_page(7, viewerCanSetStatus=True, status=status("Duplicate"), state="CLOSED")
+        self.assertNotIn("duplicate-form", self.get("/issue/acme/app/7")[1])
+
+    def test_without_the_right_or_any_status_it_is_a_plain_badge(self) -> None:
+        for can, statuses in ((False, list(STATUSES)), (True, [])):
+            with self.subTest(can=can):
+                self.github.statuses = statuses
+                self.add_issue_page(7, viewerCanSetStatus=can, status=status("Todo"))
+                page = self.get("/issue/acme/app/7")[1]
+                self.assertIn('<span class="state state-planned">Todo</span>', page)
+                self.assertNotIn("status-menu", page)
+
+    def test_it_says_what_blocks_it_and_what_will_close_it_as_its_row_does(self) -> None:
+        work: dict[str, Any] = {
+            "blockedBy": connection(linked(12), linked(13, "CLOSED"), linked(14)), "issueDependenciesSummary": {"blockedBy": 2},
+            "closedByPullRequestsReferences": connection(linked(34, kind="pull"), linked(35, "MERGED", kind="pull")),
+        }
+        self.add_issue_page(7, **work)
+        header = self.get("/issue/acme/app/7")[1].split("</header>")[0]
+        self.assertIn('<a class="badge tone-info" title="Work 34" href="/review/acme/app/34">#34 will close it</a>', header)
+        self.assertIn('<a class="badge tone-warning" title="#12 Work 12, #14 Work 14" href="/issue/acme/app/12">Blocked by #12 and 1 more</a>', header)
+        self.assertNotIn("#35", header)
+        self.add_issue_page(7, state="CLOSED", **work)
+        self.assertNotIn('class="badge', self.get("/issue/acme/app/7")[1].split("</header>")[0])
+
+
+class SetStatusCase(AnswerCase):
+    """acme/app#7 is one whose status you may set, and acme/app#12 another issue."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.page()["viewerCanSetStatus"] = True
+        self.add_issue_page(12, title="The first")
+
+    def page(self) -> dict[str, Any]:
+        return self.github.issue_pages[("acme/app", 7)]
+
+    def set(self, name: str, duplicate: str = "") -> tuple[int, dict[str, Any]]:
+        return self.act("status", status=status(name)["id"], duplicate=duplicate)
+
+    def sent(self, name: str, **more: str) -> dict[str, str]:
+        return {"operation": "SetStatus", "issue": "I_acme/app_7", "status": status(name)["id"]} | more
+
+    def shown(self) -> str:
+        return str(re.findall(r'title="Change its status"><span>([^<]*)</span>', self.get("/issue/acme/app/7")[1])[0])
+
+
+class SetStatusTests(SetStatusCase):
+    def test_it_is_set_and_the_list_and_the_page_show_it(self) -> None:
+        for name in ("Todo", "In progress", "Draft"):
+            with self.subTest(name):
+                self.assertEqual(self.set(name), (200, {}))
+                self.assertEqual(self.github.sent[-1], self.sent(name))
+                self.assertEqual(self.shown(), name)
+                self.assertIn(f">{name}</span>", self.get("/?view=issues")[1])
+
+    def test_a_closed_one_takes_it_off_the_list_and_an_open_one_puts_it_back(self) -> None:
+        self.save("Half a thought")
+        for name, reason in (("Done", "COMPLETED"), ("Not planned", "NOT_PLANNED")):
+            with self.subTest(name):
+                self.assertEqual(self.set(name), (200, {}))
+                self.assertEqual((self.cached(), self.page()["stateReason"]), ([], reason))
+                self.assertEqual(self.set("In review"), (200, {}))
+                self.assertEqual(self.sections(), {"Ready for you": ["acme/app#7"]})
+        self.assertEqual(self.area(), "Half a thought")  # The comment isn't sent.
+        self.assertEqual([sent["operation"] for sent in self.github.sent], ["SetStatus"] * 4)
+
+    def test_closing_and_reopening_under_the_box_move_it(self) -> None:
+        self.set("In progress")
+        for reason, name in (("completed", "Done"), ("not_planned", "Not planned")):
+            with self.subTest(reason):
+                self.assertEqual(self.close(reason), (200, {}))
+                self.assertEqual(self.shown(), name)
+                self.assertEqual(self.act("reopen"), (200, {}))
+                self.assertEqual(self.shown(), "Backlog")
+
+    def test_a_duplicate_of_an_issue_named_by_its_number_name_or_address(self) -> None:
+        self.add_issue_page(3, "other/tool")
+        for typed, other in (
+            ("12", "I_acme/app_12"), (" #12 ", "I_acme/app_12"), ("acme/app#12", "I_acme/app_12"), ("other/tool#3", "I_other/tool_3"),
+            ("https://github.com/other/tool/issues/3", "I_other/tool_3"), ("https://github.com/acme/app/issues/12/#issuecomment-1", "I_acme/app_12"),
+        ):
+            with self.subTest(typed):
+                self.assertEqual(self.set("In progress"), (200, {}))
+                self.assertEqual(self.set("Duplicate", typed), (200, {}))
+                self.assertEqual(self.github.sent[-1], self.sent("Duplicate", duplicate=other))
+                self.assertEqual((self.shown(), self.cached()), ("Duplicate", []))
+        self.assertIn('of <a href="/issue/acme/app/12" title="The first">#12</a>', self.get("/issue/acme/app/7")[1])
+
+    def test_what_cannot_be_the_issue_it_duplicates_is_refused(self) -> None:
+        self.github.issue_pages[("acme/app", 30)] = {"__typename": "PullRequest", "number": 30, "repository": {"nameWithOwner": "acme/app"}}
+        self.github.issue_pages[("acme/app", 31)] = {"__typename": "Issue"}  # Nothing of it can be read.
+        not_one = "“{}” isn’t an issue: write its number, owner/name#12, or its address on GitHub."
+        for typed, why in (
+            ("", "Say which issue this one duplicates."),
+            ("the first one", not_one.format("the first one")),
+            ("0", not_one.format("0")),
+            ("https://example.com/acme/app/issues/12", not_one.format("https://example.com/acme/app/issues/12")),
+            ("acme/..#12", not_one.format("acme/..#12")),
+            ("99", "acme/app#99 isn’t an issue on GitHub, or you can’t see it."),
+            ("30", "acme/app#30 is a pull request, not an issue."),
+            ("https://github.com/acme/app/pull/30", "acme/app#30 is a pull request, not an issue."),
+            ("7", "An issue can’t be a duplicate of itself."),
+        ):
+            with self.subTest(typed):
+                self.assertEqual(self.set("Duplicate", typed), (409, {"error": why}))
+        status_, answer = self.set("Duplicate", "31")
+        self.assertEqual(status_, 409)
+        self.assertTrue(answer["error"].startswith("acme/app#31 can’t be read: "), answer)
+        self.assertEqual(self.github.sent, [])
+
+    def test_the_other_statuses_take_no_other_issue(self) -> None:
+        self.assertEqual(self.set("Done", "12"), (200, {}))
+        self.assertEqual(self.github.sent, [self.sent("Done")])
+
+    def test_a_status_the_repository_has_not_anymore(self) -> None:
+        self.assertEqual(self.act("status", status="IS_Gone", duplicate=""), (409, {"error": "This repository doesn’t have that status anymore."}))
+        self.assertEqual(self.github.sent, [])
+
+    def test_a_refusal_says_why(self) -> None:
+        self.github.refusal = "Resource not accessible"
+        self.assertEqual(self.set("Done"), (409, {"error": "GitHub refused it: Resource not accessible"}))
+        self.assertEqual((self.shown_in_list(), self.github.sent), (True, []))
+
+    def shown_in_list(self) -> bool:
+        return self.cached() == [("acme/app", 7)]
+
+    def test_a_lost_answer_counts_as_done_when_the_issue_has_that_status(self) -> None:
+        self.github.lost, self.github.lost_answer = {"SetStatus"}, "gh: Bad Gateway (HTTP 502)"
+        for name, duplicate in (("In progress", ""), ("Duplicate", "12")):
+            with self.subTest(name):
+                self.assertEqual(self.set(name, duplicate), (200, {}))
+                self.assertEqual(self.shown(), name)
+        self.assertEqual((len(self.github.sent), self.cached()), (2, []))
+
+    def test_one_that_did_not_arrive_is_not_called_done_nor_sent_again(self) -> None:
+        self.github.lost, self.github.lost_answer, self.github.arrives = {"SetStatus"}, "gh: Bad Gateway (HTTP 502)", False
+        self.assertEqual(self.set("In progress"), (409, {"error": UNANSWERED}))
+        self.assertEqual((self.github.sent, self.shown_in_list()), ([], True))
+
+    def test_a_duplicate_of_another_issue_is_not_what_you_asked(self) -> None:
+        self.add_issue_page(13)
+        self.assertEqual(self.set("Duplicate", "13"), (200, {}))
+        self.github.lost, self.github.lost_answer, self.github.arrives = {"SetStatus"}, "gh: Bad Gateway (HTTP 502)", False
+        self.assertEqual(self.set("Duplicate", "12"), (409, {"error": UNANSWERED}))
+
+    def test_it_is_not_set_twice_at_the_same_time(self) -> None:
+        sending, may_answer = threading.Event(), threading.Event()
+        self.addCleanup(may_answer.set)
+
+        def hold() -> None:
+            sending.set()
+            may_answer.wait(30)
+
+        self.github.on_write = hold
+        first: list[tuple[int, dict[str, Any]]] = []
+        thread = threading.Thread(target=lambda: first.append(self.set("Done")))
+        thread.start()
+        self.assertTrue(sending.wait(30))
+        self.assertEqual(self.set("Todo"), (409, {"error": BEING_SENT}))
+        self.assertEqual(self.close(), (409, {"error": BEING_SENT}))
+        may_answer.set()
+        thread.join(30)
+        self.assertEqual((first, len(self.github.sent)), ([(200, {})], 1))
+
+    def test_a_malformed_request(self) -> None:
+        requests: tuple[dict[str, Any], ...] = ({}, {"status": "IS_Done"}, {"status": "no such id!", "duplicate": ""}, {"duplicate": ""})
+        for request in requests:
+            with self.subTest(request):
+                self.assertEqual(self.act("status", **request), (400, {"error": "Malformed request"}))
+
+
+class SnoozedStatusTests(SetStatusCase, SnoozeCase):
+    def test_it_is_not_news_and_wakes_no_snoozed_issue(self) -> None:
+        self.snooze(7)
+        self.notified.clear()
+        for name in ("In progress", "Done", "Todo"):
+            with self.subTest(name):
+                self.assertEqual(self.set(name), (200, {}))
+        self.store.refresh()
+        self.assertEqual((self.section_of(7), self.notified), ("Snoozed", []))
 
 
 def written(repository: str = "acme/app", title: str = "It breaks", description: str = "When I click.", labels: Sequence[str] = ()) -> str:

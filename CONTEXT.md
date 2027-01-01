@@ -28,6 +28,10 @@ _Avoid_: Owned repository, watched repository
 The label that says who an issue waits for: `needs-triage`, `needs-info`, `ready-for-human`, `ready-for-agent`, `wontfix` or `delayed`. An issue without one hasn't been triaged.
 _Avoid_: Status, state
 
+**Status**:
+Where an issue stands according to GitHub itself, such as Backlog, In progress or Done. It is open or closed, so setting one can close or reopen the issue. GitHub moves it too, such as to In review when a pull request is linked. It is not a **triage label**: it doesn't say who the issue waits for, and decides no section.
+_Avoid_: State, column, stage
+
 **Blocked**:
 An issue that GitHub says another open issue blocks. A pull request that can't be merged isn't called that.
 _Avoid_: Stuck, on hold

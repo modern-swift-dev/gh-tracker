@@ -975,7 +975,21 @@ def issue_page_node(number: int = 1, repo: str = "acme/app", **more: Any) -> dic
         "state": "OPEN", "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-02T10:00:00Z", "author": user("bob"), "labels": {"nodes": []}, "assignees": {"nodes": []},
         "body": "What is wrong", "bodyHTML": "<p>What is wrong</p>", "viewerCanUpdate": False, "comments": {"totalCount": 0, "nodes": []}, "parent": None, "subIssues": connection(), "blockedBy": connection(),
         "closedByPullRequestsReferences": connection(), "locked": False, "viewerCanClose": True, "viewerCanReopen": True, "viewerCanLabel": True, "viewerCanAssign": True,
+        "status": None, "stateReason": None, "viewerCanSetStatus": False, "duplicateOf": None, "issueDependenciesSummary": {"blockedBy": 0},
     } | more
+
+
+def planning_status(name: str, key: str, state: str = "OPEN") -> dict[str, Any]:
+    """A status as GitHub gives it. Its id is made of its name."""
+    return {"id": f"IS_{name.replace(' ', '_')}", "name": name, "category": {"key": key, "state": state}}
+
+
+# Those a repository has, in GitHub's order.
+STATUSES = (
+    planning_status("Draft", "backlog"), planning_status("Backlog", "backlog"), planning_status("Todo", "planned"),
+    planning_status("In progress", "started"), planning_status("In review", "started"), planning_status("Done", "completed", "CLOSED"),
+    planning_status("Not planned", "not_planned", "CLOSED"), planning_status("Duplicate", "duplicate", "CLOSED"),
+)
 
 
 def connection(*nodes: dict[str, Any], total: int | None = None) -> dict[str, Any]:

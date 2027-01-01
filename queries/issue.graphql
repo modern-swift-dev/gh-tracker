@@ -9,6 +9,7 @@ query($owner: String!, $name: String!, $number: Int!) {
         repository { nameWithOwner }
       }
       ... on Issue {
+        id
         number
         title
         url
@@ -17,6 +18,8 @@ query($owner: String!, $name: String!, $number: Int!) {
           nameWithOwner
           viewerPermission
           isArchived
+          # Those an issue there can have, in the order to show them.
+          planningStatuses(first: 20) { nodes { ...status } }
         }
         locked
         viewerCanClose
@@ -25,6 +28,11 @@ query($owner: String!, $name: String!, $number: Int!) {
         viewerCanAssign
         viewerCanUpdate
         state
+        stateReason(enableDuplicate: true)
+        status { ...status }
+        viewerCanSetStatus
+        duplicateOf { id number title url repository { nameWithOwner } }
+        issueDependenciesSummary { blockedBy }
         createdAt
         updatedAt
         author { __typename login }
@@ -48,3 +56,5 @@ query($owner: String!, $name: String!, $number: Int!) {
     }
   }
 }
+
+fragment status on PlanningStatus { id name category { key state } }
