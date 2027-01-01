@@ -51,7 +51,7 @@ The server listens on 127.0.0.1 only. What GitHub said is saved in [the database
 - **Data from…** next to your login, at the top, is the age of the oldest data on the page, kept current every minute. On [Issues](#issues) it's the age of the issues, on [Needs you](#needs-you) that of whichever of both is older, and elsewhere that of the pull requests and statistics. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
 - **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't. It then shows whatever changed since: what a fetch brought or failed to, whoever started it, and what you did in another tab.
 - **It never reloads under your hands:** with text in the filter, a section you focused, a menu or a dialog open, comments, failing checks or a log open, issues you ticked, an agent that is starting, a [long section](#filters-and-rows) unfolded without its rows, or a message on screen, new data waits behind **Show new data**, also after **Refresh**. Once you're done, the page reloads at its next check. A reload you ask for waits only for an agent that is starting, or anything else that hasn't answered yet. The filter's text and the section you focused stay in the address (`?q=` and `?section=`), so they are still there after any reload.
-- **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well. An error there is printed in its terminal, and the next minute it checks again.
+- **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well, also for what you [snoozed](#snooze) until a time. An error there is printed in its terminal, and the next minute it checks again.
 - **Each download stands alone:** if one fails, for example because an organization requires single sign-on, the others are still updated. The banner names what failed, and that part is shown as last fetched. Another `GHT_CACHE_TTL` passes before it is tried again on its own, unless GitHub [couldn't be reached](#without-a-connection).
 - **Issues are kept by repository:** when GitHub refuses one you [follow](#followed-repositories), or some issues in it, those stay as last fetched and the banner names the repository. One that you don't follow anymore, that was archived or deleted, or has no open issue left, disappears. Without the list of your repositories, or with all those you follow refused, their issues stay as last fetched. The next fetch asks again for everything that changed since in what was refused. Those elsewhere are a download of their own: when GitHub refuses some of them, or all, they stay as last fetched.
 - **So are the pull requests [nobody is reviewing](#nobody-is-reviewing):** a download of their own, kept by repository when GitHub refuses one, or the list of your repositories.
@@ -352,6 +352,16 @@ What you [do to an issue](#answering-and-closing-it) from here moves its row, or
 
 **Snooze** sets a PR or an issue that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. What came since the page was loaded, and isn't on it yet, is new too.
 
+Its menu says until when:
+
+- **Until something new** sets no time
+- **Later today** is in 3 hours. It is left out after 14:00, as that would be past 17:00
+- **Tomorrow** is at 9:00
+- **Next week** is on Monday at 9:00
+- **Pick a day…** is at 9:00 on that day, which can't be past
+
+A time is the latest it comes back: something new for you still brings it back sooner, and the time then does nothing more. Times are those of your Mac's clock, as for [working hours](#your-reviews): tomorrow at 9:00 is 9:00 there, also when the clocks change that night. At its time, it goes back to its section without a fetch: a page left open shows it at its next check, and it [notifies](#notifications) you once. In **Snoozed**, each row says when it comes back, and those with a time come first, soonest first.
+
 A PR comes back for a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed, nor renaming the repository, nor a review request [going quiet](#my-reviews) or being updated again.
 
 An issue comes back when:
@@ -368,6 +378,7 @@ While the server runs, macOS notifies you when a PR or an issue newly needs you,
 
 - **One per fetch,** for PRs and issues together: for one, it gives its title and the reason, and a click opens its page here. For several, it says how many need you and names them, and a click opens the view that has them, or **Needs you** when they are in several.
 - **The same ones as the page,** with its default period and no filter. A snoozed one is silent until it comes back by itself.
+- **One you [snoozed](#snooze) until a time notifies once, when that comes,** if it still needs you: within a minute, without a fetch, or as the fetch that runs then ends. When the server was stopped then, the first fetch after it starts notifies, however long ago that was. When something new brought it back before, its time is silent.
 - **What you do here is silent,** but what happened before it, what others say meanwhile and what comes of it later aren't.
 - **What was there already is silent** when the comment after it is deleted, or the repository renamed.
 - **After a restart,** the first fetch tells what newly needs you since the last one, when that was less than a day ago. Otherwise it is silent, as the very first one is: it only shows where things stand. It is silent too when what was saved for this can't be used, after an update say. A fetch that read nothing, without a connection say, doesn't count as the last one.
@@ -444,7 +455,7 @@ GitHub's status is about merging into the PR's base branch. For a stacked PR, th
 | --- | --- |
 | `j` `k` | Next or previous row, of those you can see: not those filtered out, nor in a folded section or stack |
 | `Enter` | Open it |
-| `s` | [Snooze](#snooze) or unsnooze it, then go to the next row, or the one before if it was the last |
+| `s` | Open the menu of [Snooze](#snooze) on its first choice, so that `s` then `Enter` snoozes it until something new, or unsnooze it at once. Then go to the next row, or the one before if it was the last. In the menu, the arrows move and `Esc` closes it |
 | `m` | [Merge…](#merge), when the row has it |
 | `1` `2` `3` `4` | Needs you, My PRs, My Reviews, Issues, with your filters |
 | `/` | Filter |
@@ -953,10 +964,10 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/unreadable.py`: why something you wrote or saved can't be read
 - `ghtracker/typed_json.py`: saves dataclasses as JSON, and checks it against their types when it is read back
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
-- `ghtracker/snooze.py`: the PRs and issues you snoozed
+- `ghtracker/snooze.py`: the PRs and issues you snoozed, and until when
 - `ghtracker/followed.py`: what you said of each repository: whether you follow it, and what its labels mean
 - `ghtracker/news.py`: what was said and asked on a PR or an issue already, to tell what is new
-- `ghtracker/watch.py`: notices the PRs that newly need you after a fetch, and sends one notification for them and the issues
+- `ghtracker/watch.py`: notices the PRs that newly need you after a fetch, or once their snooze ends, and sends one notification for them and the issues
 - `ghtracker/issue_watch.py`: notices the issues that newly need you
 - `ghtracker/notifier.py` and `ghtracker/notifier/`: the app that shows notifications, and what compiles and starts it
 - `ghtracker/model.py`: parses the JSON into typed dataclasses and enums
@@ -966,7 +977,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/needs.py`: gathers what needs you in the views into the sections of [Needs you](#needs-you), and orders them
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_needs.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py`, `ghtracker/render_settings.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, of what to confirm before a merge, and of the settings page. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `pickers.js` is the picker of labels and of people, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, `new-issue.js` is that form's, and `settings.js` is the settings page's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
+- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_needs.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py`, `ghtracker/render_settings.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, of what to confirm before a merge, and of the settings page. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `snoozing.js` is the menu of **Snooze**, `ticking.js` ticks issues on the list and labels them, `pickers.js` is the picker of labels and of people, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, `new-issue.js` is that form's, and `settings.js` is the settings page's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs no browser
 - `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands
