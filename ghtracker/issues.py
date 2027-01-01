@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
-from .model import Actor, Comment, Label, Permission, PullRequestState, StatusKey, parse_actor, parse_comments, parse_labels
+from .model import Actor, Comment, Label, Permission, PullRequestState, StatusKey, can_comment, parse_actor, parse_comments, parse_labels
 from .triage import Badge, FollowWindow, PendingComment, Tone, issue_path, mentions, pending_comment, review_path
 
 
@@ -244,6 +244,7 @@ class Issue:
     open_blockers: int  # All those open.
     closing_pulls: tuple[ClosingPull, ...]  # The first 5.
     comments: tuple[Comment, ...]  # The last few, oldest first.
+    can_comment: bool
     you_commented: bool  # What GitHub's search says, of those elsewhere that mention you: your comment may be older than the ones read.
     status: IssueStatus | None
 
@@ -316,6 +317,7 @@ def parse_issue(node: dict[str, Any]) -> Issue:
         open_blockers=node["issueDependenciesSummary"]["blockedBy"],
         closing_pulls=tuple(parse_closing_pull(pull) for pull in node["closedByPullRequestsReferences"]["nodes"] if pull),
         comments=parse_comments(node["comments"]),
+        can_comment=can_comment(node),
         you_commented=node.get("youCommented", False),  # A fetch adds it: it isn't GitHub's.
         status=parse_status(node.get("status")),  # Not in what was saved before they were read.
     )
@@ -413,10 +415,10 @@ def _pending_comments(issue: Issue, viewer: str, is_administered: bool) -> tuple
         commented = bool(mine) or issue.you_commented
         if not (waiting and mentions(waiting[-1].body, viewer)):
             asks_you = not commented and mentions(issue.body, viewer)
-            return (PendingComment(issue.author_login, issue.body, issue.url, issue.created_at, None),) if asks_you else ()
+            return (PendingComment(issue.author_login, issue.body, issue.url, issue.created_at, None, None, issue.can_comment),) if asks_you else ()
         if not commented:
             waiting = [comment for comment in waiting if mentions(comment.body, viewer)]
-    return tuple(pending_comment(comment, None) for comment in waiting)
+    return tuple(pending_comment(comment, issue.can_comment) for comment in waiting)
 
 
 def _section(issue: Issue, viewer: str, can_triage: bool, meanings: Meanings) -> IssueSection:

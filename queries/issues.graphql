@@ -76,6 +76,8 @@ fragment issue on Issue {
   bodyText
   # Your permission there says what waits for you, and which section it belongs to.
   repository { id nameWithOwner viewerPermission }
+  # Then it takes your comment only if you may triage there.
+  locked
   createdAt
   updatedAt
   author { __typename login }

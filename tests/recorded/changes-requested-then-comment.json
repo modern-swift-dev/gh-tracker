@@ -107,10 +107,12 @@
  "autoMergeRequest": null,
  "repository": {
   "nameWithOwner": "home-assistant/core",
+  "viewerPermission": "READ",
   "defaultBranchRef": {
    "name": "dev"
   }
  },
+ "locked": true,
  "author": {
   "__typename": "User",
   "login": "person1"
@@ -446,12 +448,15 @@
   "totalCount": 9,
   "nodes": [
    {
+    "id": "PRRT_kwDOAMSroc6iEgkC",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/my_pv/number.py",
     "line": 23,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4004244878",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -466,12 +471,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6iEgke",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/my_pv/number.py",
     "line": 89,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4004244911",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -486,12 +494,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6iEgkz",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/my_pv/__init__.py",
     "line": 15,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4004244951",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -506,12 +517,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6iKmO7",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "tests/components/my_pv/test_number.py",
     "line": null,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4006639139",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -526,12 +540,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6iOQDi",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/my_pv/number.py",
     "line": 20,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4008082045",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -546,12 +563,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6iOQEK",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/my_pv/strings.json",
     "line": 60,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4008082107",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -566,12 +586,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6iOdAi",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/my_pv/number.py",
     "line": 23,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4008181934",
        "state": "SUBMITTED",
        "author": {
         "__typename": "User",
@@ -581,6 +604,7 @@
        "createdAt": "2026-09-14T18:16:59Z",
        "url": "https://github.com/home-assistant/core/pull/182179#discussion_r4008181934",
        "replyTo": {
+        "fullDatabaseId": "4008162101",
         "author": {
          "login": "person5"
         }
@@ -590,12 +614,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6mIT7l",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/my_pv/strings.json",
     "line": 72,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4107944185",
        "state": "SUBMITTED",
        "author": {
         "__typename": "User",
@@ -610,12 +637,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6mIcGg",
     "isResolved": false,
+    "viewerCanReply": false,
     "path": "homeassistant/components/my_pv/number.py",
     "line": 20,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4109622180",
        "state": "SUBMITTED",
        "author": {
         "__typename": "User",
@@ -625,6 +655,7 @@
        "createdAt": "2026-09-26T00:52:11Z",
        "url": "https://github.com/home-assistant/core/pull/182179#discussion_r4109622180",
        "replyTo": {
+        "fullDatabaseId": "4107996379",
         "author": {
          "login": "person4"
         }

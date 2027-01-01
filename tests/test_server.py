@@ -1095,6 +1095,7 @@ def _pr_node() -> dict[str, Any]:
         "autoMergeRequest": None,
         "reviewDecision": None,
         "repository": repository("acme/app"),
+        "locked": False,
         "author": user(ME),
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},

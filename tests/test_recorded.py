@@ -46,6 +46,15 @@ class RecordedTests(unittest.TestCase):
         self.assertEqual(item.lane, Lane.CHANGES_REQUESTED)
         self.assertIn("Changes requested by @person4", item.merge_reasons)
 
+    def test_a_thread_says_what_answers_go_to(self) -> None:
+        for thread in parse_pull_request(recorded("auto-merge")).review_threads:
+            assert thread.ref is not None
+            self.assertRegex(thread.ref.id, "^PRRT_")
+            self.assertGreater(thread.ref.first_comment, 0)
+            self.assertTrue(thread.can_reply)
+        locked = parse_pull_request(recorded("re-requested"))
+        self.assertEqual((locked.can_comment, {thread.can_reply for thread in locked.review_threads}), (False, {False}))
+
     def test_answers_in_threads_are_no_review(self) -> None:
         pr = parse_pull_request(recorded("auto-merge"))
         self.assertIn("person1", [review.author for review in pr.latest_reviews])  # Three answers.

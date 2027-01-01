@@ -31,7 +31,9 @@ query($ids: [ID!]!, $viewer: String!) {
       isMergeQueueEnabled
       autoMergeRequest { enabledAt }
       # Its default branch: an open pull request from it (develop to main, say) is a release, not the bottom of a stack.
-      repository { nameWithOwner defaultBranchRef { name } }
+      # Your permission there says whether you can comment once its conversation is locked.
+      repository { nameWithOwner viewerPermission defaultBranchRef { name } }
+      locked
       author { __typename login }
       labels(first: 10) { nodes { name color } }
       reviewRequests(first: 20) {
@@ -65,14 +67,19 @@ query($ids: [ID!]!, $viewer: String!) {
       reviewThreads(first: 50) {
         totalCount
         nodes {
+          id
           isResolved
+          viewerCanReply
           path
           line
           # Several, to find the last one that was sent: yours that wait in a review you haven't finished are here too.
           # Every reply in a thread replies to its first comment: whoever started the thread, at no extra cost.
           # One is created when its author starts to write it, which can be long before others see it.
           comments(last: 5) {
-            nodes { state author { __typename login } bodyText createdAt: publishedAt url replyTo { author { login } } }
+            nodes {
+              fullDatabaseId state author { __typename login } bodyText createdAt: publishedAt url
+              replyTo { fullDatabaseId author { login } }
+            }
           }
         }
       }

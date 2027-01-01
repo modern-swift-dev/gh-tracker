@@ -107,10 +107,12 @@
  "autoMergeRequest": null,
  "repository": {
   "nameWithOwner": "home-assistant/core",
+  "viewerPermission": "READ",
   "defaultBranchRef": {
    "name": "dev"
   }
  },
+ "locked": true,
  "author": {
   "__typename": "User",
   "login": "person1"
@@ -326,12 +328,15 @@
   "totalCount": 2,
   "nodes": [
    {
+    "id": "PRRT_kwDOAMSroc637jHK",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/conversation/__init__.py",
     "line": null,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4585965276",
        "state": "SUBMITTED",
        "author": {
         "__typename": "User",
@@ -346,12 +351,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc637mio",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/conversation/__init__.py",
     "line": null,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4585988040",
        "state": "SUBMITTED",
        "author": {
         "__typename": "User",

@@ -11,7 +11,7 @@ from typing import Any
 
 from ..drafts import unix_lines
 from ..issues import ClosingPull, IssueStatus, LinkedIssue, parse_closing_pull, parse_linked, parse_status
-from ..model import TRIAGE_OR_MORE, Actor, Label, Permission, Person, Remark, StateReason, parse_actor, parse_labels, parse_people
+from ..model import Actor, Label, Permission, Person, Remark, StateReason, can_comment, parse_actor, parse_labels, parse_people
 from .command import UNREADABLE, FetchError, Gh, incomplete, joined, unreadable
 
 _NOT_THERE = "Could not resolve to"  # How GitHub's GraphQL API says that there is nothing by that name, or that you can't see it.
@@ -262,11 +262,9 @@ def _details(node: dict[str, Any], viewer: str) -> IssueDetails:
 
 
 def _obstacle(node: dict[str, Any]) -> CommentObstacle | None:
-    """GitHub has no field that says whether you can comment."""
-    repository = node["repository"]
-    if repository["isArchived"]:
+    if node["repository"]["isArchived"]:
         return CommentObstacle.ARCHIVED
-    return CommentObstacle.LOCKED if node["locked"] and repository["viewerPermission"] not in TRIAGE_OR_MORE else None
+    return None if can_comment(node) else CommentObstacle.LOCKED
 
 
 def _issue_link(node: dict[str, Any]) -> IssueLink:

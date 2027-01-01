@@ -27,6 +27,7 @@ from .model import (
     ReviewState,
     RollupState,
     StackedOn,
+    ThreadRef,
     UnpickedPull,
     WorkflowRun,
     failed_jobs,
@@ -247,6 +248,8 @@ class PendingComment:
     url: str
     created_at: datetime
     location: str | None  # "path/to/file.swift:42" for review threads, None for the conversation tab.
+    thread: ThreadRef | None  # Where an answer goes, None for the conversation.
+    can_answer: bool  # As far as the list knows.
 
 
 class EventKind(Enum):
@@ -715,7 +718,7 @@ def _pending_comments(pr: PullRequest, role: Role, viewer: str) -> list[PendingC
         if role is not Role.AUTHOR and thread.started_by != viewer:
             continue
         location = f"{thread.path}:{thread.line}" if thread.line is not None else thread.path
-        result.append(pending_comment(last, location))
+        result.append(pending_comment(last, thread.can_reply, location, thread.ref))
 
     last = pr.last_comment
     if last is None or last.author is None or last.author.login == viewer:
@@ -726,7 +729,7 @@ def _pending_comments(pr: PullRequest, role: Role, viewer: str) -> list[PendingC
     if pr.your_last_review:
         answers.append(pr.your_last_review.submitted_at)
     if not any(at > last.created_at for at in answers):
-        result.append(pending_comment(last, None))
+        result.append(pending_comment(last, pr.can_comment))
     return result
 
 
@@ -734,13 +737,15 @@ def mentions(text: str, login: str) -> bool:
     return re.search(rf"(?<![\w@])@{re.escape(login)}(?![\w-])", text, re.IGNORECASE) is not None
 
 
-def pending_comment(comment: Comment, location: str | None) -> PendingComment:
+def pending_comment(comment: Comment, can_answer: bool, location: str | None = None, thread: ThreadRef | None = None) -> PendingComment:
     return PendingComment(
         author=comment.author.login if comment.author else "ghost",
         body=comment.body,
         url=comment.url,
         created_at=comment.created_at,
         location=location,
+        thread=thread,
+        can_answer=can_answer,
     )
 
 

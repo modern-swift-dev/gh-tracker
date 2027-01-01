@@ -10,7 +10,7 @@ from typing import Any
 from unittest import mock
 
 from ghtracker.issues import IssueSection, Meanings, SubIssueGroup, TriagedIssue, group_sub_issues, parse_issue, triage_issues, within_period, without_headers
-from ghtracker.model import LeftOn, MergeState, PullRequest, StackedOn, parse_pull_request
+from ghtracker.model import LeftOn, MergeState, PullRequest, StackedOn, ThreadRef, parse_pull_request
 from ghtracker.render import render_page
 from ghtracker.render_issues import render_issues_page
 from ghtracker.render_list import Controls
@@ -83,6 +83,7 @@ def make_pr(**overrides: Any) -> PullRequest:
         "isMergeQueueEnabled": False,
         "autoMergeRequest": None,
         "repository": repository("acme/app"),
+        "locked": False,
         "author": user(ME),
         "labels": {"nodes": []},
         "reviewRequests": {"nodes": []},
@@ -105,7 +106,7 @@ def user(login: str, kind: str = "User") -> dict[str, Any]:
 
 
 def repository(name: str, default_branch: str = "main") -> dict[str, Any]:
-    return {"nameWithOwner": name, "defaultBranchRef": {"name": default_branch}}
+    return {"nameWithOwner": name, "viewerPermission": "WRITE", "defaultBranchRef": {"name": default_branch}}
 
 
 def commit(oid: str, author: str | None = ME, at: str = "2026-12-02T09:00:00Z", *, committer: str | None = None, committed_at: str | None = None) -> dict[str, Any]:
@@ -123,10 +124,12 @@ def comment(login: str, at: str = "2026-12-02T12:00:00Z", kind: str = "User", bo
 def thread(*comments: dict[str, Any], resolved: bool = False, line: int | None = 12, starter: str = "alice") -> dict[str, Any]:
     """A review thread started by `starter`; `comments` are its last ones, replies to the starter's first comment."""
     return {
+        "id": "PRRT_1",
         "isResolved": resolved,
+        "viewerCanReply": True,
         "path": "Sources/App.swift",
         "line": line,
-        "comments": {"nodes": [{"state": "SUBMITTED", **c, "replyTo": {"author": {"login": starter}}} for c in comments]},
+        "comments": {"nodes": [{"state": "SUBMITTED", "fullDatabaseId": str(101 + at), **c, "replyTo": {"fullDatabaseId": "100", "author": {"login": starter}}} for at, c in enumerate(comments)]},
     }
 
 
@@ -278,6 +281,28 @@ class AuthoredLaneTests(unittest.TestCase):
         [pending] = result.pending_comments
         self.assertEqual((pending.author, pending.body, pending.location, pending.url),
                          ("alice", "Rename this", "Sources/App.swift:12", "https://example.com/alice"))
+
+    def test_a_comment_says_where_its_answer_goes(self) -> None:
+        reply, conversation = thread(comment("alice", body="Rename this")), {"nodes": [comment("alice", body="Ready?")]}
+        found = triage(make_pr(reviewThreads={"nodes": [reply]}, comments=conversation), Role.AUTHOR, ME).pending_comments
+        self.assertEqual([(each.thread, each.can_answer) for each in found], [(ThreadRef("PRRT_1", 100), True), (None, True)])
+        alone = thread(comment("alice"))
+        alone["comments"]["nodes"][0]["replyTo"] = None  # It started the thread.
+        [pending] = triage(make_pr(reviewThreads={"nodes": [alone]}), Role.AUTHOR, ME).pending_comments
+        self.assertEqual(pending.thread, ThreadRef("PRRT_1", 101))
+
+    def test_what_takes_no_answer_from_you_is_known(self) -> None:
+        conversation = {"nodes": [comment("alice")]}
+        threads = {"nodes": [thread(comment("alice")) | {"viewerCanReply": False}]}
+        for permission, can_comment in (("READ", False), ("TRIAGE", True), ("WRITE", True)):
+            with self.subTest(permission):
+                locked = make_pr(reviewThreads=threads, comments=conversation, locked=True, repository=repository("acme/app") | {"viewerPermission": permission})
+                found = triage(locked, Role.AUTHOR, ME).pending_comments
+                self.assertEqual([each.can_answer for each in found], [False, can_comment])
+                issue = issue_node(1, locked=True, author=user(ME), **comments(("alice", "Why?")))
+                issue["repository"]["viewerPermission"] = permission
+                [item] = triage_issues([parse_issue(issue)], ME, meanings=lambda repo: Meanings())
+                self.assertEqual([each.can_answer for each in item.pending_comments], [can_comment])
 
     def test_thread_where_i_replied_last_does_not_await_reply(self) -> None:
         threads = [thread(comment(ME)), thread(comment("alice"), resolved=True)]
@@ -599,7 +624,7 @@ class ParsingTests(unittest.TestCase):
     def test_a_thread_is_started_by_whom_its_last_comment_replies_to(self) -> None:
         replied = make_pr(reviewThreads={"nodes": [thread(comment("bob"), starter="alice")]})
         self.assertEqual(replied.review_threads[0].started_by, "alice")
-        unanswered = make_pr(reviewThreads={"nodes": [thread(comment("bob")) | {"comments": {"nodes": [comment("bob") | {"state": "SUBMITTED", "replyTo": None}]}}]})
+        unanswered = make_pr(reviewThreads={"nodes": [thread(comment("bob")) | {"comments": {"nodes": [comment("bob") | {"fullDatabaseId": "100", "state": "SUBMITTED", "replyTo": None}]}}]})
         self.assertEqual(unanswered.review_threads[0].started_by, "bob")  # Not a reply: its first comment.
 
 
@@ -1062,7 +1087,7 @@ def issue_node(number: int = 1, *labels: str, repo: str = "acme/app", updated: s
     """An open issue, by bob, as queries/issues.graphql reads it."""
     return {
         "id": f"I_{repo}_{number}", "number": number, "title": f"Issue {number}", "url": f"https://github.com/{repo}/issues/{number}",
-        "repository": {"id": f"R_{repo}", "nameWithOwner": repo, "viewerPermission": "ADMIN"},
+        "repository": {"id": f"R_{repo}", "nameWithOwner": repo, "viewerPermission": "ADMIN"}, "locked": False,
         "createdAt": "2026-12-01T10:00:00Z", "updatedAt": updated, "author": user("bob"), "labels": {"nodes": [{"name": name, "color": "0e8a16"} for name in labels]},
         "assignees": {"nodes": []}, "parent": None, "subIssuesSummary": {"total": 0, "completed": 0}, "blockedBy": {"nodes": []},
         "issueDependenciesSummary": {"blockedBy": 0}, "closedByPullRequestsReferences": {"nodes": []}, "comments": {"nodes": []}, "bodyText": "",

@@ -85,10 +85,12 @@
  },
  "repository": {
   "nameWithOwner": "grafana/grafana",
+  "viewerPermission": "READ",
   "defaultBranchRef": {
    "name": "main"
   }
  },
+ "locked": false,
  "author": {
   "__typename": "User",
   "login": "person1"
@@ -314,12 +316,15 @@
   "totalCount": 3,
   "nodes": [
    {
+    "id": "PRRT_kwDOAOaWjc6_1atJ",
     "isResolved": true,
+    "viewerCanReply": true,
     "path": "e2e-playwright/storybook/overlay-scroll-position.spec.ts",
     "line": 34,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4804602875",
        "state": "SUBMITTED",
        "author": {
         "__typename": "User",
@@ -329,6 +334,7 @@
        "createdAt": "2026-12-04T19:07:46Z",
        "url": "https://github.com/grafana/grafana/pull/139749#discussion_r4804602875",
        "replyTo": {
+        "fullDatabaseId": "4803806603",
         "author": {
          "login": "person5"
         }
@@ -338,12 +344,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAOaWjc6_1auV",
     "isResolved": true,
+    "viewerCanReply": true,
     "path": "packages/grafana-ui/src/utils/useLockBodyScroll.test.tsx",
     "line": null,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4804603998",
        "state": "SUBMITTED",
        "author": {
         "__typename": "User",
@@ -353,6 +362,7 @@
        "createdAt": "2026-12-04T19:07:52Z",
        "url": "https://github.com/grafana/grafana/pull/139749#discussion_r4804603998",
        "replyTo": {
+        "fullDatabaseId": "4803806726",
         "author": {
          "login": "person5"
         }
@@ -362,12 +372,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAOaWjc7A05wS",
     "isResolved": false,
+    "viewerCanReply": true,
     "path": "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
     "line": 112,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4844653465",
        "state": "SUBMITTED",
        "author": {
         "__typename": "User",
@@ -377,6 +390,7 @@
        "createdAt": "2026-12-08T17:13:24Z",
        "url": "https://github.com/grafana/grafana/pull/139749#discussion_r4844653465",
        "replyTo": {
+        "fullDatabaseId": "4830923679",
         "author": {
          "login": "person6"
         }

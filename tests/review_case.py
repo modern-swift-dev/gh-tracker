@@ -1232,16 +1232,16 @@ class GitHub(Gh):
                 "viewerCanReply": True, "viewerCanResolve": True, "viewerCanUnresolve": True, "first": {"nodes": [{"diffHunk": "@@ -8,3 +8,5 @@\n line 8\n line 9\n line 10\n-line 11\n+new", "originalCommit": {"oid": self.details[number]["headRefOid"]}}]},
                 "comments": {"totalCount": 0, "nodes": []},
             })
-            node["nodes"].append({"isResolved": False, "path": "app.py", "line": 11, "comments": {"nodes": []}, "starter": author})
+            node["nodes"].append({"id": f"PRRT_{thread}", "isResolved": False, "viewerCanReply": True, "path": "app.py", "line": 11, "comments": {"nodes": []}, "starter": author})
             details["totalCount"] = node["totalCount"] = index + 1
         its, on_list = details["nodes"][index], node["nodes"][index]
         its |= more
-        on_list |= {name: more[name] for name in ("isResolved", "path", "line") if name in more}
+        on_list |= {name: more[name] for name in ("isResolved", "viewerCanReply", "path", "line") if name in more}
         id = thread + its["comments"]["totalCount"]
         url = f"https://github.com/acme/app/pull/{number}#discussion_r{id}"
         its["comments"]["nodes"].append({"id": f"PRRC_{id}", "body": body, "fullDatabaseId": str(id), "author": user(author), "bodyHTML": f"<p>{body}</p>", "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "state": "SUBMITTED"})
         its["comments"]["totalCount"] += 1
-        on_list["comments"]["nodes"] = [{"author": user(author), "bodyText": body, "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "state": "SUBMITTED", "replyTo": {"author": {"login": on_list["starter"]}}}]
+        on_list["comments"]["nodes"] = [{"fullDatabaseId": str(id), "author": user(author), "bodyText": body, "createdAt": f"2026-12-20T10:{id % 60:02}:00Z", "url": url, "state": "SUBMITTED", "replyTo": {"fullDatabaseId": str(thread), "author": {"login": on_list["starter"]}}}]
 
     def converse(self, number: int, author: str, body: str, verdict: str | None = None, is_bot: bool = False, on_lines: Sequence[str] = ()) -> str:
         """Adds a general comment, or a review with that body and those comments. Returns where it is on GitHub's page."""

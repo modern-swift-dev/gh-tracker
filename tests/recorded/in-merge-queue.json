@@ -110,10 +110,12 @@
  "autoMergeRequest": null,
  "repository": {
   "nameWithOwner": "NixOS/nixpkgs",
+  "viewerPermission": "READ",
   "defaultBranchRef": {
    "name": "master"
   }
  },
+ "locked": false,
  "author": {
   "__typename": "User",
   "login": "person1"

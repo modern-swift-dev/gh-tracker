@@ -107,10 +107,12 @@
  "autoMergeRequest": null,
  "repository": {
   "nameWithOwner": "home-assistant/core",
+  "viewerPermission": "READ",
   "defaultBranchRef": {
    "name": "dev"
   }
  },
+ "locked": true,
  "author": {
   "__typename": "User",
   "login": "person1"
@@ -364,12 +366,15 @@
   "totalCount": 1,
   "nodes": [
    {
+    "id": "PRRT_kwDOAMSroc63DSNb",
     "isResolved": false,
+    "viewerCanReply": false,
     "path": "homeassistant/helpers/update_coordinator.py",
     "line": 65,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4562637718",
        "state": "SUBMITTED",
        "author": {
         "__typename": "User",
@@ -379,6 +384,7 @@
        "createdAt": "2026-11-13T11:18:20Z",
        "url": "https://github.com/home-assistant/core/pull/188683#discussion_r4562637718",
        "replyTo": {
+        "fullDatabaseId": "4562285862",
         "author": {
          "login": "person5"
         }

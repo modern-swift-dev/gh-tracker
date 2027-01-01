@@ -35,10 +35,12 @@
  "autoMergeRequest": null,
  "repository": {
   "nameWithOwner": "radis/radis",
+  "viewerPermission": "READ",
   "defaultBranchRef": {
    "name": "develop"
   }
  },
+ "locked": false,
  "author": {
   "__typename": "User",
   "login": "person1"

@@ -107,10 +107,12 @@
  "autoMergeRequest": null,
  "repository": {
   "nameWithOwner": "home-assistant/core",
+  "viewerPermission": "READ",
   "defaultBranchRef": {
    "name": "dev"
   }
  },
+ "locked": true,
  "author": {
   "__typename": "User",
   "login": "person1"
@@ -267,12 +269,15 @@
   "totalCount": 5,
   "nodes": [
    {
+    "id": "PRRT_kwDOAMSroc6mz4Oc",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/marketplace/base.py",
     "line": null,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4125667988",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -287,12 +292,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6mz4Pb",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/marketplace/websocket/repository.py",
     "line": null,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4125668083",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -307,12 +315,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6mz4P4",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/marketplace/__init__.py",
     "line": null,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4125668129",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -327,12 +338,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6mz4Qc",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/marketplace/data_client.py",
     "line": null,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4125668181",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",
@@ -347,12 +361,15 @@
     }
    },
    {
+    "id": "PRRT_kwDOAMSroc6m0CW_",
     "isResolved": true,
+    "viewerCanReply": false,
     "path": "homeassistant/components/marketplace/repositories/base.py",
     "line": null,
     "comments": {
      "nodes": [
       {
+       "fullDatabaseId": "4125732281",
        "state": "SUBMITTED",
        "author": {
         "__typename": "Bot",

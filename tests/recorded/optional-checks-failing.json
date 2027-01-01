@@ -26,10 +26,12 @@
  "autoMergeRequest": null,
  "repository": {
   "nameWithOwner": "grafana/grafana",
+  "viewerPermission": "READ",
   "defaultBranchRef": {
    "name": "main"
   }
  },
+ "locked": false,
  "author": {
   "__typename": "User",
   "login": "person1"

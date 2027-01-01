@@ -204,7 +204,17 @@ class Comment:
 
 
 @dataclass(frozen=True)
+class ThreadRef:
+    """What names a review thread to answer in it."""
+
+    id: str
+    first_comment: int  # GitHub's number of the comment that started it.
+
+
+@dataclass(frozen=True)
 class ReviewThread:
+    ref: ThreadRef | None  # None without a comment.
+    can_reply: bool
     is_resolved: bool
     path: str
     line: int | None  # None when the thread is on a whole file or its line no longer exists.
@@ -383,6 +393,7 @@ class PullRequest:
     verdicts: tuple[Review, ...]  # Each reviewer's last review that wasn't only comments: those don't change a verdict.
     review_threads: tuple[ReviewThread, ...]  # The first 50.
     review_thread_count: int  # All of them.
+    can_comment: bool  # In the conversation: threads have their own.
     last_comment: Comment | None  # The last by a person, among the last 10 comments.
     commit_count: int
     commits: tuple[Commit, ...]  # The last 100, oldest first.
@@ -764,6 +775,7 @@ def parse_pull_request(node: dict[str, Any], long_lived_branches: frozenset[str]
         verdicts=_last_by_author((*map(_review, _nodes(node["latestOpinionatedReviews"])), *(r for r in reviews if r.state is not ReviewState.COMMENTED))),
         review_threads=tuple(_review_thread(n) for n in _nodes(node["reviewThreads"])),
         review_thread_count=node["reviewThreads"]["totalCount"],
+        can_comment=can_comment(node),
         last_comment=next((c for c in reversed(comments) if c.author is None or not c.author.is_bot), None),
         commit_count=node["allCommits"]["totalCount"],
         commits=tuple(_commit(n["commit"]) for n in _nodes(node["allCommits"])),
@@ -796,6 +808,12 @@ def parse_unpicked(node: dict[str, Any]) -> UnpickedPull:
 
 def parse_labels(connection: dict[str, Any]) -> tuple[Label, ...]:
     return tuple(Label(name=n["name"], color=n["color"]) for n in _nodes(connection))
+
+
+def can_comment(node: dict[str, Any]) -> bool:
+    """Whether the conversation of an issue or of a pull request takes your comment, as far as its lock goes: GitHub has no
+    field that says it."""
+    return not node["locked"] or node["repository"]["viewerPermission"] in TRIAGE_OR_MORE
 
 
 def parse_comments(connection: dict[str, Any]) -> tuple[Comment, ...]:
@@ -941,6 +959,8 @@ def _comment(node: dict[str, Any]) -> Comment:
 def _review_thread(node: dict[str, Any]) -> ReviewThread:
     last = next((comment for comment in reversed(_nodes(node["comments"])) if comment["state"] != "PENDING"), None)
     return ReviewThread(
+        ref=ThreadRef(node["id"], int((last["replyTo"] or last)["fullDatabaseId"])) if last else None,
+        can_reply=node["viewerCanReply"],
         is_resolved=node["isResolved"],
         path=node["path"],
         line=node["line"],
