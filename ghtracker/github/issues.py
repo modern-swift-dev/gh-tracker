@@ -188,7 +188,7 @@ def fetched_issues(store: Store, viewer: str) -> FetchedIssues:
         elif involves(issue, viewer):
             others[issue.id] = issue
     others |= {issue.id: issue for issue in map(parse_issue, elsewhere.nodes() if elsewhere else ())}
-    issues = triage_issues(followed, viewer, others.values())
+    issues = triage_issues(followed, viewer, others.values(), meanings=choices.meanings)
     fetched_at = min((saved.fetched_at for saved in (yours, elsewhere) if saved), default=None)
     return FetchedIssues(tuple(issues), fetched_at, bool(yours and elsewhere))
 
@@ -473,7 +473,7 @@ def _fetch_elsewhere(gh: Gh, followed: Followed, before: Saved | None, is_full: 
     since = (datetime.now(UTC) - timedelta(days=FollowWindow.widest())).date().isoformat()
     involving = f"{_SEARCH} involves:@me updated:>={since}"
     nodes, problems = _search(gh, _Operation.INVOLVED, f"{_SEARCH} involves:@me -user:@me updated:>={since}")
-    unfollowed = sorted(choice.repo for choice in followed.choices().by_id.values() if not choice.is_followed)
+    unfollowed = sorted(choice.repo for choice in followed.choices().by_id.values() if choice.is_followed is False)
     for repos in batched(unfollowed, _SEARCHED_AT_ONCE):
         found_there, more_problems = _search(gh, _Operation.INVOLVED, " ".join([involving, *(f"repo:{repo}" for repo in repos)]))
         nodes += found_there

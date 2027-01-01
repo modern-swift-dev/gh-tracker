@@ -11,7 +11,7 @@ from typing import Any
 
 from ..drafts import unix_lines
 from ..issues import ClosingPull, IssueStatus, LinkedIssue, parse_closing_pull, parse_linked, parse_status
-from ..model import TRIAGE_OR_MORE, Actor, Label, Person, Remark, StateReason, parse_actor, parse_labels, parse_people
+from ..model import TRIAGE_OR_MORE, Actor, Label, Permission, Person, Remark, StateReason, parse_actor, parse_labels, parse_people
 from .command import UNREADABLE, FetchError, Gh, incomplete, joined, unreadable
 
 _NOT_THERE = "Could not resolve to"  # How GitHub's GraphQL API says that there is nothing by that name, or that you can't see it.
@@ -106,6 +106,25 @@ class RepositoryLabel:
 
 
 @dataclass(frozen=True)
+class RepositoryLabels:
+    """Every label of a repository, and what you may do with them there."""
+
+    repo_id: str  # GitHub's.
+    permission: Permission  # Yours on it.
+    all: tuple[RepositoryLabel, ...]  # By name.
+
+    @property
+    def may_label(self) -> bool:
+        """Whether you may label issues there."""
+        return self.permission.can_triage
+
+    @property
+    def to_put_on(self) -> tuple[RepositoryLabel, ...]:
+        """Those you can put on an issue there."""
+        return self.all if self.may_label else ()
+
+
+@dataclass(frozen=True)
 class IsPullRequest:
     """The number is a pull request's, not an issue's."""
 
@@ -174,8 +193,8 @@ def saved_issue(content: str) -> IssueDetails:
     return _details(saved["node"], saved["viewer"])
 
 
-def read_labels(gh: Gh, repo: str) -> tuple[RepositoryLabel, ...] | None:
-    """Every label a repository has, by name; None when you may not label issues there. Raises FetchError."""
+def read_labels(gh: Gh, repo: str) -> RepositoryLabels:
+    """Raises FetchError."""
     owner, name = repo.split("/")
     labels: list[RepositoryLabel] = []
     cursor: tuple[str, ...] = ()
@@ -183,12 +202,10 @@ def read_labels(gh: Gh, repo: str) -> tuple[RepositoryLabel, ...] | None:
         while True:
             data, _ = gh.graphql("labels.graphql", "-f", f"owner={owner}", "-f", f"name={name}", *cursor)
             repository = data["repository"]
-            if repository["viewerPermission"] not in TRIAGE_OR_MORE:
-                return None
             page = repository["labels"]
             labels += [RepositoryLabel(node["name"], node["color"], node["description"] or "") for node in page["nodes"] if node]
             if not page["pageInfo"]["hasNextPage"]:
-                return tuple(labels)
+                return RepositoryLabels(repository["id"], Permission(repository["viewerPermission"]), tuple(labels))
             cursor = ("-f", f"endCursor={page['pageInfo']['endCursor']}")
     except UNREADABLE as error:
         raise unreadable(error) from error

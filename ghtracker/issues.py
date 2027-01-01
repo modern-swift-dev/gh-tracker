@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
@@ -13,8 +13,9 @@ from .model import Actor, Comment, Label, Permission, PullRequestState, StatusKe
 from .triage import Badge, FollowWindow, PendingComment, Tone, issue_path, mentions, pending_comment, review_path
 
 
-class TriageLabel(Enum):
-    """The label that says who an issue waits for. Declaration order is its priority: with several, the first counts."""
+class Meaning(Enum):
+    """What a label says of who an issue waits for. Declaration order is their priority: with several, the first counts.
+    The values but for `triaged` are the names that have that meaning everywhere, until you say otherwise of one."""
 
     NEEDS_TRIAGE = "needs-triage"
     DELAYED = "delayed"
@@ -22,12 +23,48 @@ class TriageLabel(Enum):
     WONTFIX = "wontfix"
     READY_FOR_HUMAN = "ready-for-human"
     READY_FOR_AGENT = "ready-for-agent"
+    TRIAGED = "triaged"  # Somebody has looked at it: nothing is said of what comes next.
+
+    @property
+    def title(self) -> str:
+        return _MEANING_TITLES[self]
 
     @classmethod
-    def of(cls, labels: Iterable[Label]) -> TriageLabel | None:
-        """The one that counts among those, whatever their case; None when the issue hasn't been triaged."""
-        names = {label.name.lower() for label in labels}
-        return next((label for label in cls if label.value in names), None)
+    def by_name(cls, name: str) -> Meaning | None:
+        """What a label of that name means, whatever the capitals, when you said nothing of it."""
+        return _BY_NAME.get(name.lower())
+
+
+_MEANING_TITLES: dict[Meaning, str] = {
+    Meaning.NEEDS_TRIAGE: "Needs triage",
+    Meaning.DELAYED: "Delayed",
+    Meaning.NEEDS_INFO: "Needs information",
+    Meaning.WONTFIX: "Won’t be done",
+    Meaning.READY_FOR_HUMAN: "Ready for a person",
+    Meaning.READY_FOR_AGENT: "Ready for an agent",
+    Meaning.TRIAGED: "Triaged",
+}
+_BY_NAME = {meaning.value: meaning for meaning in Meaning if meaning is not Meaning.TRIAGED}
+
+
+@dataclass(frozen=True)
+class Meanings:
+    """What the labels of one repository mean."""
+
+    said: Mapping[str, Meaning | None] = field(default_factory=dict)  # Of those you said something of, by name in lowercase.
+
+    def of(self, name: str) -> Meaning | None:
+        """None for a label that says nothing of that."""
+        return self.said.get(name.lower(), Meaning.by_name(name))
+
+    def that_counts(self, labels: Iterable[Label]) -> Meaning | None:
+        """The one of those of an issue; None when it hasn't been triaged."""
+        found = {self.of(label.name) for label in labels}
+        return next((meaning for meaning in Meaning if meaning in found), None)
+
+    def first(self, meaning: Meaning, names: Iterable[str]) -> str | None:
+        """The first of those names that has that meaning."""
+        return next((name for name in names if self.of(name) is meaning), None)
 
 
 class IssueSection(Enum):
@@ -300,14 +337,15 @@ def parse_closing_pull(node: dict[str, Any]) -> ClosingPull:
     return ClosingPull(node["number"], node["title"], node["url"], node["repository"]["nameWithOwner"], PullRequestState(node["state"]))
 
 
-def triage_issues(followed: Iterable[Issue], viewer: str, elsewhere: Iterable[Issue] = ()) -> list[TriagedIssue]:
+def triage_issues(followed: Iterable[Issue], viewer: str, elsewhere: Iterable[Issue] = (), *, meanings: Callable[[str], Meanings]) -> list[TriagedIssue]:
     """In the page's order: by section, then by last update, newest first. Ready for you has those you can start first.
-    `followed` are those of the repositories you follow; one that is also in `elsewhere` counts as theirs."""
+    `followed` are those of the repositories you follow; one that is also in `elsewhere` counts as theirs. `meanings`
+    gives those of a repository's labels, by its id."""
     followed, elsewhere = tuple(followed), tuple(elsewhere)
     found = {issue.id for issue in followed}
     commented = {issue.id for issue in elsewhere if issue.you_commented}  # Only the search for those elsewhere says.
-    triaged = [_triage(replace(issue, you_commented=True) if issue.id in commented else issue, viewer, True) for issue in followed]
-    triaged += [_triage(issue, viewer, False) for issue in elsewhere if issue.id not in found]
+    triaged = [_triage(replace(issue, you_commented=True) if issue.id in commented else issue, viewer, True, meanings(issue.repo_id)) for issue in followed]
+    triaged += [_triage(issue, viewer, False, meanings(issue.repo_id)) for issue in elsewhere if issue.id not in found]
     return in_page_order(triaged)
 
 
@@ -350,7 +388,7 @@ def group_sub_issues(issues: Iterable[TriagedIssue]) -> list[TriagedIssue | SubI
     return [SubIssueGroup(rows[0].issue.parent, tuple(rows)) if rows[0].issue.parent else rows[0] for rows in placed]
 
 
-def _triage(issue: Issue, viewer: str, is_followed: bool) -> TriagedIssue:
+def _triage(issue: Issue, viewer: str, is_followed: bool, meanings: Meanings) -> TriagedIssue:
     closing = tuple(pull for pull in issue.closing_pulls if pull.state is PullRequestState.OPEN)
     blockers = tuple(blocker.issue for blocker in issue.blockers if blocker.is_open)
     badges = [_status_badge(issue.shown_status)] if issue.shown_status else []
@@ -360,7 +398,7 @@ def _triage(issue: Issue, viewer: str, is_followed: bool) -> TriagedIssue:
     if closing or issue.assignees and viewer not in issue.assignees:
         without_comments = IssueSection.WAITING
     else:
-        without_comments = _section(issue, viewer, is_followed and issue.permission.can_triage)
+        without_comments = _section(issue, viewer, is_followed and issue.permission.can_triage, meanings)
     section = IssueSection.AWAITING_REPLY if waiting else without_comments
     return TriagedIssue(issue, section, tuple(badges), blockers, is_followed, waiting, without_comments)
 
@@ -381,24 +419,24 @@ def _pending_comments(issue: Issue, viewer: str, is_administered: bool) -> tuple
     return tuple(pending_comment(comment, None) for comment in waiting)
 
 
-def _section(issue: Issue, viewer: str, can_triage: bool) -> IssueSection:
+def _section(issue: Issue, viewer: str, can_triage: bool, meanings: Meanings) -> IssueSection:
     """What the sub-issues say, else the labels and blockers, of an issue that is yours to look at."""
     if issue.sub_issues.total:  # A parent with a row: none of its open sub-issues is on the page.
         return IssueSection.READY_FOR_YOU if issue.sub_issues.all_closed else IssueSection.WAITING
-    match TriageLabel.of(issue.labels):
+    match meanings.that_counts(issue.labels):
         case None if viewer in issue.assignees:
             return IssueSection.ASSIGNED_TO_YOU
-        case None if not can_triage:
-            return IssueSection.WAITING
-        case None | TriageLabel.NEEDS_TRIAGE:
+        case None | Meaning.NEEDS_TRIAGE if can_triage:
             return IssueSection.TO_TRIAGE
-        case TriageLabel.DELAYED:
+        case None | Meaning.NEEDS_TRIAGE | Meaning.TRIAGED:
+            return IssueSection.ASSIGNED_TO_YOU if viewer in issue.assignees else IssueSection.WAITING
+        case Meaning.DELAYED:
             return IssueSection.BLOCKED
-        case TriageLabel.NEEDS_INFO | TriageLabel.WONTFIX:
+        case Meaning.NEEDS_INFO | Meaning.WONTFIX:
             return IssueSection.WAITING
-        case TriageLabel.READY_FOR_HUMAN:
+        case Meaning.READY_FOR_HUMAN:
             return IssueSection.READY_FOR_YOU
-        case TriageLabel.READY_FOR_AGENT:
+        case Meaning.READY_FOR_AGENT:
             return IssueSection.BLOCKED if issue.open_blockers else IssueSection.READY_FOR_AGENTS
 
 

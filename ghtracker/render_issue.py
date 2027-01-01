@@ -15,7 +15,7 @@ from .drafts import GENERAL_COMMENT, Edit, Edited, Field, ItemDrafts, NewIssue, 
 from .github.issue import IssueDetails, IssueLink
 from .github.issue_writes import CloseReason
 from .github.saved_issues import SavedCopy
-from .issues import ClosingPull, IssueStatus, LinkedIssue, TriageLabel, named, work_badges
+from .issues import ClosingPull, IssueStatus, LinkedIssue, named, work_badges
 from .model import Label, PullRequestState, StateReason, StatusKey
 from .render_conversation import EditParts, conversation, description, login
 from .render_list import OPEN_ISSUE_SHAPE, badge_tag, people_tags, pick_menu, plural, run_badges, run_button, run_menu, saved_copy_note, time_tag
@@ -285,8 +285,8 @@ def render_new_issue_page(token: str, repositories: list[str], picked: str, writ
     yet, and `drafts_problem` why it can't be read, if it can't. new-issue.js reads the labels of the repository."""
     choose = "" if picked else '<option value="" selected disabled>Choose a repository</option>'
     options = "".join(f'<option value="{escape(name)}"{" selected" if name == picked else ""}>{escape(name)}</option>' for name in repositories)
-    # The labels to tick among those of the repository, once they are read.
-    labels = written.labels if written else (TriageLabel.NEEDS_TRIAGE.value,)
+    # The labels to tick among those of the repository, once they are read: null until you tick one.
+    labels = written.labels if written else None
     assignees = written.assignees if written else ()
     title, body = (written.title, written.body) if written else ("", "")
     unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t created can’t be read, and nothing you write here is saved.</strong> Repair or delete it in the database, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""

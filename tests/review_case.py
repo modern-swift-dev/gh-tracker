@@ -30,7 +30,7 @@ from ghtracker.database import Database
 from ghtracker.github.command import FetchError, Gh
 from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES
 from ghtracker.github.store import Store
-from ghtracker.issues import TriageLabel
+from ghtracker.issues import Meaning
 from ghtracker.notifier import Notifier, NotifierError
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
@@ -437,13 +437,14 @@ class GitHub(Gh):
     def _labels(self, repo: str, start: int) -> bytes:
         """A page of 100, by name."""
         self.label_lists.append(repo)
-        if repo not in self.repositories:
+        if repo not in self.repositories | self.public:
             reason = f"Could not resolve to a Repository with the name '{repo}'."
             raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "path": ["repository"], "message": reason}]}).encode())
-        names = sorted(self.repository_labels.get(repo, [label.value for label in TriageLabel]), key=str.lower)
+        names = sorted(self.repository_labels.get(repo, [meaning.value for meaning in Meaning if meaning is not Meaning.TRIAGED]), key=str.lower)
         nodes = [dict(zip(("name", "color", "description"), (name, *self.label_looks.get(name, ("0e8a16", None))))) for name in names[start : start + 100]]
         page = {"hasNextPage": start + 100 < len(names), "endCursor": str(start + 100)}
-        return _answer({"repository": {"viewerPermission": self.repositories[repo], "labels": {"pageInfo": page, "nodes": nodes}}})
+        permission = (self.repositories | self.public)[repo]
+        return _answer({"repository": {"id": self.repository_id(repo), "viewerPermission": permission, "labels": {"pageInfo": page, "nodes": nodes}}})
 
     def _completions(self, asked: dict[str, str]) -> bytes:
         self.completion_asks.append(asked)

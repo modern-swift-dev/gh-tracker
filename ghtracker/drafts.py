@@ -119,7 +119,7 @@ class NewIssue:
     repo: str  # `owner/name`, or empty until you pick one.
     title: str
     body: str
-    labels: tuple[str, ...]  # Their names. Those of another repository are kept, in case you go back to it.
+    labels: tuple[str, ...] | None  # Their names; None until you tick one. Those of another repository are kept, in case you go back to it.
     assignees: tuple[str, ...] = ()  # Their logins, of that repository.
 
 
@@ -132,10 +132,10 @@ def new_issue_from(content: object) -> NewIssue | None:
     else:  # From a page opened when you could pick a single label.
         labels = [] if content["label"] is None else [content["label"]]
     assignees = content.get("assignees", [])  # None from one opened before they could be picked.
-    if not isinstance(labels, list) or not isinstance(assignees, list):
+    if not isinstance(labels, list | None) or not isinstance(assignees, list):
         raise TypeError(content)
     repo, title, body = (_text(content[name]) for name in ("repository", "title", "description"))
-    return NewIssue(repo, title, body, tuple(map(_text, labels)), tuple(map(_text, assignees))) if title.strip() or body.strip() else None
+    return NewIssue(repo, title, body, None if labels is None else tuple(map(_text, labels)), tuple(map(_text, assignees))) if title.strip() or body.strip() else None
 
 
 class Drafts:

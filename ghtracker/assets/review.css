@@ -464,12 +464,23 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .settings input[type="search"] { width: 100%; }
 .settings .refusal { margin: 0 0 14px; }
 .repositories { margin: 10px 0; padding: 0; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
-.repositories li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 14px; border-top: 1px solid var(--border); }
-.repositories li:first-child { border-top: 0; }
-.repositories li[hidden] { display: none; }
-.repositories label { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 200px; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
-.repositories input { flex: none; margin: 0; accent-color: var(--focus); }
-.repositories span { color: var(--muted); font-size: 12.5px; }
+.repositories > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 14px; border-top: 1px solid var(--border); }
+.repositories > li:first-child { border-top: 0; }
+.repositories > li[hidden] { display: none; }
+.repositories > li > label { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 200px; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
+.repositories > li > label > input { flex: none; margin: 0; accent-color: var(--focus); }
+.repositories > li > span { color: var(--muted); font-size: 12.5px; }
+/* What the labels of one mean: only those you follow have them. */
+.meanings { flex-basis: 100%; }
+.repositories > li:not(:has(> label > input:checked)) > .meanings { display: none; }
+.meanings summary { width: max-content; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.meanings p { margin: 6px 0; }
+.meanings ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.meanings li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; border-top: 1px solid var(--border); }
+.meanings li i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.meanings li span { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
+.meanings li small { display: block; color: var(--muted); font-size: 12px; }
+.meanings select { font: inherit; font-size: 13px; color: var(--text); background: var(--surface); border: 1px solid var(--field); border-radius: 8px; padding: 4px 6px; }
 /* The pickers of labels and of people: see pickers.js. */
 .choose-menu > input { margin: 2px 2px 6px; padding: 6px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 7px; font: inherit; }
 .choose-menu > p { margin: 2px 8px 6px; }

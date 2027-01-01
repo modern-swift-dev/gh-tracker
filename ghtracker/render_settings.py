@@ -1,4 +1,5 @@
-"""Renders the settings page, where you choose the repositories you follow. settings.js saves what you choose."""
+"""Renders the settings page, where you choose the repositories you follow and say what their labels mean. settings.js
+reads the labels of one when you unfold them, and saves what you choose."""
 
 from __future__ import annotations
 
@@ -7,6 +8,8 @@ from html import escape
 
 from .followed import Choices
 from .github.repositories import Offered
+from .github.saved_labels import SavedLabels
+from .issues import Meaning
 from .render_list import plural
 
 
@@ -18,14 +21,16 @@ class _Row:
     says: str  # HTML: what is known of it.
 
 
-def render_settings_page(token: str, choices: Choices, offered: Offered | None, problem: str) -> str:
-    """`offered` is None when GitHub couldn't say which repositories there are, and `problem` why."""
+def render_settings_page(token: str, choices: Choices, offered: Offered | None, problem: str, read: list[SavedLabels]) -> str:
+    """`offered` is None when GitHub couldn't say which repositories there are, `problem` why, and `read` are the labels
+    that were read of any."""
     errors = _error("The list of repositories couldn’t be read.", problem) if problem else ""
     if offered and offered.problems:
         errors += _error("Some repositories couldn’t be read.", "; ".join(offered.problems))
     if choices.unreadable:
         errors += _error("Some things are left out.", " ".join(map(str, choices.unreadable)))
-    repositories = "" if offered is None else _repositories(choices, offered)
+    repositories = _saved_repositories(choices, read) if offered is None else _repositories(choices, offered)
+    meanings = "".join(f'<option value="{meaning.value}">{escape(meaning.title)}</option>' for meaning in Meaning)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -42,6 +47,7 @@ def render_settings_page(token: str, choices: Choices, offered: Offered | None, 
 <main class="settings">{errors}
 <h2>Followed repositories</h2>
 <p class="none">Every open issue of a followed repository is on the page. Until you say otherwise of one, you follow it when you administer it.</p>
+<p class="none">Under <strong>Labels</strong>, say what those of a followed one mean: that decides the section of its issues.</p>
 <form id="add-repository" autocomplete="off">
 <label for="repository">Follow another</label>
 <input id="repository" type="text" placeholder="owner/name, or its address on GitHub" spellcheck="false">
@@ -49,6 +55,7 @@ def render_settings_page(token: str, choices: Choices, offered: Offered | None, 
 </form>
 <p class="refusal" role="alert" hidden></p>{repositories}
 </main>
+<template id="meanings"><option value="">No meaning</option>{meanings}</template>
 <script src="/assets/requests.js"></script>
 <script src="/assets/reading.js"></script>
 <script src="/assets/settings.js"></script>
@@ -71,8 +78,19 @@ def _repositories(choices: Choices, offered: Offered) -> str:
     ]
     # Those you follow that GitHub doesn't give: you can still stop following them.
     rows += [_Row(id, choices.by_id[id].repo, True, "<span>Can’t be read</span>") for id in offered.missing]
-    if not rows:
-        return '\n<p class="none">No repository to follow yet.</p>'
+    return _list(rows) if rows else '\n<p class="none">No repository to follow yet.</p>'
+
+
+def _saved_repositories(choices: Choices, read: list[SavedLabels]) -> str:
+    """Without GitHub's list: those you follow whose labels were read, which can then be said the meaning of."""
+    rows = [
+        _Row(saved.labels.repo_id, saved.repo, True, f"<span>{saved.labels.permission.value.title()}</span>")
+        for saved in read if choices.follows(saved.labels.repo_id, saved.labels.permission)
+    ]
+    return f'\n<p class="none">Only those you follow whose labels were read are listed.</p>{_list(rows)}' if rows else ""
+
+
+def _list(rows: list[_Row]) -> str:
     items = "".join(map(_item, sorted(rows, key=lambda row: row.repo.lower())))
     return f"""
 <input id="filter" type="search" aria-label="Filter repositories by name" placeholder="Filter by name" autocomplete="off">
@@ -86,5 +104,6 @@ def _item(row: _Row) -> str:
     url = escape(f"https://github.com/{row.repo}")
     return (
         f'\n<li data-repo="{repo}"><label><input type="checkbox" data-id="{escape(row.id)}"{" checked" if row.is_followed else ""}>{repo}</label>'
-        f'{row.says}<a class="out" href="{url}" target="_blank" rel="noopener" aria-label="Open {repo} on GitHub">↗</a></li>'
+        f'{row.says}<a class="out" href="{url}" target="_blank" rel="noopener" aria-label="Open {repo} on GitHub">↗</a>'
+        f'<details class="meanings"><summary aria-label="Labels of {repo}">Labels</summary><div></div></details></li>'
     )

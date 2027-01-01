@@ -46,7 +46,11 @@ const ticking = (() => {
     else if (repos.some((repo) => !labels.get(repo))) why = "Reading labels…";
     else {
       const [first, ...others] = repos.map((repo) => labels.get(repo).found);
-      common = first.filter(({ value }) => others.every((found) => found.some((label) => label.value === value)));
+      // Offered by meaning, which is what the label goes by when they don't all call it the same.
+      common = first.filter(({ value }) => others.every((found) => found.some((label) => label.value === value))).map(({ value, name, title }) => {
+        const isOne = others.every((found) => found.some((label) => label.value === value && label.name.toLowerCase() === name.toLowerCase()));
+        return { value, name: isOne ? name : title };
+      });
       if (!common.length) why = others.length ? "Their repositories have no triage label in common." : `${repos[0]} has no triage label you can set.`;
     }
     note.textContent = why;

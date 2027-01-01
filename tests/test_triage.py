@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
-from ghtracker.issues import IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues, parse_issue, triage_issues, within_period, without_headers
+from ghtracker.issues import IssueSection, Meanings, SubIssueGroup, TriagedIssue, group_sub_issues, parse_issue, triage_issues, within_period, without_headers
 from ghtracker.model import MergeState, PullRequest, StackedOn, parse_pull_request
 from ghtracker.render import render_page
 from ghtracker.render_list import Controls
@@ -1132,7 +1132,7 @@ def part_of(number: int, total: int = 1, done: int = 0, repo: str = "acme/app", 
 
 class IssueTests(unittest.TestCase):
     def sorted_issues(self, *nodes: dict[str, Any], elsewhere: Sequence[dict[str, Any]] = ()) -> list[TriagedIssue]:
-        return triage_issues([parse_issue(node) for node in nodes], ME, [parse_issue(node) for node in elsewhere])
+        return triage_issues([parse_issue(node) for node in nodes], ME, [parse_issue(node) for node in elsewhere], meanings=lambda repo_id: Meanings())
 
     def section_of(self, *labels: str, **more: Any) -> IssueSection:
         (found,) = self.sorted_issues(issue_node(1, *labels, **more))
@@ -1252,10 +1252,14 @@ class IssueTests(unittest.TestCase):
         return [comment.body for comment in found.pending_comments]
 
     def test_one_assigned_to_you_without_a_triage_label_is_assigned_to_you(self) -> None:
-        for labels, section in (((), IssueSection.ASSIGNED_TO_YOU), (("bug",), IssueSection.ASSIGNED_TO_YOU), (("needs-triage",), IssueSection.TO_TRIAGE), (("ready-for-agent",), IssueSection.READY_FOR_AGENTS)):
+        for labels, section in (((), IssueSection.ASSIGNED_TO_YOU), (("bug",), IssueSection.ASSIGNED_TO_YOU), (("ready-for-agent",), IssueSection.READY_FOR_AGENTS)):
             with self.subTest(labels=labels):
                 self.assertIs(self.section_of(*labels, **assigned(ME, "alice")), section)
                 self.assertIs(self.elsewhere(*labels, **assigned(ME)), section)
+
+    def test_one_that_needs_triage_is_to_triage_only_where_you_can(self) -> None:
+        self.assertIs(self.section_of("needs-triage", **assigned(ME, "alice")), IssueSection.TO_TRIAGE)
+        self.assertIs(self.elsewhere("needs-triage", **assigned(ME)), IssueSection.ASSIGNED_TO_YOU)
 
     def test_one_assigned_to_others_waits_on_them(self) -> None:
         for labels in ((), ("needs-triage",), ("ready-for-human",), ("ready-for-agent",), ("delayed",)):
@@ -1263,7 +1267,7 @@ class IssueTests(unittest.TestCase):
                 self.assertIs(self.section_of(*labels, **assigned("alice")), IssueSection.WAITING)
 
     def test_elsewhere_triage_labels_count_and_none_waits_on_others(self) -> None:
-        for labels, section in (((), IssueSection.WAITING), (("bug",), IssueSection.WAITING), (("needs-triage",), IssueSection.TO_TRIAGE), (("ready-for-human",), IssueSection.READY_FOR_YOU)):
+        for labels, section in (((), IssueSection.WAITING), (("bug",), IssueSection.WAITING), (("needs-triage",), IssueSection.WAITING), (("ready-for-human",), IssueSection.READY_FOR_YOU)):
             with self.subTest(labels=labels):
                 self.assertIs(self.elsewhere(*labels), section)
 

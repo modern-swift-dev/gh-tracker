@@ -1399,7 +1399,9 @@ class TriageLabelsTests(IssueCase):
     def test_those_the_repository_has_as_it_writes_them_in_the_order_of_the_triage_labels(self) -> None:
         self.github.repositories["acme/app"] = "TRIAGE"
         self.github.repository_labels["acme/app"] = ["Ready-For-Agent", "bug", "needs-info", "not-wontfix"]
-        self.assertEqual(self.labels(), (200, {"labels": [{"value": "needs-info", "name": "needs-info"}, {"value": "ready-for-agent", "name": "Ready-For-Agent"}]}))
+        self.assertEqual(self.labels(), (200, {"labels": [
+            {"value": "needs-info", "title": "Needs information", "name": "needs-info"}, {"value": "ready-for-agent", "title": "Ready for an agent", "name": "Ready-For-Agent"},
+        ]}))
 
     def test_none_when_you_may_not_label_issues_there(self) -> None:
         self.github.repositories["acme/app"] = "READ"
@@ -1457,7 +1459,7 @@ class TriageTests(TriageCase):
 
     def test_no_label_is_created(self) -> None:
         self.github.repository_labels["acme/app"] = ["ready-for-human"]
-        self.assertEqual(self.triage("needs-info"), (409, {"error": "This repository has no needs-info label."}))
+        self.assertEqual(self.triage("needs-info"), (409, {"error": "This repository has no label that means “Needs information”."}))
         self.assertEqual(self.sent(), [])
 
     def test_a_refusal_says_why_and_removes_nothing(self) -> None:
@@ -2470,7 +2472,7 @@ class NewIssueCase(IssueCase):
         self.assertEqual(status, 200, page)
         return page
 
-    def filled(self, query: str = "") -> tuple[list[str], str, str, list[str]]:
+    def filled(self, query: str = "") -> tuple[list[str], str, str, list[str] | None]:
         """What the form offers, the picked repository marked, then its title, description and the labels it wants."""
         page = self.form(query)
         menu = page.split('<select name="repository"', 1)[1].split("</select>")[0]
@@ -2489,7 +2491,7 @@ class NewIssueCase(IssueCase):
 
 class NewIssueFormTests(NewIssueCase):
     def test_it_offers_your_repositories_and_those_with_an_issue_on_the_page(self) -> None:
-        self.assertEqual(self.filled(), (["acme/app", "acme/empty", "other/tool"], "", "", ["needs-triage"]))
+        self.assertEqual(self.filled(), (["acme/app", "acme/empty", "other/tool"], "", "", None))
 
     def test_the_one_in_the_address_is_picked(self) -> None:
         self.assertEqual(self.filled("?repo=Acme%2FEmpty")[0], ["acme/app", "*acme/empty", "other/tool"])

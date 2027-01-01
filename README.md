@@ -44,7 +44,7 @@ The server listens on 127.0.0.1 only. What GitHub said is saved in [the database
   - **Checks:** only the first 100 are listed, so the count shows `2+` and the panel says how many there are.
   - **Statistics:** a note says when a PR had more than 100 review requests and reviews.
 
-Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 10 at a time, and 5 at a time those that GitHub gives up on together, as it does after about 10 seconds: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 10 PRs 9 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point, and its [saved copy](#without-a-connection), read in the background, less than a tenth of one. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue, or picking its status, reads it before and after, again until what you did shows, for 1 point each time. A status is first checked against the issue's page, read once more for 1 point, and so is the issue a duplicate names. Saving an [edit](#editing) reads it once more, between the two. [Picking labels](#triaging-and-taking-it) on an issue's page costs 1 point per 100 labels of the repository when the picker first opens, and **Apply** the same again, and 1 point before and after. **Apply** on its [picker of assignees](#picking-people) costs 1 point before and after too, and **Assign to me** as much. A picker of people costs 5 points when a page first opens it, and 1 each time GitHub is asked about what you typed in it. A [new issue](#writing-a-new-issue) costs 1 point per 100 labels for each repository you pick in its form, and 2 or 3 to create.
+Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 10 at a time, and 5 at a time those that GitHub gives up on together, as it does after about 10 seconds: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 10 PRs 9 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point, and its [saved copy](#without-a-connection), read in the background, less than a tenth of one. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue, or picking its status, reads it before and after, again until what you did shows, for 1 point each time. A status is first checked against the issue's page, read once more for 1 point, and so is the issue a duplicate names. Saving an [edit](#editing) reads it once more, between the two. [Picking labels](#triaging-and-taking-it) on an issue's page costs 1 point per 100 labels of the repository when the picker first opens, and **Apply** the same again, and 1 point before and after. Unfolding [the labels of a repository](#what-labels-mean) on the settings page costs 1 point per 100 of them, once a page. **Apply** on its [picker of assignees](#picking-people) costs 1 point before and after too, and **Assign to me** as much. A picker of people costs 5 points when a page first opens it, and 1 each time GitHub is asked about what you typed in it. A [new issue](#writing-a-new-issue) costs 1 point per 100 labels for each repository you pick in its form, and 2 or 3 to create.
 
 Of followed repositories, a fetch only reads the issues that [changed](#how-they-are-read). The list of your repositories costs 2 points for each 100 that you may access, and also says where an issue or a pull request changed: when none did, that is all. Each repository where an issue did costs 1 point for each 100 that changed, or part of 100, and so does each one where a pull request did. The next fetch asks each of them once more, which makes sure that nothing was missed. The issues that changed are then read together, whatever their repository, and after them the ones related to them: 6 points for each 100, and at least 1 each time.
 
@@ -56,13 +56,13 @@ After a fetch, the [pages of the issues](#saved-copies) without a saved copy, or
 
 ### Where things are saved
 
-What GitHub said, [saved copies](#saved-copies) of issues and repositories' labels included, what the [notifications](#notifications) know of it, your snoozes, the [repositories you chose to follow](#followed-repositories), and what you wrote and haven't sent are in one file, `data/ghtracker.db`, an [SQLite](https://sqlite.org) database that Git ignores. `make clean` leaves it alone: it only deletes `build/`, which holds what gh-tracker can make again.
+What GitHub said, [saved copies](#saved-copies) of issues and repositories' labels included, what the [notifications](#notifications) know of it, your snoozes, the [repositories you chose to follow](#followed-repositories), [what you said their labels mean](#what-labels-mean), and what you wrote and haven't sent are in one file, `data/ghtracker.db`, an [SQLite](https://sqlite.org) database that Git ignores. `make clean` leaves it alone: it only deletes `build/`, which holds what gh-tracker can make again.
 
-- **An update upgrades it** when the server starts, and your drafts, snoozes and repositories come along. It is upgraded whole or not at all. A version of gh-tracker older than the database can't use it.
+- **An update upgrades it** when the server starts, and your drafts, snoozes and what you said of repositories come along. It is upgraded whole or not at all. A version of gh-tracker older than the database can't use it.
 - **The server doesn't start** when the database is damaged, can't be opened or comes from a newer version. It says which file and why, and leaves it as it is.
 - **When a single draft or snooze can't be read,** the page names it, and everything else works. It stays as it is until you repair it, or delete it with the `sqlite3` command that comes with macOS: `sqlite3 data/ghtracker.db "DELETE FROM drafts WHERE repo = 'acme/app' AND number = 7"`. Snoozes are in `snoozes`, found the same way, and the issue you haven't created is alone in `new_issue`. Snoozing a PR or an issue again replaces its damaged snooze.
-- **When what you chose about a repository can't be read,** the page names it too, and it is followed only if you administer it. Choose again on the settings page, or delete the row: `sqlite3 data/ghtracker.db "DELETE FROM repositories WHERE repo = 'acme/app'"`.
-- **To start afresh,** stop the server and delete `data/`. That deletes your drafts, your snoozes and your choice of repositories too.
+- **When what you chose about a repository can't be read,** the page names it too, and what can't be read is as if you had said nothing: it is followed only if you administer it, and a label means what its name does. What can be read of it still counts. Choose again on the settings page, or delete the row: `sqlite3 data/ghtracker.db "DELETE FROM repositories WHERE repo = 'acme/app'"`.
+- **To start afresh,** stop the server and delete `data/`. That deletes your drafts, your snoozes, your choice of repositories and what their labels mean too.
 
 ## What you see
 
@@ -191,20 +191,20 @@ Rows show the **replies to you**, **unseen commits** and the merge status.
 
 Every open issue of the [repositories you follow](#followed-repositories), whoever opened it, and those elsewhere that you opened, commented on, are assigned to or are mentioned in, when they were updated within the **Period**. None from archived repositories. The issues of followed repositories ignore the Period.
 
-Each goes into the first section that matches. A **triage label** says who it waits for: `needs-triage`, `needs-info`, `ready-for-human`, `ready-for-agent`, `wontfix` or `delayed`, whatever the capitals, in followed repositories or not. An issue is **blocked** when GitHub says another open issue blocks it.
+Each goes into the first section that matches. A **triage label** says who it waits for: by itself, `needs-triage`, `needs-info`, `ready-for-human`, `ready-for-agent`, `wontfix` or `delayed`, whatever the capitals, in followed repositories or not, and any other label [you gave a meaning](#what-labels-mean). The table calls each by what it means, such as one that **needs information**. An issue is **blocked** when GitHub says another open issue blocks it.
 
 | Section | When… | Needs you |
 | --- | --- | --- |
 | Awaiting your reply | a comment or a mention [waits for you](#comments-that-wait-for-you) | yes |
-| Assigned to you | it's assigned to you and has no triage label | yes |
-| To triage | it has `needs-triage`, or it has no triage label and is in a followed repository where you can triage: you have Triage, Write, Maintain or Admin there | yes |
-| Ready for you | it has `ready-for-human`, blocked or not. Also a [parent issue](#parent-issues) whose sub-issues are all closed, for you to check and close | yes |
-| Ready for agents | it has `ready-for-agent`, and nothing blocks it | no |
-| Blocked | it has `ready-for-agent` and is blocked, or it has `delayed`. Collapsed | no |
-| Waiting on others | it has `needs-info` or `wontfix`, or no triage label and isn't for you to triage. Also a parent issue with no open sub-issue on the page. Collapsed | no |
+| Assigned to you | it's assigned to you and has no triage label, or is only **triaged**. Also one that **needs triage**, where you can't triage | yes |
+| To triage | it **needs triage** or has no triage label, and is in a followed repository where you can triage: you have Triage, Write, Maintain or Admin there | yes |
+| Ready for you | it's **ready for a person**, blocked or not. Also a [parent issue](#parent-issues) whose sub-issues are all closed, for you to check and close | yes |
+| Ready for agents | it's **ready for an agent**, and nothing blocks it | no |
+| Blocked | it's **ready for an agent** and blocked, or it's **delayed**. Collapsed | no |
+| Waiting on others | it **needs information** or **won't be done**. Also one that is only **triaged**, **needs triage** or has no triage label, when it isn't yours to triage nor assigned to you, and a parent issue with no open sub-issue on the page. Collapsed | no |
 | Snoozed | you [snoozed](#snooze) it. Collapsed | no |
 
-Except in **Awaiting your reply**, two things come before the labels and the sub-issues: an issue that an open pull request will close is in **Waiting on others**, and so is one assigned to other people and not to you. With several triage labels, the first of these counts: `needs-triage`, `delayed`, `needs-info`, `wontfix`, `ready-for-human`, `ready-for-agent`. Rows are sorted by last update, newest first, and **Ready for you** lists those you can start before the blocked ones.
+Except in **Awaiting your reply**, two things come before the labels and the sub-issues: an issue that an open pull request will close is in **Waiting on others**, and so is one assigned to other people and not to you. With several triage labels, the first of these meanings counts: needs triage, delayed, needs information, won't be done, ready for a person, ready for an agent, triaged. Rows are sorted by last update, newest first, and **Ready for you** lists those you can start before the blocked ones.
 
 A row shows the title, `owner/repo#number`, author, last update and labels, the comments that wait for you, and these badges:
 
@@ -225,6 +225,27 @@ A **followed repository** is one whose every open issue is on the page. Until yo
 - **Following one fetches its issues.** Stopping drops them from the list at once, but for those that involve you, which then follow the rules of those elsewhere. Neither [notifies](#notifications) you of what was already there.
 - **It is gh-tracker's own choice:** it changes nothing on GitHub, and isn't watching the repository there.
 
+#### What labels mean
+
+Projects have labels of their own. On the [settings page](#followed-repositories), **Labels**, under a repository you follow, lists its real labels, each with its colour, its description and a menu of meanings, so that `info-needed` can mean what `needs-info` does:
+
+| Meaning | Which is by itself |
+| --- | --- |
+| Needs triage | `needs-triage` |
+| Delayed | `delayed` |
+| Needs information | `needs-info` |
+| Won't be done | `wontfix` |
+| Ready for a person | `ready-for-human` |
+| Ready for an agent | `ready-for-agent` |
+| Triaged | no label |
+
+- **Triaged** says that somebody has looked at it, and nothing of what comes next, as `triaged` does in PyTorch or `triage/accepted` in Kubernetes.
+- **Several labels can have the same meaning.** Each of the six names has its own everywhere until you give that label another one, or **No meaning**.
+- **It goes by the label's name,** whatever the capitals. One that was renamed or deleted since is shown as gone, with what you said of it, to remove. Under its new name, it means what the name does by itself until you say it again.
+- **The issues move at once,** without a fetch. That [notifies](#notifications) nothing and wakes no [snoozed](#snooze) issue.
+- **What you said stays** when you stop following the repository, and still counts for its issues on your lists.
+- **It is gh-tracker's own:** it changes nothing on GitHub, and needs no permission there.
+
 #### Parent issues
 
 In every section, sub-issues are under their **parent issue**'s title, with its number and progress (**12 of 90 done**, closed sub-issues counted). The title and the number open the parent's page, and the **↗** opens it on GitHub. A group shows only the rows of its section, so a parent can head a group in several. Groups sit among the other issues by their newest row. In **Ready for you**, a group lists what you can start first, and one with nothing to start comes after. Under **Blocked**, groups are folded, and this browser remembers the ones you unfold.
@@ -237,7 +258,7 @@ The filter shows the sub-issues that match under their parent, unfolded. When th
 
 Under **To triage**, tick issues to give them all one [triage label](#issues). The box on a parent's title ticks its sub-issues of that section. A bar at the bottom of the window then says how many are ticked, and picking a label there applies it at once to each. It takes the place of every other triage label, and the other labels stay.
 
-- **Only labels that all their repositories have are offered,** among those you may set. When there are none, the bar says so.
+- **Only [meanings](#what-labels-mean) that all their repositories have a label for are offered,** among those you may set. Each repository gets its own label, the first by name when it has several with that meaning. The bar shows the label's name, or the meaning's when they call it differently. When there are none, the bar says so.
 - **Only what the filter shows stays ticked.** A folded group keeps its ticks.
 - **They are sent four at a time,** and the bar says how far it is. Leaving the page meanwhile asks you first, as those not sent yet would be lost.
 - **Those that failed are named,** each with why: GitHub refused it, or didn't answer, or a label was added while another one stayed. The others move to their section, and the message stays until you dismiss it.
@@ -281,7 +302,7 @@ An issue comes back when:
 - it has a reason to be in another section that needs you.
 - it was blocked and its last open blocker closes. This counts too when it got blocked after you snoozed it.
 
-Bots' comments don't bring it back, nor do your own, nor a comment that was answered or deleted. Neither does leaving a section and coming back to it. Nor does what you do to the issue on [its page](#reading-an-issue): only what others did, before or meanwhile.
+Bots' comments don't bring it back, nor do your own, nor a comment that was answered or deleted. Neither does leaving a section and coming back to it, nor changing [what a label means](#what-labels-mean). Nor does what you do to the issue on [its page](#reading-an-issue): only what others did, before or meanwhile.
 
 ### Notifications
 
@@ -311,6 +332,7 @@ A comment that is deleted, or shows again, doesn't count. Neither does an issue 
 
 - **The first fetch of the issues of followed repositories is silent,** and so is the first of those elsewhere: the two are fetched apart.
 - **[Following](#followed-repositories) a repository, or stopping, notifies nothing** about what was there already. The first fetch that takes your choice up is silent about that repository, also about what is new there.
+- **Changing [what a label means](#what-labels-mean) notifies nothing,** though it can move issues to a section that asks something of you.
 - **Issues that GitHub refused from the start are silent once it gives them,** such as those of a repository it never let gh-tracker read. Those it refuses later stay as last fetched, and only what changed about them notifies.
 
 A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac when the server first starts, which takes Apple's developer tools, and again when it changes. macOS then asks once whether gh-tracker may send you notifications: closing that question counts as a no, which you can change in **System Settings > Notifications > gh-tracker**. It only ever opens pages of this server.
@@ -696,7 +718,7 @@ The pickers of assignees and reviewers, on an [issue's page](#triaging-and-takin
 **New issue**, on [Issues](#issues), opens a form: repository, title, description in Markdown, labels and assignees. **Create issue**, or `⌘Enter`, creates it on GitHub and opens [its page](#reading-an-issue).
 
 - **Repositories:** those you [follow](#followed-repositories), also those without an open issue, and any other with an issue in your list, whatever the **Period**. With one repository picked in the **Repositories** menu, the form starts on it.
-- **Labels:** **Choose labels** opens the same picker as [an issue's page](#triaging-and-taking-it), without **Apply**: each tick counts at once, and those ticked show beside the button. `needs-triage` starts ticked, if the repository has it. Pick another repository and those it has too stay ticked. The others are kept, in case you go back. gh-tracker creates none: when one you ticked is gone, the form says so and creates nothing. None are offered where you may not label issues, as GitHub would drop them. **Create issue** waits while they are read, and creates nothing if that fails. When they can't be read, pressing it again creates the issue without any.
+- **Labels:** **Choose labels** opens the same picker as [an issue's page](#triaging-and-taking-it), without **Apply**: each tick counts at once, and those ticked show beside the button. The repository's label that [means](#what-labels-mean) needs triage starts ticked, the first by name if it has several. Once you tick or untick one, what you ticked is kept instead: pick another repository and those it has too stay ticked. The others are kept, in case you go back. gh-tracker creates none: when one you ticked is gone, the form says so and creates nothing. None are offered where you may not label issues, as GitHub would drop them. **Create issue** waits while they are read, and creates nothing if that fails. When they can't be read, pressing it again creates the issue without any.
 - **Assignees:** **Choose assignees** opens the [picker of people](#picking-people), without **Apply**, and those ticked show beside the button. Pick another repository and none stay ticked. They are offered where labels are. GitHub leaves out, without saying so, those you may not assign: the new issue's page then names them.
 - **What you haven't created is kept,** saved as you type, until you create it or **Discard** it: a reload, a restart and `make clean` leave it alone. There is one at a time, and the link says **Continue your new issue** meanwhile.
 - **When GitHub refuses,** the form says why and keeps everything. When its answer is lost, gh-tracker looks among your latest issues there for one with the same title and description, and counts it as created if it is there. Otherwise the form says that it may be there all the same: look before you create it again. It never creates it again by itself, nor twice at the same time.
@@ -732,8 +754,8 @@ gh-tracker is then for reading: what you write is kept as you type, and nothing 
 - **Issues** on your lists open, as [saved copies](#saved-copies).
 - **Reviews** of the pull requests on the list open, with their code, description, threads and conversation, as [fetched ahead](#fetched-ahead). The page says from when the description, threads and conversation are.
 - **`#` and `@`** suggest the saved issues and pull requests of the repository, and those who wrote or are assigned in them.
-- **The pickers of labels** offer those last read of the repository, and say when that was. Those never read aren't known.
-- **What needs GitHub doesn't work:** sending, merging and everything else that changes something there (the page says that GitHub can't be reached, and keeps what you wrote: nothing was sent, so there is nothing to look for there), **Refresh**, **Preview**, adding images and videos, the images in what others wrote, **Viewed** marks, checks' logs, the pickers of assignees and reviewers, labelling several issues at once, and the [settings page](#followed-repositories)'s list of repositories.
+- **The pickers of labels** offer those last read of the repository, and say when that was. Those never read aren't known. So does the [settings page](#what-labels-mean), which then lists the repositories you follow whose labels were read.
+- **What needs GitHub doesn't work:** sending, merging and everything else that changes something there (the page says that GitHub can't be reached, and keeps what you wrote: nothing was sent, so there is nothing to look for there), **Refresh**, **Preview**, adding images and videos, the images in what others wrote, **Viewed** marks, checks' logs, the pickers of assignees and reviewers, labelling several issues at once, and GitHub's list of repositories on the [settings page](#followed-repositories).
 
 ## Actions
 
@@ -796,7 +818,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/repositories.graphql`: the queries of the repositories you may access, of those you contributed to lately, of some by their ids and of one by its name, with your permission there, how many issues are open, and when an issue and a pull request last changed there
 - `queries/issues.graphql`: the queries of a page of one repository's open issues, of which ones changed there, of its pull requests that changed with the issues they close, of issues by their ids, of those that involve you, of those you commented on, and of one issue read again after something was done to it
 - `queries/issue.graphql`: the queries of what an issue's page shows, or of which pull request its number is, and of the same of several issues by their ids
-- `queries/labels.graphql`: the query of all of one repository's labels, for the picker of an issue's page and of a new one, and to find its triage labels
+- `queries/labels.graphql`: the query of all of one repository's labels, for the picker of an issue's page and of a new one, for the settings page, and to find its triage labels
 - `queries/completions.graphql`: the queries of what `#` and `@` suggest in a box you write in, and of what the pickers of people offer: the people active in a repository lately, those of a conversation, those who can be mentioned and those who can be assigned, the issues and pull requests changed last, the one of a number and those of words in their title
 - `queries/upload.graphql`: the query of a repository's number and your permission there, before a file is added to it
 - `queries/opened.graphql`: the query of your latest issues in a repository, to find the one just created when GitHub's answer is lost
@@ -817,7 +839,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `issues.py`: reads the open issues of followed repositories, all of them or what changed, and those elsewhere that involve you, and one of them again
   - `issue.py`: reads what an issue's page shows, and the labels of a repository
   - `saved_issues.py`: the saved copies of issues' pages: reads them in the background, shows one when GitHub can't be asked, and deletes the old ones
-  - `saved_labels.py`: the labels of each repository as last read, which the pickers offer when GitHub can't be reached
+  - `saved_labels.py`: the labels of each repository as last read, which the pickers and the settings page offer when GitHub can't be reached
   - `completions.py`: reads what `#` and `@` suggest, from GitHub or from what is saved, and what the pickers of people offer
   - `details.py`: what a review page needs of a pull request besides code, saved too
   - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, changes who is asked to review and who is assigned, re-runs checks, registers stacks, merges, changes base branches and deletes branches
@@ -854,7 +876,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/typed_json.py`: saves dataclasses as JSON, and checks it against their types when it is read back
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
 - `ghtracker/snooze.py`: the PRs and issues you snoozed
-- `ghtracker/followed.py`: what you said of following each repository
+- `ghtracker/followed.py`: what you said of each repository: whether you follow it, and what its labels mean
 - `ghtracker/news.py`: what was said and asked on a PR or an issue already, to tell what is new
 - `ghtracker/watch.py`: notices the PRs that newly need you after a fetch, and sends one notification for them and the issues
 - `ghtracker/issue_watch.py`: notices the issues that newly need you

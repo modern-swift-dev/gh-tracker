@@ -25,8 +25,16 @@ One whose every open issue is on the page. You choose them. Until you say otherw
 _Avoid_: Your repository, watched repository
 
 **Triage label**:
-The label that says who an issue waits for: `needs-triage`, `needs-info`, `ready-for-human`, `ready-for-agent`, `wontfix` or `delayed`. An issue without one hasn't been triaged.
+Any label of a repository that you gave a **meaning**, or one of the six names that have one everywhere until you do: `needs-triage`, `needs-info`, `ready-for-human`, `ready-for-agent`, `wontfix` and `delayed`. An issue without one hasn't been triaged.
 _Avoid_: Status, state
+
+**Meaning**:
+What a **triage label** says of who an issue waits for: needs triage, delayed, needs information, won't be done, ready for a person, ready for an agent, or **triaged**. Several labels of a repository can have the same one.
+_Avoid_: Role, category, mapping
+
+**Triaged**:
+The **meaning** of a label that says somebody has looked at an issue, and nothing of what comes next. It comes after every other one.
+_Avoid_: Accepted, reviewed
 
 **Status**:
 Where an issue stands according to GitHub itself, such as Backlog, In progress or Done. It is open or closed, so setting one can close or reopen the issue. GitHub moves it too, such as to In review when a pull request is linked. It is not a **triage label**: it doesn't say who the issue waits for, and decides no section.

@@ -2,6 +2,7 @@
 # its triage labels.
 query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
+    id
     viewerPermission
     labels(first: 100, after: $endCursor, orderBy: {field: NAME, direction: ASC}) {
       pageInfo { hasNextPage endCursor }

@@ -16,7 +16,7 @@ import threading
 import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -37,7 +37,7 @@ from .github.checks import Checks
 from .github.command import FetchError, Gh
 from .github.completions import CompletionKind, Completions, Reference, read_assignable, read_people, read_references, saved_people, saved_references
 from .github.details import Details
-from .github.issue import IsPullRequest, RepositoryLabel, read_issue
+from .github.issue import IsPullRequest, RepositoryLabels, read_issue
 from .github.issue_writes import CloseReason, IssueWrites
 from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_issues, parse_repositories
 from .github.markdown import render_markdown
@@ -54,7 +54,7 @@ from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
 from .issue_app import Issues, NotClosed, NotReplaced
-from .issues import FetchedIssues, IssueKey, IssueSection, TriagedIssue, TriageLabel, parse_issue, triage_issues, typed_repository, within_period, without_headers
+from .issues import FetchedIssues, IssueKey, IssueSection, Meaning, Meanings, TriagedIssue, parse_issue, triage_issues, typed_repository, within_period, without_headers
 from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Person, Side, Span, Verdict
@@ -455,26 +455,55 @@ def _has_new_issue(app: App) -> bool:
         return False
 
 
-def _triage_labels(labels: Labels, repo: str) -> dict[str, Any]:
-    """For the list's bar. Raises FetchError."""
-    own = {label.name.lower(): label.name for label in labels.read(repo) or ()}
-    return {"labels": [{"value": label.value, "name": own[label.value]} for label in TriageLabel if label.value in own]}
+def _triage_labels(app: App, repo: str) -> dict[str, Any]:
+    """For the list's bar: the label that each meaning puts on an issue there, the first of those that have it. Raises
+    FetchError."""
+    found = app.labels.read(repo)
+    meanings = app.store.followed.choices().meanings(found.repo_id)
+    names = [label.name for label in found.to_put_on]
+    return {"labels": [{"value": meaning.value, "title": meaning.title, "name": name} for meaning in Meaning if (name := meanings.first(meaning, names))]}
 
 
-def _labels(labels: Labels, repo: str) -> dict[str, Any]:
-    """All of them, for the picker, and whether you may label issues there, which is also when the form of a new issue
-    offers assignees. When GitHub can't be reached, those last read, and when that was. Raises FetchError."""
+def _labels(app: App, repo: str) -> dict[str, Any]:
+    """All of them, for the picker, whether you may label issues there, which is also when the form of a new issue offers
+    assignees, and the one that form ticks from the start. Raises FetchError."""
+    found, saved_at = _last_labels(app.labels, repo)
+    return _offered(found, app.store.followed.choices().meanings(found.repo_id)) | saved_at
+
+
+def _last_labels(labels: Labels, repo: str) -> tuple[RepositoryLabels, dict[str, str]]:
+    """As GitHub has them, or those last read when it can't be reached, and what then says from when. Raises FetchError."""
     try:
-        return _offered(labels.read(repo))
+        return labels.read(repo), {}
     except FetchError as error:
         saved = labels.saved(repo) if error.is_unreached else None
         if saved is None:
             raise
-        return _offered(saved.labels) | {"savedAt": saved.read_at.isoformat()}
+        return saved.labels, {"savedAt": saved.read_at.isoformat()}
 
 
-def _offered(labels: tuple[RepositoryLabel, ...] | None) -> dict[str, Any]:
-    return {"labels": [asdict(label) for label in labels or ()], "mayLabel": labels is not None}
+def _offered(found: RepositoryLabels, meanings: Meanings) -> dict[str, Any]:
+    start = meanings.first(Meaning.NEEDS_TRIAGE, (label.name for label in found.to_put_on))
+    return {"labels": [asdict(label) for label in found.to_put_on], "mayLabel": found.may_label} | ({"start": start} if start else {})
+
+
+def _settings_labels(app: App, repo: str, *, repo_id: str) -> dict[str, Any]:
+    """For the settings page: every label of that repository with its meaning, and those you said something of that it
+    hasn't anymore, renamed or deleted since. Raises FetchError."""
+    found, saved_at = _last_labels(app.labels, repo)
+    choices = app.store.followed.choices()
+    meanings = choices.meanings(repo_id)
+    choice = choices.by_id.get(repo_id)
+    here = {label.name.lower() for label in found.all}
+    return {
+        "labels": [asdict(label) | {"meaning": _meaning_value(meanings.of(label.name))} for label in found.all],
+        "gone": [{"name": name, "meaning": _meaning_value(meaning)} for name, meaning in (choice.labels.items() if choice else ()) if name.lower() not in here],
+    } | saved_at
+
+
+def _meaning_value(meaning: Meaning | None) -> str:
+    """As the pages write it: empty for none."""
+    return meaning.value if meaning else ""
 
 
 @dataclass(frozen=True)
@@ -523,21 +552,21 @@ def _saved_completions(app: App, asked: _Asked) -> Completions[Person] | Complet
     return found if found.found else None
 
 
-def _settings_page(store: Store, token: str) -> str:
-    """Asks GitHub which repositories there are."""
-    choices = store.followed.choices()
+def _settings_page(app: App) -> str:
+    """Asks GitHub which repositories there are. Without its answer, those whose labels were read are listed."""
+    choices = app.store.followed.choices()
     try:
-        found, problem = offered(store.gh, [id for id, choice in choices.by_id.items() if choice.is_followed]), ""
+        found, problem = offered(app.store.gh, [id for id, choice in choices.by_id.items() if choice.is_followed]), ""
     except FetchError as error:
         found, problem = None, f"GitHub can’t be reached: {error}" if error.is_unreached else str(error)
-    return render_settings_page(token, choices, found, problem)
+    return render_settings_page(app.token, choices, found, problem, app.labels.all_saved() if found is None else [])
 
 
 def _offered_repositories(store: Store, viewer: str, kept: str) -> list[str]:
     """Those a new issue is offered for: those you follow, also without an open issue, any other with an issue on the
     page, and the one `kept` with an issue you started, if any, as it was saved."""
     saved = store.saved(YOUR_ISSUES)
-    unfollowed = {choice.repo for choice in store.followed.choices().by_id.values() if not choice.is_followed}
+    unfollowed = {choice.repo for choice in store.followed.choices().by_id.values() if choice.is_followed is False}
     followed = [name for name in (parse_repositories(saved.content) if saved else ()) if name not in unfollowed]
     listed = (item.issue.repo for item in fetched_issues(store, viewer).issues)
     return sorted({name.lower(): name for name in (*listed, *followed, *([kept] if kept else []))}.values(), key=str.lower)
@@ -613,7 +642,7 @@ def _needing_you(store: Store, snoozes: IssueSnoozes) -> set[str]:
 
 def _keeping_snoozed(store: Store, snoozes: IssueSnoozes, issue_id: str, read: Callable[[], IssueRead]) -> AbstractContextManager[None]:
     """Around what you do to an issue, as IssueSnoozes.keeping. Without the list, nothing can be told of it."""
-    return snoozes.keeping(issue_id, lambda: _triaged_now(store, read())) if store.has_cache() else nullcontext()
+    return snoozes.keeping([issue_id], lambda: {issue_id: _triaged_now(store, read())}) if store.has_cache() else nullcontext()
 
 
 def _triaged_now(store: Store, read: IssueRead) -> TriagedIssue:
@@ -621,9 +650,26 @@ def _triaged_now(store: Store, read: IssueRead) -> TriagedIssue:
     viewer = store.snapshot().viewer
     if listed := next((item for item in fetched_issues(store, viewer).issues if item.issue.id == read.id), None):
         return listed
-    issue = parse_issue(read.node)
-    is_followed = read.is_followed(store.followed.choices())
-    return triage_issues((issue,) if is_followed else (), viewer, () if is_followed else (issue,))[0]
+    issue, choices = parse_issue(read.node), store.followed.choices()
+    is_followed = read.is_followed(choices)
+    return triage_issues((issue,) if is_followed else (), viewer, () if is_followed else (issue,), meanings=choices.meanings)[0]
+
+
+@contextmanager
+def _as_your_doing(app: App, repo_id: str) -> Iterator[None]:
+    """Around what you say of a repository's labels, which can move its issues: that is nothing new to you, so it neither
+    notifies nor wakes a snoozed one."""
+    if not app.store.has_cache():
+        yield
+        return
+    viewer = app.store.snapshot().viewer
+
+    def read() -> dict[str, TriagedIssue]:
+        return {item.issue.id: item for item in fetched_issues(app.store, viewer).issues if item.issue.repo_id == repo_id}
+
+    ids = frozenset(read())
+    with app.watch.acting_on(ids), app.issue_snoozes.keeping(ids, read):
+        yield
 
 
 def _notifications_problem(app: App) -> str:
@@ -674,6 +720,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._labels_of(parse_qs(url.query).get("repo", [""])[0], _triage_labels)
             elif url.path == "/labels":
                 self._labels_of(parse_qs(url.query).get("repo", [""])[0], _labels)
+            elif url.path == "/settings/labels":
+                values = parse_qs(url.query)
+                self._labels_of(values.get("repo", [""])[0], partial(_settings_labels, repo_id=values.get("id", [""])[0]))
             elif url.path == "/completions":
                 self._completions(_asked(url.query))
             elif url.path == "/":
@@ -807,7 +856,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if self._from_another_site() and self.headers.get("Sec-Fetch-Dest", "document") != "document":
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
                 return
-            self._page_of_github(HTTPStatus.OK, _settings_page(app.store, app.token))
+            self._page_of_github(HTTPStatus.OK, _settings_page(app))
 
         def _follow(self) -> None:
             """Saves what you say of following a repository that the settings page lists."""
@@ -820,6 +869,26 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 return
             self._choose(repo_id, repo, is_followed)
+
+        def _say_meaning(self, *, is_forgotten: bool) -> None:
+            """Saves what you say a label of a repository means, empty for nothing; or, when `is_forgotten`, drops what you
+            said of one."""
+            try:
+                request = self._request()
+                repo_id, repo, label = str(request["id"]), str(request["name"]), request["label"]
+                if not re.fullmatch(r"\S{1,200}", repo_id) or not _REPOSITORY.fullmatch(repo) or not isinstance(label, str) or not label:
+                    raise ValueError(request)
+                if is_forgotten:
+                    meaning = Meaning.by_name(label)
+                else:
+                    meaning = None if request["meaning"] == "" else Meaning(request["meaning"])
+            except (ValueError, KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            with _as_your_doing(app, repo_id):
+                app.store.followed.say(repo_id, repo, label, meaning)
+                app.store.mark_changed()  # Its issues move at once, without a fetch.
+            self._json(HTTPStatus.OK, {})
 
         def _add_repository(self) -> None:
             """Follows the repository you name, once GitHub says that it can be."""
@@ -865,8 +934,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             picked = next((name for name in repositories if name.lower() == picked.lower()), "")
             self._page_of_github(HTTPStatus.OK, render_new_issue_page(app.token, repositories, picked, written, drafts_problem))
 
-        def _labels_of(self, repo: str, read: Callable[[Labels, str], dict[str, Any]]) -> None:
-            """Those you can put on issues of a repository, as `read` gives them."""
+        def _labels_of(self, repo: str, read: Callable[[App, str], dict[str, Any]]) -> None:
+            """The labels of a repository, as `read` gives them."""
             # Each time asks GitHub: only for gh-tracker's own pages.
             if self._from_another_site():
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
@@ -874,7 +943,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
             else:
                 try:
-                    answer = read(app.labels, repo)
+                    answer = read(app, repo)
                 except FetchError as error:
                     self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
                 else:
@@ -989,6 +1058,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             if self.path == "/settings/add":
                 self._add_repository()
                 return
+            if self.path in ("/settings/label", "/settings/forget-label"):
+                self._say_meaning(is_forgotten=self.path == "/settings/forget-label")
+                return
             if address.path == "/upload":
                 self._upload(parse_qs(address.query))
                 return
@@ -1085,7 +1157,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 case "status":
                     return partial(self._change, partial(app.issues.set_status, key, _id(request["status"]), str(request["duplicate"])))
                 case "triage":
-                    return partial(self._change, partial(app.issues.set_triage_label, key, TriageLabel(request["label"])))
+                    return partial(self._change, partial(app.issues.set_triage_label, key, Meaning(request["label"])))
                 case "labels":
                     return partial(self._change, partial(app.issues.change_labels, key, _names(request["add"]), _names(request["remove"])))
                 case "assign":

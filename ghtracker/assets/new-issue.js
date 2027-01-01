@@ -15,16 +15,18 @@
   const labelsStatus = form.querySelector(".labels-status");
   const saving = composing.knowingSaver((text, isLeaving) => server.post("/new-issue/text", text, isLeaving), form.querySelector(".saved"));
 
-  // The labels you want, by name: those you ticked, or else the one a new issue starts with. Those the repository
-  // picked hasn't are kept, in case you go back to one that does.
+  // The labels you ticked, by name, or null until you tick one: then the one a new issue starts with in the repository
+  // picked. Those it hasn't are kept, in case you go back to one that does.
   let wanted = JSON.parse(form.dataset.labels);
+  let start; // That one, once the labels are read: none when no label there means needs triage.
+  const chosen = () => wanted ?? (start ? [start] : []);
   let listed = []; // The labels of the repository picked, once read.
   let savedAt; // When they were read, when GitHub couldn't be reached since.
   let assignees = JSON.parse(form.dataset.assignees); // Their logins: they are of the repository picked.
   let isOffered = false; // Whether assignees are, which is once its labels are read, or can't be.
   const lower = (names) => new Set(names.map((name) => name.toLowerCase()));
   const picked = () => {
-    const names = lower(wanted);
+    const names = lower(chosen());
     return listed.filter(({ name }) => names.has(name.toLowerCase()));
   };
   // All you wrote, as it is saved; empty without a title and a description.
@@ -59,8 +61,9 @@
       return chip;
     }));
   };
-  const offer = (labels, mayAssign = false) => {
+  const offer = (labels, mayAssign = false, starting = undefined) => {
     listed = labels;
+    start = starting;
     isOffered = mayAssign;
     enable();
     showPicked();
@@ -73,7 +76,7 @@
   showAssignees();
   const askLabels = () => server.read(`/labels?${new URLSearchParams({ repo: repository.value })}`);
   const take = (answer) => {
-    offer(answer.labels, answer.mayLabel);
+    offer(answer.labels, answer.mayLabel, answer.start);
     savedAt = answer.savedAt;
     field.hidden = !answer.labels.length;
     assigneesField.hidden = !answer.mayLabel; // Where GitHub would drop them.
@@ -135,10 +138,10 @@
       }
       return { labels: listed, savedAt };
     },
-    ticked: () => wanted,
+    ticked: chosen,
     change: (ticked) => {
       const here = lower(listed.map(({ name }) => name));
-      wanted = [...wanted.filter((name) => !here.has(name.toLowerCase())), ...ticked];
+      wanted = [...chosen().filter((name) => !here.has(name.toLowerCase())), ...ticked];
       showPicked();
       changed();
     },

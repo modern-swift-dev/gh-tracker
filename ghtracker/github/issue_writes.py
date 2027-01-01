@@ -12,7 +12,7 @@ from http import HTTPStatus
 from urllib.parse import quote
 
 from ..drafts import Edit, Edited, Field, Wording, same_text
-from ..issues import IssueKey, TriageLabel
+from ..issues import IssueKey, Meaning
 from ..model import StatusKey
 from .command import UNREADABLE, FetchError, Gh, unreadable
 from .issue import IssueDetails, IsPullRequest, read_issue, read_labels
@@ -33,6 +33,13 @@ class NoSuchLabel(Exception):
 
     def __init__(self, *names: str) -> None:
         super().__init__(f"This repository has no {' and '.join(names)} label{'s' if len(names) > 1 else ''}.")
+
+
+class NoLabelMeans(NoSuchLabel):
+    """No label of the repository that you may put there has that meaning: nothing was done."""
+
+    def __init__(self, meaning: Meaning) -> None:
+        Exception.__init__(self, f"This repository has no label that means “{meaning.title}”.")
 
 
 class NoSuchStatus(Exception):
@@ -73,6 +80,7 @@ class LabelsUnchanged(Exception):
 
     not_added: dict[str, NotDone]  # Why, by name.
     not_removed: dict[str, NotDone]
+    added: str = ""  # The triage label that was put on, when one was set.
 
 
 class NotAssigned(Exception):
@@ -175,18 +183,22 @@ class IssueWrites:
                 look_for(self._gh, lambda: self._found_with_status(repo, number, status.id, original_id))
             self._acted.add(issue.id)
 
-    def set_triage_label(self, repo: str, number: int, label: TriageLabel) -> None:
-        """Puts it in the place of every other triage label, and leaves the other labels. Creates none: raises
-        NoSuchLabel. Raises LabelsUnchanged when it was added and others stayed."""
-        [name] = _spelled([label.value], self._labels_of(repo))
+    def set_triage_label(self, repo: str, number: int, meaning: Meaning) -> None:
+        """Puts the repository's first label that means that in the place of every other triage label, and leaves the
+        other labels. Creates none: raises NoLabelMeans. Raises LabelsUnchanged when it was added and others stayed."""
+        own = read_labels(self._gh, repo)
+        meanings = self._store.followed.choices().meanings(own.repo_id)
+        name = meanings.first(meaning, (label.name for label in own.to_put_on))
+        if name is None:
+            raise NoLabelMeans(meaning)
         found = self._details(repo, number)
         with self._writing(repo, number) as (github, issue):
             self._add_labels(github, repo, number, [name])
             self._acted.add(issue.id)
-            others = [other.name for other in found.labels if TriageLabel.of((other,)) not in (None, label)]
+            others = [other.name for other in found.labels if other.name.lower() != name.lower() and meanings.of(other.name)]
             kept = self._remove_labels(github, repo, number, others)
         if kept:
-            raise LabelsUnchanged({}, kept)
+            raise LabelsUnchanged({}, kept, name)
 
     def change_labels(self, repo: str, number: int, add: Sequence[str], remove: Sequence[str]) -> None:
         """Adds and removes those, by name in whichever capitals, and leaves the other labels. Creates none: raises
@@ -270,7 +282,7 @@ class IssueWrites:
 
     def _labels_of(self, repo: str) -> dict[str, str]:
         """The names of the repository's labels, as it writes them, by their lower case. Raises FetchError."""
-        return {label.name.lower(): label.name for label in read_labels(self._gh, repo) or ()}
+        return {label.name.lower(): label.name for label in read_labels(self._gh, repo).to_put_on}
 
     def _add_labels(self, github: Poster, repo: str, number: int, names: list[str]) -> None:
         """All at once. GitHub would create one that the repository hasn't. Raises NotDone."""

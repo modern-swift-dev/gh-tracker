@@ -12,7 +12,7 @@ from .drafts import GENERAL_COMMENT, DraftKind, Drafts, Edit, Edited, ItemDrafts
 from .github.command import FetchError
 from .github.issue_writes import CantEdit, ChangedThere, CloseReason, IssueWrites, LabelsUnchanged, NoSuchLabel, NoSuchStatus, NotADuplicate, NotAssigned
 from .github.posting import NotDone, PeopleList, PeopleUnchanged, Refused, Unread, Unreached
-from .issues import IssueKey, TriageLabel
+from .issues import IssueKey, Meaning
 from .sending import OTHER_TAB, UNANSWERED, Keep, NotSent, Sending, not_done, not_sent, people_unchanged
 from .unreadable import Unreadable
 
@@ -156,15 +156,15 @@ class Issues:
             except (NoSuchStatus, NotADuplicate) as error:
                 raise NotSent(str(error)) from error
 
-    def set_triage_label(self, key: IssueKey, label: TriageLabel) -> None:
+    def set_triage_label(self, key: IssueKey, meaning: Meaning) -> None:
         """Raises NotSent."""
         with self._sending.once_at_a_time(key.url, _LABELS):
             try:
-                self._change(partial(self._writes.set_triage_label, key.repo, key.number, label))
+                self._change(partial(self._writes.set_triage_label, key.repo, key.number, meaning))
             except NoSuchLabel as error:
                 raise NotSent(str(error)) from error
             except LabelsUnchanged as error:
-                raise NotSent(" ".join([f"{label.value} was added.", *not_done(error.not_removed, "remove", "removing")])) from error
+                raise NotSent(" ".join([f"{error.added} was added.", *not_done(error.not_removed, "remove", "removing")])) from error
 
     def change_labels(self, key: IssueKey, add: Sequence[str], remove: Sequence[str]) -> None:
         """Adds and removes those. Raises NotSent."""

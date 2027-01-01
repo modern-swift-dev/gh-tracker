@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -245,26 +245,33 @@ class IssueSnoozes:
             self._rows.change(item.issue.id, None)
 
     @contextmanager
-    def keeping(self, issue_id: str, read: Callable[[], TriagedIssue]) -> Iterator[None]:
-        """Around what you do to an issue, so that it doesn't bring a snoozed one back. `read` gives it as it is, before
-        and after. A snooze that others ended before stays over, and nothing more is accepted when what you do fails."""
-        if issue_id not in self._rows.read()[0]:
+    def keeping(self, issue_ids: Collection[str], read: Callable[[], Mapping[str, TriagedIssue]]) -> Iterator[None]:
+        """Around what you do to issues, so that it doesn't bring snoozed ones back. `read` gives them by id as they are,
+        before and after. A snooze that others ended before stays over, and nothing more is accepted when what you do
+        fails."""
+        snoozes = self._rows.read()[0]
+        ids = [id for id in issue_ids if id in snoozes]
+        if not ids:
             yield
             return
         before = read()
         with self._rows.lock:
-            if snoozed := self._rows.read()[0].get(issue_id):
-                self._rows.change(issue_id, snoozed.still(before))
-            self._changing[issue_id] += 1  # Until it is accepted, what you do must not look like something new.
+            snoozes = self._rows.read()[0]
+            for id in ids:
+                if (snoozed := snoozes.get(id)) and id in before:
+                    self._rows.change(id, snoozed.still(before[id]))
+            self._changing.update(ids)  # Until it is accepted, what you do must not look like something new.
         try:
             yield
             after = read()
             with self._rows.lock:
-                if snoozed := self._rows.read()[0].get(issue_id):
-                    self._rows.change(issue_id, snoozed.accepting(before, after))
+                snoozes = self._rows.read()[0]
+                for id in ids:
+                    if (snoozed := snoozes.get(id)) and id in before and id in after:
+                        self._rows.change(id, snoozed.accepting(before[id], after[id]))
         finally:
             with self._rows.lock:
-                self._changing[issue_id] -= 1
+                self._changing.subtract(ids)
 
     def apply(self, read: Callable[[], FetchedIssues]) -> FetchedIssues:
         """What `read` gives, with the snoozed ones moved to Snoozed. Forgets the snoozes that are over. It reads

@@ -28,6 +28,7 @@ from ghtracker.config import Agent
 from ghtracker.drafts import NewIssue
 from ghtracker.github.command import FetchError
 from ghtracker.github.store import Store
+from ghtracker.issues import Meaning
 from ghtracker.launch import LaunchError
 from ghtracker.review_app import PullKey
 from ghtracker.runs import findings_path, record_run
@@ -1656,6 +1657,21 @@ class TickTests(UiCase):
         expect(self.menu(page)).to_be_visible()
         self.assertEqual(sorted(self.github.label_lists), ["acme/app", "acme/docs", "acme/lib"])
 
+    def test_a_meaning_that_labels_call_differently_is_offered_by_its_name(self) -> None:
+        self.issue(1)
+        self.issue(2, repo="acme/lib")
+        self.github.repository_labels = {"acme/app": ["Needs-Info", "seen"], "acme/lib": ["info-needed", "Seen"]}
+        for repo, label, meaning in (("acme/lib", "info-needed", Meaning.NEEDS_INFO), ("acme/app", "seen", Meaning.TRIAGED), ("acme/lib", "Seen", Meaning.TRIAGED)):
+            self.app.store.followed.say(f"R_{repo}", repo, label, meaning)
+        page = self.open_list()
+        self.tick(page, "Issue 1")
+        expect(self.menu(page).locator("option")).to_have_text(["Label 1 issue…", "Needs-Info", "seen"])
+        self.tick(page, "Issue 2")
+        expect(self.menu(page).locator("option")).to_have_text(["Label 2 issues…", "Needs information", "seen"])
+        self.menu(page).select_option(label="Needs information")
+        expect(self.rows(page, "issue-waiting")).to_have_count(2)
+        self.assertEqual([label["name"] for label in self.github.issue_pages[("acme/lib", 2)]["labels"]["nodes"]], ["info-needed"])
+
     def test_it_says_when_the_labels_cannot_be_read(self) -> None:
         self.issue(1)
         page = self.open_list()
@@ -2412,6 +2428,24 @@ class NewIssueTests(UiCase):
     def button(self, page: Page, name: str) -> Locator:
         return page.locator("#new-issue").get_by_role("button", name=name, exact=True)
 
+    def test_the_label_that_means_needs_triage_starts_ticked(self) -> None:
+        self.github.repository_labels["acme/lib"] = ["bug", "to-sort", "unsorted"]
+        for name in ("to-sort", "unsorted"):
+            self.app.store.followed.say("R_acme/lib", "acme/lib", name, Meaning.NEEDS_TRIAGE)
+        page = self.form()
+        repository, title, _ = self.fields(page)
+        expect(self.chips(page)).to_have_text(["needs-triage"])
+        title.fill("It breaks")
+        expect(page.locator("#new-issue .saved")).to_have_text(SAVED)
+        repository.select_option("acme/lib")
+        expect(self.chips(page)).to_have_text(["to-sort"])  # The first of them.
+        self.pick(page, "bug")
+        expect(self.chips(page)).to_have_text(["bug", "to-sort"])
+        repository.select_option("acme/app")  # Once you ticked one, what you ticked is what you get.
+        expect(self.chips(page)).to_have_count(0)
+        repository.select_option("acme/lib")
+        expect(self.chips(page)).to_have_text(["bug", "to-sort"])
+
     def test_without_a_connection_it_offers_the_labels_last_read(self) -> None:
         self.assertEqual(self.get("/labels?repo=acme/lib")[0], 200)
         self.github.down = NO_CONNECTION
@@ -2650,7 +2684,7 @@ class SettingsTests(UiCase):
         self.github.issues["pub/tool"] = [issue_node(2, repo="pub/tool", title="Theirs")]
         self.refresh()
 
-    def followed(self) -> dict[str, bool]:
+    def followed(self) -> dict[str, bool | None]:
         return {choice.repo: choice.is_followed for choice in self.app.store.followed.choices().by_id.values()}
 
     def test_from_the_list_and_back(self) -> None:
@@ -2712,6 +2746,79 @@ class SettingsTests(UiCase):
         field.fill("pub/tool")
         field.press("Enter")
         expect(page.locator(".refusal")).to_contain_text("GitHub can’t be reached")
+
+
+class LabelMeaningTests(UiCase):
+    """Saying what the labels of a repository mean, under its row of the settings page."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(1, "Info-Needed", title="Mine")
+        self.github.repositories["acme/lib"] = "WRITE"
+        self.github.repository_labels["acme/app"] = ["bug", "Info-Needed"]
+        self.github.label_looks = {"Info-Needed": ("d73a4a", "Waiting for the reporter")}
+        self.refresh()
+
+    def unfold(self, page: Page, repo: str = "acme/app") -> Locator:
+        """The list of its labels, once its row shows them."""
+        page.get_by_label(f"Labels of {repo}").click()
+        return page.locator(f'li[data-repo="{repo}"] .meanings')
+
+    def menu(self, page: Page, name: str) -> Locator:
+        return page.get_by_role("combobox", name=f"What {name} means")
+
+    def test_each_label_has_a_menu_and_what_you_pick_is_saved(self) -> None:
+        page = self.open("/settings")
+        expect(page.get_by_label("Labels of acme/lib")).to_be_hidden()  # Only those you follow have them.
+        labels = self.unfold(page)
+        expect(labels.locator("li span")).to_have_text(["bug", "Info-NeededWaiting for the reporter"])
+        menu = self.menu(page, "Info-Needed")
+        expect(menu).to_have_value("")
+        expect(menu.locator("option")).to_have_text(["No meaning", "Needs triage", "Delayed", "Needs information", "Won’t be done", "Ready for a person", "Ready for an agent", "Triaged"])
+        with page.expect_response("**/settings/label"):
+            menu.select_option(label="Needs information")
+        page.reload()
+        self.unfold(page)
+        expect(self.menu(page, "Info-Needed")).to_have_value("needs-info")
+        page.goto("/?view=issues")
+        expect(page.locator('.lane[data-lane="issue-waiting"] .issue')).to_have_count(1)
+
+    def test_one_that_could_not_be_saved_is_taken_back(self) -> None:
+        page = self.open("/settings")
+        self.unfold(page)
+        page.route("**/settings/label", lambda route: route.abort())
+        menu = self.menu(page, "bug")
+        menu.select_option("delayed")
+        expect(page.locator(".settings > .refusal")).to_have_text(SILENT)
+        expect(menu).to_have_value("")
+
+    def test_one_that_is_gone_can_be_removed(self) -> None:
+        self.app.store.followed.say("R_acme/app", "acme/app", "old", Meaning.DELAYED)
+        page = self.open("/settings")
+        gone = self.unfold(page).locator("li.gone")
+        expect(gone).to_have_text("oldRenamed or deleted since. You said: Delayed.Remove")
+        page.get_by_role("button", name="Remove old").click()
+        expect(gone).to_have_count(0)
+        self.assertEqual(self.app.store.followed.choices().by_id, {})
+
+    def test_without_a_connection(self) -> None:
+        self.assertEqual(self.get("/labels?repo=acme/app")[0], 200)
+        self.github.down = NO_CONNECTION
+        page = self.open("/settings")
+        labels = self.unfold(page)
+        expect(labels.locator("p")).to_have_text(LABELS_SAVED)
+        with page.expect_response("**/settings/label"):
+            self.menu(page, "bug").select_option("delayed")
+
+    def test_labels_that_cannot_be_read_are_asked_for_again(self) -> None:
+        page = self.open("/settings")
+        self.github.unreadable = "labels.graphql"
+        labels = self.unfold(page)
+        expect(labels).to_contain_text("The labels couldn’t be read. gh: Bad Gateway (HTTP 502)")
+        self.github.unreadable = None
+        self.unfold(page)  # Folds it.
+        self.unfold(page)
+        expect(self.menu(page, "bug")).to_be_visible()
 
 
 class FilterTests(UiCase, MergeCase):
@@ -5420,8 +5527,14 @@ class ContrastTests(ReviewUiCase):
     def test_the_settings(self) -> None:
         self.add_issue(11)
         self.github.repositories["acme/lib"] = "WRITE"
+        self.github.repository_labels["acme/app"] = ["needs-info"]
+        self.github.label_looks = {"needs-info": ("d73a4a", "Waiting for the reporter")}
         self.refresh()
-        self.assert_readable(self.open("/settings"))
+        self.app.store.followed.say("R_acme/app", "acme/app", "old", Meaning.DELAYED)
+        page = self.open("/settings")
+        page.get_by_label("Labels of acme/app").click()
+        expect(page.locator(".meanings li")).to_have_count(2)
+        self.assert_readable(page)
 
     def test_an_issue_and_a_new_one(self) -> None:
         self.add_issue(11, "ready-for-human", title="Fix it")
