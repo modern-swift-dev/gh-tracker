@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
+from typing import assert_never
 from urllib.parse import urlencode
 
 from .config import Action, Target
@@ -74,7 +75,8 @@ class Section:
 class Listing:
     """What a view puts in the page."""
 
-    noun: str  # What it lists, for "2 pull requests need you".
+    noun: str  # What it lists one of, for "1 pull request needs you".
+    nouns: str  # And several, for "2 pull requests need you".
     needs_you: int | None  # None when it isn't known: there is no headline then.
     sections: tuple[Section, ...]
     filter_hint: str
@@ -90,7 +92,7 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
     oldest data it shows was fetched; None without any."""
     if controls.rows_of is not None:
         return next(section.rows() for section in listing.sections if section.id == controls.rows_of)
-    headline = "" if listing.needs_you is None else f'\n    <p class="headline">{_headline(listing.needs_you, listing.noun)}.</p>'
+    headline = "" if listing.needs_you is None else f'\n    <p class="headline">{_headline(listing.needs_you, listing.noun, listing.nouns)}.</p>'
     waiting = f"({listing.needs_you}) " if listing.needs_you else ""
     note = f'\n    <p class="empty">{escape(listing.note)}</p>' if listing.note else ""
     age = "" if generated_at is None else f" · data from {time_tag(generated_at, _freshness_attrs(controls))}"
@@ -139,7 +141,7 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
     <div class="filters">
     <label class="search">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-      <input id="q" type="search" placeholder="{escape(listing.filter_hint)}" autocomplete="off" aria-label="Filter {escape(listing.noun)}s">
+      <input id="q" type="search" placeholder="{escape(listing.filter_hint)}" autocomplete="off" aria-label="Filter {escape(listing.nouns)}">
       <kbd>/</kbd>
     </label>
     {_repo_picker(controls.repositories, controls.selected_repos)}
@@ -149,12 +151,12 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
   </div>
   <nav class="tiles" aria-label="Sections">{tiles}</nav>
   <main id="list">{sections}{note}
-    <div class="empty" id="empty" hidden><p>No {escape(listing.noun)}s match this filter.</p><button type="button" class="button" id="clear-filter">Clear the filter</button></div>
+    <div class="empty" id="empty" hidden><p>No {escape(listing.nouns)} match this filter.</p><button type="button" class="button" id="clear-filter">Clear the filter</button></div>
   </main>{listing.after}
   <footer>Fetched from GitHub every {plural(round(controls.cache_ttl_seconds / 60), "minute")} while this page is open. <button class="link opens-keys" type="button">Keyboard shortcuts</button> <button class="link" id="tips-replay" type="button">Show tips again</button></footer>
 </div>
 {_keys_dialog()}
-{run_menu(Target.ISSUE if controls.view is View.ISSUES else Target.PULL_REQUEST, controls.actions, controls.agents, controls.default_agent)}
+{run_menu(_targets(controls.view), controls.actions, controls.agents, controls.default_agent)}
 {_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
 <script>{(ASSETS / "requests.js").read_text()}</script>
@@ -168,10 +170,21 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
 """
 
 
-def _headline(needs_you: int, noun: str) -> str:
+def _headline(needs_you: int, noun: str, nouns: str) -> str:
     if not needs_you:
         return "<strong>You're all caught up.</strong> Nothing needs you right now"
-    return f"<strong>{needs_you}</strong> {noun}{'s' if needs_you != 1 else ''} need{'s' if needs_you == 1 else ''} you"
+    return f"<strong>{needs_you}</strong> {noun} needs you" if needs_you == 1 else f"<strong>{needs_you}</strong> {nouns} need you"
+
+
+def _targets(view: View) -> tuple[Target, ...]:
+    """What the rows of a view are, for their Run menu."""
+    match view:
+        case View.NEEDS_YOU:
+            return (Target.PULL_REQUEST, Target.ISSUE)
+        case View.MY_PRS | View.MY_REVIEWS:
+            return (Target.PULL_REQUEST,)
+        case View.ISSUES:
+            return (Target.ISSUE,)
 
 
 def _freshness_attrs(controls: Controls) -> str:
@@ -191,6 +204,11 @@ def _view_switch(controls: Controls) -> str:
         badge = f'<span class="count" title="{count} need you">{count}</span>' if count else ""
         links.append(f'<a class="view" href="{escape(href)}"{current}>{escape(view.title)}{badge}</a>')
     return f'<nav class="views" aria-label="View">{"".join(links)}</nav>'
+
+
+def section_address(controls: Controls, view: View, section: str) -> str:
+    """To a section of `view`, keeping the filters and the window picked."""
+    return "/?" + urlencode([*_filters(controls, view), ("section", section)])
 
 
 def _filters(controls: Controls, view: View) -> list[tuple[str, str]]:
@@ -234,11 +252,15 @@ def _window_picker(selected: FollowWindow, view: View) -> str:
     options = "".join(
         f'<option value="{w.value}"{" selected" if w is selected else ""}>last {w.value} days</option>' for w in FollowWindow
     )
-    title = (
-        "How far back the issues outside the repositories you follow are listed, by their last update"
-        if view is View.ISSUES
-        else "Period of the review statistics, and how far back My Reviews lists pull requests you only commented on or were mentioned in, and those nobody is reviewing"
-    )
+    match view:
+        case View.NEEDS_YOU:
+            title = "Period of the review statistics, and how far back pull requests you only commented on or were mentioned in, and issues outside the repositories you follow, are listed, by their last update"
+        case View.MY_PRS | View.MY_REVIEWS:
+            title = "Period of the review statistics, and how far back My Reviews lists pull requests you only commented on or were mentioned in, and those nobody is reviewing"
+        case View.ISSUES:
+            title = "How far back the issues outside the repositories you follow are listed, by their last update"
+        case _:
+            assert_never(view)
     return f'<label class="window" title="{title}"><span>Period</span><select id="days">{options}</select></label>'
 
 
@@ -251,17 +273,18 @@ def _tile(section: Section) -> str:
     )
 
 
-def run_menu(target: Target, actions: tuple[Action, ...], agents: tuple[str, ...], default_agent: str) -> str:
-    """The menu that every Run button of a page opens (see run.js), with the actions for what the page shows."""
+def run_menu(targets: tuple[Target, ...], actions: tuple[Action, ...], agents: tuple[str, ...], default_agent: str) -> str:
+    """The menu that every Run button of a page opens (see run.js), with the actions for what the page shows. With several
+    `targets`, it only offers those for what the button is on."""
     options = "".join(
         f'<option value="{escape(name)}"{" selected" if name == default_agent else ""}>{escape(name)}</option>'
         for name in agents
     )
     items = "".join(
-        f'<button type="button" data-action="{escape(a.id)}">{escape(a.label)}{f"<small>{escape(a.description)}</small>" if a.description else ""}</button>'
-        for a in actions if a.target is target
+        f'<button type="button" data-for="{a.target.value}" data-action="{escape(a.id)}">{escape(a.label)}{f"<small>{escape(a.description)}</small>" if a.description else ""}</button>'
+        for a in actions if a.target in targets
     )
-    return f"""<div class="menu" id="run-menu" popover aria-label="Run an action" data-for="{target.value}">
+    return f"""<div class="menu" id="run-menu" popover aria-label="Run an action">
   <p class="menu-pr" id="run-menu-pr"></p>
   <label class="menu-agent">Agent <select id="agent">{options}</select></label>
   {items}
@@ -287,9 +310,9 @@ def people_tags(people: Sequence[Person], others: Sequence[str] = ()) -> str:
     return "".join(tags)
 
 
-def run_button(number: int) -> str:
+def run_button(target: Target, number: int) -> str:
     return (
-        f'<button class="action run" type="button" title="Run an action on #{number}">'
+        f'<button class="action run" type="button" data-for="{target.value}" title="Run an action on #{number}">'
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>Run</button>'
     )
 
@@ -328,7 +351,7 @@ _KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("Enter",), "Open it"),
     (("s",), "Snooze or unsnooze it"),
     (("m",), "Merge…, when the row has it"),
-    (("1", "2", "3"), "My PRs, My Reviews, Issues"),
+    (tuple(str(key) for key, _ in enumerate(View, 1)), ", ".join(view.title for view in View)),
     (("/",), "Filter"),
     (("Esc",), "Clear the filter"),
     (("?",), "Show these shortcuts"),

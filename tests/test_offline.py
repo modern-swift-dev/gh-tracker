@@ -48,7 +48,7 @@ class UnreachedCase(ChangeCase):
         self.add_issue_page(1)
         self.refresh()
 
-    def alerts(self, address: str = "/") -> list[str]:
+    def alerts(self, address: str = "/?view=mine") -> list[str]:
         return re.findall(r'<p class="error" role="alert">(.*?)</p>', self.get(address)[1], re.DOTALL)
 
 
@@ -58,7 +58,7 @@ class BannerTests(UnreachedCase):
             with self.subTest(message):
                 self.github.down = message
                 self.press_refresh()
-                for address in ("/", "/?view=reviews", "/?view=issues"):
+                for address in ("/", "/?view=mine", "/?view=reviews", "/?view=issues"):
                     (line,) = self.alerts(address)
                     self.assertRegex(line, _LINE)
                 self.github.down = None
@@ -68,7 +68,7 @@ class BannerTests(UnreachedCase):
     def test_with_nothing_saved_the_page_says_why(self) -> None:
         self.start_over()
         self.github.down = NO_NAME
-        status, body = self.get("/")
+        status, body = self.get("/?view=mine")
         self.assertEqual(status, 502)
         self.assertIn("GitHub can’t be reached: error connecting to api.github.com", body)
 

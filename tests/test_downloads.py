@@ -39,13 +39,13 @@ class DownloadTests(ReviewCase):
         return saved.content if saved else None
 
     def banner(self) -> str:
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         return page.split('<p class="error" role="alert">')[1].split("</p>")[0] if 'class="error"' in page else ""
 
     def test_the_page_does_not_wait_for_another_download(self) -> None:
         self.may_answer.clear()
         self.addCleanup(self.may_answer.set)
-        status, page = self.get("/")[:2]  # The very first fetch.
+        status, page = self.get("/?view=mine")[:2]  # The very first fetch.
         self.assertEqual(status, 200)
         self.assertIn("data-refreshing", page)
         self.assertIsNone(self.store.saved(self.numbers))
@@ -61,7 +61,7 @@ class DownloadTests(ReviewCase):
         self.answers = [FetchError("no more numbers")]
         self.store.refresh()
         self.assertIn("Could not fetch the numbers: no more numbers.", self.banner())
-        self.assertIn("Meanwhile", self.get("/")[1])
+        self.assertIn("Meanwhile", self.get("/?view=mine")[1])
         self.assertEqual(self.numbers_saved(), b"[1]")
 
     def test_it_gets_what_it_brought_the_last_time(self) -> None:

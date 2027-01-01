@@ -256,7 +256,7 @@ class ServerTests(unittest.TestCase):
         return result
 
     def test_page_is_served_from_cache_with_its_token(self) -> None:
-        status, body = self.request("GET", "/", {"Host": f"localhost:{self.port}"})
+        status, body = self.request("GET", "/?view=mine", {"Host": f"localhost:{self.port}"})
         self.assertEqual(status, 200)
         self.assertIn('content="secret"', body)
         self.assertIn("https://github.com/acme/app/pull/1", body)
@@ -270,14 +270,14 @@ class ServerTests(unittest.TestCase):
 
     def test_repo_parameters_filter_the_page_and_tick_the_menu(self) -> None:
         host = {"Host": f"localhost:{self.port}"}
-        status, body = self.request("GET", "/?repo=acme/app&repo=acme/other", host)
+        status, body = self.request("GET", "/?view=mine&repo=acme/app&repo=acme/other", host)
         self.assertEqual(status, 200)
         self.assertIn("https://github.com/acme/app/pull/1", body)
         self.assertIn('value="acme/app" checked><span>acme/app</span><span class="n">1</span>', body)
         self.assertIn('value="acme/other" checked><span>acme/other</span><span class="n">0</span>', body)
         self.assertIn("<strong>2 repositories</strong>", body)
 
-        status, body = self.request("GET", "/?repo=acme/other", host)
+        status, body = self.request("GET", "/?view=mine&repo=acme/other", host)
         self.assertNotIn("https://github.com/acme/app/pull/1", body)
         self.assertIn('value="acme/app"><span>acme/app</span>', body)  # Still offered, unticked.
 
@@ -288,7 +288,7 @@ class ServerTests(unittest.TestCase):
         self.fetched([_pr_node()], [by("bob", 2), by("carol", 3), by("carol", 4, "acme/web")])
         host = {"Host": f"localhost:{self.port}"}
 
-        _, mine = self.request("GET", "/?hide-author=carol", host)
+        _, mine = self.request("GET", "/?view=mine&hide-author=carol", host)
         self.assertNotIn('id="author-menu"', mine)  # My PRs has no author picker...
         self.assertIn("https://github.com/acme/app/pull/1", mine)  # ...nor filters by author.
         self.assertIn('href="?view=reviews&amp;hide-author=carol"', mine)  # The pick is kept for My Reviews.
@@ -324,32 +324,32 @@ class ServerTests(unittest.TestCase):
         self.assertIn('id="hide-failing" checked>', hidden)
         self.assertNotIn('title="1 need you">1</span>', hidden)
 
-        _, mine = self.request("GET", "/?failing=hide", host)
+        _, mine = self.request("GET", "/?view=mine&failing=hide", host)
         self.assertNotIn('id="hide-failing"', mine)
         self.assertIn('href="?view=reviews&amp;failing=hide"', mine)  # Kept for My Reviews.
 
     def test_view_parameter_picks_the_view(self) -> None:
         host = {"Host": f"localhost:{self.port}"}
-        _, mine = self.request("GET", "/", host)
+        _, mine = self.request("GET", "/?view=mine", host)
         self.assertIn("https://github.com/acme/app/pull/1", mine)
-        self.assertIn('href="/" aria-current="page">My PRs', mine)
+        self.assertIn('href="?view=mine" aria-current="page">My PRs', mine)
         for path in ("/?view=reviews", "/?view=reviews&repo=acme/app"):
             _, theirs = self.request("GET", path, host)
             self.assertNotIn("https://github.com/acme/app/pull/1", theirs, path)
             self.assertIn('aria-current="page">My Reviews', theirs, path)
         _, bogus = self.request("GET", "/?view=nope", host)
-        self.assertIn('href="/" aria-current="page">My PRs', bogus)
+        self.assertIn('href="/" aria-current="page">Needs you', bogus)
 
     def test_stale_cache_is_served_at_once_and_refreshed_in_the_background(self) -> None:
         store = _SlowStore(self.database, Path("unused"), ttl_seconds=0)
         self.serve(store)
         host = {"Host": f"localhost:{self.port}"}
-        status, body = self.request("GET", "/", host)
+        status, body = self.request("GET", "/?view=mine", host)
         self.assertEqual(status, 200)
         self.assertIn("<body data-refreshing ", body)
         self.assertIn("https://github.com/acme/app/pull/1", body)  # The cached data.
         self.assertEqual(json.loads(self.request("GET", "/status", host)[1])["refreshing"], True)
-        self.request("GET", "/", host)  # Still running: no second fetch.
+        self.request("GET", "/?view=mine", host)  # Still running: no second fetch.
         store.release.set()
         store.done.wait(5)
         for _ in range(50):
@@ -364,7 +364,7 @@ class ServerTests(unittest.TestCase):
         store.release.set()
         self.serve(store)
         host = {"Host": f"localhost:{self.port}"}
-        _, body = self.request("GET", "/", host)
+        _, body = self.request("GET", "/?view=mine", host)
         self.assertIn(f'data-generated data-ttl="{10**9}"', body)
         self.assertEqual(store.fetches, 0)
         self.fetched([_pr_node()], seconds=0)  # The page stayed open: its data got older than the TTL.
@@ -379,13 +379,13 @@ class ServerTests(unittest.TestCase):
         store.release.set()
         self.serve(store)
         host = {"Host": f"localhost:{self.port}"}
-        self.request("GET", "/", host)
+        self.request("GET", "/?view=mine", host)
         store.done.wait(5)
         for _ in range(50):
             if not store.is_refreshing:
                 break
             time.sleep(0.01)
-        status, body = self.request("GET", "/", host)
+        status, body = self.request("GET", "/?view=mine", host)
         self.assertEqual(status, 200)
         self.assertIn("Some data could not be refreshed: it is shown as last fetched.</strong> Could not fetch your review requests: rate limited.", body)
         self.assertIn("data-failed", body)  # The data's age shows red.
@@ -399,18 +399,18 @@ class ServerTests(unittest.TestCase):
         store = Store(gh, self.database, ttl_seconds=60)
         self.serve(store)
         host = {"Host": f"localhost:{self.port}"}
-        status, body = self.request("GET", "/", host)
+        status, body = self.request("GET", "/?view=mine", host)
         self.assertEqual(status, 200)
         self.assertIn("<body data-refreshing ", body)
         self.assertIn("Fetching your review statistics…", body)
         gh.release.set()
         store.refresh()
-        _, body = self.request("GET", "/", host)
+        _, body = self.request("GET", "/?view=mine", host)
         self.assertNotIn("Fetching your review statistics…", body)
         self.assertIn("Reviewed today", body)
 
     def test_foreign_host_is_rejected(self) -> None:
-        status, _ = self.request("GET", "/", {"Host": f"evil.example:{self.port}"})
+        status, _ = self.request("GET", "/?view=mine", {"Host": f"evil.example:{self.port}"})
         self.assertEqual(status, 421)
 
     def test_post_without_token_is_rejected(self) -> None:
@@ -426,7 +426,7 @@ class ServerTests(unittest.TestCase):
 
     def test_an_action_is_created_from_the_page(self) -> None:
         host = {"Host": f"localhost:{self.port}"}
-        page = self.request("GET", "/", host)[1]
+        page = self.request("GET", "/?view=mine", host)[1]
         self.assertIn('id="new-action"', page)
         self.assertIn('class="action run"', page)
         with mock.patch("ghtracker.launch.subprocess.run", return_value=mock.Mock(returncode=0)) as run:
@@ -434,9 +434,9 @@ class ServerTests(unittest.TestCase):
         file = self.folder / "prompts" / "fix-it.md"
         self.assertEqual((status, json.loads(text)["id"], json.loads(text)["label"]), (200, "fix-it", "Fix it"))
         self.assertEqual(run.call_args.args[0], ["open", str(file)])
-        self.assertIn('data-action="fix-it">Fix it</button>', self.request("GET", "/", host)[1])
+        self.assertIn('data-action="fix-it">Fix it</button>', self.request("GET", "/?view=mine", host)[1])
         file.write_text(file.read_text().replace("description:", "description: Until it <works>"))
-        self.assertIn("Fix it<small>Until it &lt;works&gt;</small></button>", self.request("GET", "/", host)[1])
+        self.assertIn("Fix it<small>Until it &lt;works&gt;</small></button>", self.request("GET", "/?view=mine", host)[1])
 
         status, text = self.post("/new-action", {"name": "Fix it"})
         self.assertEqual(status, 400)
@@ -452,14 +452,14 @@ class ServerTests(unittest.TestCase):
         prompts.mkdir()
         (prompts / "good.md").write_text("# Good one")
         host = {"Host": f"localhost:{self.port}"}
-        self.assertNotIn("can’t be read", self.request("GET", "/", host)[1])
+        self.assertNotIn("can’t be read", self.request("GET", "/?view=mine", host)[1])
         (prompts / ".#good.md").symlink_to("me@mac.123:1")  # As Emacs makes beside a prompt with unsaved changes.
-        self.assertNotIn("can’t be read", self.request("GET", "/", host)[1])
+        self.assertNotIn("can’t be read", self.request("GET", "/?view=mine", host)[1])
 
         (prompts / "latin.md").write_bytes(b"Caf\xe9")
         (prompts / "folder.md").mkdir()
         (prompts / "link.md").symlink_to("nowhere")
-        status, body = self.request("GET", "/", host)
+        status, body = self.request("GET", "/?view=mine", host)
         self.assertEqual(status, 200)
         self.assertIn("https://github.com/acme/app/pull/1", body)
         self.assertIn('data-action="good">Good one</button>', body)
@@ -474,7 +474,7 @@ class ServerTests(unittest.TestCase):
         (prompts / "latin.md").write_text("Café")
         (prompts / "folder.md").rmdir()
         (prompts / "link.md").unlink()
-        body = self.request("GET", "/", host)[1]
+        body = self.request("GET", "/?view=mine", host)[1]
         self.assertNotIn("can’t be read", body)
         self.assertIn('data-action="latin"', body)
 
@@ -523,16 +523,16 @@ class ServerTests(unittest.TestCase):
         node = _pr_node() | {"mergeStateStatus": "CLEAN"}
         self.fetched([node])
         host = {"Host": f"localhost:{self.port}"}
-        self.assertIn('id="lane-ready"', self.request("GET", "/", host)[1])
+        self.assertIn('id="lane-ready"', self.request("GET", "/?view=mine", host)[1])
 
-        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, self.request("GET", "/", host)[1])})[0], 200)
-        _, body = self.request("GET", "/", host)
+        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, self.request("GET", "/?view=mine", host)[1])})[0], 200)
+        _, body = self.request("GET", "/?view=mine", host)
         self.assertNotIn('id="lane-ready"', body)
         self.assertIn('id="lane-snoozed"', body)
         self.assertIn("You're all caught up.", body)
 
         self.assertEqual(self.post("/wake", {"url": url})[0], 200)
-        self.assertIn('id="lane-ready"', self.request("GET", "/", host)[1])
+        self.assertIn('id="lane-ready"', self.request("GET", "/?view=mine", host)[1])
         self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/404"})[0], 404)
         self.assertEqual(self.post("/snooze", {})[0], 400)
 
@@ -546,12 +546,12 @@ class ServerTests(unittest.TestCase):
         gh.nodes = [asked_bob, asked_both]
         self.serve(store)
         host = {"Host": f"localhost:{self.port}"}
-        self.assertIn("Ask @alice, @bob to review again", self.request("GET", "/", host)[1])
+        self.assertIn("Ask @alice, @bob to review again", self.request("GET", "/?view=mine", host)[1])
 
         body = {"url": "https://github.com/acme/app/pull/1", "shown": '["alice", "bob"]'}
         self.assertEqual(self.post("/ask-again", body)[0], 200)
         self.assertEqual(gh.posted, [("repos/acme/app/pulls/1/requested_reviewers", {"reviewers": ["alice"]})])
-        self.assertNotIn("to review again", self.request("GET", "/", host)[1])  # Read again right after.
+        self.assertNotIn("to review again", self.request("GET", "/?view=mine", host)[1])  # Read again right after.
         self.assertEqual(self.post("/ask-again", body)[0], 409)  # Nobody left to ask.
         self.assertEqual(len(gh.posted), 1)
 

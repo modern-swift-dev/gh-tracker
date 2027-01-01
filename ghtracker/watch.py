@@ -305,5 +305,5 @@ def _notification(news: list[News]) -> Notification:
     views = {one.view for one in news}
     what = "pull requests" if View.ISSUES not in views else "issues" if views == {View.ISSUES} else "pull requests and issues"
     lines = (f"{one.title}: {one.reason[0].lower()}{one.reason[1:]}" for one in news)
-    path = "/" if len(views) > 1 or View.default() in views else f"/?view={views.pop().value}"  # The list that has them.
+    path = "/" if len(views) > 1 else f"/?view={views.pop().value}"  # The list that has them all.
     return Notification(f"{len(news)} {what} need you", "\n".join(lines), path)

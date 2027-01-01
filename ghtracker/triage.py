@@ -74,8 +74,9 @@ class FollowWindow(IntEnum):
 
 
 class View(Enum):
-    """The page shows one at a time."""
+    """The page shows one at a time. Declaration order is that of the switch, and of the keys that pick one."""
 
+    NEEDS_YOU = "needs-you"  # What needs you in all the others (see needs.py): no Lane belongs to it.
     MY_PRS = "mine"  # Pull requests you opened.
     MY_REVIEWS = "reviews"  # Others' pull requests: review requests, and ones you commented on or were mentioned in.
     ISSUES = "issues"  # Issues, not pull requests: no Lane belongs to it (see issues.IssueSection).
@@ -86,10 +87,10 @@ class View(Enum):
 
     @classmethod
     def default(cls) -> View:
-        return cls.MY_PRS
+        return cls.NEEDS_YOU
 
 
-_VIEW_TITLES: dict[View, str] = {View.MY_PRS: "My PRs", View.MY_REVIEWS: "My Reviews", View.ISSUES: "Issues"}
+_VIEW_TITLES: dict[View, str] = {View.NEEDS_YOU: "Needs you", View.MY_PRS: "My PRs", View.MY_REVIEWS: "My Reviews", View.ISSUES: "Issues"}
 
 
 class Lane(Enum):

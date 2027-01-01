@@ -234,7 +234,7 @@ class SectionTests(UnpickedCase):
         with self.database.transaction() as db:
             db.execute("UPDATE downloads SET fetched_at = 1000000000 WHERE name = ?", (UNPICKED_PULLS.name,))
         self.assertIn('datetime="2001-09-09', self.reviews().split("</p>")[0])
-        self.assertNotIn('datetime="2001-09-09', self.get("/")[1].split("</p>")[0])
+        self.assertNotIn('datetime="2001-09-09', self.get("/?view=mine")[1].split("</p>")[0])
 
     def test_what_you_have_not_sent_there_is_on_its_row(self) -> None:
         self.add_open_pull(1)
@@ -242,7 +242,7 @@ class SectionTests(UnpickedCase):
         self.refresh()
         self.assertEqual(self.post("/review/acme/app/1/text", {"about": "comment", "body": "Nice", "was": [""]})[0], 200)
         self.assertIn("1 unsent comment", self.section())
-        for address in ("/", "/?view=reviews"):
+        for address in ("/?view=mine", "/?view=reviews"):
             self.assertNotIn("left this page", self.get(address)[1])
 
 

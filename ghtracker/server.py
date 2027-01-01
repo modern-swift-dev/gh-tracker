@@ -25,7 +25,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import chain
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, assert_never
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import commands
@@ -59,11 +59,13 @@ from .issues import FetchedIssues, IssueKey, IssueSection, Meaning, Meanings, Tr
 from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Person, Side, Span, Verdict
+from .needs import NeedsSection
 from .notifier import Notifier
 from .render import render_page
 from .render_conversation import github_html
 from .render_issue import AgentControls, render_issue_page, render_issue_problem, render_new_issue_page
 from .render_issues import render_issues_page
+from .render_needs import render_needs_page
 from .render_list import ASSETS, Controls
 from .render_settings import render_settings_page
 from .review import Arrangement, Shown, image_type
@@ -369,6 +371,27 @@ def _view(value: str) -> View:
         return View.default()
 
 
+def _section_ids(view: View) -> frozenset[str]:
+    """The names that `?section=` can have on `view`."""
+    match view:
+        case View.NEEDS_YOU:
+            return frozenset(section.value for section in NeedsSection)
+        case View.MY_PRS | View.MY_REVIEWS:
+            return frozenset(lane.value for lane in Lane if lane.view is view)
+        case View.ISSUES:
+            return frozenset(section.value for section in IssueSection)
+
+
+def _with_view(query: str) -> str | None:
+    """The address of the view that has the section that `query` names without naming a view, as one bookmarked when My
+    PRs was the default does; None when there is nothing to add."""
+    values = parse_qs(query)
+    section = values.get("section", [""])[0]
+    if "view" in values or section in _section_ids(View.default()):
+        return None
+    return next((f"/?view={view.value}&{query}" for view in View if section in _section_ids(view)), None)
+
+
 def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: str | None = None) -> str:
     """The page as of `now`, a whole second, from the cache; or only the rows of the section `rows_of` names, which has
     some. Requires app.store.has_cache()."""
@@ -386,13 +409,23 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
     # They are all on My Reviews.
     unpicked_here = unpicked.pulls if query.view is View.MY_REVIEWS else ()
     # Each menu counts what the other one leaves.
-    repositories = _counts(
-        (item.issue.repo for item in issues or ()) if query.view is View.ISSUES else chain(
-            (item.pr.repo for item in without_authors(in_view, query.hidden_authors)),
-            (pull.repo for pull in unpicked_here if pull.author_login not in query.hidden_authors),
-        ),
-        query.repos,
-    )
+    listed_repos: Iterable[str]
+    match query.view:
+        case View.NEEDS_YOU:
+            listed_repos = chain(
+                (item.pr.repo for item in without_authors(windowed, query.hidden_authors) if item.lane.needs_you),
+                (item.issue.repo for item in without_headers(issues or ()) if item.section.needs_you),
+            )
+        case View.MY_PRS | View.MY_REVIEWS:
+            listed_repos = chain(
+                (item.pr.repo for item in without_authors(in_view, query.hidden_authors)),
+                (pull.repo for pull in unpicked_here if pull.author_login not in query.hidden_authors),
+            )
+        case View.ISSUES:
+            listed_repos = (item.issue.repo for item in issues or ())
+        case _:
+            assert_never(query.view)
+    repositories = _counts(listed_repos, query.repos)
     authors = _counts(
         chain(
             (item.pr.author_login for item in in_repositories(in_view, query.repos)),
@@ -401,13 +434,23 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
         query.hidden_authors,
     )
     all_drafts, damaged_drafts = app.drafts.all()
-    kind = DraftKind.ISSUE if query.view is View.ISSUES else DraftKind.PULL
-    listed_urls = [item.issue.url for item in issues or ()] if kind is DraftKind.ISSUE else [*(item.pr.url for item in listed), *(pull.url for pull in unpicked.pulls)]
-    drafts, left = _view_drafts(all_drafts, kind, listed_urls)
+    pull_drafts, pulls_left = _view_drafts(all_drafts, DraftKind.PULL, [*(item.pr.url for item in listed), *(pull.url for pull in unpicked.pulls)])
+    issue_drafts, issues_left = _view_drafts(all_drafts, DraftKind.ISSUE, [item.issue.url for item in issues or ()])
+    left: tuple[ItemDrafts, ...]
+    match query.view:
+        case View.NEEDS_YOU:
+            drafts, left = pull_drafts | issue_drafts, ()  # It only has what needs you: the other views say what left.
+        case View.MY_PRS | View.MY_REVIEWS:
+            drafts, left = pull_drafts, pulls_left
+        case View.ISSUES:
+            drafts, left = issue_drafts, () if issues is None else issues_left  # Until then, none can have left.
+        case _:
+            assert_never(query.view)
     actions, unreadable_prompts = load_actions(app.prompts_dir)
     needs_you: dict[View, int] = Counter(item.lane.view for item in picked if item.lane.needs_you)
     if picked_issues is not None:
         needs_you[View.ISSUES] = sum(item.section.needs_you for item in picked_issues)
+    needs_you[View.NEEDS_YOU] = sum(needs_you.values())
     controls = Controls(
         token=app.token,
         stamp=stamp,
@@ -435,16 +478,21 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
         runs=recent_runs(app.runs_dir, now),
         drafts=drafts,
         merges=merges_by_url(snapshot.items),
-        left_with_drafts=() if kind is DraftKind.ISSUE and issues is None else left,  # Until then, none can have left.
+        left_with_drafts=left,
     )
-    if query.view is View.ISSUES:
-        return render_issues_page(picked_issues, snapshot.viewer, fetched.fetched_at if fetched else None, controls, _has_new_issue(app))
-    items = [item for item in picked if item.lane.view is query.view]
-    shown = tuple(pull for pull in unpicked_here if (not query.repos or pull.repo in query.repos) and pull.author_login not in query.hidden_authors)
-    more = frozenset(repo for repo in unpicked.more if not query.repos or repo in query.repos)
-    # The oldest of what the page shows.
-    fetched_at = min(filter(None, (snapshot.fetched_at, unpicked.fetched_at if query.view is View.MY_REVIEWS else None)))
-    return render_page(items, snapshot.viewer, fetched_at, controls, _stats(app.config, snapshot, query.window, now), UnpickedPulls(shown, more, unpicked.fetched_at))
+    # The data's age is that of the oldest of what the page shows.
+    match query.view:
+        case View.NEEDS_YOU:
+            fetched_at = min(filter(None, (snapshot.fetched_at, fetched.fetched_at if fetched else None)))
+            return render_needs_page(picked, picked_issues, snapshot.viewer, fetched_at, controls, _stats(app.config, snapshot, query.window, now))
+        case View.MY_PRS | View.MY_REVIEWS:
+            items = [item for item in picked if item.lane.view is query.view]
+            shown = tuple(pull for pull in unpicked_here if (not query.repos or pull.repo in query.repos) and pull.author_login not in query.hidden_authors)
+            more = frozenset(repo for repo in unpicked.more if not query.repos or repo in query.repos)
+            fetched_at = min(filter(None, (snapshot.fetched_at, unpicked.fetched_at if query.view is View.MY_REVIEWS else None)))
+            return render_page(items, snapshot.viewer, fetched_at, controls, _stats(app.config, snapshot, query.window, now), UnpickedPulls(shown, more, unpicked.fetched_at))
+        case View.ISSUES:
+            return render_issues_page(picked_issues, snapshot.viewer, fetched.fetched_at if fetched else None, controls, _has_new_issue(app))
 
 
 def _nobody_reviewing(app: App, snapshot: Snapshot, window: FollowWindow, now: datetime) -> UnpickedPulls:
@@ -752,7 +800,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             elif url.path == "/completions":
                 self._completions(_asked(url.query))
             elif url.path == "/":
-                if self._cache_ready():
+                if address := _with_view(url.query):
+                    self._redirect(address)
+                elif self._cache_ready():
                     self._serve_page(PageQuery.parse(url.query))
             elif url.path == "/rows":
                 self._rows(url.query)
@@ -1052,8 +1102,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             values = parse_qs(query)
             section, stamp, at = (values.get(name, [""])[0] for name in ("section", "stamp", "at"))
             picked = PageQuery.parse(query)
-            sections = {one.value for one in IssueSection} if picked.view is View.ISSUES else {lane.value for lane in Lane if lane.view is picked.view}
-            if section not in sections or (now := _moment(at)) is None:
+            if section not in _section_ids(picked.view) or (now := _moment(at)) is None:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
                 return
             rows = _left_out(app, picked, section, stamp, now)

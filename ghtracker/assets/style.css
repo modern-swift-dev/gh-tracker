@@ -240,8 +240,8 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 .panel-note { margin: 8px 0 0; color: var(--warning); font-size: 12.5px; }
 .panel-note a { text-decoration: underline; }
 
-/* My PRs / My Reviews switch */
-.views { display: inline-flex; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+/* The switch between views */
+.views { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
 .view { display: inline-flex; align-items: center; gap: 8px; padding: 7px 16px; border-radius: 9px; color: var(--muted); font-weight: 600; }
 .view:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
 .view[aria-current="page"] { background: var(--text); color: var(--bg); }
@@ -302,6 +302,9 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 [data-lane="issue-agents"] { --lane: var(--info); }
 [data-lane="issue-blocked"] { --lane: var(--rebase); }
 [data-lane="issue-waiting"] { --lane: var(--waiting); }
+[data-lane="need-others"] { --lane: var(--review); }
+[data-lane="need-yours"] { --lane: var(--ready); }
+[data-lane="need-triage"] { --lane: var(--checks); }
 
 /* Lanes */
 .lane {
@@ -598,6 +601,7 @@ a.badge:hover { border-color: var(--tone); }
   border: 0; border-radius: 7px;
   font: inherit; text-align: left; cursor: pointer;
 }
+.menu button[hidden] { display: none; }
 .menu small { display: block; color: var(--muted); font-size: 12px; }
 .menu-new { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 .menu-agent + .menu-new { margin-top: 0; padding-top: 0; border-top: 0; } /* No actions yet. */
@@ -617,6 +621,7 @@ a.badge:hover { border-color: var(--tone); }
 
 .empty { padding: 40px 0; text-align: center; color: var(--muted); }
 .empty p { margin: 0 0 12px; }
+.empty a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }
 .empty[hidden] { display: none; }
 .shortcuts dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; }
 .shortcuts dt { white-space: nowrap; }
@@ -673,7 +678,8 @@ footer .link + .link { margin-left: 10px; }
 @media (max-width: 899px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 479px) {
   .kpis { grid-template-columns: minmax(0, 1fr); }
-  .view { gap: 6px; padding: 7px 10px; }
+  .views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .view { justify-content: center; gap: 6px; padding: 7px 10px; }
   .sub, .stats h2 { flex-basis: 100%; }
   .stats > summary { column-gap: 14px; }
   .glance .meter { width: 40px; }

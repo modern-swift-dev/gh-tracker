@@ -1037,7 +1037,7 @@ class RenderTests(unittest.TestCase):
         self.assertNotRegex(theirs, r"\d repl(y|ies) to you")
         self.assertNotIn('class="toggle checks-toggle"', theirs)  # Only the merge status tooltip mentions them.
         self.assertIn('id="days"', theirs)
-        self.assertIn('<a class="view" href="/">My PRs<span class="count" title="3 need you">3</span></a>', theirs)
+        self.assertIn('<a class="view" href="?view=mine">My PRs<span class="count" title="3 need you">3</span></a>', theirs)
 
     def test_details_link_each_failing_check_and_comment(self) -> None:
         pr = make_pr(

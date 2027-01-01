@@ -53,7 +53,7 @@ class DamagedSnoozeTests(SnoozedCase):
         self.assertEqual(self.snoozed(), [1, 2, 11, 12])
         for number in (1, 11):
             self.rewrite("snoozes", lambda content: "{" + content, number)
-        for address in ("/", "/?view=reviews", "/?view=issues"):
+        for address in ("/", "/?view=mine", "/?view=reviews", "/?view=issues"):
             page = self.get(address)[1]
             for number in (1, 11):
                 self.assertIn(f"Your snooze of acme/app#{number}, in {self.database.path}, can’t be read. It isn’t JSON", page)
@@ -68,20 +68,20 @@ class DamagedSnoozeTests(SnoozedCase):
         for number in (1, 11):
             self.rewrite("snoozes", lambda content: content.removeprefix("{"), number)
         self.assertEqual(self.snoozed(), [1, 3, 11, 13])
-        self.assertNotIn("can’t be read", self.get("/")[1])
+        self.assertNotIn("can’t be read", self.get("/?view=mine")[1])
 
     def test_one_that_is_something_else(self) -> None:
         self.press_on("snooze", 1)
         for content in ("[]", "{}", '{"sections": ["none"]}'):
             with self.subTest(content):
                 self.rewrite("snoozes", lambda _: content)
-                self.assertIn(f"Your snooze of acme/app#1, in {self.database.path}, can’t be read. It isn’t what gh-tracker saves.", self.get("/")[1])
+                self.assertIn(f"Your snooze of acme/app#1, in {self.database.path}, can’t be read. It isn’t what gh-tracker saves.", self.get("/?view=mine")[1])
 
     def test_one_that_is_not_text(self) -> None:
         self.press_on("snooze", 1)
         self.press_on("snooze", 2)
         self.rewrite("snoozes", lambda _: b"{\xff}", 1)
-        self.assertIn(f"Your snooze of acme/app#1, in {self.database.path}, can’t be read. It isn’t UTF-8.", self.get("/")[1])
+        self.assertIn(f"Your snooze of acme/app#1, in {self.database.path}, can’t be read. It isn’t UTF-8.", self.get("/?view=mine")[1])
         self.assertEqual(self.snoozed(), [2])
 
     def test_snoozing_it_again_replaces_it(self) -> None:
@@ -89,7 +89,7 @@ class DamagedSnoozeTests(SnoozedCase):
         self.damage("snoozes")
         self.press_on("snooze", 1)
         self.assertEqual(self.snoozed(), [1])
-        self.assertNotIn("can’t be read", self.get("/")[1])
+        self.assertNotIn("can’t be read", self.get("/?view=mine")[1])
 
 
 class ChangedQueriesTests(SnoozedCase):

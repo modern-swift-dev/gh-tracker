@@ -606,10 +606,10 @@ class ListTests(DraftCase):
         self.write("x")
         self.github.listed["review-requested:@me"] = []
         self.refresh()
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         section = page[page.index("left this page") :]
         self.assertIn('href="/review/acme/app/7"', section)
         self.assertIn("acme/app#7", section)
         self.assertIn(self.github.nodes[7]["title"], section)
         self.write("")
-        self.assertNotIn("left this page", self.get("/")[1])
+        self.assertNotIn("left this page", self.get("/?view=mine")[1])

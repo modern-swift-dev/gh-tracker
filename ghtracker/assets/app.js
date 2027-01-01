@@ -227,15 +227,12 @@
   const shortcuts = document.getElementById("shortcuts");
   const showShortcuts = () => shortcuts.showModal();
   for (const button of document.querySelectorAll(".opens-keys")) button.addEventListener("click", showShortcuts);
-  const views = document.querySelectorAll(".view");
   const keys = new Map([
     ["j", () => step(1)],
     ["k", () => step(-1)],
     ["s", snoozeOrWake],
     ["m", () => focusedRow()?.querySelector(".merge-button")?.click()],
-    ["1", () => views[0].click()],
-    ["2", () => views[1].click()],
-    ["3", () => views[2].click()],
+    ...[...document.querySelectorAll(".view")].map((view, at) => [String(at + 1), () => view.click()]), // In the order of the switch.
     ["?", showShortcuts],
   ]);
   const TYPED_IN = "input:not([type=checkbox], [type=radio]), textarea, select";

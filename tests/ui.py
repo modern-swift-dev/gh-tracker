@@ -36,14 +36,14 @@ from ghtracker.review_app import PullKey
 from ghtracker.runs import findings_path, record_run
 from ghtracker.sending import NotSent
 
-from .review_case import ME, Files, GitHub, ReviewCase, issue_reference, opened, person, pull_reference, said, user
+from .review_case import ME, Files, GitHub, ReviewCase, days_ago, issue_reference, opened, person, pull_reference, said, user
 from .test_checks import log, step
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
-from .test_triage import STATUSES, TODAY, actions_check, asking, check_run, comments, connection, issue_node, linked, part_of, repository, review, rollup
+from .test_triage import STATUSES, TODAY, actions_check, asking, check_run, comment, comments, connection, issue_node, linked, part_of, repository, requested, review, rollup
 from .test_unpicked import open_pull
 from .test_writes import UNANSWERED, UNREAD
 
@@ -114,7 +114,7 @@ class ListTests(UiCase, MergeCase):
         self.mine(1)
         self.mine(2)
         self.refresh()
-        pages = [self.open("/review/acme/app/1"), self.open("/")]
+        pages = [self.open("/review/acme/app/1"), self.open("/?view=mine")]
         self.restart()
         for number, page in enumerate(pages, 1):
             button = page.locator(f'[data-review$="/{number}"] .merge-button')
@@ -132,7 +132,7 @@ class ListTests(UiCase, MergeCase):
         expect(page.frame_locator("iframe").locator(".merge-button")).to_have_count(0)
 
     def test_moving_after_a_restart(self) -> None:
-        for address in ("/", "/review/acme/app/2"):
+        for address in ("/?view=mine", "/review/acme/app/2"):
             with self.subTest(address):
                 self.github.sent.clear()
                 self.github.listed["author:@me"].clear()
@@ -147,7 +147,7 @@ class ListTests(UiCase, MergeCase):
         """The list, with one of yours whose reviewer can be asked again."""
         self.mine(1, reviewDecision="CHANGES_REQUESTED", mergeStateStatus="BLOCKED", reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]}, reviewRequests=asking())
         self.refresh()
-        return self.open("/")
+        return self.open("/?view=mine")
 
     def test_a_button_after_a_restart(self) -> None:
         page = self.to_ask_again()
@@ -176,7 +176,7 @@ class ListTests(UiCase, MergeCase):
     def test_without_gh_tracker_a_button_can_be_used_again(self) -> None:
         self.mine()
         self.refresh()
-        page = self.open("/")
+        page = self.open("/?view=mine")
         self.stop()
         page.locator(".snooze").click()
         expect(page.locator("#toast")).to_have_text(SILENT)
@@ -190,7 +190,7 @@ class ListTests(UiCase, MergeCase):
     def test_without_gh_tracker_a_merge_can_be_tried_again(self) -> None:
         self.mine()
         self.refresh()
-        page = self.open("/")
+        page = self.open("/?view=mine")
         page.locator(".merge-button").click()
         submit = page.get_by_role("button", name="Merge on GitHub")
         expect(submit).to_be_visible()
@@ -220,7 +220,7 @@ class ListTests(UiCase, MergeCase):
         patched.start()
         self.addCleanup(patched.stop)
         self.addCleanup(comes.set)
-        page = self.open("/")
+        page = self.open("/?view=mine")
         page.route("**/merge?*", lambda route: route.continue_())  # Without its cache: Chrome would hold back the next one until this one is answered.
         page.locator(f'[data-review$="/{number}"] .merge-button').click()
         self.assertTrue(asked.wait(20))  # Else what a test then puts in the place of `read` could be asked instead.
@@ -301,7 +301,7 @@ class ListTests(UiCase, MergeCase):
                 self.refresh()
                 if button == ".wake":
                     self.assertEqual(self.press("snooze")[0], 200)
-                page = self.open("/")
+                page = self.open("/?view=mine")
                 page.locator("#q").fill("Mine")
                 self.mark(page)
                 self.github.listed["author:@me"].clear()  # It is closed meanwhile.
@@ -338,7 +338,7 @@ class ListTests(UiCase, MergeCase):
         return self.open_marked()
 
     def open_marked(self) -> Page:
-        page = self.open("/")
+        page = self.open("/?view=mine")
         page.set_viewport_size({"width": 1280, "height": 2000})  # Nothing to scroll to: that closes the Run menu.
         page.evaluate("localStorage.setItem('ght-tips-off', '1')")  # They can cover what is clicked.
         page.reload()
@@ -509,7 +509,7 @@ class ListTests(UiCase, MergeCase):
         self.refresh()
         page = self.open("/?section=checks")
         expect(page.locator(".pr")).to_have_count(1)
-        expect(page).to_have_url(re.compile("/$"))
+        expect(page).to_have_url(re.compile("/\\?view=mine$"))
 
     def test_why_an_agent_did_not_start_waits_for_you(self) -> None:
         page = self.to_read()
@@ -674,7 +674,7 @@ class OpenListTests(UiCase, FetchCase):
 
         self.mine(1)
         self.refresh()
-        self.page = self.open("/")
+        self.page = self.open("/?view=mine")
         self.page.locator(".merge-button").click()
         self.page.get_by_role("button", name="Merge on GitHub").click()
         expect(self.page.locator(".merge-button")).to_have_count(0)
@@ -833,9 +833,9 @@ class PickTests(UiCase, FetchCase):
             self.mine(bottom)
             self.mine(bottom + 1, **based_on(bottom, f"topic-{bottom}"))
         self.refresh()
-        one = self.open("/")
+        one = self.open("/?view=mine")
         other = one.context.new_page()
-        other.goto("/")
+        other.goto("/?view=mine")
         for page, number in ((one, 1), (other, 3)):
             page.locator(f'.stack:has([data-review$="/{number}"]) .stack-head').click()
         one.reload()
@@ -954,7 +954,7 @@ class IssuesViewTests(UiCase):
             titles.append(page.locator("#tip-title").inner_text())
             expect(page.locator(".issue .tip-target, .issue.tip-target")).to_have_count(0)
             page.locator("#tip-next").click()
-        self.assertEqual(titles, ["Three views", "Most urgent first", "Find one quickly", "Narrow it down", "Period", "How fresh the data is", "More as you go"])
+        self.assertEqual(titles, ["Four views", "Most urgent first", "Find one quickly", "Narrow it down", "Period", "How fresh the data is", "More as you go"])
 
     def test_the_filter_shows_matching_sub_issues_under_their_parent(self) -> None:
         plan = part_of(100, total=3, title="The plan")
@@ -1248,7 +1248,7 @@ class LongPullSectionTests(LongSectionCase, MergeCase):
         self.mine(1, isDraft=True)
         self.mine(2, isDraft=True, **based_on(1, "topic-1"))
         self.refresh()
-        page = self.open_list("/")
+        page = self.open_list("/?view=mine")
         drafts = self.unfold(page, "draft")
         folded = drafts.locator(".stack details:not([open])")
         expect(drafts.locator(".pr:visible")).to_have_count(2)
@@ -1266,7 +1266,7 @@ class LongPullSectionTests(LongSectionCase, MergeCase):
         self.mine(1)
         self.mine(2, reviewDecision="CHANGES_REQUESTED", mergeStateStatus="BLOCKED", reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]}, reviewRequests=asking())
         self.refresh()
-        page = self.open_list("/")
+        page = self.open_list("/?view=mine")
         for number in (1, 2):
             page.locator(f'[data-review$="/{number}"] .snooze').click()
             expect(page.locator('.tile[data-lane="snoozed"] .count')).to_have_text(str(number))
@@ -2932,7 +2932,7 @@ class FilterTests(UiCase, MergeCase):
     def numbers(self, page: Page) -> list[str]:
         return [str(ref).rpartition("#")[2] for ref in page.locator(".pr:visible").evaluate_all("(rows) => rows.map((row) => row.dataset.ref)")]
 
-    def open_list(self, address: str = "/", has_tips: bool = False) -> Page:
+    def open_list(self, address: str = "/?view=mine", has_tips: bool = False) -> Page:
         page = self.open(address)
         if not has_tips:
             page.evaluate("localStorage.setItem('ght-tips-off', '1')")
@@ -3080,7 +3080,7 @@ class ListPageTests(UiCase, MergeCase):
         self.errors: list[str] = []
         self.addCleanup(lambda: self.assertEqual(self.errors, []))
 
-    def visit(self, address: str = "/", height: int = 900) -> Page:
+    def visit(self, address: str = "/?view=mine", height: int = 900) -> Page:
         """Without tips, which would cover what is clicked."""
         context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}", viewport={"width": 1440, "height": height})
         self.addCleanup(context.close)
@@ -3115,16 +3115,16 @@ class ListPageTests(UiCase, MergeCase):
         self.add_issue(11, "ready-for-human")
         self.refresh()
         page = self.visit()
-        for width in (1440, 1024, 390):
+        for width in (1440, 1024, 768, 390):
             with self.subTest(width=width):
                 page.set_viewport_size({"width": width, "height": 900})
                 tops = []
-                for address in ("/", "/?view=reviews", "/?view=issues"):
+                for address in ("/", "/?view=mine", "/?view=reviews", "/?view=issues"):
                     page.goto(address)
                     box = page.locator(".views").bounding_box()
                     assert box
                     tops.append(box["y"])
-                self.assertEqual(tops, [tops[0]] * 3)
+                self.assertEqual(tops, [tops[0]] * 4)
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
 
     def test_the_statistics_are_folded_until_you_unfold_them(self) -> None:
@@ -3207,14 +3207,14 @@ class ListPageTests(UiCase, MergeCase):
         expect(self.title(page, "acme/app#1")).to_be_focused()
         self.assertEqual(self.github.sent, [])
 
-    def test_1_2_and_3_go_to_the_views_with_the_filters(self) -> None:
+    def test_1_to_4_go_to_the_views_with_the_filters(self) -> None:
         self.some()
         page = self.visit("/?repo=acme%2Fapp&days=7")
         page.locator("#days").focus()
         page.keyboard.press("2")  # In a menu you type in, it's yours.
         expect(page).to_have_url(re.compile("/\\?repo=acme%2Fapp&days=7$"))
         page.locator("#days").blur()
-        for key, view in (("2", "view=reviews&"), ("3", "view=issues&"), ("1", "")):
+        for key, view in (("3", "view=reviews&"), ("4", "view=issues&"), ("2", "view=mine&"), ("1", "")):
             page.keyboard.press(key)
             expect(page).to_have_url(re.compile(f"/\\?{view}repo=acme%2Fapp&days=7$"))
 
@@ -3310,7 +3310,7 @@ class ListPageTests(UiCase, MergeCase):
     def test_the_tab_says_the_view_and_how_many_need_you(self) -> None:
         self.some()
         page = self.visit()
-        for address, title in (("/", "(3) My PRs · gh-tracker"), ("/?view=reviews", "My Reviews · gh-tracker"), ("/?view=issues", "Issues · gh-tracker")):
+        for address, title in (("/", "(3) Needs you · gh-tracker"), ("/?view=mine", "(3) My PRs · gh-tracker"), ("/?view=reviews", "My Reviews · gh-tracker"), ("/?view=issues", "Issues · gh-tracker")):
             with self.subTest(address):
                 page.goto(address)
                 expect(page).to_have_title(title)
@@ -6030,7 +6030,7 @@ class ContrastTests(ReviewUiCase):
         for number, label in enumerate(("ready-for-human", "ready-for-agent", "needs-info", "needs-triage"), 11):
             self.add_issue(number, label, title=label)
         self.refresh()
-        for address in ("/", "/?view=reviews", "/?view=issues"):
+        for address in ("/", "/?view=mine", "/?view=reviews", "/?view=issues"):
             self.assert_readable(self.open(address))
 
     def test_the_settings(self) -> None:
@@ -6593,3 +6593,235 @@ class ReviewPeopleTests(Picking, ReviewUiCase):
         self.assert_fits_a_phone(page, "Reviewers", self.edit(page, "reviewers"))
         page.keyboard.press("Escape")
         self.assert_fits_a_phone(page, "Assignees", self.edit(page, "assignees"))
+
+
+class NeedsYouTests(UiCase, MergeCase):
+    """The view that gathers what needs you, and what its rows do there."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def visit(self, address: str = "/", width: int = 1440, height: int = 900) -> Page:
+        """Without tips, which would cover what is clicked."""
+        context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}", viewport={"width": width, "height": height})
+        self.addCleanup(context.close)
+        context.add_init_script("localStorage.setItem('ght-tips-off', '1')")
+        page = context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(address)
+        return page
+
+    def row(self, page: Page, number: int) -> Locator:
+        return page.locator(f'[data-ref="acme/app#{number}"]')
+
+    def theirs_too(self) -> None:
+        self.add_pull(2, self.origin.head, title="Theirs")
+
+    def issue(self, number: int, *labels: str, **more: Any) -> None:
+        """An open issue, on the list and with a page."""
+        node = self.add_issue(number, *labels, **more)
+        self.add_issue_page(number, title=node["title"], labels=node["labels"])
+
+    def test_each_that_needs_you_is_there_once_and_what_others_wait_for_longest_is_first(self) -> None:
+        self.mine(1)
+        self.add_pull(2, self.origin.head, timelineItems={"nodes": [requested(days_ago(1), ME)]})
+        self.add_issue(3, comments={"nodes": [comment("alice", days_ago(5))]})
+        self.add_pull(4, self.origin.head, isDraft=True)  # How long its request has waited isn't counted.
+        self.add_issue(5)
+        self.mine(6, isDraft=True)
+        self.refresh()
+        page = self.visit()
+        expect(page.locator(".headline")).to_have_text("5 pull requests and issues need you.")
+        refs = page.locator("main [data-ref]").evaluate_all("rows => rows.map((row) => row.dataset.ref)")
+        self.assertEqual(refs, [f"acme/app#{number}" for number in (3, 2, 4, 1, 5)])
+
+    def test_merge_ask_again_and_move_work_from_its_rows(self) -> None:
+        self.left()  # #2, on #1, which was merged.
+        self.mine(3)
+        self.mine(4, reviewDecision="CHANGES_REQUESTED", mergeStateStatus="BLOCKED", reviews={"nodes": [review("alice", "CHANGES_REQUESTED", on="c1")]}, reviewRequests=asking())
+        self.refresh()
+        page = self.visit()
+        self.row(page, 2).locator(".move-button").click()
+        expect(page.locator(".move-button")).to_have_count(0)
+        self.row(page, 4).locator(".ask-again").click()
+        expect(page.locator(".ask-again")).to_have_count(0)
+        self.row(page, 3).locator(".merge-button").click()
+        page.get_by_role("button", name="Merge on GitHub").click()
+        expect(self.row(page, 3)).to_have_count(0)
+        self.assertEqual([(sent["operation"], sent["number"]) for sent in self.github.sent if sent.get("operation") in ("move", "merge")], [("move", 2), ("merge", 3)])
+        self.assertEqual([sent["reviewers"] for sent in self.github.sent if "reviewers" in sent], [["alice"]])
+
+    def test_comments_failing_checks_and_re_running_them_work_from_its_rows(self) -> None:
+        self.mine(1, commits=rollup("FAILURE", actions_check("test", 7)))
+        self.github.discuss(1, 100, "alice", "Why?")
+        self.github.jobs[70], self.github.logs[70] = {"steps": [step("Test", "01", "05", "failure")]}, log(("02", "It failed"))
+        self.refresh()
+        page = self.visit()
+        row = self.row(page, 1)
+        row.locator(".comments-toggle").click()
+        expect(row.locator(".comment-body")).to_have_text("Why?")
+        row.locator(".checks-toggle").click()
+        row.locator(".check-log summary").click()
+        expect(row.locator(".check-log pre")).to_contain_text("It failed")
+        with page.expect_response(lambda response: response.url.endswith("/rerun")):
+            row.locator(".rerun").click()
+        self.assertIn("repos/acme/app/actions/runs/7/rerun-failed-jobs", [sent.get("path") for sent in self.github.sent])
+
+    def test_snooze_and_run_work_from_its_rows_with_the_actions_for_each(self) -> None:
+        self.config = replace(self.config, agents=(Agent("claude", "true"),))
+        self.serve()
+        (self.tmp / "prompts" / "fix.md").write_text("---\nname: Fix it\nfor: issue\n---\nFix {{url}}")
+        self.mine(1)
+        self.issue(2, "ready-for-human")
+        self.refresh()
+        page = self.visit(height=2000)  # Nothing to scroll to: that closes the Run menu.
+        offered = page.locator("#run-menu [data-action]:visible")
+        with mock.patch("ghtracker.server.launch") as launched:
+            self.row(page, 2).locator(".run").click()
+            expect(offered).to_have_text(["Fix it"])
+            offered.click()
+            expect(page.locator("#toast")).to_contain_text("started claude on #2")
+            self.row(page, 1).locator(".run").click()
+            expect(offered).to_have_count(1)
+            expect(offered).to_contain_text("Review PR")
+            page.keyboard.press("Escape")
+        self.assertEqual(launched.call_count, 1)
+        for number in (1, 2):
+            self.row(page, number).locator(".snooze").click()
+            expect(self.row(page, number)).to_have_count(0)
+        expect(page.locator(".headline")).to_contain_text("all caught up")
+
+    def test_the_keys_of_the_list_work_on_its_rows(self) -> None:
+        self.mine(1)
+        self.issue(2, "ready-for-human")
+        self.refresh()
+        page = self.visit()
+        first, second = (self.row(page, number).locator(".line1 > .title") for number in (1, 2))
+        page.keyboard.press("j")
+        expect(first).to_be_focused()
+        page.keyboard.press("j")
+        expect(second).to_be_focused()
+        page.keyboard.press("k")
+        expect(first).to_be_focused()
+        page.keyboard.press("m")
+        expect(page.locator("dialog.merging")).to_be_visible()
+        page.get_by_role("button", name="Not now").click()
+        page.keyboard.press("/")
+        expect(page.locator("#q")).to_be_focused()
+        page.keyboard.type("issue 2")
+        expect(self.row(page, 1)).to_be_hidden()
+        page.keyboard.press("Escape")
+        expect(self.row(page, 1)).to_be_visible()
+        second.focus()
+        page.keyboard.press("s")
+        expect(self.row(page, 2)).to_have_count(0)
+        for key, address in (("2", "/?view=mine"), ("3", "/?view=reviews"), ("4", "/?view=issues"), ("1", "/")):
+            page.keyboard.press(key)
+            expect(page).to_have_url(f"http://127.0.0.1:{self.port}{address}")
+        page.keyboard.press("j")
+        page.keyboard.press("Enter")
+        expect(page).to_have_url(re.compile("/review/acme/app/1$"))
+
+    def test_coming_back_from_a_review_or_an_issue_goes_to_the_view_you_came_from(self) -> None:
+        self.mine(1)
+        self.issue(2, "ready-for-human", title="Fix it")
+        self.refresh()
+        page = self.visit()
+        self.row(page, 1).locator(".title").click()
+        page.locator("#header .back").click()
+        expect(page).to_have_url(f"http://127.0.0.1:{self.port}/")
+        expect(self.row(page, 1).locator(".title")).to_be_focused()
+        self.row(page, 2).locator(".title").click()
+        expect(page.locator("#header h1")).to_have_text("Fix it")
+        page.get_by_role("link", name="← List").click()
+        expect(page).to_have_url(f"http://127.0.0.1:{self.port}/")
+        page.goto("/?view=mine")
+        self.row(page, 1).locator(".title").click()
+        page.locator("#header .back").click()
+        expect(page).to_have_url(f"http://127.0.0.1:{self.port}/?view=mine")
+
+    def test_a_tag_opens_its_section_in_its_view(self) -> None:
+        self.mine(1)
+        self.mine(2, isDraft=True)
+        self.refresh()
+        page = self.visit()
+        self.row(page, 1).get_by_role("link", name="Ready to merge").click()
+        expect(page).to_have_url(f"http://127.0.0.1:{self.port}/?view=mine&section=ready")
+        expect(page.locator('.tile[data-lane="ready"]')).to_have_attribute("aria-pressed", "true")
+        expect(page.locator('.lane[data-lane="draft"]')).to_be_hidden()
+
+    def test_when_nothing_needs_you_its_link_leads_to_what_waits_on_others(self) -> None:
+        self.mine(1, mergeStateStatus="BLOCKED", reviewDecision="REVIEW_REQUIRED", reviewRequests=asking({"login": "alice"}))
+        self.refresh()
+        page = self.visit()
+        expect(page.locator(".headline")).to_have_text("You're all caught up. Nothing needs you right now.")
+        page.get_by_role("link", name="1 pull request").click()
+        expect(page.locator('.lane[data-lane="waiting"]')).to_have_attribute("open", "")
+        expect(self.row(page, 1)).to_be_visible()
+
+    def test_the_issues_come_once_they_are_fetched(self) -> None:
+        self.mine(1)
+        self.issue(2, "ready-for-human")
+        may_answer = threading.Event()
+        self.addCleanup(may_answer.set)
+        self.github.on_issues_read = lambda: may_answer.wait(30)
+        page = self.visit()  # The very first fetch: the page doesn't wait for the issues.
+        expect(self.row(page, 1)).to_be_visible()
+        expect(page.locator("main")).to_contain_text("Fetching your issues…")
+        may_answer.set()
+        expect(self.row(page, 2)).to_be_visible(timeout=30_000)  # The page reloads itself.
+        expect(page.locator("main")).not_to_contain_text("Fetching your issues…")
+
+    def test_a_long_to_triage_starts_folded_and_its_issues_can_be_ticked(self) -> None:
+        plan = part_of(1000, total=2, title="The plan")
+        for number in range(1, 103):
+            self.issue(number, **plan if number <= 2 else {})
+        self.refresh()
+        page = self.visit()
+        lane = page.locator('.lane[data-lane="need-triage"]')
+        expect(lane.locator("li")).to_have_count(0)
+        lane.locator("> summary").click()
+        expect(lane.locator(".issue")).to_have_count(102)
+        bar = page.get_by_role("region", name="Ticked issues")
+        lane.get_by_role("checkbox", name="The plan").check()
+        expect(bar).to_contain_text("2 ticked")
+        lane.get_by_role("checkbox", name="Issue 5", exact=True).check()
+        expect(bar).to_contain_text("3 ticked")
+        bar.get_by_role("combobox").select_option("ready-for-agent")
+        expect(bar).to_be_hidden()
+        expect(page.locator(".headline")).to_have_text("99 pull requests and issues need you.")
+
+    def test_it_fits_every_width_with_the_four_views_on_two_rows_of_two_on_a_phone(self) -> None:
+        self.mine(1, title="A title that goes on and on, long enough to fill more than one line of a phone")
+        self.theirs_too()
+        self.issue(3)
+        self.issue(4, "ready-for-human")
+        self.refresh()
+        page = self.visit()
+        for width in (1440, 1024, 768, 390):
+            page.set_viewport_size({"width": width, "height": 900})
+            for address in ("/", "/?view=mine", "/?view=reviews", "/?view=issues"):
+                with self.subTest(width=width, address=address):
+                    page.goto(address)
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                    boxes = [box for box in (view.bounding_box() for view in page.locator(".view").all()) if box]
+                    tops = [round(box["y"]) for box in boxes]
+                    if width < 480:
+                        self.assertEqual(tops, [tops[0], tops[0], tops[2], tops[2]])
+                        self.assertGreater(tops[2], tops[0])
+                    else:
+                        self.assertEqual(len(set(tops)), 1)
+
+    def test_the_first_row_is_near_the_top(self) -> None:
+        self.mine(1)
+        self.theirs_too()
+        self.issue(3)
+        self.refresh()
+        page = self.visit()
+        expect(page.locator("#stats")).not_to_have_attribute("open", "")
+        box = page.locator("main .title").first.bounding_box()
+        assert box
+        self.assertLessEqual(box["y"], 420)

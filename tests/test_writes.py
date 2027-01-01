@@ -103,10 +103,10 @@ class AskAgainTests(DraftCase):
         return self.post("/ask-again", {"url": "https://github.com/acme/app/pull/1", "shown": '["alice"]'})
 
     def test_a_lost_answer_is_not_a_refusal_and_it_is_read_again(self) -> None:
-        self.assertIn("Ask @alice to review again", self.get("/")[1])
+        self.assertIn("Ask @alice to review again", self.get("/?view=mine")[1])
         self.lose("requested_reviewers")
         self.assertEqual(self.ask(), (409, {"error": UNANSWERED}))
-        self.assertNotIn("Ask @alice to review again", self.get("/")[1])
+        self.assertNotIn("Ask @alice to review again", self.get("/?view=mine")[1])
 
     def test_it_says_when_it_could_not_be_read_again(self) -> None:
         self.lose("requested_reviewers")
@@ -125,11 +125,11 @@ class AskAgainTests(DraftCase):
         def requests(*logins: str) -> dict[str, Any]:
             return {"nodes": [review(login, "CHANGES_REQUESTED", on="c1") for login in logins]}
 
-        self.assertEqual(self.press("ask-again", page=self.get("/")[1])[0], 200)
+        self.assertEqual(self.press("ask-again", page=self.get("/?view=mine")[1])[0], 200)
         self.github.sent.clear()
         self.github.nodes[1] |= {"reviewRequests": asking(), "reviews": requests("alice", "bob")}
         self.refresh()
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         self.assertIn("Ask @alice, @bob to review again", page)
         self.github.nodes[1] |= {"reviewRequests": asking({"login": "bob"}), "reviews": requests("alice", "bob", "carol")}  # Somebody asked bob since, and carol wants changes too.
         self.refresh()

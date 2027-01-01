@@ -10,6 +10,7 @@ from functools import partial
 from html import escape
 from urllib.parse import urlsplit
 
+from .config import Target
 from .drafts import ItemDrafts
 from .github.issues import in_words
 from .github.unpicked import NO_UNPICKED, UnpickedPulls
@@ -49,14 +50,15 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     for group in group_stacks(items):
         by_lane[group.lane].append(group)
     by_lane[Lane.NOBODY_REVIEWING] += unpicked.pulls
-    rows = _RowContext(show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts, merges=controls.merges)
+    rows = RowContext.of(controls)
     listing = Listing(
         noun="pull request",
+        nouns="pull requests",
         needs_you=sum(1 for item in items if item.lane.needs_you),
         sections=tuple(_section(lane, by_lane[lane], rows, unpicked.more) for lane in Lane if lane.view is controls.view),
         filter_hint="Filter by title, repo, author, branch…",
         filters=_author_picker(controls.authors, controls.hidden_authors) + _failing_picker(controls.hide_failing) if controls.view is View.MY_REVIEWS else "",
-        before=_stats(stats, controls.refreshing) if stats else _stats_missing(controls.refreshing),
+        before=reviews_line(stats, controls.refreshing),
         after=left_with_drafts(controls.left_with_drafts),
     )
     return render_list(listing, viewer, generated_at, controls)
@@ -95,6 +97,11 @@ def _failing_picker(hide: bool) -> str:
 
 
 _HOURS = f"{WORKDAY_START.hour}:{WORKDAY_START:%M}–{WORKDAY_END.hour}:{WORKDAY_END:%M}"
+
+
+def reviews_line(stats: ReviewStats | None, refreshing: bool) -> str:
+    """"Your reviews": the statistics, or a note until they are fetched."""
+    return _stats(stats, refreshing) if stats else _stats_missing(refreshing)
 
 
 def _stats(stats: ReviewStats, refreshing: bool) -> str:
@@ -316,13 +323,13 @@ def _outcomes_text(outcomes: tuple[tuple[Outcome, int], ...]) -> str:
     return ", ".join(f"{o.label}: {count}" for o, count in outcomes)
 
 
-def _section(lane: Lane, groups: list[TriagedPR | Stack | UnpickedPull], rows: _RowContext, more: frozenset[str]) -> Section:
+def _section(lane: Lane, groups: list[TriagedPR | Stack | UnpickedPull], rows: RowContext, more: frozenset[str]) -> Section:
     """`more` are the repositories that have more open pull requests than were read for Nobody is reviewing."""
     def items() -> str:
         return "".join(
             _stack(group, rows) if isinstance(group, Stack)
             else _unpicked_row(group, rows) if isinstance(group, UnpickedPull)
-            else _row(group, rows, _stacked_on_badge(group))
+            else pull_row(group, rows, stacked_on_badge(group))
             for group in groups
         )
 
@@ -337,8 +344,8 @@ def _row_count(groups: list[TriagedPR | Stack | UnpickedPull]) -> int:
 
 
 @dataclass(frozen=True)
-class _RowContext:
-    """How every row is drawn."""
+class RowContext:
+    """How every pull request's row is drawn."""
 
     show_repo: bool  # With one repository picked, every row would repeat it.
     review_target: timedelta
@@ -347,11 +354,15 @@ class _RowContext:
     drafts: Mapping[str, ItemDrafts]
     merges: Mapping[str, Merge]
 
+    @classmethod
+    def of(cls, controls: Controls) -> RowContext:
+        return cls(show_repo=len(controls.selected_repos) != 1, review_target=controls.review_target, now=controls.now, runs=controls.runs, drafts=controls.drafts, merges=controls.merges)
+
 
 _ICON_STACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3M2 11l6 3 6-3"/></svg>'
 
 
-def _stack(stack: Stack, rows: _RowContext) -> str:
+def _stack(stack: Stack, rows: RowContext) -> str:
     """A header with the stack's merge order, then its pull requests, bottom first. Each row says its own
     section when it isn't the one the stack is shown in. The header folds the rows away; app.js remembers it."""
     lane = stack.lane
@@ -361,11 +372,11 @@ def _stack(stack: Stack, rows: _RowContext) -> str:
         for e in stack.entries
     )
     items = "".join(
-        _row(
+        pull_row(
             e.item,
             rows,
             ("" if e.item.lane is lane else f'<span class="lane-tag" data-lane="{e.item.lane.value}">{escape(e.item.lane.title)}</span>')
-            + (_stacked_on_badge(e.item) if e.level == 1 else ""),
+            + (stacked_on_badge(e.item) if e.level == 1 else ""),
             level=e.level,
         )
         for e in stack.entries
@@ -397,7 +408,7 @@ def _stack_summary(stack: Stack) -> str:
     return f"{ready}Next up, #{next_up.item.pr.number}: {'; '.join(next_up.item.merge_reasons)}"
 
 
-def _stacked_on_badge(item: TriagedPR) -> str:
+def stacked_on_badge(item: TriagedPR) -> str:
     """Links the pull request this one is stacked on, for rows with none of their stack above them."""
     parent = item.pr.stacked_on
     if parent is None:
@@ -406,7 +417,7 @@ def _stacked_on_badge(item: TriagedPR) -> str:
     return f'<a class="badge tone-info" href="{escape(review_path(item.pr.repo, parent.number))}" title="{escape(tip)}">Stacked on #{parent.number}</a>'
 
 
-def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None = None) -> str:
+def pull_row(item: TriagedPR, rows: RowContext, extras: str = "", level: int | None = None) -> str:
     """Line 1: merge status, title. Line 2: id (with its repository if rows.show_repo), size, author, last update.
     Line 3: comments, commits, labels, extras.
 
@@ -439,12 +450,12 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
             <div class="line2">{number_links(f"{pr.repo}#{pr.number}", ref, review_path(pr.repo, pr.number), "Review it here", pr.url)}{size_chip(pr)}{author_tag}<span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
-          <div class="actions">{_next_steps(item, rows)}{_snooze(item)}{run_button(pr.number)}</div>{_panels(item, panel_id)}
+          <div class="actions">{_next_steps(item, rows)}{_snooze(item)}{run_button(Target.PULL_REQUEST, pr.number)}</div>{_panels(item, panel_id)}
         </li>"""
 
 
-def _unpicked_row(pull: UnpickedPull, rows: _RowContext) -> str:
-    """Like _row, with what is read of one that nobody has picked up: no merge status, and nothing to do on it here. Its
+def _unpicked_row(pull: UnpickedPull, rows: RowContext) -> str:
+    """Like pull_row, with what is read of one that nobody has picked up: no merge status, and nothing to do on it here. Its
     title goes where a link to it does."""
     ref = f"{pull.repo}#{pull.number}" if rows.show_repo else f"#{pull.number}"
     search_text = " ".join([pull.title, f"{pull.repo}#{pull.number}", f"@{pull.author_login}", pull.head_ref, *(lbl.name for lbl in pull.labels)])
@@ -487,7 +498,7 @@ def _is_rerun_off(item: TriagedPR) -> bool:
     return bool(item.failed_runs and rerun_obstacle(item.failed_runs))
 
 
-def _next_steps(item: TriagedPR, rows: _RowContext) -> str:
+def _next_steps(item: TriagedPR, rows: RowContext) -> str:
     """The buttons that move it forward. The first stands out, the others look like those after them."""
     steps: list[Callable[[str], str]] = [
         partial(merge_button, rows.merges.get(item.pr.url)),
@@ -511,7 +522,7 @@ def _ask_again(item: TriagedPR, style: str) -> str:
     return f'<button type="button" class="{style} ask-again" data-shown="{escape(json.dumps(item.ask_again))}" title="{escape(tip)}">{_ICON_AGAIN}Ask {escape(names)} to review again</button>'
 
 
-def _wait(item: TriagedPR, wait: Wait, rows: _RowContext) -> str:
+def _wait(item: TriagedPR, wait: Wait, rows: RowContext) -> str:
     """How long the review has waited, in working time: amber past the target, red past twice it."""
     waited = working_time(wait.since, rows.now)
     tone = Tone.DANGER if waited >= 2 * rows.review_target else Tone.WARNING if waited >= rows.review_target else Tone.NEUTRAL

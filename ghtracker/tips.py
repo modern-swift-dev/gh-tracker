@@ -48,10 +48,10 @@ class Tip(Enum):
 _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
     Tip.VIEWS: (
         ".views",
-        "Three views",
-        "<strong>My PRs</strong> lists the pull requests you opened; <strong>My Reviews</strong>, others' that ask "
-        "for your review, that you're involved in or that nobody is reviewing; <strong>Issues</strong>, the open issues "
-        "of the repositories you follow, and those elsewhere that involve you. The number on each is how many need you there.",
+        "Four views",
+        "<strong>Needs you</strong> gathers what needs you in the rest: <strong>My PRs</strong>, yours; <strong>My Reviews</strong>, "
+        "others' that ask for your review, that you're in or that nobody is reviewing; <strong>Issues</strong>, those of the "
+        "repositories you follow, and others that involve you. Each number is what needs you there.",
     ),
     Tip.SECTIONS: (
         ".tiles",

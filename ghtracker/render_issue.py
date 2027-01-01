@@ -74,7 +74,7 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
     <div class="line3" id="runs">{run_badges(issue.url, controls.runs)}</div>
     {_status_menu(issue)}{_refusal("status")}
   </div>
-  {run_button(issue.number)}
+  {run_button(Target.ISSUE, issue.number)}
   <a class="on-github" href="{escape(issue.url)}" target="_blank" rel="noopener">On GitHub ↗</a>"""
     note = '<p class="unlisted">This issue isn’t on your list.</p>' if is_listed is False else ""
     if controls.unreadable:
@@ -105,7 +105,7 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
     {links}
   </aside>
 </div>
-{run_menu(Target.ISSUE, controls.actions, controls.agents, controls.default_agent)}
+{run_menu((Target.ISSUE,), controls.actions, controls.agents, controls.default_agent)}
 {pick_menu("label-menu", "Labels", "labels", applies=True)}
 {pick_menu("assignee-menu", "Assignees", "people", applies=True)}
 <div class="toast" id="toast" role="status" hidden></div>"""

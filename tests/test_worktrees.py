@@ -199,7 +199,7 @@ class LaunchTests(WorktreeCase):
         try:
             self.refresh()
             self.assertTrue(folder.exists())
-            self.assertIn("running", self.get("/")[1])
+            self.assertIn("running", self.get("/?view=mine")[1])
         finally:
             agent.communicate(b"\n")
         self.refresh()

@@ -122,7 +122,7 @@ class NotificationTests(NotificationCase):
         self.github.discuss(1, 100, "alice", "Why?")
         self.fetched()
         self.assertEqual(self.post("/review/acme/app/1/resolve", {"thread": "PRRT_100", "resolved": True})[0], 200)
-        self.assertIn("lane-ready", self.get("/")[1])
+        self.assertIn("lane-ready", self.get("/?view=mine")[1])
         self.assertEqual(self.bodies(), [])
 
     def test_a_snoozed_one_is_silent_until_it_comes_back(self) -> None:
@@ -156,7 +156,7 @@ class NotificationTests(NotificationCase):
         self.github.discuss(2, 100, "alice", "Why?", isResolved=True)
         self.fetched(2)
         self.assertEqual(self.post("/review/acme/app/2/resolve", {"thread": "PRRT_100", "resolved": False})[0], 200)
-        self.assertIn("lane-reply", self.get("/")[1])
+        self.assertIn("lane-reply", self.get("/?view=mine")[1])
         self.assertEqual(self.bodies(2), [])
 
     def test_what_others_say_while_you_act_is_news(self) -> None:
@@ -300,7 +300,7 @@ class NotificationTests(NotificationCase):
             deadline = time.monotonic() + 10
             while not self.store.has_cache() and time.monotonic() < deadline:
                 time.sleep(0.01)
-        self.assertIn("Mine 1", self.get("/")[1])
+        self.assertIn("Mine 1", self.get("/?view=mine")[1])
 
     def test_the_server_goes_on_fetching_after_an_error(self) -> None:
         check, errors = self.store.refresh_in_background_if_stale, iter([OSError("Too many open files")])
@@ -500,7 +500,7 @@ class NewsWhileYouActTests(NotificationCase):
         self.github.on_write = lambda: self.github.nodes[1].update(READY)
         self.act("resolve", {"thread": "PRRT_100", "resolved": True})
         self.github.on_write = lambda: None
-        self.assertIn("lane-ready", self.get("/")[1])
+        self.assertIn("lane-ready", self.get("/?view=mine")[1])
         self.assertEqual(self.bodies(), [])
 
     def test_unsnoozing_while_mergeability_is_not_known_is_silent(self) -> None:
@@ -519,7 +519,7 @@ class NewsWhileYouActTests(NotificationCase):
         self.act("comment", {"body": "Hello", "was": [""]})  # The page shows it then.
         self.assertEqual(self.press("snooze")[0], 200)
         self.post("/wake", {"url": "https://github.com/acme/app/pull/1"})
-        self.assertIn("lane-checks", self.get("/")[1])
+        self.assertIn("lane-checks", self.get("/?view=mine")[1])
         self.assertEqual(self.bodies(), [])
 
     def test_a_rerun_that_fails_again_while_another_check_kept_failing(self) -> None:
@@ -572,7 +572,7 @@ class NewsWhileYouActTests(NotificationCase):
         self.start(commits=red())
         self.github.reads_before_rerun_shows, self.github.shows_old_failures = 100, True
         self.act("rerun", {})
-        self.assertIn("lane-checks", self.get("/")[1])
+        self.assertIn("lane-checks", self.get("/?view=mine")[1])
         self.assertEqual(self.bodies(), [])  # The old ones, still.
         self.github.reads_before_rerun_shows = 0
         self.assert_told("Checks failing", commits=rollup("FAILURE", actions_check("test", 7, job=71, attempt=2)))
@@ -652,7 +652,7 @@ class OldNewsTests(NotificationCase):
         for number, node in self.github.nodes.items():
             self.github.nodes[number] = json.loads(json.dumps(node).replace("acme/app", "acme/new"))
         self.assertEqual(self.bodies(), [])
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         self.assertIn("acme/new", page)
         self.assertEqual(page.count("Unsnooze</button>"), 2)
         self.assertEqual(self.bodies(1, headRefOid="c9"), ["Checks failing\nacme/new#1"])
@@ -755,7 +755,7 @@ class SnoozedTests(NotificationCase):
         self.assertTrue(self.is_snoozed())
 
     def is_snoozed(self) -> bool:
-        return any('id="lane-snoozed"' in page or 'id="lane-review-snoozed"' in page for page in (self.get("/")[1], self.get("/?view=reviews")[1]))
+        return any('id="lane-snoozed"' in page or 'id="lane-review-snoozed"' in page for page in (self.get("/?view=mine")[1], self.get("/?view=reviews")[1]))
 
     def assert_silent(self, number: int = 1, **node: Any) -> None:
         self.assertEqual(self.bodies(number, **node), [])
@@ -871,7 +871,7 @@ class SnoozedTests(NotificationCase):
             return read
 
         with mock.patch.object(self.store, "snapshot", slow):
-            self.get("/")
+            self.get("/?view=mine")
             others[0].join()
         self.assertTrue(self.is_snoozed())
 
@@ -931,7 +931,7 @@ class SnoozedTests(NotificationCase):
         for reason, news in (("a comment", {"comments": {"nodes": [comment("alice")]}}), ("a review", {"reviews": {"nodes": [review("alice", "COMMENTED")]}}), ("a push", {"headRefOid": "c9"}), ("a conflict", {"mergeable": "CONFLICTING"})):
             with self.subTest(reason):
                 self.fetched()
-                page = self.get("/")[1]
+                page = self.get("/?view=mine")[1]
                 self.fetched(1, **news)
                 self.assertEqual(self.press("snooze", 1, page), (200, {}))
                 self.assertFalse(self.is_snoozed())
@@ -942,7 +942,7 @@ class SnoozedTests(NotificationCase):
     def test_a_page_that_does_not_say_what_it_shows_is_out_of_date(self) -> None:
         self.mine(commits=red())
         self.fetched()
-        shown = json.loads(shown_by("snooze", "https://github.com/acme/app/pull/1", self.get("/")[1]))
+        shown = json.loads(shown_by("snooze", "https://github.com/acme/app/pull/1", self.get("/?view=mine")[1]))
         changes: tuple[dict[str, Any], ...] = ({"sections": ["none"]}, {"names": 1}, {"last": {"conversation": "soon"}}, {"last": []}, {"last": {"conversation": "2026-12-20"}}, {"unsure": None})
         for wrong in (None, "", "[]", "{}", "[" * 200_000, *(json.dumps(shown | change) for change in changes)):
             with self.subTest(wrong):
@@ -956,7 +956,7 @@ class ProblemTests(ReviewCase):
     def problem(self) -> str:
         """What the page says once the notifier is done, as the status it asks for does."""
         _ = self.notified
-        _, page = self.get("/")
+        _, page = self.get("/?view=mine")
         found = re.search(r'<p class="error" role="alert"><strong>Notifications can&#x27;t be shown.</strong> (.*?)</p>', page, re.DOTALL)
         said = unescape(found[1]) if found else ""
         self.assertEqual(json.loads(self.get("/status")[1])["problem"], said)
@@ -1772,6 +1772,6 @@ class RestartTests(IssueNotificationCase):
                 node |= labelled("ready-for-human")
                 self.github.nodes[1] |= READY
                 self.assertEqual(self.told(), [])
-                self.assertNotIn('class="error"', self.get("/")[1])
+                self.assertNotIn('class="error"', self.get("/?view=mine")[1])
                 node |= labelled("needs-triage")
                 self.assertEqual(self.now(), ["To triage\nacme/app#1"])

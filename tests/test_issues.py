@@ -233,16 +233,16 @@ class IssuePageTests(IssueCase):
             for section, is_open, title in ((section, section.split(">")[0].endswith(" open"), section.split("<h2>")[1].split("</h2>")[0]) for section in page.split('<details class="lane"')[1:])
         }
 
-    def test_it_is_the_third_view_and_counts_what_needs_you_in_all_three(self) -> None:
+    def test_it_is_the_last_view_and_counts_what_needs_you_in_all_of_them(self) -> None:
         self.add_issue(1)
         self.add_issue(2, "ready-for-human")
         self.add_issue(3, "ready-for-agent")
         self.add_issue(4, "needs-info")
         self.add_issue(5, "delayed")
         self.refresh()
-        for address in ("/", "/?view=reviews", "/?view=issues"):
+        for address in ("/", "/?view=mine", "/?view=reviews", "/?view=issues"):
             with self.subTest(address):
-                self.assertEqual(self.switch(self.page(address)), ["My PRs", "My Reviews", "Issues 2"])
+                self.assertEqual(self.switch(self.page(address)), ["Needs you 2", "My PRs", "My Reviews", "Issues 2"])
         page = self.page()
         self.assertIn('<h1 class="visually-hidden">Issues</h1>', page)
         self.assertIn("<title>(2) Issues · gh-tracker</title>", page)
@@ -259,7 +259,7 @@ class IssuePageTests(IssueCase):
         status, body, headers = self.fetch("GET", "/assets/icon.svg")
         self.assertEqual((status, headers["Content-Type"]), (200, "image/svg+xml; charset=utf-8"))
         self.assertIn(b"<svg", body)
-        for address in ("/", "/?view=reviews", "/?view=issues", "/review/acme/app/2", "/issue/acme/app/1", "/new-issue", "/settings"):
+        for address in ("/", "/?view=mine", "/?view=reviews", "/?view=issues", "/review/acme/app/2", "/issue/acme/app/1", "/new-issue", "/settings"):
             with self.subTest(address):
                 status, body, headers = self.fetch("GET", address)
                 self.assertEqual(status, 200)
@@ -295,9 +295,9 @@ class IssuePageTests(IssueCase):
         page = self.page("/?view=issues&repo=acme%2Flib")
         self.assertEqual(self.rows(page), {"To triage (open)": ["acme/lib#2"], "Ready for agents (open)": ["acme/lib#3"]})
         self.assertEqual(re.findall(r'name="repo" value="([^"]+)"[^>]*><span>[^<]+</span><span class="n">(\d+)', page), [("acme/app", "1"), ("acme/lib", "2")])
-        self.assertEqual(self.switch(page)[2], "Issues 1")
+        self.assertEqual(self.switch(page)[3], "Issues 1")
         self.assertIn(">#2</a>", page)
-        self.assertEqual(self.switch(self.page("/?repo=acme%2Fapp"))[2], "Issues 1")
+        self.assertEqual(self.switch(self.page("/?repo=acme%2Fapp"))[3], "Issues 1")
 
     def test_the_period_is_offered_but_the_statistics_are_not(self) -> None:
         self.add_issue(1)
@@ -315,7 +315,7 @@ class IssuePageTests(IssueCase):
         self.github.unreadable = "repositories.graphql"
         self.store.refresh()
         self.assertIn('datetime="1970-01-12T13:46:40+00:00" data-generated', self.page())
-        self.assertNotIn("1970", self.page("/"))
+        self.assertNotIn("1970", self.page("/?view=mine"))
 
     def test_until_the_first_fetch_of_issues_it_says_that_it_fetches_them(self) -> None:
         self.add_issue(1)
@@ -324,7 +324,7 @@ class IssuePageTests(IssueCase):
         self.github.on_issues_read = lambda: may_answer.wait(30)
         page = self.page()  # The very first fetch: the page doesn't wait for the issues.
         self.assertIn("Fetching your issues…", page)
-        self.assertEqual(self.switch(page), ["My PRs", "My Reviews", "Issues"])
+        self.assertEqual(self.switch(page), ["Needs you", "My PRs", "My Reviews", "Issues"])
         self.assertNotIn('<details class="lane"', page)
         self.assertNotIn("caught up", page)
         may_answer.set()
@@ -338,13 +338,13 @@ class IssuePageTests(IssueCase):
         page = self.page()
         self.assertIn("Your issues could not be fetched.", page)
         self.assertIn("Could not fetch your issues", page)
-        self.assertEqual(self.switch(page), ["My PRs", "My Reviews", "Issues"])
+        self.assertEqual(self.switch(page), ["Needs you", "My PRs", "My Reviews", "Issues"])
 
     def test_without_any_issue_it_says_so(self) -> None:
         self.refresh()
         page = self.page()
         self.assertIn("You have no open issues in the repositories you follow. Elsewhere, none that involves you was updated in the last 30 days.", page)
-        self.assertEqual(self.switch(page)[2], "Issues")
+        self.assertEqual(self.switch(page)[3], "Issues")
 
     def test_a_repository_without_issues_picked(self) -> None:
         self.add_issue(1)
@@ -363,7 +363,7 @@ class IssuePageTests(IssueCase):
         self.assertEqual(self.rows(page), {
             "Awaiting your reply (open)": ["other/tool#4"], "To triage (open)": ["acme/app#1"], "Ready for you (open)": ["other/tool#2"], "Waiting on others": ["other/tool#3"],
         })
-        self.assertEqual(self.switch(page)[2], "Issues 3")
+        self.assertEqual(self.switch(page)[3], "Issues 3")
 
     def test_the_period_narrows_only_the_issues_elsewhere(self) -> None:
         def ago(days: int) -> str:
@@ -495,7 +495,7 @@ class IssuePageTests(IssueCase):
         page = self.page("/?view=issues&repo=acme%2Fapp")
         self.assertEqual(self.rows(page), {"Waiting on others": ["acme/app#1"]})
         self.assertNotIn("need you.</strong>", page)
-        self.assertEqual(self.switch(page)[2], "Issues")
+        self.assertEqual(self.switch(page)[3], "Issues")
         self.assertEqual(self.groups(page), [])
 
 
@@ -675,8 +675,9 @@ class IssueActionTests(IssueCase):
         self.refresh()
         self.assertEqual(self.menu("/?view=issues"), ["fix"])
         self.assertEqual(self.menu("/issue/acme/app/1"), ["fix"])
-        for address in ("/", "/?view=reviews"):
+        for address in ("/?view=mine", "/?view=reviews"):
             self.assertEqual(self.menu(address), ["babysit", "review-pr"])  # One without `for:` is for pull requests.
+        self.assertEqual(self.menu("/"), ["babysit", "fix", "review-pr"])  # It has both: the menu offers those for the row.
 
     def test_a_file_for_something_else_is_left_out_and_says_why(self) -> None:
         self.prompt("typo", "---\nfor: issues\n---\nFix it")
@@ -684,7 +685,7 @@ class IssueActionTests(IssueCase):
         self.add_issue(1)
         self.add_issue_page(1)
         self.refresh()
-        for address in ("/", "/?view=issues", "/issue/acme/app/1"):
+        for address in ("/", "/?view=mine", "/?view=issues", "/issue/acme/app/1"):
             with self.subTest(address):
                 page = self.get(address)[1]
                 for name, said in (("typo", "issues"), ("empty", "")):
@@ -707,14 +708,14 @@ for: issue
 The issue is {{url}}, and you are in {{workdir}}.
 """)
         self.assertEqual(self.menu("/?view=issues"), ["fix-it"])
-        self.assertEqual(self.menu("/"), ["review-pr"])
+        self.assertEqual(self.menu("/?view=mine"), ["review-pr"])
 
     def test_a_new_action_from_a_pull_request_is_for_pull_requests(self) -> None:
         self.refresh()
         with mock.patch("ghtracker.server.open_in_editor"):
             self.assertEqual(self.post("/new-action", {"name": "Fix it", "for": "pull request"})[0], 200)
         self.assertNotIn("for:", (self.tmp / "prompts" / "fix-it.md").read_text())
-        self.assertEqual(self.menu("/"), ["fix-it", "review-pr"])
+        self.assertEqual(self.menu("/?view=mine"), ["fix-it", "review-pr"])
         self.assertEqual(self.post("/new-action", {"name": "Other", "for": "nothing"})[0], 400)
 
 
@@ -1010,7 +1011,7 @@ class WrittenTests(AnswerCase):
         self.refresh()
         self.save("On the issue", number=9)  # Not on the list.
         self.post("/review/acme/app/8/text", {"about": "comment", "body": "On a pull request", "was": [""]})
-        for address, shown, hidden in (("/", "/review/acme/app/8", "/issue/acme/app/9"), ("/?view=reviews", "/review/acme/app/8", "/issue/acme/app/9"), ("/?view=issues", "/issue/acme/app/9", "/review/acme/app/8")):
+        for address, shown, hidden in (("/?view=mine", "/review/acme/app/8", "/issue/acme/app/9"), ("/?view=reviews", "/review/acme/app/8", "/issue/acme/app/9"), ("/?view=issues", "/issue/acme/app/9", "/review/acme/app/8")):
             with self.subTest(address):
                 page = self.get(address)[1]
                 self.assertIn(f'href="{shown}"', page)
@@ -2517,7 +2518,7 @@ class NewIssueFormTests(NewIssueCase):
         for query, address in (("", "/new-issue"), ("&repo=acme%2Fapp", "/new-issue?repo=acme%2Fapp"), ("&repo=acme%2Fapp&repo=other%2Ftool", "/new-issue")):
             with self.subTest(query):
                 self.assertIn(f'<a class="button" href="{address}">New issue</a>', self.get(f"/?view=issues{query}")[1])
-        self.assertNotIn("/new-issue", self.get("/")[1])
+        self.assertNotIn("/new-issue", self.get("/?view=mine")[1])
 
     def test_what_you_wrote_is_kept_after_a_restart_and_the_list_offers_to_go_on(self) -> None:
         before = self.app.store.stamp
@@ -2896,7 +2897,7 @@ class LongSectionTests(LongSectionCase):
         answers: list[dict[str, Any]] = []
 
         def works_it_out(seconds: float) -> None:
-            addresses.append(self.address("Drafts", "/"))  # What the fetch saved, before it reads it again.
+            addresses.append(self.address("Drafts", "/?view=mine"))  # What the fetch saved, before it reads it again.
             self.github.nodes[1]["mergeable"] = "CONFLICTING"
 
         self.store.on_fetched = lambda: answers.append(self.rows(addresses[0]))

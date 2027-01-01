@@ -25,8 +25,8 @@ class RerunTests(ReviewCase):
 
     def test_one_click_re_runs_every_workflow_that_failed(self) -> None:
         self.failing(actions_check("test", 7), actions_check("lint", 7), actions_check("lint", 8, workflow="Style"), actions_check("docs", 9, "SUCCESS"), check_run("ci/other", "FAILURE"))
-        self.assertIn('id="lane-checks"', self.get("/")[1])
-        for page in (self.get("/")[1], self.get("/review/acme/app/1/details")[1]):
+        self.assertIn('id="lane-checks"', self.get("/?view=mine")[1])
+        for page in (self.get("/?view=mine")[1], self.get("/review/acme/app/1/details")[1]):
             self.assertIn("Re-run failed checks", page)
 
         self.assertEqual(self.post(RERUN, {}), (200, {"problem": None}))
@@ -36,7 +36,7 @@ class RerunTests(ReviewCase):
         self.failing(actions_check("test", 7), actions_check("lint", 7, "SUCCESS"))
         self.github.reads_before_rerun_shows = 2
         self.assertEqual(self.post(RERUN, {})[0], 200)
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         self.assertNotIn('id="lane-checks"', page)
         self.assertIn('id="lane-waiting"', page)
         self.assertNotIn("Re-run failed checks", page)
@@ -52,14 +52,14 @@ class RerunTests(ReviewCase):
 
     def test_other_services_checks_have_no_button(self) -> None:
         self.failing(check_run("ci/other", "FAILURE"), actions_check("test", 7, "SUCCESS"))
-        for page in (self.get("/")[1], self.get("/review/acme/app/1/details")[1]):
+        for page in (self.get("/?view=mine")[1], self.get("/review/acme/app/1/details")[1]):
             self.assertNotIn("Re-run failed checks", page)
         self.assertEqual(self.post(RERUN, {})[1]["error"], "None of its failing checks is from GitHub Actions anymore. Reload the page.")
 
     def test_the_button_is_off_while_a_workflow_that_failed_still_runs(self) -> None:
         self.failing(actions_check("test", 7, running=True), actions_check("lint", 8, workflow="Style"))
         why = "CI is still running: GitHub only re-runs its failed checks once it ends."
-        for page in (self.get("/")[1], self.get("/review/acme/app/1/details")[1]):
+        for page in (self.get("/?view=mine")[1], self.get("/review/acme/app/1/details")[1]):
             self.assertRegex(page, "disabled[^>]*>[^>]*(<svg.*?</svg>)?Re-run failed checks")
             self.assertIn(why, page)
         self.assertEqual(self.post(RERUN, {}), (409, {"error": why}))
@@ -114,7 +114,7 @@ class LogTests(ReviewCase):
         return lines
 
     def test_a_check_of_github_actions_opens_and_others_keep_their_link(self) -> None:
-        for page in (self.get("/")[1], self.get("/review/acme/app/1/details")[1].replace('\\"', '"')):
+        for page in (self.get("/?view=mine")[1], self.get("/review/acme/app/1/details")[1].replace('\\"', '"')):
             self.assertIn('data-job="70"', page)
             self.assertRegex(page, 'href="https://github.com/acme/app/actions/runs/7/job/70"[^>]*>Whole log')
             self.assertRegex(page, 'href="https://ci/ci/other"[^>]*>(<svg.*?</svg>)?(<span>)?ci/other')

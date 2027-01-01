@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from html import escape
 from urllib.parse import urlencode
 
+from .config import Target
 from .drafts import ItemDrafts
 from .issues import Issue, IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues
 from .render_list import (
@@ -32,7 +34,7 @@ from .snooze import SnoozedIssue
 from .triage import PendingComment, issue_path
 
 # Both stay at the bottom of the window: what couldn't be labelled, and what to do with the ticked issues (see ticking.js).
-_TICKED = """
+TICKED = """
   <div class="dock">
     <section class="not-labelled" id="not-labelled" aria-labelledby="not-labelled-title" hidden>
       <h2 id="not-labelled-title">Not labelled as you asked</h2>
@@ -54,7 +56,7 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
     """The Issues view. `issues` are those of the picked repositories; None, like `fetched_at`, until a fetch of them
     succeeds. `has_new_issue` when you started one and haven't created it."""
     if issues is None:
-        note = "Fetching your issues…" if controls.refreshing else "Your issues could not be fetched."
+        note = unfetched_note(controls.refreshing)
     elif issues:
         note = ""
     elif any(count for _, count in controls.repositories):  # Some repository has one.
@@ -63,14 +65,20 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
         note = f"You have no open issues in the repositories you follow. Elsewhere, none that involves you was updated in the last {controls.follow_window.value} days."
     listing = Listing(
         noun="issue",
+        nouns="issues",
         needs_you=None if issues is None else sum(item.section.needs_you for item in issues),
         sections=() if issues is None else tuple(_section(section, [item for item in issues if item.section is section], controls) for section in IssueSection),
         filter_hint="Filter by title, repo, author, label…",
         actions=_new_issue_link(controls.selected_repos, has_new_issue),
         note=note,
-        after=left_with_drafts(controls.left_with_drafts) + _TICKED,
+        after=left_with_drafts(controls.left_with_drafts) + TICKED,
     )
     return render_list(listing, viewer, fetched_at, controls)
+
+
+def unfetched_note(refreshing: bool) -> str:
+    """In place of your issues, until they are fetched."""
+    return "Fetching your issues…" if refreshing else "Your issues could not be fetched."
 
 
 def _new_issue_link(selected_repos: frozenset[str], is_started: bool) -> str:
@@ -82,12 +90,22 @@ def _new_issue_link(selected_repos: frozenset[str], is_started: bool) -> str:
 def _section(section: IssueSection, issues: list[TriagedIssue], controls: Controls) -> Section:
     show_repo = len(controls.selected_repos) != 1  # With one repository picked, every row would repeat it.
     def rows() -> str:
-        return "".join(
-            _group(entry, section, show_repo, controls) if isinstance(entry, SubIssueGroup) else _row(entry, show_repo, controls)
-            for entry in group_sub_issues(issues)
-        )
+        return issue_rows(issues, section, show_repo, controls)
 
     return Section(id=section.value, title=section.title, summary=section.summary, needs_you=section.needs_you, is_open=section.is_open, rows=rows, count=len(issues))
+
+
+def _no_extras(item: TriagedIssue) -> str:
+    return ""
+
+
+def issue_rows(issues: Sequence[TriagedIssue], section: IssueSection, show_repo: bool, controls: Controls, extras: Callable[[TriagedIssue], str] = _no_extras) -> str:
+    """Those of one section, as triage_issues sorted them, the sub-issues of each parent together. `extras` gives the HTML
+    that a row has first among its badges."""
+    return "".join(
+        _group(entry, section, show_repo, controls, extras) if isinstance(entry, SubIssueGroup) else issue_row(entry, show_repo, controls, extras(entry))
+        for entry in group_sub_issues(issues)
+    )
 
 
 def _waiting(item: TriagedIssue, panel_id: str) -> tuple[str, str]:
@@ -106,14 +124,14 @@ def _comment(comment: PendingComment, issue: Issue) -> str:
     return comment_item(comment, f"{issue_path(issue.repo, issue.number)}{''.join(comment.url.partition('#')[1:])}", "Read it here", where)
 
 
-def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, controls: Controls) -> str:
+def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, controls: Controls, extras: Callable[[TriagedIssue], str]) -> str:
     """The parent's title and progress, then its sub-issues of this section. app.js folds them, under Blocked from the start."""
     parent = group.parent
     name = f"{parent.repo}#{parent.number}"
     # A number alone would read as one of the picked repository.
     ref = f"#{parent.number}" if not show_repo and parent.repo in controls.selected_repos else name
     folds = section is IssueSection.BLOCKED
-    rows = "".join(_row(item, show_repo, controls) for item in group.issues)
+    rows = "".join(issue_row(item, show_repo, controls, extras(item)) for item in group.issues)
     return f"""
         <li class="family{" folds" if folds else ""}" data-parent="{escape(name)}" data-search="{escape(parent.title.lower())}">{_tick("tick-group", parent.title, section)}<details{"" if folds else " open"}>
           <summary class="family-head">
@@ -127,15 +145,15 @@ def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, control
         </details></li>"""
 
 
-def _row(item: TriagedIssue, show_repo: bool, controls: Controls) -> str:
+def issue_row(item: TriagedIssue, show_repo: bool, controls: Controls, extras: str = "") -> str:
     """Line 1: title. Line 2: id (with its repository if `show_repo`), author, last update. Line 3: comments that wait for
-    you, what you haven't sent, labels, agents and badges."""
+    you, what you haven't sent, labels, agents, `extras` and badges."""
     issue = item.issue
     name = f"{issue.repo}#{issue.number}"
     status = (issue.shown_status.name,) if issue.shown_status else ()
     search_text = " ".join([issue.title, name, f"@{issue.author_login}", *(label.name for label in issue.labels), *status])
     toggle, panel = _waiting(item, escape(f"issue-{issue.repo}-{issue.number}"))
-    line3 = toggle + _unsent(controls.drafts.get(issue.url)) + label_tags(issue.labels) + run_badges(issue.url, controls.runs) + "".join(map(badge_tag, item.badges))
+    line3 = toggle + _unsent(controls.drafts.get(issue.url)) + label_tags(issue.labels) + run_badges(issue.url, controls.runs) + extras + "".join(map(badge_tag, item.badges))
     return f"""
         <li class="issue" data-search="{escape(search_text.lower())}" data-url="{escape(issue.url)}" data-ref="{escape(name)}">{_tick("tick", issue.title, item.section)}
           {_ICON_ISSUE}
@@ -144,7 +162,7 @@ def _row(item: TriagedIssue, show_repo: bool, controls: Controls) -> str:
             <div class="line2">{number_links(name, name if show_repo else f"#{issue.number}", issue_path(issue.repo, issue.number), "Read it here", issue.url)}<span class="sep">·</span><span class="author">@{escape(issue.author_login)}</span><span class="sep">·</span><span>updated {time_tag(issue.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
-          <div class="actions">{_snooze(item)}{run_button(issue.number)}</div>{panel}
+          <div class="actions">{_snooze(item)}{run_button(Target.ISSUE, issue.number)}</div>{panel}
         </li>"""
 
 

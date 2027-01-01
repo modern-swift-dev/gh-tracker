@@ -57,7 +57,7 @@ class MergeCase(ReviewCase):
     def buttons(self, number: int = 1) -> list[bool]:
         """Whether the list, its review page and what that page reads again have the button."""
         address = f"/review/acme/app/{number}"
-        rows = [row for row in self.get("/")[1].split("<li ") if f'data-review="{address}"' in row]
+        rows = [row for row in self.get("/?view=mine")[1].split("<li ") if f'data-review="{address}"' in row]
         return [has_button(page) for page in (*rows, self.get(address)[1], json.loads(self.get(f"{address}/details")[1])["header"])]
 
     def form(self, number: int = 1, *under: int) -> str:
@@ -94,7 +94,7 @@ class MergeCase(ReviewCase):
         self.addCleanup(process.communicate, b"\n")
 
     def on_the_list(self, number: int = 1) -> bool:
-        return f'data-review="/review/acme/app/{number}"' in self.get("/")[1]
+        return f'data-review="/review/acme/app/{number}"' in self.get("/?view=mine")[1]
 
 
 class ButtonTests(MergeCase):
@@ -110,13 +110,13 @@ class ButtonTests(MergeCase):
         self.mine(4, reviewDecision=None, mergeStateStatus="UNSTABLE", commits=rollup("FAILURE", actions_check("test", 7)))
         self.refresh()
         self.assertEqual([self.buttons(number)[-2:] for number in (1, 2, 3, 4)], [[False, False]] * 4)
-        self.assertFalse(has_button(self.get("/")[1]))
+        self.assertFalse(has_button(self.get("/?view=mine")[1]))
 
     def test_a_merge_queue_has_a_link_to_github_instead(self) -> None:
         self.mine(isMergeQueueEnabled=True)
         self.refresh()
         self.assertEqual(self.buttons(), [False] * 3)
-        for page in (self.get("/")[1], self.get("/review/acme/app/1/details")[1]):
+        for page in (self.get("/?view=mine")[1], self.get("/review/acme/app/1/details")[1]):
             self.assertIn("Merge on GitHub", page)
         self.assertIn("merge queue", self.merge()[1]["error"])
         self.assertEqual(self.github.sent, [])
@@ -414,7 +414,7 @@ class StackTests(MergeCase):
 
     def button(self, number: int) -> str:
         """Its text on the list; empty when there is none."""
-        row = next(row for row in self.get("/")[1].split("<li ") if f'data-review="/review/acme/app/{number}"' in row)
+        row = next(row for row in self.get("/?view=mine")[1].split("<li ") if f'data-review="/review/acme/app/{number}"' in row)
         found = re.search(r'<button [^>]*merge-button[^>]*>([^<]*)<', row)
         return found[1] if found else ""
 
@@ -448,7 +448,7 @@ class StackTests(MergeCase):
 
     def test_a_merge_queue_has_a_link_to_github_for_the_whole_stack(self) -> None:
         self.stack(2, isMergeQueueEnabled=True)
-        self.assertEqual(self.get("/")[1].count("Merge on GitHub ↗"), 2)
+        self.assertEqual(self.get("/?view=mine")[1].count("Merge on GitHub ↗"), 2)
         self.assertEqual([self.button(number) for number in (1, 2)], ["", ""])
 
     def test_a_whole_stack_is_merged_in_one_operation(self) -> None:
@@ -689,7 +689,7 @@ class StackTests(MergeCase):
         self.assertEqual(self.merge(1, above=(2,))[0], 200)
         self.store.refresh()
         self.assertEqual(self.notified, [])
-        self.assertIn('id="lane-ready"', self.get("/")[1])
+        self.assertIn('id="lane-ready"', self.get("/?view=mine")[1])
 
     def assert_not_news(self, says_at_once: bool) -> None:
         """GitHub was still working out whether #2 can be merged, as after merging another one."""
@@ -703,7 +703,7 @@ class StackTests(MergeCase):
         self.github.nodes[2] |= known
         self.store.refresh()
         self.assertEqual(self.notified, [])
-        self.assertIn('id="lane-ready"', self.get("/")[1])
+        self.assertIn('id="lane-ready"', self.get("/?view=mine")[1])
 
     def test_what_github_was_still_working_out_and_says_at_once_is_not_news(self) -> None:
         self.assert_not_news(says_at_once=True)
@@ -722,12 +722,12 @@ class LeftBehindTests(MergeCase):
 
     def has_move_button(self) -> list[bool]:
         """On the list, on its review page, and in what that page reads again."""
-        pages = (self.get("/")[1], self.get("/review/acme/app/2")[1], json.loads(self.get("/review/acme/app/2/details")[1])["header"])
+        pages = (self.get("/?view=mine")[1], self.get("/review/acme/app/2")[1], json.loads(self.get("/review/acme/app/2/details")[1])["header"])
         return ['data-from="topic-1" data-to="main"' in page for page in pages]
 
     def test_it_needs_you_and_cannot_be_merged(self) -> None:
         self.left()
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         self.assertIn('id="lane-rebase"', page)
         self.assertIn("Based on the branch of #1, which was merged", page)
         self.assertFalse(has_button(page))
@@ -768,7 +768,7 @@ class LeftBehindTests(MergeCase):
         self.github.nodes[2]["baseRef"] = {"associatedPullRequests": {"nodes": []}}
         self.refresh()
         self.assertEqual(self.move(new="topic-0")[0], 200)
-        self.assertIn('data-from="topic-0" data-to="main"', self.get("/")[1])
+        self.assertIn('data-from="topic-0" data-to="main"', self.get("/?view=mine")[1])
         self.assertEqual(self.move("topic-0")[0], 200)
         self.assertEqual(self.buttons(2), [True] * 3)
 
@@ -826,7 +826,7 @@ class LeftBehindTests(MergeCase):
         self.github.nodes[2]["baseRef"] = {"associatedPullRequests": {"nodes": []}}
         self.github.deleted_branches.add("topic-0")
         self.refresh()
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         self.assertNotIn('data-from="topic-1"', page)
         self.assertIn("Based on the branch of #1, which was merged into topic-0, deleted since: choose another base branch on GitHub", page)
         self.assertEqual(self.buttons(2), [False] * 3)

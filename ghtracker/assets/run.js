@@ -33,13 +33,16 @@ const runs = (() => {
     let opener = null;
     const isOpen = () => menu.matches(":popover-open");
     const place = () => {
+      // The list can have both pull requests and issues: only the actions for what the button is on are offered.
+      menu.dataset.for = opener.dataset.for;
+      for (const item of menu.querySelectorAll("[data-action]")) item.hidden = item.dataset.for !== menu.dataset.for;
       document.getElementById("run-menu-pr").textContent = opener.closest(target).dataset.ref;
       const rect = opener.getBoundingClientRect();
       const { offsetWidth: width, offsetHeight: height } = menu;
       const below = rect.bottom + 6;
       menu.style.top = `${Math.max(8, below + height > innerHeight ? rect.top - 6 - height : below)}px`;
       menu.style.left = `${Math.max(8, Math.min(rect.right - width, innerWidth - width - 8))}px`;
-      menu.querySelector("button").focus();
+      menu.querySelector("button:not([hidden])").focus();
     };
     const add = (added) => {
       for (const button of added) {
@@ -71,6 +74,7 @@ const runs = (() => {
         const { id, label, message } = await server.change("/new-action", { name, for: menu.dataset.for });
         const button = document.createElement("button");
         button.type = "button";
+        button.dataset.for = menu.dataset.for;
         button.dataset.action = id;
         button.textContent = label;
         newAction.parentElement.before(button);

@@ -46,7 +46,7 @@ class SingleDiffTests(ReviewCase):
     def test_no_other_site_can_show_a_page_in_a_frame(self) -> None:
         self.add_pull(1, self.origin.open_pull(1))
         self.refresh()
-        for address in ("/", "/?view=reviews", "/review/acme/app/1"):
+        for address in ("/?view=mine", "/?view=reviews", "/review/acme/app/1"):
             with self.subTest(address):
                 status, _, headers = self.fetch("GET", address)
                 self.assertEqual(status, 200)
@@ -57,14 +57,14 @@ class SingleDiffTests(ReviewCase):
         self.refresh()
         script = self.get("/assets/requests.js")
         self.assertEqual(script[0], 200)
-        review_page, listing = self.get("/review/acme/app/1")[1], self.get("/")[1]
+        review_page, listing = self.get("/review/acme/app/1")[1], self.get("/?view=mine")[1]
         self.assertEqual(re.findall(r'<script src="/assets/([^"]+)">', review_page)[0], "requests.js")
         self.assertEqual(re.findall(r"<script>(.*?)</script>", listing, re.DOTALL)[0], script[1])
 
     def test_other_web_pages_cannot_read_the_token(self) -> None:
         self.add_pull(1, self.origin.open_pull(1))
         self.refresh()
-        for path in ("/", "/review/acme/app/1"):
+        for path in ("/?view=mine", "/review/acme/app/1"):
             status, page, headers = self.fetch("GET", path, {"Origin": "https://example.com", "Sec-Fetch-Site": "cross-site"})
             self.assertEqual((status, b"secret" in page), (200, True))
             self.assertNotIn("Access-Control-Allow-Origin", headers)

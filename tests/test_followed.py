@@ -75,7 +75,7 @@ class SettingsPageTests(FollowCase):
     def test_the_list_links_to_it(self) -> None:
         self.add_issue(1)
         self.refresh()
-        for address in ("/", "/?view=reviews", "/?view=issues"):
+        for address in ("/", "/?view=mine", "/?view=reviews", "/?view=issues"):
             self.assertIn('href="/settings"', self.get(address)[1])
 
     def test_it_lists_those_you_may_access_contributed_to_and_follow(self) -> None:
@@ -142,7 +142,7 @@ class SettingsPageTests(FollowCase):
         self.follow("pub/web")
         self.rewrite_choice("pub/lib", "{")
         named = f"What you chose about pub/lib, in {self.database.path}, can’t be read. It isn’t JSON"
-        for page in (self.settings(), self.get("/")[1], self.get("/?view=issues")[1]):
+        for page in (self.settings(), self.get("/?view=mine")[1], self.get("/?view=issues")[1]):
             self.assertIn(named, self.errors(page))
         self.assertEqual(self.shown(), ["acme/app#1", "pub/web#3"])
         for content in ('{"followed": "yes"}', "{}", "[]"):

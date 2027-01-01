@@ -34,7 +34,7 @@ class FetchCase(DraftCase, MergeCase):
     def lanes(self, number: int = 7) -> list[str]:
         """The sections of both views that show it."""
         found = []
-        for page in (self.get("/")[1], self.get("/?view=reviews")[1]):
+        for page in (self.get("/?view=mine")[1], self.get("/?view=reviews")[1]):
             for section in page.split('<details class="lane"')[1:]:
                 if f'data-review="/review/acme/app/{number}"' in section:
                     found.append(section.split('id="lane-')[1].split('"')[0])
@@ -42,20 +42,20 @@ class FetchCase(DraftCase, MergeCase):
 
     def row(self, number: int) -> str:
         """What the list says of it."""
-        rows = [row for row in self.get("/")[1].split("<li ") if f'data-review="/review/acme/app/{number}"' in row]
+        rows = [row for row in self.get("/?view=mine")[1].split("<li ") if f'data-review="/review/acme/app/{number}"' in row]
         self.assertEqual(len(rows), 1)
         return rows[0]
 
     def fetched_at(self) -> str:
         """The age of the data, as the list says it."""
-        match = re.search(r'datetime="([^"]+)" data-generated', self.get("/")[1])
+        match = re.search(r'datetime="([^"]+)" data-generated', self.get("/?view=mine")[1])
         assert match is not None
         return match[1]
 
     def refused(self) -> str:
         """Fetches the list. Returns the banner."""
         self.store.refresh()
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         return page.split('<p class="error" role="alert">')[1].split("</p>")[0]
 
     @contextmanager
@@ -229,7 +229,7 @@ class RefusedStatisticsTests(FetchCase):
 
     def figures(self) -> tuple[int, int, int]:
         """The reviews you gave and received, and the weekly goal."""
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         counts = re.search(r'<strong>(\d+)</strong><span>given</span></span><span class="kpi-pair"><strong>(\d+)</strong><span>received</span>', page)
         goal = re.search(r"<h3>Reviewed this week</h3>.*?<span>/ (\d+)</span>", page, re.DOTALL)
         assert counts
@@ -277,11 +277,11 @@ class RefusedStatisticsTests(FetchCase):
         self.start_over()
         self.github.failing_repository = "acme/app"
         self.refused()
-        page = self.get("/")[1]
+        page = self.get("/?view=mine")[1]
         self.assertEqual(page.count("Your goals could not be fetched"), 3)  # Also in the folded line.
         self.assertNotRegex(page, "No (daily|weekly) goal")
         with self.searching_repositories():
-            page = self.get("/")[1]
+            page = self.get("/?view=mine")[1]
             self.assertEqual(page.count("Fetching your goals…"), 3)
             self.assertNotRegex(page, "No (daily|weekly) goal")
         self.assertEqual(self.figures()[2], 5)
