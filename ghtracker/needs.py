@@ -34,7 +34,7 @@ class NeedsSection(Enum):
 
 
 _SECTION_TEXT: dict[NeedsSection, tuple[str, str]] = {
-    NeedsSection.OTHERS_WAIT: ("Others wait for you", "Reviews, replies and comments that somebody waits for, longest wait first."),
+    NeedsSection.OTHERS_WAIT: ("Others wait for you", "Somebody is waiting for your review or your answer. Longest wait first."),
     NeedsSection.YOURS: ("Yours to move on", "Nobody is waiting, but the next step is yours."),
     NeedsSection.TO_TRIAGE: ("To triage", IssueSection.TO_TRIAGE.summary),
 }
