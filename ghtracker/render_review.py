@@ -188,7 +188,7 @@ def _thread(thread: Thread) -> str:
         '<button type="button" class="button cancel">Cancel</button><button type="submit" class="button primary">Reply on GitHub</button></p></form>'
     )
     return f"""<details class="thread" data-thread="{escape(thread.id)}" data-first="{first.id}" data-file="{file_key(thread.path)}"{place}{"" if thread.is_resolved else " open"}>
-<summary><strong>@{escape(login(first.author))}</strong><span>{was}</span>{tags}<span class="by">{plural(thread.comment_count, "comment")}, last {time_tag(last.created_at)}</span></summary>
+<summary><strong>@{escape(login(first.author))}</strong><span>{was}</span>{tags}<span class="by">{plural(thread.comment_count, "comment")}, latest {time_tag(last.created_at)}</span></summary>
 {f'<div class="became">{code}</div>' if code else ""}<ol>{"".join(_thread_comment(comment) for comment in thread.comments)}</ol>{more}
 <p class="actions">{reply}{resolve}<a href="{escape(first.url)}" target="_blank" rel="noopener">On GitHub ↗</a></p><div class="refusal" role="alert" hidden></div>{form if thread.can_reply else ""}</details>"""
 
