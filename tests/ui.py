@@ -7111,7 +7111,9 @@ class NeedsYouTests(UiCase, MergeCase):
         expect(page).to_have_url(f"http://127.0.0.1:{self.port}/")
         page.goto("/?view=mine")
         self.row(page, 1).locator(".title").click()
-        page.locator("#header .back").click()
+        back = page.locator("#header .back")
+        expect(back).to_have_attribute("href", re.compile("view=mine"))  # Once the page's script ran.
+        back.click()
         expect(page).to_have_url(f"http://127.0.0.1:{self.port}/?view=mine")
 
     def test_a_tag_opens_its_section_in_its_view(self) -> None:
@@ -7456,9 +7458,12 @@ class ReplyTests(FileCase, DraftCase, MergeCase):
         self.refresh()
         self.come_back(page)
         expect(page.locator("#refresh")).to_have_text("Show new data")
-        for ask in (page.locator("#refresh").click, self.row(page, 9).locator(".snooze").click):
-            ask()
-            expect(page.locator("#toast")).to_contain_text("You’re replying to a comment")
+        page.locator("#refresh").click()
+        expect(page.locator("#toast")).to_contain_text("You’re replying to a comment")
+        self.row(page, 9).locator(".snooze").click()
+        expect(page.locator("#toast")).to_be_hidden()
+        page.get_by_role("menuitem", name="Until something new").click()
+        expect(page.locator("#toast")).to_contain_text("You’re replying to a comment")
         page.wait_for_timeout(300)
         expect(page.locator("body[data-is-same]")).to_have_count(1)
         expect(form.locator("textarea")).to_have_value("Half a thought")
