@@ -1,6 +1,6 @@
-# The repositories you may administer that can have issues, with how many are open and when one last changed, open or
-# closed. Yours are those where viewerPermission is ADMIN. Both affiliations: the second alone decides whose
-# repositories are listed.
+# The repositories you may administer that can have issues, with how many are open, when one last changed, open or closed,
+# and when a pull request did. Yours are those where viewerPermission is ADMIN. Both affiliations: the second alone
+# decides whose repositories are listed. A page costs 2 points.
 query($endCursor: String) {
   viewer {
     repositories(
@@ -13,6 +13,7 @@ query($endCursor: String) {
         viewerPermission
         issues(states: OPEN) { totalCount }
         latest: issues(first: 1, states: [OPEN, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { updatedAt } }
+        latestPull: pullRequests(first: 1, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { updatedAt } }
       }
     }
   }

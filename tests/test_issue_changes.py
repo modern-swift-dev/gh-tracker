@@ -53,7 +53,7 @@ class ChangeCase(IssueCase):
         self.assertEqual(self.post("/refresh", {}), (200, {}))
 
     def forget_reads(self) -> None:
-        for reads in (self.github.issue_reads, self.github.change_reads, self.github.reads_by_id):
+        for reads in (self.github.issue_reads, self.github.change_reads, self.github.pull_reads, self.github.reads_by_id):
             reads.clear()
 
     def read_whole(self) -> list[str]:
@@ -218,6 +218,183 @@ class RelatedIssueTests(ChangeCase):
         del self.github.issues["acme/lib"][0]
         self.fetch_later()
         self.assertEqual(self.sections(), {"Ready for agents": ["acme/lib#3"]})
+
+
+class PullRequestTests(ChangeCase):
+    """GitHub often doesn't say of an issue that it changed when a pull request starts or stops saying that it closes it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.issue = self.add_issue(1, "ready-for-agent", updated="2026-12-01T10:00:00Z")
+        self.elsewhere = self.add_issue(2, "ready-for-agent", repo="acme/lib")
+        self.add_issue(3, "ready-for-agent")
+        self.fetch_later()
+
+    def test_one_that_was_opened_to_close_issues(self) -> None:
+        self.github.change_pull("acme/app", 7, self.issue, self.elsewhere)
+        self.fetch_later()
+        self.assertEqual(self.sections(), {"Ready for agents": ["acme/app#3"], "Waiting on others": ["acme/app#1", "acme/lib#2"]})
+        self.assertIn(">#7 will close it</a>", self.row("acme/app#1"))
+        self.assertIn(">acme/app#7 will close it</a>", self.row("acme/lib#2"))
+        self.assertEqual((self.read_whole(), self.github.change_reads, self.github.pull_reads, self.github.reads_by_id), ([], [], ["acme/app"], [1, 2]))
+
+    def test_an_open_one_that_was_edited_to_close_issues(self) -> None:
+        self.github.change_pull("acme/app", 7)
+        self.fetch_later()
+        self.assertEqual(self.sections(), {"Ready for agents": ["acme/app#1", "acme/app#3", "acme/lib#2"]})
+        self.github.change_pull("acme/app", 7, self.issue, self.elsewhere)
+        self.fetch_later()
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/app#1", "acme/lib#2"])
+
+    def test_one_that_was_closed_without_merging_or_does_not_close_them_anymore(self) -> None:
+        for what in ("closed", "edited"):
+            with self.subTest(what):
+                self.github.change_pull("acme/app", 7, self.issue, self.elsewhere)
+                self.fetch_later()
+                self.assertEqual(self.sections()["Waiting on others"], ["acme/app#1", "acme/lib#2"])
+                if what == "closed":
+                    self.github.change_pull("acme/app", 7, self.issue, self.elsewhere, is_open=False)
+                else:
+                    self.github.change_pull("acme/app", 7)
+                self.fetch_later()
+                self.assertEqual(self.sections(), {"Ready for agents": ["acme/app#1", "acme/app#3", "acme/lib#2"]})
+
+    def test_when_none_changed_only_the_list_of_repositories_is_read(self) -> None:
+        self.github.change_pull("acme/app", 7, self.issue)
+        self.fetch_later()
+        self.fetch_later()
+        self.assertEqual((self.github.pull_reads, self.github.reads_by_id), (["acme/app"], [1]))  # To make sure that nothing was missed.
+        self.fetch_later()
+        self.assertEqual((self.github.issue_reads, self.github.change_reads, self.github.pull_reads, self.github.reads_by_id), ([], [], [], []))
+
+    def test_those_that_changed_long_before_are_not_looked_at(self) -> None:
+        for number in range(100, 350):
+            self.github.change_pull("acme/app", number, self.issue)
+        self.github.change_pull("acme/app", 350)
+        for at, pull in enumerate(reversed(self.github.pulls["acme/app"])):
+            pull["updatedAt"] = f"2026-12-{1 + at // 24:02}T{at % 24:02}:00:00Z"
+        self.press_refresh()
+        self.fetch_later()
+        self.github.change_pull("acme/app", 7, self.elsewhere)
+        self.fetch_later()
+        self.assertEqual((self.github.pull_reads, self.github.reads_by_id), (["acme/app"], [2]))
+
+    def test_more_than_a_page_of_them(self) -> None:
+        self.github.change_pull("acme/app", 7, self.issue)
+        for number in range(100, 250):
+            self.github.change_pull("acme/app", number)
+        self.fetch_later()
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/app#1"])
+        self.assertEqual(self.github.pull_reads, ["acme/app"] * 2)
+
+    def test_one_that_closes_an_issue_that_is_not_on_the_page(self) -> None:
+        self.github.close_issue("acme/app", 3)
+        self.fetch_later()
+        self.fetch_later()
+        (_, closed, _), *_ = self.github.closed.values()
+        self.github.change_pull("acme/app", 7, closed, self.add_involving_issue(4))
+        self.fetch_later()
+        self.assertEqual((self.github.pull_reads, self.github.reads_by_id), (["acme/app"], []))
+
+    def test_one_that_is_opened_while_a_fetch_runs(self) -> None:
+        self.github.change_issue("acme/app", 3, title="Renamed")
+
+        def then() -> None:
+            self.github.on_issues_read = lambda: None
+            self.github.change_pull("acme/app", 7, self.issue)
+
+        for is_full in (False, True):
+            with self.subTest(is_full=is_full):
+                self.github.change_pull("acme/app", 7)
+                self.github.on_issues_read = then
+                if is_full:
+                    self.press_refresh()
+                else:
+                    self.fetch_later()
+                self.fetch_later()
+                self.assertEqual(self.sections()["Waiting on others"], ["acme/app#1"])
+
+    def test_one_that_shows_late(self) -> None:
+        """GitHub dates it before another that was read already."""
+        self.github.change_pull("acme/app", 8)
+        self.fetch_later()
+        self.github.change_pull("acme/app", 7, self.issue)
+        late, other = self.github.pulls["acme/app"]
+        late["updatedAt"] = "2026-12-31T11:57:00Z"
+        self.github.pulls["acme/app"] = [other, late]
+        self.fetch_later()
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/app#1"])
+
+    def test_a_refused_repository_is_asked_again_and_its_issues_are_still_read(self) -> None:
+        self.github.refused_pulls["acme/app"] = SAML
+        self.github.change_pull("acme/app", 7, self.issue, self.elsewhere)
+        self.github.change_issue("acme/app", 3, title="Renamed")
+        self.fetch_later(refused=f"Could not fetch all your issues: acme/app: gh: {SAML}")
+        self.assertIn(">Renamed</a>", self.row("acme/app#3"))
+        self.assertEqual(self.sections(), {"Ready for agents": ["acme/app#1", "acme/app#3", "acme/lib#2"]})
+        self.fetch_later(refused="acme/app")
+        self.fetch_later(refused="acme/app")
+        self.assertEqual((self.read_whole(), self.github.change_reads, self.github.pull_reads), ([], [], ["acme/app"]))
+        self.github.refused_pulls.clear()
+        self.fetch_later()
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/app#1", "acme/lib#2"])
+
+    def test_a_repository_refused_altogether_is_named_once(self) -> None:
+        self.github.refused_repositories["acme/app"] = SAML
+        self.github.change_pull("acme/app", 7, self.elsewhere)
+        self.github.change_issue("acme/app", 3, title="Renamed")
+        self.fetch_later(refused=f"Could not fetch all your issues: acme/app: gh: {SAML}")
+
+    def test_an_issue_of_a_repository_that_a_full_read_was_not_told_of(self) -> None:
+        self.github.unlisted_repositories = {"acme/lib"}
+        self.github.change_pull("acme/app", 7, self.elsewhere)
+        self.press_refresh()
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/lib#2"])
+
+    def test_some_that_are_refused_are_asked_again(self) -> None:
+        self.github.unread_pulls = {7}
+        self.github.change_pull("acme/app", 7, self.issue)
+        self.github.change_pull("acme/app", 8, self.elsewhere)
+        self.fetch_later(refused=f"acme/app: {SAML}")
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/lib#2"])
+        for number in range(100, 102):
+            self.github.change_pull("acme/app", number)
+        for at, pull in enumerate(self.github.pulls["acme/app"][:2]):
+            pull["updatedAt"] = f"2026-12-31T{14 - at}:00:00Z"  # Long after those.
+        self.fetch_later(refused=f"acme/app: {SAML}")
+        self.github.unread_pulls.clear()
+        self.fetch_later()
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/app#1", "acme/lib#2"])
+
+    def test_when_an_issue_it_closes_is_refused_it_is_asked_again(self) -> None:
+        self.github.change_pull("acme/app", 7, self.elsewhere)
+        self.github.unread_issues = {2}
+        for hour in range(13, 16):
+            self.fetch_later(refused=f"acme/lib: {SAML}")
+            self.github.change_pull("acme/app", 8)
+            self.github.pulls["acme/app"][0]["updatedAt"] = f"2026-12-31T{hour}:00:00Z"
+        self.assertEqual((self.github.change_reads, self.github.pull_reads), ([], ["acme/app"]))
+        self.github.unread_issues.clear()
+        self.fetch_later()
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/lib#2"])
+
+    def test_one_in_a_repository_whose_full_read_was_refused(self) -> None:
+        """Its issues are read whole by the next fetch, but not those elsewhere."""
+        self.github.refused_repositories["acme/app"] = SAML
+        self.press_refresh()
+        self.github.change_pull("acme/app", 7, self.elsewhere)
+        self.github.refused_repositories.clear()
+        self.fetch_later()
+        self.assertEqual(self.read_whole(), ["acme/app"])
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/lib#2"])
+        self.fetch_later()
+        self.assertEqual(self.read_whole(), [])
+
+    def test_a_full_read_does_not_look_at_them(self) -> None:
+        self.github.change_pull("acme/app", 7, self.issue)
+        self.press_refresh()
+        self.assertEqual(self.github.pull_reads, [])
+        self.assertEqual(self.sections()["Waiting on others"], ["acme/app#1"])
 
 
 class CountTests(ChangeCase):

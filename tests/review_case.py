@@ -35,7 +35,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
 
 from .test_server import _answer, _free_port, _pr_node, _search_data, shown_by
-from .test_triage import ME, STATUSES, asking, commit, hold_today, issue_node, issue_page_node, repository, review, reviews_by, user
+from .test_triage import ME, STATUSES, asking, commit, hold_today, issue_node, issue_page_node, linked, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
 SAML = "Resource protected by organization SAML enforcement."
@@ -199,11 +199,15 @@ class GitHub(Gh):
         self.unlisted_repositories: set[str] = set()  # Those the list leaves out: it says why, not which they are.
         self.refused_repositories: dict[str, str] = {}  # Why it refuses the issues of one.
         self.unread_issues: set[int] = set()  # Those it refuses to read.
+        self.pulls: dict[str, list[dict[str, Any]]] = {}  # The pull requests of each that were opened to close issues, as queries/issues.graphql reads them.
+        self.refused_pulls: dict[str, str] = {}  # Why it refuses those of one.
+        self.unread_pulls: set[int] = set()  # Those it refuses to read.
         self.rendered: list[dict[str, str]] = []  # The Markdown it was asked to render.
         self.unrendered: str | None = None  # Why it refuses to render it, if it does.
         self.unrendered_output: bytes | None = None  # What it answers then, if not the usual.
         self.issue_reads: list[tuple[str, str]] = []  # The repository and direction of each page of issues read.
         self.change_reads: list[str] = []  # The repository of each page of what changed there.
+        self.pull_reads: list[str] = []  # The repository of each page of pull requests that changed there.
         self.reads_by_id: list[int] = []  # The numbers of the issues read by id, in order.
         self.on_issues_read: Callable[[], object] = lambda: None  # What happens there once a page was read.
         self.on_list_read: Callable[[], object] = lambda: None  # And once the list of repositories was, before the issues.
@@ -288,6 +292,9 @@ class GitHub(Gh):
             if variables["operationName"] == "Changed":
                 with self._issues_lock:
                     return self._changed_issues(f"{variables['owner']}/{variables['name']}", variables["since"], variables.get("endCursor"))
+            if variables["operationName"] == "ChangedPulls":
+                with self._issues_lock:
+                    return self._changed_pulls(f"{variables['owner']}/{variables['name']}", int(variables.get("endCursor", "0")))
             if variables["operationName"] != "Repository":
                 return self._search_issues(variables["operationName"], variables["q"], int(variables.get("endCursor", "0")))
             with self._issues_lock:
@@ -520,10 +527,13 @@ class GitHub(Gh):
 
     def _touch(self, repo: str, number: int) -> None:
         """As GitHub does of an issue that something posted changed."""
-        self._changes += 1
-        at = f"2026-12-31T12:{self._changes // 60:02}:{self._changes % 60:02}Z"
+        at = self._next_date()
         for node in self._copies(repo, number):
             node["updatedAt"] = at
+
+    def _next_date(self) -> str:
+        self._changes += 1
+        return f"2026-12-31T12:{self._changes // 60:02}:{self._changes % 60:02}Z"
 
     def _edit_comment(self, path: str, repo: str, id: int, body: str) -> bytes:
         self.sent.append({"path": path, "body": body})
@@ -595,7 +605,7 @@ class GitHub(Gh):
             page |= {"state": state.upper(), "stateReason": reason, "duplicateOf": None}
 
     def _tell_related(self, changed: dict[str, Any], state: str) -> None:
-        known = [*(node for nodes in self.issues.values() for node in nodes), *self.involving, *(node for _, node, _ in self.closed.values())]
+        known = self._known_issues()
         for node in known:
             for blocker in node["blockedBy"]["nodes"]:
                 if blocker["url"] == changed["url"] and blocker["state"] != state:
@@ -608,6 +618,20 @@ class GitHub(Gh):
                     node["subIssuesSummary"] = now
                 if node["parent"] and node["parent"]["url"] == parent["url"]:
                     node["parent"] = node["parent"] | {"subIssuesSummary": now}
+
+    def _known_issues(self) -> list[dict[str, Any]]:
+        """As the lists read them, open or closed."""
+        return [*(node for nodes in self.issues.values() for node in nodes), *self.involving, *(node for _, node, _ in self.closed.values())]
+
+    def change_pull(self, repo: str, number: int, *closes: dict[str, Any], is_open: bool = True) -> None:
+        """Somebody opens, edits, reopens or closes a pull request, which says that it closes those issues. They say it too
+        while it's open, but not that they changed."""
+        pull = linked(number, repo=repo, kind="pull")
+        others = [other for other in self.pulls.get(repo, []) if other["url"] != pull["url"]]
+        self.pulls[repo] = [{"url": pull["url"], "updatedAt": self._next_date(), "closingIssuesReferences": {"nodes": [{"id": node["id"]} for node in closes]}}, *others]
+        for node in self._known_issues():
+            said = [other for other in node["closedByPullRequestsReferences"]["nodes"] if other["url"] != pull["url"]]
+            node["closedByPullRequestsReferences"] = {"nodes": [*said, pull] if is_open and node in closes else said}
 
     def close_issue(self, repo: str, number: int) -> None:
         """Somebody does."""
@@ -693,6 +717,7 @@ class GitHub(Gh):
             {
                 "nameWithOwner": name, "viewerPermission": self.repositories[name], "issues": {"totalCount": len(self.issues.get(name, []))},
                 "latest": {"nodes": [{"updatedAt": node["updatedAt"]} for node in self._by_change(name)[-1:]]},
+                "latestPull": {"nodes": [{"updatedAt": pull["updatedAt"]} for pull in self.pulls.get(name, [])[:1]]},
             }
             for name in shown
         ]
@@ -740,9 +765,20 @@ class GitHub(Gh):
         self.on_issues_read()
         return _without(data, ("repository", "issues", "nodes"), [() if node["number"] in self.unread_issues else None for node in nodes])
 
+    def _changed_pulls(self, repo: str, start: int) -> bytes:
+        """A page of 100 of its pull requests: the one that changed last comes first."""
+        self.pull_reads.append(repo)
+        if reason := self.refused_repositories.get(repo) or self.refused_pulls.get(repo):
+            raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"message": reason, "path": ["repository"]}]}).encode())
+        pulls = self.pulls.get(repo, [])
+        shown = pulls[start : start + 100]
+        page = {"hasNextPage": start + 100 < len(pulls), "endCursor": str(start + 100)}
+        self.on_issues_read()
+        return _without({"repository": {"pullRequests": {"pageInfo": page, "nodes": list(shown)}}}, ("repository", "pullRequests", "nodes"), [() if int(pull["url"].rpartition("/")[2]) in self.unread_pulls else None for pull in shown])
+
     def _issues_by_id(self, ids: list[str]) -> bytes:
         """Open or closed. One that was deleted is an error of its own kind."""
-        known = {node["id"]: node for node in (*(node for nodes in self.issues.values() for node in nodes), *self.involving, *(node for _, node, _ in self.closed.values()))}
+        known = {node["id"]: node for node in self._known_issues()}
         nodes: list[dict[str, Any] | None] = []
         errors = []
         for at, id in enumerate(ids):
