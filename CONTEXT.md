@@ -39,3 +39,15 @@ _Avoid_: Stuck, on hold
 **Parent issue**:
 An issue with sub-issues on GitHub. While one of its open sub-issues is on the page, it is only the header of their group, unless it waits for your answer.
 _Avoid_: Epic, spec
+
+**Fetch**:
+Reading from GitHub what changed in what the page shows. What it can't read stays as last read.
+_Avoid_: Sync, refresh, download
+
+**Full read**:
+A **fetch** that reads every open issue of **your repositories** again, changed or not, as GitHub doesn't say of everything that it changed. The **Refresh** button asks for one.
+_Avoid_: Full sync, resync
+
+**Saved copy**:
+What GitHub last said of an issue or a pull request, shown with its age when GitHub can't be asked. What you wrote and haven't sent is a draft, not that.
+_Avoid_: Cache, offline version
