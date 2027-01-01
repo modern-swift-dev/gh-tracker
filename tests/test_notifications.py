@@ -24,7 +24,7 @@ from unittest import mock
 from ghtracker.config import load_config
 from ghtracker.github.command import FetchError
 from ghtracker.github.store import Snapshot
-from ghtracker.server import LocalServer, _handler, keep_fetching
+from ghtracker.server import keep_fetching
 from ghtracker.snooze import Snoozed
 from ghtracker.triage import is_gone_quiet, set_quiet_aside
 from ghtracker.watch import Notification
@@ -295,7 +295,7 @@ class NotificationTests(NotificationCase):
     def test_the_server_fetches_with_no_page_open(self) -> None:
         self.mine(**READY)
         with mock.patch.object(self.store, "_ttl", 0):
-            stop = keep_fetching(self.store, every=0.01)
+            stop = keep_fetching(self.app, every=0.01)
             self.addCleanup(stop.set)
             deadline = time.monotonic() + 10
             while not self.store.has_cache() and time.monotonic() < deadline:
@@ -313,7 +313,7 @@ class NotificationTests(NotificationCase):
         self.mine(**READY)
         printed = StringIO()
         with mock.patch.object(self.store, "refresh_in_background_if_stale", failing_once), redirect_stderr(printed):
-            stop = keep_fetching(self.store, every=0.01)
+            stop = keep_fetching(self.app, every=0.01)
             self.addCleanup(stop.set)
             deadline = time.monotonic() + 10
             while not self.store.has_cache() and time.monotonic() < deadline:
@@ -964,7 +964,6 @@ class ProblemTests(ReviewCase):
 
     def start(self) -> None:
         self.serve()
-        assert self.app.notifier is not None
         self.app.notifier.check()
         self.store.refresh()
 
@@ -977,7 +976,7 @@ class ProblemTests(ReviewCase):
         self.mac.answer = "denied"
         self.start()
         self.assertIn("System Settings > Notifications > gh-tracker", self.problem())
-        self.assertIn("GHT_NOTIFICATIONS=off", self.problem())
+        self.assertIn("turn them off in Settings", self.problem())
 
     def test_when_the_developer_tools_are_missing(self) -> None:
         self.mac.has_tools = False
@@ -1009,10 +1008,10 @@ class ProblemTests(ReviewCase):
         self.assertEqual(self.problem(), "")
 
     def test_nothing_is_said_when_they_are_off(self) -> None:
-        self.app = replace(self.app, notifier=None)
-        self.stop()
-        self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
-        run(self.server)
+        self.mac.answer = "denied"
+        self.start()
+        self.config = replace(self.config, notifications=False)
+        self.serve()
         self.store.refresh()
         self.assertEqual(self.problem(), "")
 

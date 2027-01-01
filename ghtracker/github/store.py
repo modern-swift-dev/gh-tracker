@@ -261,6 +261,11 @@ class Store:
         not come from what the page was made from."""
         return self._rows_stamp
 
+    def fetch_every(self, seconds: int) -> None:
+        """Counts from the last fetch."""
+        with self._state_lock:
+            self._ttl = seconds
+
     def mark_changed(self) -> None:
         """Pages left open are then behind."""
         self._stamp = uuid4().hex

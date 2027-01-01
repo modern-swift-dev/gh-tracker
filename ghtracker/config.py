@@ -6,13 +6,13 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum
 from pathlib import Path
 
 from .unreadable import Unreadable, reason_of
 
 ROOT = Path(__file__).resolve().parent.parent
-CONFIG_DIR = Path.home() / ".config" / "ghtracker"  # Yours: gh-tracker only adds the actions you create from the page.
+CONFIG_DIR = Path.home() / ".config" / "ghtracker"  # Yours: gh-tracker only adds the actions you create from the page, and changes the preferences you change there.
 CONFIG_FILE = CONFIG_DIR / "config.env"
 PROMPTS_DIR = CONFIG_DIR / "prompts"
 
@@ -24,6 +24,19 @@ _BUILTIN_AGENTS = {
     "copilot": 'copilot -i "$GHT_PROMPT"',
 }
 _AGENT_PREFIX = "GHT_AGENT_"
+
+
+class Preference(StrEnum):
+    """The settings of config.env that the settings page can change, in its order. It can't change any other: some say
+    what is run on your Mac."""
+
+    NOTIFICATIONS = "GHT_NOTIFICATIONS"
+    DAILY_GOAL = "GHT_DAILY_REVIEW_GOAL"
+    WEEKLY_GOAL = "GHT_WEEKLY_REVIEW_GOAL"
+    REVIEWS_PER_PR = "GHT_REVIEWS_PER_PR"
+    REVIEW_TARGET = "GHT_REVIEW_TARGET_HOURS"
+    AGENT = "GHT_AGENT"
+    CACHE_TTL = "GHT_CACHE_TTL"
 
 
 @dataclass(frozen=True)
@@ -75,9 +88,16 @@ class Config:
 
 def load_config(env_file: Path = CONFIG_FILE) -> Config:
     """Raises ValueError for a setting that is wrong, and says which."""
-    values = _read_env_file(env_file) if env_file.exists() else {}
-    values.update({k: v for k, v in os.environ.items() if k.startswith("GHT_")})
+    return config_of(read_env_file(env_file) or b"", env_file)
 
+
+def config_of(content: bytes, env_file: Path) -> Config:
+    """What load_config gives when that is in the file. Raises ValueError as it does."""
+    return _config(env_values(content, env_file) | {k: v for k, v in os.environ.items() if k.startswith("GHT_")})
+
+
+def _config(values: Mapping[str, str]) -> Config:
+    """Raises ValueError for a setting that is wrong, and says which."""
     commands = dict(_BUILTIN_AGENTS)
     for key, value in values.items():
         if key.startswith(_AGENT_PREFIX) and value:
@@ -228,12 +248,23 @@ def _unquoted(value: str) -> str:
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
 
-def _read_env_file(path: Path) -> dict[str, str]:
-    """KEY=VALUE lines. One pair of surrounding quotes is removed; nothing is expanded."""
+def read_env_file(path: Path) -> bytes | None:
+    """None when there is none. Raises ValueError when it can't be read."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise ValueError(str(Unreadable(str(path), reason_of(error)))) from error
+
+
+def env_values(content: bytes, path: Path) -> dict[str, str]:
+    """KEY=VALUE lines. One pair of surrounding quotes is removed; nothing is expanded. Raises ValueError for anything
+    else."""
     values: dict[str, str] = {}
     try:
-        text = path.read_text()
-    except (OSError, UnicodeDecodeError) as error:
+        text = content.decode()
+    except UnicodeDecodeError as error:
         raise ValueError(str(Unreadable(str(path), reason_of(error)))) from error
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -244,3 +275,24 @@ def _read_env_file(path: Path) -> dict[str, str]:
         key, value = match.groups()
         values[key] = _unquoted(value)
     return values
+
+
+def with_value(content: bytes, preference: Preference, value: str) -> bytes:
+    """A file that env_values reads, with that value in the line that counts, the last one with that name, or in a new
+    one. All the rest is the same, byte for byte."""
+    lines = content.decode().splitlines(keepends=True)
+    for index, line in reversed([*enumerate(lines)]):
+        match = _LINE.match(line.splitlines()[0])
+        if match and match[1] == preference.value:
+            start, end = match.span(2)
+            quote = match[2][0] if _QUOTED.fullmatch(match[2]) else ""
+            lines[index] = f"{line[:start]}{quote}{value}{quote}{line[end:]}"
+            break
+    else:
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines.append("\n")
+        lines.append(f"{preference.value}={value}\n")
+    return "".join(lines).encode()
+
+
+DEFAULTS = _config({})

@@ -1,4 +1,4 @@
-// The settings page: following a repository or not, following another one, filtering them by name, and saying what the
+// The settings page: changing a setting of config.env, following a repository or not, following another one, filtering them by name, and saying what the
 // labels of one mean.
 (() => {
   const back = document.querySelector("#header .back");
@@ -20,6 +20,44 @@
       return false;
     }
   };
+
+  // One at a time: what you chose last is what is saved last.
+  let saving = Promise.resolve();
+  const save = (work) => (saving = saving.then(work));
+
+  // A setting is saved once you leave its field, or press Enter there. Each change says which file the page knows.
+  const preferences = document.querySelector(".preferences");
+  const valueOf = (field) => (field.type !== "checkbox" ? field.value : field.checked ? "on" : "off");
+  const setValue = (field, value) => {
+    if (field.type === "checkbox") field.checked = value === "on";
+    else field.value = value;
+  };
+  for (const field of preferences.querySelectorAll("input, select")) {
+    const said = document.getElementById(`said-${field.id}`);
+    const sayOf = (text, isRefused) => {
+      said.textContent = text;
+      said.classList.toggle("refusal", isRefused);
+      field.setAttribute("aria-invalid", isRefused);
+    };
+    let saved = valueOf(field);
+    field.addEventListener("change", () => {
+      const chosen = valueOf(field);
+      save(async () => {
+        if (chosen === saved) return sayOf("", false);
+        try {
+          const { value, stamp } = await server.change("/settings/preference", { name: field.id, value: chosen, stamp: preferences.dataset.stamp });
+          preferences.dataset.stamp = stamp;
+          saved = value;
+          if (valueOf(field) === chosen) setValue(field, value);
+          sayOf("Saved", false);
+        } catch (error) {
+          // What you typed stays, for you to correct it.
+          if (field.type !== "text" && valueOf(field) === chosen) setValue(field, saved);
+          sayOf(error.message, true);
+        }
+      });
+    });
+  }
 
   const add = document.getElementById("add-repository");
   const field = document.getElementById("repository");
@@ -47,10 +85,6 @@
   };
   filter.addEventListener("input", narrow);
   narrow(); // The browser can bring back what was typed.
-
-  // One at a time: what you chose last is what is saved last.
-  let saving = Promise.resolve();
-  const save = (work) => (saving = saving.then(work));
 
   const element = (tag, properties, ...children) => {
     const made = Object.assign(document.createElement(tag), properties);

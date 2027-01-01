@@ -29,7 +29,7 @@ from typing import IO, Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import commands
-from .config import PROMPTS_DIR, ROOT, Config, NotCreated, Target, create_action, load_actions
+from .config import CONFIG_FILE, PROMPTS_DIR, ROOT, Config, NotCreated, Preference, Target, create_action, load_actions
 from .database import Database, NotOpened
 from .diff import ReviewError
 from .drafts import DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, edit_from, new_issue_from, span_from, wording_json
@@ -60,6 +60,7 @@ from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Person, Side, Span, Verdict
 from .notifier import Notifier
+from .preferences import NotSaved, Preferences
 from .render import render_page
 from .render_conversation import github_html
 from .render_issue import AgentControls, render_issue_page, render_issue_problem, render_new_issue_page
@@ -74,7 +75,7 @@ from .snooze import IssueSnoozes, Snoozed, SnoozedIssue, Snoozes
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, issue_path, merges_by_url, review_path, set_quiet_aside, updated_within, within_window, without_authors, without_failing_checks
 from .unreadable import Unreadable
-from .watch import Watch
+from .watch import Notification, Watch
 from .whitespace import WhitespaceView
 
 BUILD_DIR = ROOT / "build"
@@ -107,7 +108,7 @@ _ASSET_TYPES = {
 
 @dataclass(frozen=True)
 class App:
-    config: Config
+    preferences: Preferences
     store: Store
     snoozes: Snoozes
     issue_snoozes: IssueSnoozes
@@ -122,13 +123,18 @@ class App:
     prompts_dir: Path
     runs_dir: Path
     watch: Watch
-    notifier: Notifier | None  # None when notifications are off.
+    notifier: Notifier  # Only used while notifications are on.
     # Sent with every POST. Other web pages cannot read it or set the header, so they
     # cannot make this server refresh or launch agents on your behalf.
     token: str
 
+    @property
+    def config(self) -> Config:
+        """As it is now: the settings page changes some of it. Read it once for what needs several settings."""
+        return self.preferences.config
 
-def make_app(config: Config, store: Store, database: Database, build_dir: Path, prompts_dir: Path, token: str, notifier: Notifier | None) -> App:
+
+def make_app(config: Config, config_file: Path, store: Store, database: Database, build_dir: Path, prompts_dir: Path, token: str, notifier: Notifier) -> App:
     clones = Clones(config.workdir_template, build_dir)
     lfs = LfsDownloads(build_dir)
     worktrees = Worktrees(config.workdir_template, build_dir, clones, lfs)
@@ -136,7 +142,20 @@ def make_app(config: Config, store: Store, database: Database, build_dir: Path, 
     details = Details(store.gh, store, database, config.long_lived_branches)
     snoozes = Snoozes(database)
     issue_snoozes = IssueSnoozes(database)
-    watch = Watch(store, database, snoozes, issue_snoozes, notifier.notify if notifier else lambda notification: None)
+
+    def changed(before: Config, now: Config) -> None:
+        store.fetch_every(now.cache_ttl_seconds)
+        if now.notifications and not before.notifications:
+            notifier.check()  # As when the server starts with them.
+        store.mark_changed()  # The list shows most of them.
+
+    preferences = Preferences(config, config_file, changed)
+
+    def notify(notification: Notification) -> None:
+        if preferences.config.notifications:
+            notifier.notify(notification)
+
+    watch = Watch(store, database, snoozes, issue_snoozes, notify)
     checks = Checks(store.gh)
     merging = Merging(store.gh, config.long_lived_branches)
     writes = Writes(store.gh, store, details, checks, merging, watch.acting_on)
@@ -151,7 +170,7 @@ def make_app(config: Config, store: Store, database: Database, build_dir: Path, 
     store.on_fetched = fetched
     drafts.on_changed = store.mark_changed
     return App(
-        config=config,
+        preferences=preferences,
         store=store,
         snoozes=snoozes,
         issue_snoozes=issue_snoozes,
@@ -171,15 +190,16 @@ def make_app(config: Config, store: Store, database: Database, build_dir: Path, 
     )
 
 
-def keep_fetching(store: Store, every: float) -> threading.Event:
-    """Fetches in the background each time the data is older than its TTL, as a page left open does, until the event
-    returned is set."""
+def keep_fetching(app: App, every: float) -> threading.Event:
+    """Fetches in the background each time the data is older than its TTL, as a page left open does, while notifications
+    are on and until the event returned is set."""
     stop = threading.Event()
 
     def run() -> None:
         while not stop.is_set():
             try:
-                store.refresh_in_background_if_stale()
+                if app.config.notifications:
+                    app.store.refresh_in_background_if_stale()
             except Exception:  # Too many open files, say. Without this thread, notifications would end without a word.
                 traceback.print_exc()
             stop.wait(every)
@@ -224,14 +244,14 @@ def serve(config: Config) -> None:
         raise NotStarted(str(error)) from error
     store = Store(Gh(ROOT / "queries"), database, config.cache_ttl_seconds, config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE, UNPICKED_PULLS))
     address = f"http://127.0.0.1:{config.port}"
-    notifier = Notifier(BUILD_DIR, address) if config.notifications else None
-    app = make_app(config, store, database, BUILD_DIR, PROMPTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
+    notifier = Notifier(BUILD_DIR, address)
+    app = make_app(config, CONFIG_FILE, store, database, BUILD_DIR, PROMPTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
     try:
         _interrupt_when_asked_to_end()
-        if notifier:
+        if config.notifications:
             notifier.check()
-            keep_fetching(store, _FRESHNESS_CHECK_SECONDS)
+        keep_fetching(app, _FRESHNESS_CHECK_SECONDS)
         print(f"Serving on {address} (Ctrl-C to stop)", file=sys.stderr, flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
@@ -373,6 +393,7 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
     """The page as of `now`, a whole second, from the cache; or only the rows of the section `rows_of` names, which has
     some. Requires app.store.has_cache()."""
     stamp, rows_stamp = app.store.stamp, app.store.rows_stamp  # Before what they are about.
+    config = app.config
     snapshot = app.snoozes.apply(app.store.snapshot)
     fetched = _issues(app, snapshot.viewer)
     issues = None if fetched is None else within_period(fetched.issues, query.window, now)
@@ -414,14 +435,14 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
         rows_stamp=rows_stamp,
         rows_of=rows_of,
         actions=actions,
-        agents=tuple(a.name for a in app.config.agents),
-        default_agent=app.config.default_agent,
+        agents=tuple(a.name for a in config.agents),
+        default_agent=config.default_agent,
         error=app.store.last_error,
         is_unreached=app.store.unreached is not None,
         unreadable=(*unreadable_prompts, *damaged_drafts, *app.snoozes.unreadable(), *app.issue_snoozes.unreadable(), *app.store.followed.choices().unreadable),
-        notifications_problem=_notifications_problem(app),
+        notifications_problem=_notifications_problem(app.notifier, config),
         refreshing=refreshing,
-        cache_ttl_seconds=app.config.cache_ttl_seconds,
+        cache_ttl_seconds=config.cache_ttl_seconds,
         follow_window=query.window,
         repositories=repositories,
         selected_repos=query.repos,
@@ -429,7 +450,7 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
         hidden_authors=query.hidden_authors,
         hide_failing=query.hide_failing,
         view=query.view,
-        review_target=timedelta(hours=app.config.review_target_hours),
+        review_target=timedelta(hours=config.review_target_hours),
         now=now,
         needs_you=needs_you,
         runs=recent_runs(app.runs_dir, now),
@@ -444,7 +465,7 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
     more = frozenset(repo for repo in unpicked.more if not query.repos or repo in query.repos)
     # The oldest of what the page shows.
     fetched_at = min(filter(None, (snapshot.fetched_at, unpicked.fetched_at if query.view is View.MY_REVIEWS else None)))
-    return render_page(items, snapshot.viewer, fetched_at, controls, _stats(app.config, snapshot, query.window, now), UnpickedPulls(shown, more, unpicked.fetched_at))
+    return render_page(items, snapshot.viewer, fetched_at, controls, _stats(config, snapshot, query.window, now), UnpickedPulls(shown, more, unpicked.fetched_at))
 
 
 def _nobody_reviewing(app: App, snapshot: Snapshot, window: FollowWindow, now: datetime) -> UnpickedPulls:
@@ -585,7 +606,7 @@ def _settings_page(app: App) -> str:
         found, problem = offered(app.store.gh, [id for id, choice in choices.by_id.items() if choice.is_followed]), ""
     except FetchError as error:
         found, problem = None, f"GitHub can’t be reached: {error}" if error.is_unreached else str(error)
-    return render_settings_page(app.token, choices, found, problem, app.labels.all_saved() if found is None else [])
+    return render_settings_page(app.token, app.preferences.shown(), choices, found, problem, app.labels.all_saved() if found is None else [])
 
 
 def _offered_repositories(store: Store, viewer: str, kept: str) -> list[str]:
@@ -698,11 +719,11 @@ def _as_your_doing(app: App, repo_id: str) -> Iterator[None]:
         yield
 
 
-def _notifications_problem(app: App) -> str:
+def _notifications_problem(notifier: Notifier, config: Config) -> str:
     """Why notifications can't be shown and what to do about it; empty when they can, or are off."""
-    if app.notifier is None or app.notifier.problem is None:
+    if not config.notifications or notifier.problem is None:
         return ""
-    return f"{app.notifier.problem}\nGHT_NOTIFICATIONS=off in ~/.config/ghtracker/config.env turns them off."
+    return f"{notifier.problem}\nTo do without them, turn them off in Settings."
 
 
 def _waiting_for_review(app: App) -> list[TriagedPR]:
@@ -775,12 +796,13 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             # Open pages ask every minute: this is also what keeps a page left open up to date.
             refreshing = app.store.refresh_in_background_if_stale()
             stamp = app.store.stamp  # After that: once no fetch runs, what the last one changed counts.
-            if app.notifier and app.notifier.problem:
+            config = app.config
+            if config.notifications and app.notifier.problem:
                 app.notifier.check(wait_seconds=2)  # You may have solved it since.
             running = [run.id for run in recent_runs(app.runs_dir, datetime.now(UTC)) if run.is_running]
             self._json(
                 HTTPStatus.OK,
-                {"refreshing": refreshing, "stamp": stamp, "running": " ".join(running), "problem": _notifications_problem(app)},
+                {"refreshing": refreshing, "stamp": stamp, "running": " ".join(running), "problem": _notifications_problem(app.notifier, config)},
             )
 
         def _cache_ready(self) -> bool:
@@ -883,6 +905,21 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
                 return
             self._page_of_github(HTTPStatus.OK, _settings_page(app))
+
+        def _set_preference(self) -> None:
+            """Writes a setting in config.env, and uses it from then on."""
+            try:
+                request = self._request()
+                preference, typed, stamp = Preference(request["name"]), request["value"], request["stamp"]
+                if not isinstance(typed, str) or not isinstance(stamp, str):
+                    raise TypeError(request)
+            except (ValueError, KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            try:
+                self._json(HTTPStatus.OK, asdict(app.preferences.save(preference, typed, stamp)))
+            except NotSaved as error:
+                self._json(HTTPStatus.CONFLICT, {"error": str(error)})
 
         def _follow(self) -> None:
             """Saves what you say of following a repository that the settings page lists."""
@@ -1080,6 +1117,9 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/settings/follow":
                 self._follow()
+                return
+            if self.path == "/settings/preference":
+                self._set_preference()
                 return
             if self.path == "/settings/add":
                 self._add_repository()

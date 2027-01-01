@@ -13,15 +13,36 @@ Requires `gh` (logged in with `gh auth login`; 2.97+ to read [why a check failed
 
 ## Configuration
 
-What you set is in `~/.config/ghtracker/`, where gh-tracker only adds the actions you create from the page. All of it is optional:
+What you set is in `~/.config/ghtracker/`, where gh-tracker only adds the actions you create from the page, and changes the [preferences](#preferences) you change there. All of it is optional:
 
-- `config.env`: the port, the cache, agents, where your clones live and more. Start from the example, which describes every setting, and restart the server after a change. It doesn't start with a wrong setting, and says which one. Environment variables of the same names win over it.
+- `config.env`: the port, the cache, agents, where your clones live and more. Start from the example, which describes every setting, and restart the server after a change you make in the file. It doesn't start with a wrong setting, and says which one. Environment variables of the same names win over it.
 - `prompts/`: your [actions](#actions), one Markdown file each. There are none until you write one.
 
 ```sh
 mkdir -p ~/.config/ghtracker/prompts
 cp config.env.example ~/.config/ghtracker/config.env
 ```
+
+### Preferences
+
+**Settings**, at the top of the list, changes what you may want to now and then, without a restart:
+
+| On the page | In `config.env` |
+| --- | --- |
+| Notifications on this Mac | `GHT_NOTIFICATIONS` |
+| Reviews a day, and a week: worked out while empty | `GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL` |
+| Reviews a pull request needs | `GHT_REVIEWS_PER_PR` |
+| Working hours a review should wait | `GHT_REVIEW_TARGET_HOURS` |
+| Agent picked first in the Run menu | `GHT_AGENT` |
+| Minutes between fetches | `GHT_CACHE_TTL`, in seconds there |
+
+- **`config.env` is still where they are.** The page changes the value in that line, the last one when a name is there twice, and nothing else: your comments, the order and the other lines stay as they are. It adds the line when there is none, and makes the file when there is none.
+- **Each is saved once you leave its field,** or press Enter there. A wrong value is refused beside it, with the reason.
+- **What you wrote isn't overwritten.** When the file changed since the page was loaded, by hand or from another tab, nothing is saved and the page asks you to reload it. The same goes for a file that can't be read or written, or that the server wouldn't start with.
+- **The file is replaced whole or not at all.** It keeps its permissions, and a symbolic link, as to a dotfiles folder, is followed.
+- **An environment variable still wins:** the page shows its value, and doesn't let you change it.
+- **A change made by hand takes a restart,** and the page says so while the file differs from what the server uses.
+- **The rest is only in the file:** the port, `GHT_WORKDIR`, the long-lived branches and the agents' commands. No page can change what is run on your Mac.
 
 The server listens on 127.0.0.1 only. What GitHub said is saved in [the database](#where-things-are-saved), and asked for again once it is older than `GHT_CACHE_TTL` seconds (900, 15 minutes, by default, and 60 at least). The list's page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows what is saved at once and, when that is too old, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, [Issues](#issues) that it is fetching your issues, and the page reloads itself when they arrive. A query counts as changed when its content does (each download is saved with a digest of its queries), so `git checkout` or `pull` alone fetches nothing again. The server uses the queries it started with until you restart it. While you are [doing something](#how-fresh-is-it), the button says **Show new data** instead. **Refresh** always fetches again, and reads [every open issue](#how-they-are-read) of [followed repositories](#followed-repositories), changed or not. During a fetch that doesn't, another one that does follows it.
 
@@ -102,7 +123,7 @@ The weekly goal is your fair share of the reviews your repositories need:
 
 The daily goal is a fifth of the weekly one, rounded up. Under 5 a week there is no daily goal, and no streak; when others open next to nothing, there is no weekly goal either. Until the goals are fetched, the page says so.
 
-To pick the goals yourself, set `GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL` or both (0 for no goal). With only one set, the other follows from it, at 5 workdays a week. An even split can ask too much where you only review a small part of a large repository: set the goals there.
+To pick the goals yourself, type them in [Settings](#preferences), or set `GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL` or both (0 for no goal). With only one set, the other follows from it, at 5 workdays a week. An even split can ask too much where you only review a small part of a large repository: set the goals there.
 
 ### Views
 
@@ -354,9 +375,9 @@ A comment that is deleted, or shows again, doesn't count. Neither does an issue 
 - **Changing [what a label means](#what-labels-mean) notifies nothing,** though it can move issues to a section that asks something of you.
 - **Issues that GitHub refused from the start are silent once it gives them,** such as those of a repository it never let gh-tracker read. Those it refuses later stay as last fetched, and only what changed about them notifies.
 
-A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac when the server first starts, which takes Apple's developer tools, and again when it changes. macOS then asks once whether gh-tracker may send you notifications: closing that question counts as a no, which you can change in **System Settings > Notifications > gh-tracker**. It only ever opens pages of this server.
+A small app shows them (`ghtracker/notifier/main.swift`): notifications sent with AppleScript can't open a page. It's compiled into `build/` on your Mac when the server first starts with notifications on, or when you first turn them on, which takes Apple's developer tools, and again when it changes. macOS then asks once whether gh-tracker may send you notifications: closing that question counts as a no, which you can change in **System Settings > Notifications > gh-tracker**. It only ever opens pages of this server.
 
-Without the tools or your permission, everything else works, and the page says why notifications can't be shown and what to do. That goes away once they can be, without a restart: the page checks every minute, and when you reload it. `GHT_NOTIFICATIONS=off` in [`config.env`](#configuration) turns notifications off, and the server then only fetches when a page asks. For quiet hours, use a macOS Focus.
+Without the tools or your permission, everything else works, and the page says why notifications can't be shown and what to do. That goes away once they can be, without a restart: the page checks every minute, and when you reload it. [Settings](#preferences), or `GHT_NOTIFICATIONS=off` in `config.env`, turns notifications off, and the server then only fetches when a page asks. For quiet hours, use a macOS Focus.
 
 ### Filters and rows
 
@@ -891,6 +912,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/database.py`: opens the [database](#where-things-are-saved), upgrades it, and lets everything use it at once
 - `ghtracker/commands.py`: runs `gh`, `git` and others, and ends them when the server stops
 - `ghtracker/config.py`: reads your [configuration](#configuration): settings, agents and actions
+- `ghtracker/preferences.py`: the settings the server uses, and the [preferences](#preferences) that the settings page changes in `config.env`
 - `ghtracker/launch.py`: fills a prompt, for a pull request or an issue, and opens the agent in a terminal
 - `ghtracker/runs.py`: which agents were started, and which still run
 - `ghtracker/git/`: everything about clones. Nothing else runs Git to read code

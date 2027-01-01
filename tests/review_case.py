@@ -1423,7 +1423,7 @@ class ReviewCase(RepositoryCase):
     def serve(self) -> None:
         """Starts the server, again if it was running: nothing is left but what it saved."""
         self.stop()
-        self.app: App = make_app(self.config, self.store, self.database, self.build, self.tmp / "prompts", token=self.token, notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
+        self.app: App = make_app(self.config, self.tmp / "config.env", self.store, self.database, self.build, self.tmp / "prompts", token=self.token, notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
         self.server = server = self.listen()
         run(server)
 
