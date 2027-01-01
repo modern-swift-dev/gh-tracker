@@ -3587,6 +3587,8 @@ class SnoozeMenuTests(UiCase, MergeCase):
                 day = page.get_by_label("Until 9:00 on")
                 expect(day).to_be_focused()
                 expect(day).to_have_attribute("min", self.in_days(first).date().isoformat())
+                page.keyboard.press("/")  # As in 1/15/2027: it doesn't go to the filter.
+                expect(day).to_be_focused()
                 day.fill(self.in_days(first - 1).date().isoformat())
                 self.assertFalse(day.evaluate("(input) => input.validity.valid"))
                 self.mark(page)

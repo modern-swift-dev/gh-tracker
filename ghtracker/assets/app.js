@@ -184,9 +184,10 @@
     apply();
   };
   document.getElementById("clear-filter").addEventListener("click", clearFilter);
+  const TYPED_IN = "input:not([type=checkbox], [type=radio]), textarea, select";
   const isOverlaid = () => !!document.querySelector(":popover-open:not(#tip), dialog[open]"); // A menu or a dialog is open.
   document.addEventListener("keydown", (event) => {
-    if (event.key === "/" && !event.target.matches("#q, textarea")) {
+    if (event.key === "/" && !event.target.matches(TYPED_IN)) {
       event.preventDefault();
       input.focus();
     } else if (event.key === "Escape" && !isOverlaid()) { // Else it closes that.
@@ -239,7 +240,6 @@
     ...[...document.querySelectorAll(".view")].map((view, at) => [String(at + 1), () => view.click()]), // In the order of the switch.
     ["?", showShortcuts],
   ]);
-  const TYPED_IN = "input:not([type=checkbox], [type=radio]), textarea, select";
   document.addEventListener("keydown", (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.target.matches(TYPED_IN) || isOverlaid()) return;
     const act = keys.get(event.key);
