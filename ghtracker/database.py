@@ -92,6 +92,10 @@ _UPGRADES = (
         content TEXT NOT NULL -- JSON.
     ) STRICT;
     """,
+    """
+    -- What you write. When each snooze ends at the latest, in seconds since 1970: NULL when only something new ends it.
+    ALTER TABLE snoozes ADD COLUMN until REAL;
+    """,
 )
 
 # In the file's header, as https://sqlite.org/fileformat.html says.

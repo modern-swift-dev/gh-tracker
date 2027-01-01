@@ -75,7 +75,7 @@ from .review import Arrangement, Shown, image_type
 from .review_app import PullKey, Reviews
 from .runs import recent_runs
 from .sending import NotSent
-from .snooze import IssueSnoozes, Snoozed, SnoozedIssue, Snoozes
+from .snooze import IssueSnoozes, Snoozed, SnoozedIssue, Snoozes, SnoozeTimes, TooLate, Until, end_of
 from .stats import ReviewStats, review_goals, review_stats, weekly_share
 from .triage import FollowWindow, Lane, TriagedPR, View, in_repositories, issue_path, merges_by_url, review_path, set_quiet_aside, updated_within, within_window, without_authors, without_failing_checks
 from .unreadable import Unreadable
@@ -116,6 +116,7 @@ class App:
     store: Store
     snoozes: Snoozes
     issue_snoozes: IssueSnoozes
+    snooze_times: SnoozeTimes
     reviews: Reviews
     issues: Issues
     saved_issues: SavedIssues
@@ -146,6 +147,7 @@ def make_app(config: Config, config_file: Path, store: Store, database: Database
     details = Details(store.gh, store, database, config.long_lived_branches)
     snoozes = Snoozes(database)
     issue_snoozes = IssueSnoozes(database)
+    snooze_times = SnoozeTimes(database)
 
     def changed(before: Config, now: Config) -> None:
         store.fetch_every(now.cache_ttl_seconds)
@@ -159,7 +161,7 @@ def make_app(config: Config, config_file: Path, store: Store, database: Database
         if preferences.config.notifications:
             notifier.notify(notification)
 
-    watch = Watch(store, database, snoozes, issue_snoozes, notify)
+    watch = Watch(store, database, snoozes, issue_snoozes, snooze_times, notify)
     checks = Checks(store.gh)
     merging = Merging(store.gh, config.long_lived_branches)
     writes = Writes(store.gh, store, details, checks, merging, watch.acting_on)
@@ -178,6 +180,7 @@ def make_app(config: Config, config_file: Path, store: Store, database: Database
         store=store,
         snoozes=snoozes,
         issue_snoozes=issue_snoozes,
+        snooze_times=snooze_times,
         reviews=reviews,
         issues=Issues(IssueWrites(store.gh, store, watch.acting_on, partial(_keeping_snoozed, store, issue_snoozes), watch.opening), drafts),
         saved_issues=saved_issues,
@@ -195,8 +198,8 @@ def make_app(config: Config, config_file: Path, store: Store, database: Database
 
 
 def keep_fetching(app: App, every: float) -> threading.Event:
-    """Fetches in the background each time the data is older than its TTL, as a page left open does, while notifications
-    are on and until the event returned is set."""
+    """Fetches in the background each time the data is older than its TTL, as a page left open does, and tells of the snoozed
+    ones whose time came, while notifications are on and until the event returned is set."""
     stop = threading.Event()
 
     def run() -> None:
@@ -204,6 +207,7 @@ def keep_fetching(app: App, every: float) -> threading.Event:
             try:
                 if app.config.notifications:
                     app.store.refresh_in_background_if_stale()
+                    app.watch.without_fetch()
             except Exception:  # Too many open files, say. Without this thread, notifications would end without a word.
                 traceback.print_exc()
             stop.wait(every)
@@ -337,6 +341,11 @@ def _texts(value: object) -> dict[str, str]:
     return value
 
 
+def _until(request: dict[str, Any]) -> datetime | None:
+    """When the snooze a page asks for ends at the latest, if at a time. Raises ValueError and TooLate."""
+    return end_of(Until(request.get("until")), str(request.get("day")))
+
+
 def _whole(request: dict[str, Any]) -> Shown:
     """The whole diff a page shows, for what it sends. Raises ValueError or KeyError."""
     base = _hex(request["base"], 40)
@@ -417,6 +426,7 @@ def _with_view(query: str) -> str | None:
 def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: str | None = None) -> str:
     """The page as of `now`, a whole second, from the cache; or only the rows of the section `rows_of` names, which has
     some. Requires app.store.has_cache()."""
+    _notice_snoozes_over(app)
     stamp, rows_stamp = app.store.stamp, app.store.rows_stamp  # Before what they are about.
     config = app.config
     snapshot = app.snoozes.apply(app.store.snapshot)
@@ -516,6 +526,12 @@ def _page(app: App, query: PageQuery, refreshing: bool, now: datetime, rows_of: 
             return render_page(items, snapshot.viewer, fetched_at, controls, _stats(config, snapshot, query.window, now), UnpickedPulls(shown, more, unpicked.fetched_at))
         case View.ISSUES:
             return render_issues_page(picked_issues, snapshot.viewer, fetched.fetched_at if fetched else None, controls, _has_new_issue(app))
+
+
+def _notice_snoozes_over(app: App) -> None:
+    """Pages left open are behind once the time of a snooze came. Call it before you read the store's stamp."""
+    if app.snooze_times.came():
+        app.store.mark_changed()
 
 
 def _nobody_reviewing(app: App, snapshot: Snapshot, window: FollowWindow, now: datetime) -> UnpickedPulls:
@@ -849,6 +865,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
         def _status(self) -> None:
             # Open pages ask every minute: this is also what keeps a page left open up to date.
             refreshing = app.store.refresh_in_background_if_stale()
+            _notice_snoozes_over(app)
             stamp = app.store.stamp  # After that: once no fetch runs, what the last one changed counts.
             config = app.config
             if config.notifications and app.notifier.problem:
@@ -1510,13 +1527,16 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
 
         def _snooze(self, item: TriagedPR, request: dict[str, Any]) -> None:
             try:
-                shown = Snoozed.read(self._shown(request))
+                shown, until = Snoozed.read(self._shown(request)), _until(request)
             except ValueError:
                 self._stale()
                 return
+            except TooLate as error:
+                self._json(HTTPStatus.CONFLICT, {"error": str(error)})
+                return
             with app.watch.acting_on([item.pr.id]):
                 snapshot = app.store.snapshot()
-                app.snoozes.snooze(item, shown, snapshot.items if snapshot.is_complete and app.store.brought_everything else None)
+                app.snoozes.snooze(item, shown, until, snapshot.items if snapshot.is_complete and app.store.brought_everything else None)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 
@@ -1528,12 +1548,15 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
 
         def _snooze_issue(self, item: TriagedIssue, fetched: FetchedIssues, request: dict[str, Any]) -> None:
             try:
-                shown = SnoozedIssue.read(self._shown(request))
+                shown, until = SnoozedIssue.read(self._shown(request)), _until(request)
             except ValueError:
                 self._stale()
                 return
+            except TooLate as error:
+                self._json(HTTPStatus.CONFLICT, {"error": str(error)})
+                return
             with app.watch.acting_on([item.issue.id]):
-                app.issue_snoozes.snooze(item, shown, fetched.issues if fetched.is_complete and app.store.brought_everything else None)
+                app.issue_snoozes.snooze(item, shown, until, fetched.issues if fetched.is_complete and app.store.brought_everything else None)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 

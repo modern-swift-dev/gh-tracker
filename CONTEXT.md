@@ -21,8 +21,12 @@ What **needs you** where nobody is waiting, but the next step is yours, such as 
 _Avoid_: Backlog
 
 **Newly needs you**:
-A pull request or an issue that started to **need you**, or that already did and got a comment waiting for you. So is a pull request that got a review or a review request, whose checks now fail or that became ready to merge, and an issue that is no longer **blocked**. More commits alone don't count.
+A pull request or an issue that started to **need you**, or that already did and got a comment waiting for you. So is a pull request that got a review or a review request, whose checks now fail or that became ready to merge, an issue that is no longer **blocked**, and what you **snoozed** until a time that came. More commits alone don't count.
 _Avoid_: Updated, unread
+
+**Snoozed**:
+A pull request or an issue that **needed you** and that you set aside. It comes back once something is new for you, or at the time you picked, whichever is first. Back at its time, it **newly needs you**.
+_Avoid_: Muted, hidden, postponed
 
 **Stack**:
 Open pull requests of one repository, each based on the branch of the one under it. They merge bottom first.

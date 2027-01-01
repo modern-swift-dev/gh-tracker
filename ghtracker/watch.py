@@ -1,12 +1,12 @@
-"""Notices the pull requests that newly need you after each fetch, and with issue_watch.py the issues, for one
-notification."""
+"""Notices the pull requests that newly need you after each fetch, or once the time you snoozed them until comes, and with
+issue_watch.py the issues, for one notification."""
 
 from __future__ import annotations
 
 import json
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping, Set
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -16,7 +16,7 @@ from .github.store import Snapshot, Store
 from .issue_watch import IssueMemory, IssueWatch
 from .model import Job, ReviewDecision, ReviewRequest, ReviewState, RollupState, StackedOn, failed_jobs
 from .news import News, Seen
-from .snooze import IssueSnoozes, Snoozes
+from .snooze import IssueSnoozes, Snoozes, SnoozeTimes
 from .triage import Event, EventKind, FollowWindow, Lane, Reasons, Role, TriagedPR, View, is_gone_quiet, review_path, within_window
 from .typed_json import from_json, to_json
 
@@ -146,10 +146,11 @@ class Watch:
     less than a day ago. Pull requests are first seen in silence when their search had no answer before: at the first
     fetch ever, say. IssueWatch does the same for issues."""
 
-    def __init__(self, store: Store, database: Database, snoozes: Snoozes, issue_snoozes: IssueSnoozes, notify: Callable[[Notification], None]) -> None:
+    def __init__(self, store: Store, database: Database, snoozes: Snoozes, issue_snoozes: IssueSnoozes, snooze_times: SnoozeTimes, notify: Callable[[Notification], None]) -> None:
         self._store = store
         self._database = database
         self._snoozes = snoozes
+        self._snooze_times = snooze_times
         self._notify = notify
         self._read_at_start: float | None = store.read_at()  # Until GitHub is read again, there is nothing new to tell. None then.
         memory = self._load()
@@ -172,9 +173,26 @@ class Watch:
                 self._known, self._searched = {}, frozenset()
                 self._issues.forget()
             self._read_at_start = None
-            news = self._news()
+            news, over = self._back()
+            news += self._news()
             self._read_at = read_at
             self._save()  # Before it is told, which is then never done twice.
+            self._snooze_times.forget(over)
+        if news:
+            self._notify(_notification(news))
+
+    def without_fetch(self) -> None:
+        """Notifies about the snoozed ones whose time came since the last fetch. A fetch that runs does it once it ends, with
+        what it reads, and so does the first one after a start."""
+        if self._store.is_refreshing or not self._store.has_cache():
+            return
+        with self._lock:
+            if self._read_at_start is not None:
+                return
+            news, over = self._back()
+            if over:
+                self._save()
+                self._snooze_times.forget(over)
         if news:
             self._notify(_notification(news))
 
@@ -258,6 +276,30 @@ class Watch:
         """Every pull request, and whether the page shows it with its default period and no filter."""
         shown = {item.pr.id for item in within_window(snapshot.items, FollowWindow.default(), datetime.now(UTC))}
         return [(item, item.pr.id in shown) for item in snapshot.items]
+
+    def _back(self) -> tuple[list[News], Set[str]]:
+        """What to tell of the snoozed ones whose time came, and the ids of those this settles: what comes later of them is
+        news as of any other. Those you are acting on wait for the next time."""
+        over = self._snooze_times.over() - (+self._acting).keys() - self._outdated
+        if not over:
+            return [], over
+        if self._snooze_times.came():  # They are forgotten after this, so a page left open would no longer learn it.
+            self._store.mark_changed()
+        news: list[News] = []
+        snapshot = self._read()
+        found: set[str] = set()
+        for item, is_shown in self._shown(snapshot):
+            if (id := item.pr.id) not in over:
+                continue
+            found.add(id)
+            now = _Known.of(item, is_shown)
+            before = self._known.get(id) or replace(now, reasons=Reasons(frozenset(), frozenset()), needs_you=False)
+            self._known[id] = now = now.after(before)
+            if now.needs_you and not before.needs_you and not is_gone_quiet(item, datetime.now(UTC)):
+                news.append(_told(item, now.lane.title))
+        issues, found_issues = self._issues.back(snapshot.viewer, over)
+        # One that isn't there was closed or left you alone, unless its download failed.
+        return news + issues, over if self._store.brought_everything else found | found_issues
 
     def _news(self) -> list[News]:
         news: list[News] = []

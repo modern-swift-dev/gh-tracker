@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -106,7 +107,7 @@ _SECTION_TEXT: dict[IssueSection, tuple[str, str]] = {
     IssueSection.READY_FOR_AGENTS: ("Ready for agents", "An agent can start on these."),
     IssueSection.BLOCKED: ("Blocked", "Waiting for another issue, or delayed."),
     IssueSection.WAITING: ("Waiting on others", "In progress elsewhere, waiting for someone else or for information, or won’t be done."),
-    IssueSection.SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
+    IssueSection.SNOOZED: ("Snoozed", "Back once there is something new for you, or at the time you picked."),
 }
 
 
@@ -268,6 +269,7 @@ class TriagedIssue:
     is_followed: bool  # Its repository is one you follow.
     pending_comments: tuple[PendingComment, ...]  # What waits for you, oldest first. The description can be one.
     section_without_comments: IssueSection  # Where it would be if nothing waited.
+    snoozed_until: datetime | None = None  # When it comes back at the latest, if at a time.
 
     @property
     def is_blocked(self) -> bool:
@@ -277,6 +279,11 @@ class TriagedIssue:
     def comes_last(self) -> bool:
         """In Ready for you, those you can't start yet come after the others."""
         return self.section is IssueSection.READY_FOR_YOU and self.is_blocked
+
+    @property
+    def back_at(self) -> float:
+        """To sort by: those that come back at a time first, soonest first."""
+        return self.snoozed_until.timestamp() if self.snoozed_until else math.inf
 
 
 @dataclass(frozen=True)
@@ -361,9 +368,10 @@ def involves(issue: Issue, viewer: str) -> bool:
 
 
 def in_page_order(issues: Iterable[TriagedIssue]) -> list[TriagedIssue]:
-    """By section, then by last update, newest first. Ready for you has those you can start first."""
+    """By section, then by last update, newest first. Ready for you has those you can start first, and Snoozed those that
+    come back at a time, soonest first."""
     order = list(IssueSection)
-    return sorted(issues, key=lambda item: (order.index(item.section), item.comes_last, -item.issue.updated_at.timestamp()))
+    return sorted(issues, key=lambda item: (order.index(item.section), item.back_at, item.comes_last, -item.issue.updated_at.timestamp()))
 
 
 def within_period(issues: Iterable[TriagedIssue], window: FollowWindow, now: datetime) -> list[TriagedIssue]:
@@ -381,12 +389,12 @@ def without_headers(issues: Iterable[TriagedIssue]) -> list[TriagedIssue]:
 
 
 def group_sub_issues(issues: Iterable[TriagedIssue]) -> list[TriagedIssue | SubIssueGroup]:
-    """One section's rows, as triage_issues sorted them, with those of each parent together. A group is placed by its newest
-    row, and comes last when all of them do."""
+    """One section's rows, as triage_issues sorted them, with those of each parent together. A group is placed by the
+    first of its rows to come back at a time, then by its newest one, and comes last when all of them do."""
     together: dict[str, list[TriagedIssue]] = {}
     for item in issues:
         together.setdefault(item.issue.parent.url if item.issue.parent else item.issue.url, []).append(item)
-    placed = sorted(together.values(), key=lambda rows: (all(row.comes_last for row in rows), -max(row.issue.updated_at for row in rows).timestamp()))
+    placed = sorted(together.values(), key=lambda rows: (min(row.back_at for row in rows), all(row.comes_last for row in rows), -max(row.issue.updated_at for row in rows).timestamp()))
     return [SubIssueGroup(rows[0].issue.parent, tuple(rows)) if rows[0].issue.parent else rows[0] for rows in placed]
 
 

@@ -159,11 +159,25 @@ class IssueWatch:
             if not said_before.get(item.issue.repo_id) == said_now.get(item.issue.repo_id) == chosen.get(item.issue.repo_id):
                 continue
             if reason := _reason(item, before or now.unseen(), now):
-                issue = item.issue
-                news.append(News(issue.title, reason, issue.repo, issue.number, issue_path(issue.repo, issue.number), View.ISSUES))
+                news.append(_told(item, reason))
         self._known = known
         self._covered |= answered
         return news
+
+    def back(self, viewer: str, over: Collection[str]) -> tuple[list[News], set[str]]:
+        """What to tell of the snoozed ones whose time came, and the ids of those that are there: `news` then tells nothing
+        of that."""
+        news: list[News] = []
+        found: set[str] = set()
+        for item, is_shown in self._read(viewer):
+            if (id := item.issue.id) not in over:
+                continue
+            found.add(id)
+            before, now = self._known.get(id), _Known.of(item, is_shown)
+            self._known[id] = now.after(before) if before else now
+            if now.needs_you and not (before and before.needs_you):
+                news.append(_told(item, now.section.title))
+        return news, found
 
     def _read(self, viewer: str) -> list[tuple[TriagedIssue, bool]]:
         """Every issue, with snoozes that are over ended, and whether the page shows it with its default period and no
@@ -171,6 +185,11 @@ class IssueWatch:
         issues = self._snoozes.apply(partial(fetched_issues, self._store, viewer)).issues
         shown = {item.issue.id for item in without_headers(within_period(issues, FollowWindow.default(), datetime.now(UTC)))}
         return [(item, item.issue.id in shown) for item in issues]
+
+
+def _told(item: TriagedIssue, reason: str) -> News:
+    issue = item.issue
+    return News(issue.title, reason, issue.repo, issue.number, issue_path(issue.repo, issue.number), View.ISSUES)
 
 
 def _reason(item: TriagedIssue, before: _Known, now: _Known) -> str | None:

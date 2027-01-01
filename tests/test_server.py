@@ -526,7 +526,7 @@ class ServerTests(unittest.TestCase):
         host = {"Host": f"localhost:{self.port}"}
         self.assertIn('id="lane-ready"', self.request("GET", "/?view=mine", host)[1])
 
-        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, self.request("GET", "/?view=mine", host)[1])})[0], 200)
+        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, self.request("GET", "/?view=mine", host)[1]), "until": "something-new"})[0], 200)
         _, body = self.request("GET", "/?view=mine", host)
         self.assertNotIn('id="lane-ready"', body)
         self.assertIn('id="lane-snoozed"', body)
@@ -885,7 +885,7 @@ class SnoozeTests(unittest.TestCase):
 
             def lane(**overrides: Any) -> Lane:
                 """As snoozed when it was as at first."""
-                snoozes.snooze(item(), Snoozed.of(item()), [item()])
+                snoozes.snooze(item(), Snoozed.of(item()), None, [item()])
                 return snoozes.apply(lambda: snapshot_of(item(**overrides))).items[0].lane
 
             self.assertEqual(lane(), Lane.SNOOZED)
@@ -900,8 +900,8 @@ class SnoozeTests(unittest.TestCase):
         one, two = (triage(make_pr(id=f"PR_{n}", mergeStateStatus="CLEAN", reviewDecision=None), Role.AUTHOR, ME) for n in (1, 2))
         with empty_database() as database:
             snoozes = Snoozes(database)
-            snoozes.snooze(one, Snoozed.of(one), [one, two])
-            snoozes.snooze(two, Snoozed.of(two), [two])
+            snoozes.snooze(one, Snoozed.of(one), None, [one, two])
+            snoozes.snooze(two, Snoozed.of(two), None, [two])
             self.assertEqual([item.lane for item in snoozes.apply(lambda: snapshot_of(one, two)).items], [Lane.READY_TO_MERGE, Lane.SNOOZED])
 
 

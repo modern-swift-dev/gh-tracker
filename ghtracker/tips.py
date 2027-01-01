@@ -117,7 +117,8 @@ _TIP_TEXT: dict[Tip, tuple[str, str, str]] = {
         ".pr .snooze",
         "Not now",
         "Sets the pull request aside, in <strong>Snoozed</strong>, until there is something new for you: a push, a "
-        "comment, a review, or a reason to be in another section.",
+        "comment, a review, or a reason to be in another section. Or pick a time, such as tomorrow at 9:00: it comes "
+        "back by then, or sooner when something is new.",
     ),
     Tip.RUN: (
         ".pr .run",

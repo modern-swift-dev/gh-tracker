@@ -10,7 +10,7 @@
     return "just now";
   };
   const nameTimes = (root) => {
-    for (const el of root.querySelectorAll("time.rel")) el.title = new Date(el.dateTime).toLocaleString();
+    for (const el of root.querySelectorAll("time.rel, time.back")) el.title = new Date(el.dateTime).toLocaleString();
   };
   nameTimes(document);
 
@@ -22,6 +22,7 @@
   if (generated) generated.title = `Fetched ${new Date(generated.dateTime).toLocaleString()}. Fetched again every ${minutes} minute${minutes === 1 ? "" : "s"} while this page is open.`;
   const updateTimes = () => {
     for (const el of document.querySelectorAll("time.rel")) el.textContent = relative(new Date(el.dateTime));
+    for (const el of document.querySelectorAll("time.back")) el.textContent = snoozing.when(new Date(el.dateTime)); // From snoozing.js.
     if (!generated) return;
     const age = Date.now() - new Date(generated.dateTime);
     const stale = "failed" in generated.dataset || age > Math.max(60 * 60 * 1000, 2 * ttl);
@@ -214,15 +215,18 @@
     if (next) goTo(next);
   };
   // Snoozing moves the row away: the focus goes to the next one, or to the one before the last.
+  const leave = (row) => {
+    const rows = visibleRows();
+    const at = rows.indexOf(row);
+    const next = rows[at + 1] ?? rows[at - 1];
+    if (next) goTo(next);
+  };
   const snoozeOrWake = () => {
     const row = focusedRow();
     const button = row?.querySelector(".snooze, .wake");
     if (!button || button.disabled) return;
-    const rows = visibleRows();
-    const at = rows.indexOf(row);
-    const next = rows[at + 1] ?? rows[at - 1];
-    button.click();
-    if (next) goTo(next);
+    button.click(); // Snooze opens its menu: the row only moves once you pick there.
+    if (button.matches(".wake")) leave(row);
   };
   const shortcuts = document.getElementById("shortcuts");
   const showShortcuts = () => shortcuts.showModal();
@@ -512,20 +516,25 @@
     notify(error.message, true);
     button.disabled = false;
   };
+  const changeRow = async (button, path, whenNotDone, more = {}) => {
+    button.disabled = true;
+    try {
+      await ask(path, { url: button.closest(ROW).dataset.url, shown: button.dataset.shown, ...more }); // What the row says may not be so anymore.
+      reload();
+    } catch (error) {
+      whenNotDone(error, button);
+    }
+  };
   const onRowButton = (selector, path, whenNotDone, confirmation) => {
-    onClick(selector, async (button) => {
-      const { url, ref } = button.closest(ROW).dataset;
-      if (confirmation && !confirm(confirmation(button, ref))) return;
-      button.disabled = true;
-      try {
-        await ask(path, { url, shown: button.dataset.shown }); // What the row says may not be so anymore.
-        reload();
-      } catch (error) {
-        whenNotDone(error, button);
-      }
+    onClick(selector, (button) => {
+      if (confirmation && !confirm(confirmation(button, button.closest(ROW).dataset.ref))) return;
+      changeRow(button, path, whenNotDone);
     });
   };
-  onRowButton(".snooze", "/snooze", sayNotDone); // GitHub has no part in these two: nothing was read again.
+  snoozing.setUp((button, picked) => {
+    leave(button.closest(ROW));
+    changeRow(button, "/snooze", sayNotDone, picked); // GitHub has no part in this one and the next: nothing was read again.
+  });
   onRowButton(".wake", "/wake", sayNotDone);
   onRowButton(".ask-again", "/ask-again", showChange, (button, ref) => `Ask ${JSON.parse(button.dataset.shown).map((login) => `@${login}`).join(", ")} on GitHub to review ${ref} again?`);
 

@@ -1,26 +1,97 @@
-"""Pull requests and issues you snoozed: they don't need you until there is something new for you on them."""
+"""Pull requests and issues you snoozed: they don't need you until there is something new for you on them, or the time you
+picked comes."""
 
 from __future__ import annotations
 
 import json
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping, Set
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import Enum
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, assert_never
 
 from .database import Database
 from .github.store import Snapshot
 from .issues import FetchedIssues, IssueSection, TriagedIssue, in_page_order
 from .model import Actor, RollupState
 from .news import Seen
+from .stats import WORKDAY_END, WORKDAY_START
 from .triage import Event, EventKind, Lane, Reasons, TriagedPR, View
 from .unreadable import Unreadable, reason_of
 
 _OF_COMMENTS = frozenset({Lane.AWAITING_REPLY, Lane.REPLIES})
+_LATER_HOURS = 3
+LAST_LATER_TODAY = WORKDAY_END.replace(hour=WORKDAY_END.hour - _LATER_HOURS)  # After it, later today would be past the workday.
+_START = f"{WORKDAY_START.hour}:{WORKDAY_START:%M}"
+
+
+class Until(Enum):
+    """What you pick when you snooze. Whatever it is, something new for you ends the snooze. Declaration order is display
+    order."""
+
+    SOMETHING_NEW = "something-new"
+    LATER_TODAY = "later-today"
+    TOMORROW = "tomorrow"
+    NEXT_WEEK = "next-week"
+    DAY = "day"
+
+    @property
+    def title(self) -> str:
+        return _UNTIL_TEXT[self][0]
+
+    @property
+    def meaning(self) -> str:
+        return _UNTIL_TEXT[self][1]
+
+
+_UNTIL_TEXT: dict[Until, tuple[str, str]] = {
+    Until.SOMETHING_NEW: ("Until something new", "However long that takes"),
+    Until.LATER_TODAY: ("Later today", f"In {_LATER_HOURS} hours"),
+    Until.TOMORROW: ("Tomorrow", f"At {_START}"),
+    Until.NEXT_WEEK: ("Next week", f"On Monday at {_START}"),
+    Until.DAY: ("Pick a day…", f"At {_START} on that day"),
+}
+
+
+class TooLate(Exception):
+    """Why what you picked can't be anymore."""
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def end_of(until: Until, day: str) -> datetime | None:
+    """When a snooze that starts now ends at the latest, by this Mac's clock that day; None for no time. `day` is the one
+    picked, for Until.DAY. Raises ValueError when it isn't one, and TooLate."""
+    now = _now().astimezone().replace(second=0, microsecond=0)
+    today = now.date()
+    match until:
+        case Until.SOMETHING_NEW:
+            return None
+        case Until.LATER_TODAY:
+            if now.time() > LAST_LATER_TODAY:
+                raise TooLate("It’s too late for later today: pick another time.")
+            return now.astimezone(UTC) + timedelta(hours=_LATER_HOURS)
+        case Until.TOMORROW:
+            return _start_of(today + timedelta(days=1))
+        case Until.NEXT_WEEK:
+            return _start_of(today + timedelta(days=7 - today.weekday()))
+        case Until.DAY:
+            picked = date.fromisoformat(day)
+            if picked < today or picked == today and now.time() >= WORKDAY_START:
+                raise TooLate(f"{_START} on that day is past: pick a later one.")
+            return _start_of(picked)
+        case _:
+            assert_never(until)
+
+
+def _start_of(day: date) -> datetime:
+    """When the workday starts then, also on a day whose clocks change."""
+    return datetime.combine(day, WORKDAY_START).astimezone()
 
 
 @dataclass(frozen=True)
@@ -141,6 +212,12 @@ class _Kind(Enum):
 _Entry = TypeVar("_Entry", bound=Snoozed | SnoozedIssue)
 
 
+@dataclass(frozen=True)
+class _Snooze(Generic[_Entry]):
+    shown: _Entry
+    until: datetime | None  # When it ends at the latest, if at a time.
+
+
 class _Rows(Generic[_Entry]):
     """The snoozes of one kind in the database, by GitHub's id. Hold `lock` from reading them to changing them."""
 
@@ -151,26 +228,31 @@ class _Rows(Generic[_Entry]):
         self._load = load
         self.lock = threading.Lock()
 
-    def read(self) -> tuple[dict[str, _Entry], list[Unreadable]]:
-        """And those that can't be read."""
+    def read(self) -> tuple[dict[str, _Snooze[_Entry]], list[Unreadable]]:
+        """And those that can't be read. One whose time came is neither: it is over, and only SnoozeTimes still has it."""
         with self._database.transaction() as db:
-            rows = db.execute("SELECT id, repo, number, content FROM snoozes WHERE kind = ? ORDER BY repo, number", (self._kind.value,)).fetchall()
-        entries: dict[str, _Entry] = {}
+            rows = db.execute(
+                "SELECT id, repo, number, content, until FROM snoozes WHERE kind = ? AND (until IS NULL OR until > ?) ORDER BY repo, number", (self._kind.value, _now().timestamp())
+            ).fetchall()
+        snoozes: dict[str, _Snooze[_Entry]] = {}
         problems: list[Unreadable] = []
-        for id, repo, number, content in rows:
+        for id, repo, number, content, until in rows:
             try:
-                entries[id] = self._load(json.loads(content))
+                snoozes[id] = _Snooze(self._load(json.loads(content)), None if until is None else datetime.fromtimestamp(until, UTC))
             except (ValueError, RecursionError) as error:
                 problems.append(Unreadable(f"Your snooze of {repo}#{number}, in {self._database.path},", reason_of(error)))
-        return entries, problems
+        return snoozes, problems
 
-    def add(self, id: str, repo: str, number: int, entry: _Entry) -> None:
+    def add(self, id: str, repo: str, number: int, entry: _Entry, until: datetime | None) -> None:
         """In the place of the one that is there, if any."""
         with self._database.transaction() as db:
-            db.execute("REPLACE INTO snoozes (id, kind, repo, number, content) VALUES (?, ?, ?, ?, ?)", (id, self._kind.value, repo, number, json.dumps(entry.saved())))
+            db.execute(
+                "REPLACE INTO snoozes (id, kind, repo, number, content, until) VALUES (?, ?, ?, ?, ?, ?)",
+                (id, self._kind.value, repo, number, json.dumps(entry.saved()), until.timestamp() if until else None),
+            )
 
     def change(self, id: str, entry: _Entry | None) -> None:
-        """One that is there. None deletes it."""
+        """One that is there, whose time stays. None deletes it."""
         with self._database.transaction() as db:
             if entry:
                 db.execute("UPDATE snoozes SET content = ? WHERE id = ?", (json.dumps(entry.saved()), id))
@@ -183,6 +265,31 @@ class _Rows(Generic[_Entry]):
             db.executemany("DELETE FROM snoozes WHERE id = ?", [(id,) for id in ids])
 
 
+class SnoozeTimes:
+    """When the snoozes of both kinds end at the latest. One whose time came stays here until Watch has told that it did: a
+    server that stops before that tells it once it runs again."""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+        self._asked_at = _now()
+
+    def came(self) -> bool:
+        """Whether the time of one came since this was last asked: the list then shows something else."""
+        with self._database.transaction() as db:
+            since, self._asked_at = self._asked_at, _now()
+            return db.execute("SELECT 1 FROM snoozes WHERE until > ? AND until <= ?", (since.timestamp(), self._asked_at.timestamp())).fetchone() is not None
+
+    def over(self) -> frozenset[str]:
+        """GitHub's ids of those whose time came, and that weren't forgotten yet."""
+        with self._database.transaction() as db:
+            return frozenset(id for (id,) in db.execute("SELECT id FROM snoozes WHERE until <= ?", (_now().timestamp(),)))
+
+    def forget(self, ids: Set[str]) -> None:
+        """Those of `over`, but for one that you snoozed again since."""
+        with self._database.transaction() as db:
+            db.executemany("DELETE FROM snoozes WHERE id = ? AND until <= ?", [(id, _now().timestamp()) for id in ids])
+
+
 class Snoozes:
     """Kept in the database, by GitHub's id of each pull request."""
 
@@ -192,13 +299,13 @@ class Snoozes:
     def unreadable(self) -> list[Unreadable]:
         return self._rows.read()[1]
 
-    def snooze(self, item: TriagedPR, shown: Snoozed, open_ones: Collection[TriagedPR] | None) -> None:
-        """`shown` is what you saw: what came since is new. Snoozes of others than the `open_ones` are forgotten, unless it
-        isn't known which those are."""
+    def snooze(self, item: TriagedPR, shown: Snoozed, until: datetime | None, open_ones: Collection[TriagedPR] | None) -> None:
+        """`shown` is what you saw: what came since is new. `until` is when it ends at the latest, if at a time. Snoozes of
+        others than the `open_ones` are forgotten, unless it isn't known which those are."""
         with self._rows.lock:
             if open_ones is not None:
                 self._rows.forget_others({one.pr.id for one in open_ones})
-            self._rows.add(item.pr.id, item.pr.repo, item.pr.number, shown)
+            self._rows.add(item.pr.id, item.pr.repo, item.pr.number, shown, until)
 
     def wake(self, item: TriagedPR) -> None:
         with self._rows.lock:
@@ -209,16 +316,17 @@ class Snoozes:
         over. It reads meanwhile, so that none is taken for over by what was there before you snoozed."""
         with self._rows.lock:
             snapshot, (snoozes, _) = read(), self._rows.read()
-            kept: set[str] = set()
+            kept: dict[str, datetime | None] = {}  # Until when.
             for item in snapshot.items:
-                if snoozed := snoozes.get(item.pr.id):
-                    still = snoozed.still(item)
+                if snooze := snoozes.get(item.pr.id):
+                    still = snooze.shown.still(item)
                     if still:
-                        kept.add(item.pr.id)
-                    if still != snoozed:
+                        kept[item.pr.id] = snooze.until
+                    if still != snooze.shown:
                         self._rows.change(item.pr.id, still)
         return replace(snapshot, items=tuple(
-            replace(item, lane=Lane.SNOOZED if item.lane.view is View.MY_PRS else Lane.REVIEW_SNOOZED, wait=None) if item.lane.needs_you and item.pr.id in kept else item
+            replace(item, lane=Lane.SNOOZED if item.lane.view is View.MY_PRS else Lane.REVIEW_SNOOZED, wait=None, snoozed_until=kept[item.pr.id])
+            if item.lane.needs_you and item.pr.id in kept else item
             for item in snapshot.items
         ))
 
@@ -233,12 +341,12 @@ class IssueSnoozes:
     def unreadable(self) -> list[Unreadable]:
         return self._rows.read()[1]
 
-    def snooze(self, item: TriagedIssue, shown: SnoozedIssue, open_ones: Collection[TriagedIssue] | None) -> None:
+    def snooze(self, item: TriagedIssue, shown: SnoozedIssue, until: datetime | None, open_ones: Collection[TriagedIssue] | None) -> None:
         """As Snoozes.snooze."""
         with self._rows.lock:
             if open_ones is not None:
                 self._rows.forget_others({one.issue.id for one in open_ones})
-            self._rows.add(item.issue.id, item.issue.repo, item.issue.number, shown)
+            self._rows.add(item.issue.id, item.issue.repo, item.issue.number, shown, until)
 
     def wake(self, item: TriagedIssue) -> None:
         with self._rows.lock:
@@ -258,8 +366,8 @@ class IssueSnoozes:
         with self._rows.lock:
             snoozes = self._rows.read()[0]
             for id in ids:
-                if (snoozed := snoozes.get(id)) and id in before:
-                    self._rows.change(id, snoozed.still(before[id]))
+                if (snooze := snoozes.get(id)) and id in before:
+                    self._rows.change(id, snooze.shown.still(before[id]))
             self._changing.update(ids)  # Until it is accepted, what you do must not look like something new.
         try:
             yield
@@ -267,8 +375,8 @@ class IssueSnoozes:
             with self._rows.lock:
                 snoozes = self._rows.read()[0]
                 for id in ids:
-                    if (snoozed := snoozes.get(id)) and id in before and id in after:
-                        self._rows.change(id, snoozed.accepting(before[id], after[id]))
+                    if (snooze := snoozes.get(id)) and id in before and id in after:
+                        self._rows.change(id, snooze.shown.accepting(before[id], after[id]))
         finally:
             with self._rows.lock:
                 self._changing.subtract(ids)
@@ -280,14 +388,14 @@ class IssueSnoozes:
             fetched, (snoozes, _) = read(), self._rows.read()
             kept = set(snoozes)
             for item in fetched.issues:
-                if not self._changing[item.issue.id] and (snoozed := snoozes.get(item.issue.id)):
-                    still = snoozed.still(item)
+                if not self._changing[item.issue.id] and (snooze := snoozes.get(item.issue.id)):
+                    still = snooze.shown.still(item)
                     if not still:
                         kept.remove(item.issue.id)
-                    if still != snoozed:
+                    if still != snooze.shown:
                         self._rows.change(item.issue.id, still)
         return replace(fetched, issues=tuple(in_page_order(
-            replace(item, section=IssueSection.SNOOZED) if item.section.needs_you and item.issue.id in kept else item
+            replace(item, section=IssueSection.SNOOZED, snoozed_until=snoozes[item.issue.id].until) if item.section.needs_you and item.issue.id in kept else item
             for item in fetched.issues
         )))
 

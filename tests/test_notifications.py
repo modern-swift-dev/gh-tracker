@@ -860,7 +860,7 @@ class SnoozedTests(NotificationCase):
         def pushed_and_snoozed() -> None:
             self.fetched(headRefOid="c9")
             shown = json.dumps(Snoozed.of(self.store.snapshot().items[0]).saved())
-            self.post("/snooze", {"url": "https://github.com/acme/app/pull/1", "shown": shown})
+            self.post("/snooze", {"url": "https://github.com/acme/app/pull/1", "shown": shown, "until": "something-new"})
 
         def slow() -> Snapshot:
             read = snapshot()
@@ -946,7 +946,7 @@ class SnoozedTests(NotificationCase):
         changes: tuple[dict[str, Any], ...] = ({"sections": ["none"]}, {"names": 1}, {"last": {"conversation": "soon"}}, {"last": []}, {"last": {"conversation": "2026-12-20"}}, {"unsure": None})
         for wrong in (None, "", "[]", "{}", "[" * 200_000, *(json.dumps(shown | change) for change in changes)):
             with self.subTest(wrong):
-                self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/1", "shown": wrong}), (400, {"error": "Stale page: reload it and try again."}))
+                self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/1", "shown": wrong, "until": "something-new"}), (400, {"error": "Stale page: reload it and try again."}))
         self.assertFalse(self.is_snoozed())
 
 
@@ -1261,10 +1261,10 @@ class IssueNotificationTests(IssueNotificationCase):
 
 
 class IssueSnoozeNotificationTests(IssueNotificationCase):
-    def press_on_issue(self, name: str, number: int = 1) -> None:
+    def press_on_issue(self, name: str, number: int = 1, **more: str) -> None:
         url = f"https://github.com/acme/app/issues/{number}"
         shown = shown_by(name, url, self.get("/?view=issues")[1]) if name == "snooze" else None
-        self.assertEqual(self.post(f"/{name}", {"url": url} | ({"shown": shown} if shown else {})), (200, {}))
+        self.assertEqual(self.post(f"/{name}", {"url": url} | ({"shown": shown, "until": "something-new"} | more if shown else {})), (200, {}))
 
     def is_snoozed(self) -> bool:
         return 'id="lane-issue-snoozed"' in self.get("/?view=issues")[1]
