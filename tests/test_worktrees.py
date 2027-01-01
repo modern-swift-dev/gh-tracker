@@ -6,7 +6,6 @@ import os
 import shutil
 import subprocess
 import tempfile
-import threading
 import unittest
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -18,6 +17,7 @@ from ghtracker.config import ROOT, Agent
 from ghtracker.git.clones import resolve_workdir
 
 from .review_case import Files, ReviewCase, git, lfs_pointer, lfs_store
+from .test_server import run
 
 OPENED = subprocess.CompletedProcess([], 0, "", "")
 
@@ -606,7 +606,7 @@ class LfsFileTests(WorktreeCase):
                 self.send_error(404)
 
         server = HTTPServer(("127.0.0.1", 0), Elsewhere)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        run(server)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         lfs_store(self.origin.path / ".git", self.IMAGE)

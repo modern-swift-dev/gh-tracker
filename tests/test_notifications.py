@@ -27,6 +27,7 @@ from ghtracker.snooze import Snoozed
 from ghtracker.watch import Notification
 
 from .review_case import ME, SAML, ReviewCase, shown_by, user
+from .test_server import run
 from .test_triage import TODAY, actions_check, asking, assigned, blocked_by, comment, comments, commit, linked, part_of, requested, review, rollup, split_into, thread
 
 READY: dict[str, Any] = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
@@ -937,7 +938,7 @@ class ProblemTests(ReviewCase):
         self.app = replace(self.app, notifier=None)
         self.stop()
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        run(self.server)
         self.store.refresh()
         self.assertEqual(self.problem(), "")
 

@@ -16,8 +16,9 @@ from unittest import mock
 
 from ghtracker.github.command import FetchError
 
-from .review_case import SAML, wait_for
+from .review_case import SAML
 from .test_issues import IssueCase
+from .test_server import wait_for
 from .test_triage import blocked_by, linked, part_of, split_into
 
 _MINUTE = 60

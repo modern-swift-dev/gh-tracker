@@ -744,7 +744,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 
 | | |
 | --- | --- |
-| `make test` | Unit tests (`unittest`) |
+| `make test` | Unit tests, written with `unittest` and run by pytest, several at once, through `uvx` |
 | `make test-ui` | Tests of how the pages talk to gh-tracker, in a real browser (`tests/ui.py`), run through `uvx`. The first run downloads [Playwright](https://playwright.dev/python/) and its headless Chromium, about 210 MB, into `~/Library/Caches/ms-playwright`; `make clean` leaves it there |
 | `make check` | `mypy --strict`, run through `uvx`, which also downloads Playwright for its types, without the browser |
 | `make clean` | Delete `build/`: gh-tracker's own clones, past runs and the app that shows notifications. Not `data/`, where [everything else is saved](#where-things-are-saved). Stops if agents have [folders](#repositories-you-havent-cloned) there |
@@ -821,6 +821,6 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
 - `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `pickers.js` is the picker of labels and of people, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, and `new-issue.js` is that form's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
-- `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs only Python and Git
+- `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs no browser
 - `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands
 - `tests/recorded/`: GitHub's real answers about public PRs, with people's names replaced. `python3 -m tests.record <name> <PR URL> <login>` adds one, as GitHub answers the person with that login; record them again when `queries/pulls.graphql` reads more fields

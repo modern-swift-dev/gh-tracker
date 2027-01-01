@@ -17,7 +17,8 @@ from typing import Any
 from unittest import mock
 from urllib.parse import quote, unquote
 
-from .review_case import ME, Files, ReviewCase, file_part, git, lfs_pointer, lfs_store, repository, shown_query, wait_for
+from .review_case import ME, Files, ReviewCase, file_part, git, lfs_pointer, lfs_store, repository, shown_query
+from .test_server import wait_for
 from .test_triage import commit, review, user
 
 

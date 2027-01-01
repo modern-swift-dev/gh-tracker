@@ -8,6 +8,7 @@ import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -34,10 +35,11 @@ from ghtracker.notifier import Notifier, NotifierError
 from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
 
-from .test_server import _answer, _free_port, _pr_node, _search_data, shown_by
+from .test_server import _answer, _free_port, _pr_node, _search_data, run, shown_by, wait_for
 from .test_triage import ME, STATUSES, asking, commit, hold_today, issue_node, issue_page_node, linked, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
+_MADE = tempfile.TemporaryDirectory()  # The repositories that every test starts with, once one made them.
 SAML = "Resource protected by organization SAML enforcement."
 
 
@@ -82,9 +84,11 @@ class Repo:
     """A repository on the pretend github.com. Pull requests are its refs/pull/<number>/head."""
 
     def __init__(self, path: Path) -> None:
+        """Made when it isn't there."""
         self.path = path
-        path.mkdir(parents=True)
-        self.git("init", "-q")
+        if not path.exists():
+            path.mkdir(parents=True)
+            self.git("init", "-q")
 
     def git(self, *arguments: str, stdin: bytes | None = None) -> str:
         return _run("git", "-C", str(self.path), *arguments, stdin=stdin)
@@ -1227,10 +1231,18 @@ class RepositoryCase(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
-        self.origin = self.github_repo("acme/app")
-        self.origin.commit({"README.md": "Hello\n"}, "Start")
+        origin = self.tmp / "github" / "acme" / "app.git"
         self.clone = self.tmp / "work" / "acme" / "app"
-        _run("git", "clone", "-q", "https://github.com/acme/app.git", str(self.clone))
+        made = Path(_MADE.name)
+        if not any(made.iterdir()):  # Copying them takes a tenth of the time.
+            self.github_repo("acme/app").commit({"README.md": "Hello\n"}, "Start")
+            _run("git", "clone", "-q", "https://github.com/acme/app.git", str(self.clone))
+            shutil.copytree(self.clone, made / "clone")
+            shutil.copytree(origin, made / "origin")
+        else:
+            shutil.copytree(made / "origin", origin)
+            shutil.copytree(made / "clone", self.clone)
+        self.origin = Repo(origin)
 
         self.workdir_template = f"{self.tmp}/work/{{owner}}/{{name}}"
         self.build = self.tmp / "build"
@@ -1281,6 +1293,7 @@ class ReviewCase(RepositoryCase):
         self.database = Database(database)
         self.addCleanup(self.database.close)
         self.addCleanup(wait_for, "prefetch")
+        self.addCleanup(wait_for, "fetch")
         self.store = Store(self.github, self.database, self.config.cache_ttl_seconds, self.config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
         self.serve()
 
@@ -1289,7 +1302,7 @@ class ReviewCase(RepositoryCase):
         self.stop()
         self.app: App = make_app(self.config, self.store, self.database, self.build, self.tmp / "prompts", token=self.token, notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
         self.server = server = self.listen()
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        run(server)
 
     def listen(self) -> LocalServer:
         """A command that starts in the background has the port of the last one too, for a moment."""
@@ -1342,9 +1355,11 @@ class ReviewCase(RepositoryCase):
 
     def change_queries(self) -> None:
         """As an update of gh-tracker that reads more: what was fetched before isn't used until it is fetched again."""
+        wait_for("prefetch")  # No update happens while it reads, here or at the end.
         changed = mock.patch.object(self.github, "digest", lambda *queries: "another")
         changed.start()
         self.addCleanup(changed.stop)
+        self.addCleanup(wait_for, "prefetch")
 
     def rewrite(self, table: str, change: Callable[[str], str], number: int | None = None) -> list[str]:
         """Changes what you wrote, or snoozed, behind the server's back, on all pull requests and issues or on that one.
@@ -1404,13 +1419,6 @@ class ReviewCase(RepositoryCase):
         status, body = self.get(f"/review/acme/app/{number}/file?{shown_query(diff)}&path={quote(path, safe='')}")
         self.assertEqual(status, 200, body)
         return body
-
-
-def wait_for(name: str) -> None:
-    """What the threads of that name do in the background."""
-    for thread in threading.enumerate():
-        if thread.name == name:
-            thread.join(30)
 
 
 def git(path: Path, *arguments: str) -> str:

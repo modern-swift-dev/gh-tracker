@@ -15,6 +15,7 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from http.client import HTTPConnection
 from pathlib import Path
+from socketserver import BaseServer
 from datetime import UTC, datetime, timedelta
 from html import unescape
 from typing import Any
@@ -173,6 +174,19 @@ def shown_by(button: str, url: str, page: str) -> str:
     return unescape(shown[1])
 
 
+def run(server: BaseServer) -> None:
+    """In the background. It looks often whether it has to stop: each test waits for that, and every half a second is what
+    most of the time went into."""
+    threading.Thread(target=server.serve_forever, args=(0.005,), daemon=True).start()
+
+
+def wait_for(name: str) -> None:
+    """What the threads of that name do in the background."""
+    for thread in threading.enumerate():
+        if thread.name == name:
+            thread.join(30)
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -217,12 +231,14 @@ class ServerTests(unittest.TestCase):
             self.server.server_close()
         self.app = make_app(config, store, self.database, self.folder, self.folder / "prompts", token="secret", notifier=None)
         self.server = LocalServer(("127.0.0.1", self.port), _handler(self.app))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        run(self.server)
 
     def tearDown(self) -> None:
         assert self.server is not None
         self.server.shutdown()
         self.server.server_close()
+        wait_for("fetch")
+        wait_for("prefetch")  # It reads the database and writes in the folder.
         self.database.close()
         self.tmp.cleanup()
 
