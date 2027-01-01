@@ -147,6 +147,20 @@ class Actor:
 TRIAGE_OR_MORE = frozenset({"ADMIN", "MAINTAIN", "WRITE", "TRIAGE"})  # Your permission on a repository.
 
 
+class Permission(Enum):
+    """Yours on a repository, as GitHub names it."""
+
+    ADMIN = "ADMIN"
+    MAINTAIN = "MAINTAIN"
+    WRITE = "WRITE"
+    TRIAGE = "TRIAGE"
+    READ = "READ"
+
+    @property
+    def can_triage(self) -> bool:
+        return self.value in TRIAGE_OR_MORE
+
+
 @dataclass(frozen=True)
 class Person:
     login: str

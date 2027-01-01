@@ -1055,7 +1055,8 @@ class RenderTests(unittest.TestCase):
 def issue_node(number: int = 1, *labels: str, repo: str = "acme/app", updated: str = "2026-12-02T10:00:00Z", **more: Any) -> dict[str, Any]:
     """An open issue, by bob, as queries/issues.graphql reads it."""
     return {
-        "id": f"I_{repo}_{number}", "number": number, "title": f"Issue {number}", "url": f"https://github.com/{repo}/issues/{number}", "repository": {"nameWithOwner": repo},
+        "id": f"I_{repo}_{number}", "number": number, "title": f"Issue {number}", "url": f"https://github.com/{repo}/issues/{number}",
+        "repository": {"id": f"R_{repo}", "nameWithOwner": repo, "viewerPermission": "ADMIN"},
         "createdAt": "2026-12-01T10:00:00Z", "updatedAt": updated, "author": user("bob"), "labels": {"nodes": [{"name": name, "color": "0e8a16"} for name in labels]},
         "assignees": {"nodes": []}, "parent": None, "subIssuesSummary": {"total": 0, "completed": 0}, "blockedBy": {"nodes": []},
         "issueDependenciesSummary": {"blockedBy": 0}, "closedByPullRequestsReferences": {"nodes": []}, "comments": {"nodes": []}, "bodyText": "",
@@ -1244,7 +1245,7 @@ class IssueTests(unittest.TestCase):
         return found.section
 
     def waiting(self, is_yours: bool = True, **more: Any) -> list[str]:
-        """What the comments that wait for you say, on an issue bob opened in a repository of yours or not."""
+        """What the comments that wait for you say, on an issue bob opened in a repository you follow and administer, or not."""
         node = issue_node(1, "needs-info", **more)
         (found,) = self.sorted_issues(node) if is_yours else self.sorted_issues(elsewhere=[node])
         self.assertIs(found.section, IssueSection.AWAITING_REPLY if found.pending_comments else IssueSection.WAITING)
@@ -1309,7 +1310,7 @@ class IssueTests(unittest.TestCase):
 
     def test_an_issue_that_both_bring_is_one_of_your_repositories(self) -> None:
         found = self.sorted_issues(issue_node(1), elsewhere=[issue_node(1), issue_node(2, repo="acme/lib")])
-        self.assertEqual([(item.issue.number, item.section, item.in_your_repository) for item in found], [(1, IssueSection.TO_TRIAGE, True), (2, IssueSection.WAITING, False)])
+        self.assertEqual([(item.issue.number, item.section, item.is_followed) for item in found], [(1, IssueSection.TO_TRIAGE, True), (2, IssueSection.WAITING, False)])
 
     def numbers(self, *nodes: dict[str, Any]) -> list[tuple[int, IssueSection]]:
         """The rows of the page that shows those, all of your repositories."""

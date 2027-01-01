@@ -41,7 +41,7 @@ class _Known:
             blocked=item.is_blocked,
             seen=Seen.of(events),
             waited=frozenset(event.name for event in events if event.is_for_you),
-            download=(YOUR_ISSUES if item.in_your_repository else ISSUES_ELSEWHERE).name,
+            download=(YOUR_ISSUES if item.is_followed else ISSUES_ELSEWHERE).name,
         )
 
     def after(self, before: _Known) -> _Known:
@@ -78,8 +78,8 @@ class IssueMemory:
 
 
 class IssueWatch:
-    """Compares what each issue asks of you with the last time. A download's issues are first seen in silence. Not
-    thread-safe."""
+    """Compares what each issue asks of you with the last time. A download's issues are first seen in silence, and so are
+    those of a repository that you just started or stopped following. Not thread-safe."""
 
     def __init__(self, store: Store, snoozes: IssueSnoozes, memory: IssueMemory) -> None:
         self._store = store
@@ -134,6 +134,11 @@ class IssueWatch:
         answered = {download.name: coverage(saved) for download in (YOUR_ISSUES, ISSUES_ELSEWHERE) if (saved := self._store.saved(download))}
         # One that is gone was closed or left you alone, unless its download has no data.
         known = {id: one for id, one in self._known.items() if id in left_out or one.download not in answered}
+        # What you say of following a repository shows at once, but only a fetch brings what comes of it. Until the last
+        # two of them and what you say now agree, what shows up or changes there may have been so all along.
+        last_fetch, this_fetch = self._covered.get(YOUR_ISSUES.name), answered.get(YOUR_ISSUES.name)
+        said_before, said_now = last_fetch.said if last_fetch else {}, this_fetch.said if this_fetch else {}
+        chosen = self._store.followed.choices().said()
         news: list[News] = []
         for item, is_shown in self._read(viewer):
             id, before = item.issue.id, self._known.get(item.issue.id)
@@ -150,6 +155,8 @@ class IssueWatch:
             known[id] = now.after(before) if before else now
             last = self._covered.get(now.download)
             if last is None or before is None and last.hid(item.issue.repo, answered[now.download]):
+                continue
+            if not said_before.get(item.issue.repo_id) == said_now.get(item.issue.repo_id) == chosen.get(item.issue.repo_id):
                 continue
             if reason := _reason(item, before or now.unseen(), now):
                 issue = item.issue

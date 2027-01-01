@@ -43,6 +43,7 @@ from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, IssueRead, fetched_iss
 from .github.markdown import render_markdown
 from .github.merging import Merging
 from .github.posting import PeopleList
+from .github.repositories import named, offered
 from .github.saved_issues import SavedCopy, SavedIssues
 from .github.saved_labels import Labels
 from .github.store import Snapshot, Store
@@ -53,7 +54,7 @@ from .git.command import GitError, shown_path
 from .git.lfs import LfsDownloads
 from .git.worktrees import Worktrees
 from .issue_app import Issues, NotClosed, NotReplaced
-from .issues import FetchedIssues, IssueKey, TriagedIssue, TriageLabel, parse_issue, triage_issues, within_period, without_headers
+from .issues import FetchedIssues, IssueKey, TriagedIssue, TriageLabel, parse_issue, triage_issues, typed_repository, within_period, without_headers
 from .launch import LaunchError, Subject, launch, open_in_editor
 from .merge import Merges
 from .model import MergeMethod, Person, Side, Span, Verdict
@@ -63,6 +64,7 @@ from .render_conversation import github_html
 from .render_issue import AgentControls, render_issue_page, render_issue_problem, render_new_issue_page
 from .render_issues import render_issues_page
 from .render_list import ASSETS, Controls
+from .render_settings import render_settings_page
 from .review import Arrangement, Shown, image_type
 from .review_app import PullKey, Reviews
 from .runs import recent_runs
@@ -96,7 +98,7 @@ _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "writing.js": "text/javascript", "completing.js": "text/javascript", "attaching.js": "text/javascript", "pickers.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "settings.js": "text/javascript", "writing.js": "text/javascript", "completing.js": "text/javascript", "attaching.js": "text/javascript", "pickers.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -138,7 +140,7 @@ def make_app(config: Config, store: Store, database: Database, build_dir: Path, 
     merging = Merging(store.gh, config.long_lived_branches)
     writes = Writes(store.gh, store, details, checks, merging, watch.acting_on)
     reviews = Reviews(store, details, writes, checks, clones, worktrees, lfs, drafts, build_dir / "runs")
-    saved_issues = SavedIssues(store.gh, store, database)
+    saved_issues = SavedIssues(store.gh, store, database, partial(_needing_you, store, issue_snoozes))
 
     def fetched() -> None:
         watch.fetched()
@@ -400,7 +402,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         default_agent=app.config.default_agent,
         error=app.store.last_error,
         is_unreached=app.store.unreached is not None,
-        unreadable=(*unreadable_prompts, *damaged_drafts, *app.snoozes.unreadable(), *app.issue_snoozes.unreadable()),
+        unreadable=(*unreadable_prompts, *damaged_drafts, *app.snoozes.unreadable(), *app.issue_snoozes.unreadable(), *app.store.followed.choices().unreadable),
         notifications_problem=_notifications_problem(app),
         refreshing=refreshing,
         cache_ttl_seconds=app.config.cache_ttl_seconds,
@@ -501,13 +503,24 @@ def _saved_completions(app: App, asked: _Asked) -> Completions[Person] | Complet
     return found if found.found else None
 
 
+def _settings_page(store: Store, token: str) -> str:
+    """Asks GitHub which repositories there are."""
+    choices = store.followed.choices()
+    try:
+        found, problem = offered(store.gh, [id for id, choice in choices.by_id.items() if choice.is_followed]), ""
+    except FetchError as error:
+        found, problem = None, f"GitHub can’t be reached: {error}" if error.is_unreached else str(error)
+    return render_settings_page(token, choices, found, problem)
+
+
 def _offered_repositories(store: Store, viewer: str, kept: str) -> list[str]:
-    """Those a new issue is offered for: yours, also without an open issue, any other with an issue on the page, and the
-    one `kept` with an issue you started, if any, as it was saved."""
+    """Those a new issue is offered for: those you follow, also without an open issue, any other with an issue on the
+    page, and the one `kept` with an issue you started, if any, as it was saved."""
     saved = store.saved(YOUR_ISSUES)
-    yours = parse_repositories(saved.content) if saved else ()
+    unfollowed = {choice.repo for choice in store.followed.choices().by_id.values() if not choice.is_followed}
+    followed = [name for name in (parse_repositories(saved.content) if saved else ()) if name not in unfollowed]
     listed = (item.issue.repo for item in fetched_issues(store, viewer).issues)
-    return sorted({name.lower(): name for name in (*listed, *yours, *([kept] if kept else []))}.values(), key=str.lower)
+    return sorted({name.lower(): name for name in (*listed, *followed, *([kept] if kept else []))}.values(), key=str.lower)
 
 
 def _new_issue(value: str) -> NewIssue | None:
@@ -570,6 +583,14 @@ def _is_on_a_list(app: App, repo: str) -> bool:
     return repo.lower() in map(str.lower, listed)
 
 
+def _needing_you(store: Store, snoozes: IssueSnoozes) -> set[str]:
+    """The ids of the issues that need you."""
+    if not store.has_cache():  # It isn't known who you are yet.
+        return set()
+    fetched = snoozes.apply(partial(fetched_issues, store, store.snapshot().viewer))
+    return {item.issue.id for item in fetched.issues if item.section.needs_you}
+
+
 def _keeping_snoozed(store: Store, snoozes: IssueSnoozes, issue_id: str, read: Callable[[], IssueRead]) -> AbstractContextManager[None]:
     """Around what you do to an issue, as IssueSnoozes.keeping. Without the list, nothing can be told of it."""
     return snoozes.keeping(issue_id, lambda: _triaged_now(store, read())) if store.has_cache() else nullcontext()
@@ -581,7 +602,8 @@ def _triaged_now(store: Store, read: IssueRead) -> TriagedIssue:
     if listed := next((item for item in fetched_issues(store, viewer).issues if item.issue.id == read.id), None):
         return listed
     issue = parse_issue(read.node)
-    return triage_issues((issue,) if read.is_yours else (), viewer, () if read.is_yours else (issue,))[0]
+    is_followed = read.is_followed(store.followed.choices())
+    return triage_issues((issue,) if is_followed else (), viewer, () if is_followed else (issue,))[0]
 
 
 def _notifications_problem(app: App) -> str:
@@ -647,6 +669,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._redirect(_pull_address(app, PullKey(match["repo"], int(match["number"]))))
             elif url.path == "/new-issue":
                 self._new_issue_page(parse_qs(url.query).get("repo", [""])[0])
+            elif url.path == "/settings":
+                self._settings()
             else:
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"Not found")
 
@@ -755,6 +779,55 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
             except Unreadable as error:
                 drafts, drafts_problem = ItemDrafts(found.repo, found.number), str(error)
             self._page_of_github(HTTPStatus.OK, render_issue_page(found, is_listed, controls, drafts, drafts_problem, copy))
+
+        def _settings(self) -> None:
+            # Each time asks GitHub: another site may link here, but not make this server ask by embedding it.
+            if self._from_another_site() and self.headers.get("Sec-Fetch-Dest", "document") != "document":
+                self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
+                return
+            self._page_of_github(HTTPStatus.OK, _settings_page(app.store, app.token))
+
+        def _follow(self) -> None:
+            """Saves what you say of following a repository that the settings page lists."""
+            try:
+                request = self._request()
+                repo_id, repo, is_followed = str(request["id"]), str(request["name"]), request["followed"]
+                if not re.fullmatch(r"\S{1,200}", repo_id) or not _REPOSITORY.fullmatch(repo) or not isinstance(is_followed, bool):
+                    raise ValueError(request)
+            except (ValueError, KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            self._choose(repo_id, repo, is_followed)
+
+        def _add_repository(self) -> None:
+            """Follows the repository you name, once GitHub says that it can be."""
+            try:
+                typed = str(self._request()["repository"])
+            except (ValueError, KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+                return
+            repo = typed_repository(typed)
+            if repo is None:
+                self._json(HTTPStatus.CONFLICT, {"error": f"“{typed.strip()}” isn’t a repository: write owner/name, or its address on GitHub."})
+                return
+            try:
+                found = named(app.store.gh, repo)
+            except FetchError as error:
+                why = f"GitHub can’t be reached: {error}" if error.is_unreached else f"{repo} can’t be read: {error}"
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": why})
+                return
+            if found.is_archived:
+                self._json(HTTPStatus.CONFLICT, {"error": f"{found.name} is archived, so it can’t be followed."})
+            elif not found.has_issues:
+                self._json(HTTPStatus.CONFLICT, {"error": f"{found.name} has its issues turned off, so it can’t be followed."})
+            else:
+                self._choose(found.id, found.name, True)
+
+        def _choose(self, repo_id: str, repo: str, is_followed: bool) -> None:
+            app.store.followed.choose(repo_id, repo, is_followed)
+            app.store.mark_changed()  # Those of one you stop following leave the list at once.
+            app.store.fetch_again()
+            self._json(HTTPStatus.OK, {})
 
         def _new_issue_page(self, picked: str) -> None:
             """`picked` is the repository the address names, which doesn't replace the one of an issue you started."""
@@ -875,6 +948,12 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/preview":
                 self._preview()
+                return
+            if self.path == "/settings/follow":
+                self._follow()
+                return
+            if self.path == "/settings/add":
+                self._add_repository()
                 return
             if address.path == "/upload":
                 self._upload(parse_qs(address.query))

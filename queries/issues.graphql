@@ -64,8 +64,7 @@ query Commented($q: String!, $endCursor: String) {
 # One issue, open or closed, to read it again before and after something is done to it here. It costs 1 point.
 query One($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    # Your permission isn't saved: it says where an issue that wasn't on the list goes.
-    issue(number: $number) { state stateReason repository { viewerPermission } ...issue }
+    issue(number: $number) { state stateReason ...issue }
   }
 }
 
@@ -75,7 +74,8 @@ fragment issue on Issue {
   title
   url
   bodyText
-  repository { nameWithOwner }
+  # Your permission there says what waits for you, and which section it belongs to.
+  repository { id nameWithOwner viewerPermission }
   createdAt
   updatedAt
   author { __typename login }

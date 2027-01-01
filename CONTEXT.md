@@ -20,9 +20,9 @@ _Avoid_: Chain, train
 A **stack** that GitHub itself knows as one, and merges in one operation. gh-tracker works out the others from the branches, and registers one when you merge it.
 _Avoid_: GitHub stack, native stack
 
-**Your repository**:
-One you administer on GitHub. Every open issue there is on the page. Elsewhere, only the issues that involve you are.
-_Avoid_: Owned repository, watched repository
+**Followed repository**:
+One whose every open issue is on the page. You choose them. Until you say otherwise of one, you follow it when you administer it. Elsewhere, only the issues that involve you are.
+_Avoid_: Your repository, watched repository
 
 **Triage label**:
 The label that says who an issue waits for: `needs-triage`, `needs-info`, `ready-for-human`, `ready-for-agent`, `wontfix` or `delayed`. An issue without one hasn't been triaged.
@@ -45,7 +45,7 @@ Reading from GitHub what changed in what the page shows. What it can't read stay
 _Avoid_: Sync, refresh, download
 
 **Full read**:
-A **fetch** that reads every open issue of **your repositories** again, changed or not, as GitHub doesn't say of everything that it changed. The **Refresh** button asks for one.
+A **fetch** that reads every open issue of **followed repositories** again, changed or not, as GitHub doesn't say of everything that it changed. The **Refresh** button asks for one.
 _Avoid_: Full sync, resync
 
 **Saved copy**:

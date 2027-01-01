@@ -18,6 +18,7 @@ from typing import Any
 from uuid import uuid4
 
 from ..database import Database
+from ..followed import Followed
 from ..model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, may_be_left_behind, parse_history, parse_pull_request, parse_search, parse_teams, repo_of
 from ..stats import goal_weeks
 from ..triage import FollowWindow, Role, TriagedPR, triage_all
@@ -116,7 +117,7 @@ class Download:
     name: str  # In the database.
     label: str  # The name errors give it: "Could not fetch <label>".
     queries: tuple[str, ...]  # Of queries/, those it is fetched with: once they change, what it brought isn't used until fetched again.
-    fetch: Callable[[Gh, Saved | None, bool], Fetched]  # Given what it last brought, if anything, and whether to read everything again. Raises FetchError.
+    fetch: Callable[[Gh, Followed, Saved | None, bool], Fetched]  # Given what you follow, what it last brought, if anything, and whether to read everything again. Raises FetchError.
     parse: Callable[[Fetched], object]  # How what it brings is read later: an answer it can't read isn't saved.
     shown: Callable[[bytes], object] = lambda content: content  # Of its content, what can change what a page shows.
 
@@ -215,6 +216,7 @@ class Store:
     def __init__(self, gh: Gh, database: Database, ttl_seconds: int, long_lived_branches: frozenset[str] = frozenset(), others: tuple[Download, ...] = ()) -> None:
         self.gh = gh
         self._database = database
+        self.followed = Followed(database)
         self._others = {other.name: other for other in others}
         self._downloads = _OWN | {other.name: _About(other.label, other.queries) for other in others}
         self._ttl = ttl_seconds
@@ -269,8 +271,17 @@ class Store:
             elif self._running.is_full:
                 fetch = self._running
             else:
-                fetch = self._next = self._next or _Fetch(is_full=True)
+                fetch = self._next = self._next if self._next and self._next.is_full else _Fetch(is_full=True)
         fetch.done.wait()
+
+    def fetch_again(self) -> None:
+        """Starts a fetch in the background, or has one follow the one that runs, which may have started before what you
+        just chose."""
+        with self._state_lock:
+            if self._running is None:
+                self._start_locked(_Fetch(is_full=False))
+            else:
+                self._next = self._next or _Fetch(is_full=False)
 
     def refresh_page_first(self) -> None:
         """Fetches now, or waits for the fetch that runs, but returns once the page's searches are saved; the statistics'
@@ -435,7 +446,7 @@ class Store:
             _Task(_TEAMS, self._teams, lambda fetched: parse_teams(fetched.content)),
         ]
         full = set(self._others) if fetch.is_full else self._left
-        others = [_Task(name, partial(other.fetch, self.gh, self._last(name), name in full), other.parse) for name, other in self._others.items()]
+        others = [_Task(name, partial(other.fetch, self.gh, self.followed, self._last(name), name in full), other.parse) for name, other in self._others.items()]
         page = len(_SEARCHES)
         with ThreadPoolExecutor(max_workers=len(downloads) + len(others)) as pool:
             futures = [pool.submit(d.run) for d in downloads]

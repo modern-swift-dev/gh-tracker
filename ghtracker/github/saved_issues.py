@@ -1,5 +1,6 @@
 """The saved copies of issues' pages: what GitHub said of each last, saved in the database. Those of the issues on your
-lists are read in the background after a fetch, and one is shown when GitHub can't be asked."""
+lists are read in the background after a fetch, and one is shown when GitHub can't be asked. In a repository with very
+many open issues, only those of the issues that need you are."""
 
 from __future__ import annotations
 
@@ -7,7 +8,8 @@ import hashlib
 import json
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -26,6 +28,7 @@ _BATCH = 50  # As queries/issue.graphql reads them by id.
 _SMALLER_BATCH = 10  # Of one that fails: GitHub gives up after about 10 seconds, which long issues can take together.
 _KEPT_SECONDS = timedelta(weeks=2).total_seconds()
 _ANSWER_WAIT_SECONDS = 5.0  # Before the saved copy is shown.
+_LARGE = 1000  # Open issues of one repository: beyond that, only those that need you are read in the background.
 
 type _Key = tuple[str, int]  # A repository, in lower case, and a number.
 
@@ -40,7 +43,9 @@ class SavedCopy:
 
 
 class SavedIssues:
-    def __init__(self, gh: Gh, store: Store, database: Database) -> None:
+    def __init__(self, gh: Gh, store: Store, database: Database, needing_you: Callable[[], Collection[str]]) -> None:
+        """`needing_you` gives the ids of the issues that need you."""
+        self._needing_you = needing_you
         self._gh = gh
         self._store = store
         self._database = database
@@ -88,7 +93,8 @@ class SavedIssues:
         return [SavedItem(ReferenceKind.ISSUE, node["number"], node) for node in (*listed, *copies)]
 
     def read_in_background(self) -> None:
-        """Saves the copies of the issues on the lists that have none, or changed there since, and deletes the old ones."""
+        """Saves the copies of the issues on the lists that have none, or changed there since, and deletes the old ones. Of a
+        large repository, only of those that need you."""
         threading.Thread(target=self._read_listed, name="saved-issues", daemon=True).start()
 
     def _read_listed(self) -> None:
@@ -98,10 +104,19 @@ class SavedIssues:
             with self._database.transaction() as db:
                 rows = db.execute("SELECT repo, number, listed FROM issue_pages WHERE digest = ?", (self._digest(),)).fetchall()
             read_for = {(repo.lower(), number): digest for repo, number, digest in rows}
-            changed = [node for key, node in listed.items() if read_for.get(key) != _digest_of(node)]
+            changed = [node for key, node in self._kept_copies(listed).items() if read_for.get(key) != _digest_of(node)]
             for batch in batched(changed, _BATCH):
                 if not self._read_batch(batch):
                     return  # The next fetch asks again.
+
+    def _kept_copies(self, listed: Mapping[_Key, dict[str, Any]]) -> Mapping[_Key, dict[str, Any]]:
+        """Those of the listed issues whose copies are read in the background."""
+        open_issues = Counter(repo for repo, _ in listed)
+        large = {repo for repo, count in open_issues.items() if count > _LARGE}
+        if not large:
+            return listed
+        needing_you = set(self._needing_you())
+        return {key: node for key, node in listed.items() if key[0] not in large or node["id"] in needing_you}
 
     def _read_batch(self, batch: Sequence[dict[str, Any]]) -> bool:
         """Reads the pages of these issues, as the lists have them, and saves them as they arrive; in smaller batches those

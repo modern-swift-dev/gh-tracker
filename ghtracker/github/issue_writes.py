@@ -379,7 +379,8 @@ class IssueWrites:
         asked = self._store.ask()
         issue = read_one(self._gh, repo, number)
         if issue.is_whole:
-            self._store.put_in_saved(issue.id, putting(issue, is_commented=issue.id in self._commented, is_added=issue.id in self._acted), asked)
+            choices = self._store.followed.choices()
+            self._store.put_in_saved(issue.id, putting(issue, choices, is_commented=issue.id in self._commented, is_added=issue.id in self._acted), asked)
         self._last_read[issue.id] = issue
         return issue
 

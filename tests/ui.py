@@ -40,7 +40,7 @@ from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
-from .test_triage import STATUSES, TODAY, actions_check, asking, check_run, comments, connection, linked, part_of, repository, review, rollup
+from .test_triage import STATUSES, TODAY, actions_check, asking, check_run, comments, connection, issue_node, linked, part_of, repository, review, rollup
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -2376,6 +2376,81 @@ class NewIssueTests(UiCase):
         self.button(other, "Create issue").click()
         expect(other.locator("#new-issue .refusal")).to_have_text(OTHER_TAB)
         self.assertEqual(self.github.sent, [])
+
+
+class SettingsTests(UiCase):
+    """Choosing the repositories you follow, with the keyboard."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(1, title="Mine")
+        self.github.repositories["acme/lib"] = "WRITE"
+        self.github.public["pub/tool"] = "READ"
+        self.github.issues["pub/tool"] = [issue_node(2, repo="pub/tool", title="Theirs")]
+        self.refresh()
+
+    def followed(self) -> dict[str, bool]:
+        return {choice.repo: choice.is_followed for choice in self.app.store.followed.choices().by_id.values()}
+
+    def test_from_the_list_and_back(self) -> None:
+        page = self.open("/?view=issues")
+        page.get_by_role("link", name="Settings").click()
+        expect(page.locator("#header h1")).to_have_text("Settings")
+        page.get_by_role("link", name="← List").click()
+        expect(page.locator(".issue .title")).to_have_text(["Mine"])
+        self.assertTrue(page.url.endswith("/?view=issues"))
+
+    def test_ticking_and_filtering_with_the_keyboard(self) -> None:
+        page = self.open("/settings")
+        rows = page.locator(".repositories li:visible")
+        expect(rows).to_have_count(2)
+        page.get_by_role("searchbox", name="Filter repositories by name").press_sequentially("LIB")
+        expect(rows).to_have_count(1)
+        box = page.get_by_role("checkbox", name="acme/lib")
+        page.keyboard.press("Tab")
+        expect(box).to_be_focused()
+        with page.expect_response("**/settings/follow"):
+            page.keyboard.press("Space")
+        expect(box).to_be_checked()
+        self.assertEqual(self.followed(), {"acme/lib": True})
+        with page.expect_response("**/settings/follow"):
+            page.keyboard.press("Space")
+        expect(box).not_to_be_checked()
+        self.assertEqual(self.followed(), {"acme/lib": False})
+        page.get_by_role("searchbox").fill("nothing like it")
+        expect(page.get_by_text("No repository matches this filter.")).to_be_visible()
+
+    def test_a_tick_that_could_not_be_saved_is_taken_back(self) -> None:
+        page = self.open("/settings")
+        page.route("**/settings/follow", lambda route: route.abort())
+        box = page.get_by_role("checkbox", name="acme/lib")
+        box.click()
+        expect(page.get_by_role("alert")).to_have_text(SILENT)
+        expect(box).not_to_be_checked()
+
+    def test_following_another_after_a_restart(self) -> None:
+        page = self.open("/settings")
+        self.restart()
+        field = page.get_by_role("textbox", name="Follow another")
+        field.fill("pub/nowhere")
+        field.press("Enter")
+        expect(page.get_by_role("alert")).to_contain_text("pub/nowhere can’t be read")
+        field.fill("https://github.com/pub/tool")
+        field.press("Enter")
+        expect(page.get_by_role("checkbox", name="pub/tool")).to_be_checked()
+        expect(field).to_have_value("")
+        page.get_by_role("link", name="← List").click()
+        page.goto("/?view=issues")
+        expect(page.locator(".issue .title")).to_contain_text(["Mine", "Theirs"])
+
+    def test_it_says_when_github_cannot_be_reached(self) -> None:
+        self.github.down = NO_CONNECTION
+        page = self.open("/settings")
+        expect(page.get_by_role("alert")).to_contain_text("GitHub can’t be reached")
+        field = page.get_by_role("textbox", name="Follow another")
+        field.fill("pub/tool")
+        field.press("Enter")
+        expect(page.locator(".refusal")).to_contain_text("GitHub can’t be reached")
 
 
 class FilterTests(UiCase, MergeCase):
@@ -5080,6 +5155,12 @@ class ContrastTests(ReviewUiCase):
         self.refresh()
         for address in ("/", "/?view=reviews", "/?view=issues"):
             self.assert_readable(self.open(address))
+
+    def test_the_settings(self) -> None:
+        self.add_issue(11)
+        self.github.repositories["acme/lib"] = "WRITE"
+        self.refresh()
+        self.assert_readable(self.open("/settings"))
 
     def test_an_issue_and_a_new_one(self) -> None:
         self.add_issue(11, "ready-for-human", title="Fix it")

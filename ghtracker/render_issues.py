@@ -60,7 +60,7 @@ def render_issues_page(issues: list[TriagedIssue] | None, viewer: str, fetched_a
     elif any(count for _, count in controls.repositories):  # Some repository has one.
         note = "No issues match this filter."
     else:
-        note = f"You have no open issues in the repositories you administer. Elsewhere, none that involves you was updated in the last {controls.follow_window.value} days."
+        note = f"You have no open issues in the repositories you follow. Elsewhere, none that involves you was updated in the last {controls.follow_window.value} days."
     listing = Listing(
         title="Issues",
         noun="issue",

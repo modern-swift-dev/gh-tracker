@@ -7,6 +7,7 @@ import threading
 from datetime import UTC, datetime
 from unittest import mock
 
+from ghtracker.followed import Followed
 from ghtracker.github.command import FetchError, Gh
 from ghtracker.github.store import Download, Fetched, Saved, Store
 
@@ -25,7 +26,7 @@ class DownloadTests(ReviewCase):
         self.store = Store(self.github, self.database, self.config.cache_ttl_seconds, others=(self.numbers,))
         self.serve()
 
-    def fetch_numbers(self, gh: Gh, before: Saved | None, is_full: bool) -> Fetched:
+    def fetch_numbers(self, gh: Gh, followed: Followed, before: Saved | None, is_full: bool) -> Fetched:
         self.before.append(before.content if before else None)
         self.assertTrue(self.may_answer.wait(30))
         answer = self.answers.pop(0)

@@ -327,7 +327,7 @@ class IssuePageTests(IssueCase):
     def test_without_any_issue_it_says_so(self) -> None:
         self.refresh()
         page = self.page()
-        self.assertIn("You have no open issues in the repositories you administer. Elsewhere, none that involves you was updated in the last 30 days.", page)
+        self.assertIn("You have no open issues in the repositories you follow. Elsewhere, none that involves you was updated in the last 30 days.", page)
         self.assertEqual(self.switch(page)[2], "Issues")
 
     def test_a_repository_without_issues_picked(self) -> None:

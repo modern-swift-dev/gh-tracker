@@ -1,20 +1,47 @@
-# The repositories you may administer that can have issues, with how many are open, when one last changed, open or closed,
-# and when a pull request did. Yours are those where viewerPermission is ADMIN. Both affiliations: the second alone
-# decides whose repositories are listed. A page costs 2 points.
-query($endCursor: String) {
+# Repositories, with your permission, how many issues are open, when one last changed, open or closed, and when a pull
+# request did. Four operations, picked with operationName.
+
+# A page of those you may access through your account that can have issues. Both affiliations: the second alone decides
+# whose repositories are listed. A page costs 2 points.
+query Accessible($endCursor: String) {
   viewer {
     repositories(
       first: 100, after: $endCursor, isArchived: false, hasIssuesEnabled: true,
       affiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR], ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]
     ) {
       pageInfo { hasNextPage endCursor }
-      nodes {
-        nameWithOwner
-        viewerPermission
-        issues(states: OPEN) { totalCount }
-        latest: issues(first: 1, states: [OPEN, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { updatedAt } }
-        latestPull: pullRequests(first: 1, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { updatedAt } }
-      }
+      nodes { ...repository }
     }
   }
+}
+
+# A page of those you contributed to lately, whatever became of them, for the settings page.
+query Contributed($endCursor: String) {
+  viewer {
+    repositoriesContributedTo(first: 100, after: $endCursor, contributionTypes: [COMMIT, ISSUE, PULL_REQUEST, PULL_REQUEST_REVIEW]) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ...repository }
+    }
+  }
+}
+
+# Up to 100 of any, by id: those you follow that the list above doesn't have.
+query ById($ids: [ID!]!) {
+  nodes(ids: $ids) { ...repository }
+}
+
+# The one you name to follow it.
+query Named($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { ...repository }
+}
+
+fragment repository on Repository {
+  id
+  nameWithOwner
+  viewerPermission
+  isArchived
+  hasIssuesEnabled
+  issues(states: OPEN) { totalCount }
+  latest: issues(first: 1, states: [OPEN, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { updatedAt } }
+  latestPull: pullRequests(first: 1, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { updatedAt } }
 }

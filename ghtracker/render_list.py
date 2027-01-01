@@ -123,6 +123,7 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
       <span>Refresh</span>
     </button>
+    <a class="button" href="/settings" title="Choose the repositories you follow">Settings</a>
     <label class="search">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
       <input id="q" type="search" placeholder="{escape(listing.filter_hint)}" autocomplete="off" aria-label="Filter {escape(listing.noun)}s">
@@ -213,7 +214,7 @@ def _window_picker(selected: FollowWindow, view: View) -> str:
         f'<option value="{w.value}"{" selected" if w is selected else ""}>last {w.value} days</option>' for w in FollowWindow
     )
     title = (
-        "How far back the issues outside your repositories are listed, by their last update"
+        "How far back the issues outside the repositories you follow are listed, by their last update"
         if view is View.ISSUES
         else "Period of the review statistics, and how far back My Reviews lists pull requests you only commented on or were mentioned in"
     )

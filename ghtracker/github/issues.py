@@ -1,8 +1,8 @@
-"""The open issues of the repositories you administer, and those elsewhere that involve you, which a fetch brings, and
+"""The open issues of the repositories you follow, and those elsewhere that involve you, which a fetch brings, and
 Store saves. Of the first, it only reads those that changed and what is related to them, but for a full read. One that
 something is done to here is read again by itself, and put there.
 
-GitHub's search stops at 1,000 results, so those of your repositories are read repository by repository."""
+GitHub's search stops at 1,000 results, so those of the repositories you follow are read repository by repository."""
 
 from __future__ import annotations
 
@@ -10,24 +10,26 @@ import json
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from functools import partial
 from itertools import batched
 from typing import Any
 
-from ..issues import FetchedIssues, parse_issue, triage_issues
+from ..followed import Choices, Followed
+from ..issues import FetchedIssues, Issue, involves, parse_issue, triage_issues
 from ..triage import FollowWindow
 from .command import UNREADABLE, FetchError, Gh, Problem, incomplete, joined, unreadable
+from .repositories import Repository, accessible, by_id
 from .store import Amendment, Download, Fetched, Saved, Store
 
 _PAGE = 100  # As queries/issues.graphql reads them.
 _AT_ONCE = 4  # Repositories read at the same time.
 _SEARCH = "is:open is:issue archived:false"
+_SEARCHED_AT_ONCE = 50  # Repositories named in one search.
 _EVERYTHING_AFTER = timedelta(days=1).total_seconds()  # How old the last full read may be.
 _OVERLAP = timedelta(minutes=5)  # GitHub can be late to show what changed: it is asked again about that long before.
-_BEFORE_ALL = datetime(2000, 1, 1, tzinfo=UTC)  # Any issue.
 
 
 class _Operation(Enum):
@@ -47,15 +49,6 @@ class _Direction(Enum):
 
     OLDEST_FIRST = "ASC"
     NEWEST_FIRST = "DESC"
-
-
-@dataclass(frozen=True)
-class _Repository:
-    name: str  # `owner/name`.
-    is_yours: bool  # You administer it.
-    open_issues: int
-    changed_at: datetime  # When one of its issues last did, open or closed.
-    pull_changed_at: datetime  # When one of its pull requests did.
 
 
 @dataclass(frozen=True)
@@ -83,15 +76,15 @@ class _Mark:
 
 @dataclass(frozen=True)
 class _Reading:
-    """What was read of one of your repositories."""
+    """What was read of a repository you follow."""
 
     issues: _Mark
     pulls: _Mark  # Those that changed can close issues of any repository.
     whole_at: float | None  # When the last full read of it started, in seconds since 1970. None when it has to be read whole.
 
     @classmethod
-    def first(cls, repository: _Repository) -> _Reading:
-        """Taken as settled: looking twice at each of your repositories would cost much more than it finds."""
+    def first(cls, repository: Repository) -> _Reading:
+        """Taken as settled: looking twice at each repository you follow would cost much more than it finds."""
         return cls(_Mark(repository.changed_at, True), _Mark(repository.pull_changed_at, True), None)
 
     @classmethod
@@ -106,12 +99,14 @@ class _Reading:
 class Coverage:
     """What a download says of what GitHub refused it: what shows up once it doesn't may not be new."""
 
-    read: frozenset[str] = frozenset()  # The repositories it has ever read issues of; yours without an open one too.
-    unread: frozenset[str] = frozenset()  # Those of yours it refused, and that were never read.
+    read: frozenset[str] = frozenset()  # The repositories it has ever read issues of; followed ones without an open one too.
+    unread: frozenset[str] = frozenset()  # Those you follow that it refused, and that were never read.
     unnamed: int = 0  # How much more it refused without saying of which repository.
+    # What you had said of following each repository when it was fetched, by id; of one you follow, once it was read.
+    said: Mapping[str, bool] = field(default_factory=dict)
 
     def content(self) -> dict[str, Any]:
-        return {"read": sorted(self.read), "unread": sorted(self.unread), "unnamed": self.unnamed}
+        return {"read": sorted(self.read), "unread": sorted(self.unread), "unnamed": self.unnamed, "said": dict(self.said)}
 
     def hid(self, repo: str, now: Coverage) -> bool:
         """Whether an issue of that repository that is there `now`, and wasn't, may have been all along."""
@@ -120,7 +115,7 @@ class Coverage:
 
 def coverage(saved: Saved) -> Coverage:
     content = json.loads(saved.content)
-    return Coverage(frozenset(content["read"]), frozenset(content["unread"]), content["unnamed"])
+    return Coverage(frozenset(content["read"]), frozenset(content["unread"]), content["unnamed"], content["said"])
 
 
 @dataclass(frozen=True)
@@ -130,9 +125,13 @@ class IssueRead:
     id: str
     is_open: bool
     state_reason: str | None  # Why it is in that state, as GitHub's REST API names it.
-    is_yours: bool  # Its repository is one you administer.
     node: dict[str, Any]  # As a fetch saves it.
     is_whole: bool  # GitHub left nothing of it out, as it does of what an organization wants single sign-on for.
+
+    def is_followed(self, choices: Choices) -> bool:
+        """Whether its repository is one you follow."""
+        issue = parse_issue(self.node)
+        return choices.follows(issue.repo_id, issue.permission)
 
 
 def read_one(gh: Gh, repo: str, number: int) -> IssueRead:
@@ -144,18 +143,18 @@ def read_one(gh: Gh, repo: str, number: int) -> IssueRead:
         node = data["repository"]["issue"]
         if node is None:
             raise FetchError(joined([problem.message for problem in problems]) or "GitHub did not say anything about it")
-        permission = node["repository"].pop("viewerPermission")
         state, reason = node.pop("state"), node.pop("stateReason")
         parse_issue(node)
     except UNREADABLE as error:
         why = joined([problem.message for problem in problems])  # What GitHub left out is why, if it says.
         raise (FetchError(why) if why else unreadable(error)) from error
-    return IssueRead(node["id"], state == "OPEN", reason.lower() if reason else None, permission == "ADMIN", node, not problems)
+    return IssueRead(node["id"], state == "OPEN", reason.lower() if reason else None, node, not problems)
 
 
-def putting(issue: IssueRead, *, is_commented: bool, is_added: bool) -> Amendment:
+def putting(issue: IssueRead, choices: Choices, *, is_commented: bool, is_added: bool) -> Amendment:
     """Puts it in place of the saved copies of it, or takes them out once it is closed. When `is_added`, an open one that
-    wasn't saved goes with your issues, or else with those elsewhere. `is_commented` when you commented on it here."""
+    wasn't saved goes with those of the repositories you follow, or else with those elsewhere. `is_commented` when you
+    commented on it here."""
 
     def put(saved: Mapping[Download, dict[str, Any] | None]) -> Mapping[Download, dict[str, Any] | None]:
         def now(before: dict[str, Any]) -> dict[str, Any]:
@@ -164,7 +163,7 @@ def putting(issue: IssueRead, *, is_commented: bool, is_added: bool) -> Amendmen
 
         if not issue.is_open:
             return dict.fromkeys(saved)
-        where = YOUR_ISSUES if issue.is_yours else ISSUES_ELSEWHERE
+        where = YOUR_ISSUES if issue.is_followed(choices) else ISSUES_ELSEWHERE
         adds = is_added and not any(saved.values())
         return {download: now(before or {}) if before or adds and download == where else None for download, before in saved.items()}
 
@@ -177,48 +176,72 @@ def _parse(fetched: Fetched) -> None:
 
 
 def fetched_issues(store: Store, viewer: str) -> FetchedIssues:
-    """Both downloads' issues as last saved, sorted for `viewer`."""
+    """Both downloads' issues as last saved, sorted for `viewer`. Of a repository you stopped following since they were
+    fetched, only those that involve you are left."""
     yours, elsewhere = store.saved(YOUR_ISSUES), store.saved(ISSUES_ELSEWHERE)
-    issues = triage_issues(map(parse_issue, yours.nodes() if yours else ()), viewer, map(parse_issue, elsewhere.nodes() if elsewhere else ()))
+    choices = store.followed.choices()
+    followed: list[Issue] = []
+    others: dict[str, Issue] = {}
+    for issue in map(parse_issue, yours.nodes() if yours else ()):
+        if choices.follows(issue.repo_id, issue.permission):
+            followed.append(issue)
+        elif involves(issue, viewer):
+            others[issue.id] = issue
+    others |= {issue.id: issue for issue in map(parse_issue, elsewhere.nodes() if elsewhere else ())}
+    issues = triage_issues(followed, viewer, others.values())
     fetched_at = min((saved.fetched_at for saved in (yours, elsewhere) if saved), default=None)
     return FetchedIssues(tuple(issues), fetched_at, bool(yours and elsewhere))
 
 
 def parse_repositories(content: bytes) -> tuple[str, ...]:
-    """The repositories you administer, as the fetch of your issues saves them."""
+    """The repositories you follow, as the fetch of their issues saves them."""
     return tuple(json.loads(content)["repositories"])
 
 
-def _fetch(gh: Gh, before: Saved | None, is_full: bool) -> Fetched:
-    """The open issues of your repositories, and which those are: only the issues that changed, unless it `is_full`. What
-    GitHub refuses, of one or of the list of them, is kept as last fetched.
-    Raises FetchError when the list can't be read at all, or none of your repositories."""
+def _fetch(gh: Gh, followed: Followed, before: Saved | None, is_full: bool) -> Fetched:
+    """The open issues of the repositories you follow, and which those are: only the issues that changed, unless it
+    `is_full`. What GitHub refuses, of one or of the list of yours, is kept as last fetched.
+    Raises FetchError when the list can't be read at all, or none of the repositories."""
     started_at = time.time()
     saved = before.nodes() if before else []
-    repositories, list_problems = _repositories(gh)
-    yours = [repository for repository in repositories if repository.is_yours]
-    administered = [repository.name for repository in yours]
+    before_names = parse_repositories(before.content) if before else ()
+    choices = followed.choices()
+    listed, list_problems = accessible(gh)
+    listed_ids = {repository.id for repository in listed}
+    asked = by_id(gh, [id for id, choice in choices.by_id.items() if choice.is_followed and id not in listed_ids])
+    seen = (*listed, *asked.found)
+    name_of = {repository.id: repository.name for repository in seen}
+    followed.rename(name_of)
+    chosen = {id: name_of.get(id, choice.repo) for id, choice in choices.by_id.items()}  # The names of those you said something of.
+    unfollowed = {chosen[id] for id, is_followed in choices.said().items() if not is_followed}
+    repositories = [repository for repository in seen if repository.can_be_followed and choices.follows(repository.id, repository.permission)]
+    refused = {chosen[id]: reasons for id, reasons in asked.refused.items()}  # Of those asked for by id.
+    names = [repository.name for repository in repositories] + [name for name in refused if name in before_names]
     if list_problems and before:  # GitHub doesn't say which repositories it left out.
-        listed = {repository.name for repository in repositories}
-        administered += [name for name in dict.fromkeys((*parse_repositories(before.content), *map(_repo, saved))) if name not in listed]
+        known = {*name_of.values(), *unfollowed, *names}
+        names += [name for name in dict.fromkeys((*before_names, *map(_repo, saved))) if name not in known]
     readings = _readings(before.content) if before else {}
-    whole = [repository for repository in yours if is_full or _is_due(readings.get(repository.name), started_at)]
-    changed = [repository for repository in yours if repository not in whole and readings[repository.name].issues.is_behind(repository.changed_at)]
-    is_everything = len(whole) == len(administered)  # Whatever a pull request closes is read again too.
+    # Each issue says your permission on its repository: when that changes, which GitHub doesn't date, all are read again.
+    permissions = {repository.name: repository.permission.value for repository in repositories}
+    permitted = {_repo(node) for node in saved if node["repository"]["viewerPermission"] != permissions.get(_repo(node))}
+    whole = [repository for repository in repositories if is_full or repository.name in permitted or _is_due(readings.get(repository.name), started_at)]
+    changed = [repository for repository in repositories if repository not in whole and readings[repository.name].issues.is_behind(repository.changed_at)]
+    is_everything = len(whole) == len(names)  # Whatever a pull request closes is read again too.
     with_pulls = [] if is_everything else [
-        repository for repository in yours if (reading := readings.get(repository.name)) and reading.pulls.is_behind(repository.pull_changed_at)
+        repository for repository in repositories if (reading := readings.get(repository.name)) and reading.pulls.is_behind(repository.pull_changed_at)
     ]
     with ThreadPoolExecutor(_AT_ONCE) as pool:
-        issues = _YourIssues(gh, pool, saved, administered)
+        issues = _FollowedIssues(gh, pool, saved, names)
         # Before any issue, so that one that is read says what they do to it.
         issues.read_pulls([(repository, readings[repository.name].pulls) for repository in with_pulls])
         issues.read_whole(whole)
         issues.read_changed([(repository, readings[repository.name].issues) for repository in changed])
-        miscounted = [repository for repository in yours if repository not in whole and issues.miscounts(repository)]
+        miscounted = [repository for repository in repositories if repository not in whole and issues.miscounts(repository)]
         issues.read_whole(miscounted)
         issues.read_related()
-    now_read = {name: reading for name in administered if (reading := readings.get(name))}
-    for repository in yours:
+    issues.refused.update(refused)
+    now_read = {name: reading for name in names if (reading := readings.get(name))}
+    for repository in repositories:
         last = readings.get(repository.name) or _Reading.first(repository)
         whole_at = started_at if repository in whole else last.whole_at
         if repository.name in issues.refused and repository in (*whole, *miscounted):
@@ -229,14 +252,16 @@ def _fetch(gh: Gh, before: Saved | None, is_full: bool) -> Fetched:
             whole_at,
         )
     previous = coverage(before) if before else Coverage()
-    has_read = previous.read | {_repo(node) for node in saved} | {repository.name for repository in yours if not repository.open_issues} | issues.answered
-    messages = [f"{_named(names)}: {reason}" for reason, names in issues.reasons().items()] + list_problems
-    unread = (previous.unread | issues.refused.keys()) - has_read
-    with_issues = {repository.name for repository in yours if repository.open_issues}
+    has_read = previous.read | {_repo(node) for node in saved} | {repository.name for repository in repositories if not repository.open_issues} | issues.answered
+    has_read -= unfollowed  # Followed again, it is new to this download.
+    messages = [f"{_named(of)}: {reason}" for reason, of in issues.reasons().items()] + list_problems
+    unread = (previous.unread | issues.refused.keys()) - has_read - unfollowed
+    with_issues = {repository.name for repository in repositories if repository.open_issues}
     # With nothing read, it is saved again only to record one more unread repository.
     if with_issues and with_issues <= issues.failed and (before is None or unread <= previous.unread):
         raise FetchError(joined(messages) or "")
-    content = {"repositories": administered} | Coverage(has_read, unread, len(list_problems)).content()
+    said = {id: is_followed for id, is_followed in choices.said().items() if not is_followed or chosen[id] in has_read}
+    content = {"repositories": names} | Coverage(has_read, unread, len(list_problems), said).content()
     content["readings"] = {name: reading.content() for name, reading in now_read.items()}
     return Fetched(json.dumps(content).encode(), joined(messages), issues.read_now(), issues.gone())
 
@@ -273,15 +298,15 @@ class _IssueById:
     blocks: frozenset[str]  # The ids of the issues it blocks.
 
 
-class _YourIssues:
-    """The issues of your repositories while a fetch runs: as saved, until they are read again."""
+class _FollowedIssues:
+    """The issues of the repositories you follow while a fetch runs: as saved, until they are read again."""
 
-    def __init__(self, gh: Gh, pool: ThreadPoolExecutor, saved: Sequence[dict[str, Any]], administered: Collection[str]) -> None:
+    def __init__(self, gh: Gh, pool: ThreadPoolExecutor, saved: Sequence[dict[str, Any]], followed: Collection[str]) -> None:
         self._gh = gh
         self._pool = pool
-        self._administered = administered
+        self._followed = followed
         self._ids = [node["id"] for node in saved]
-        self._saved = {node["id"]: node for node in saved if _repo(node) in administered}
+        self._saved = {node["id"]: node for node in saved if _repo(node) in followed}
         self._now = dict(self._saved)  # The open ones, by id.
         self._read: set[str] = set()  # The ids of those GitHub answered about.
         self._found: dict[str, _IssueById] = {}  # Those read by their ids.
@@ -293,13 +318,13 @@ class _YourIssues:
         self.answered: set[str] = set()  # Those read whole, even if it left some issues out.
         self._is_refused = False  # Whether one of them is an issue that changed, or that is related to one.
 
-    def read_pulls(self, asked: Sequence[tuple[_Repository, _Mark]]) -> None:
+    def read_pulls(self, asked: Sequence[tuple[Repository, _Mark]]) -> None:
         """The pull requests of each of these repositories that changed since then."""
         since = {repository.name: last.until - _OVERLAP for repository, last in asked}
         for repository, (pulls, _) in self._ask(lambda gh, repository: _changed_pulls(gh, repository, since[repository.name]), [repository for repository, _ in asked], self._refused_pulls):
             self._pulls[repository.name] = pulls or []
 
-    def read_whole(self, repositories: Sequence[_Repository]) -> None:
+    def read_whole(self, repositories: Sequence[Repository]) -> None:
         """Every open issue of those."""
         for repository, (nodes, problems) in self._ask(_open_issues, repositories, self.refused):
             if nodes is None:
@@ -312,7 +337,7 @@ class _YourIssues:
             self._now |= found
             self._read |= found.keys()
 
-    def read_changed(self, asked: Sequence[tuple[_Repository, _Mark]]) -> None:
+    def read_changed(self, asked: Sequence[tuple[Repository, _Mark]]) -> None:
         """Those of each of these repositories that changed since then."""
         since = {repository.name: last.until - _OVERLAP for repository, last in asked}
         for repository, (changed, _) in self._ask(lambda gh, repository: _changed(gh, repository, since[repository.name]), [repository for repository, _ in asked], self.refused):
@@ -321,7 +346,7 @@ class _YourIssues:
             self._changed[repository.name] = changed or {}
         self._read_by_id({id for changed in self._changed.values() for id in changed})
 
-    def miscounts(self, repository: _Repository) -> bool:
+    def miscounts(self, repository: Repository) -> bool:
         """Whether GitHub counts another number of open issues there than are known. It counted before they were read, so as
         many more or less as have changed since can be right."""
         if repository.name in self.refused:
@@ -372,13 +397,13 @@ class _YourIssues:
     def _unread(self) -> Iterable[tuple[str, dict[str, Any]]]:
         return ((id, node) for id, node in self._now.items() if id not in self._read)
 
-    def read_until(self, repository: _Repository, last: _Mark, is_whole: bool) -> _Mark:
+    def read_until(self, repository: Repository, last: _Mark, is_whole: bool) -> _Mark:
         """How far its issues are read now. `is_whole` when they were all read."""
         if repository.name in self.refused or not is_whole and repository.name not in self._changed:
             return last
         return self._moved(last, [repository.changed_at] if is_whole else self._changed[repository.name].values())
 
-    def pulls_read_until(self, repository: _Repository, last: _Mark) -> _Mark:
+    def pulls_read_until(self, repository: Repository, last: _Mark) -> _Mark:
         if repository.name in self._refused_pulls or repository.name not in self._pulls:
             return last
         return self._moved(last, [pull.changed_at for pull in self._pulls[repository.name]])
@@ -391,7 +416,7 @@ class _YourIssues:
         return [node for id, node in self._now.items() if id in self._read]
 
     def gone(self) -> Collection[str]:
-        """The ids of those saved that were closed, deleted or aren't in a repository of yours anymore."""
+        """The ids of those saved that were closed, deleted or aren't in a repository you follow anymore."""
         return set(self._ids) - self._now.keys()
 
     def reasons(self) -> dict[str, list[str]]:
@@ -403,10 +428,10 @@ class _YourIssues:
                     names[reason].append(name)
         return names
 
-    def _ask[T](self, read: Callable[[Gh, _Repository], tuple[T, list[str]]], repositories: Sequence[_Repository], refused: dict[str, list[str]]) -> Iterable[tuple[_Repository, tuple[T | None, list[str]]]]:
+    def _ask[T](self, read: Callable[[Gh, Repository], tuple[T, list[str]]], repositories: Sequence[Repository], refused: dict[str, list[str]]) -> Iterable[tuple[Repository, tuple[T | None, list[str]]]]:
         """Each with what it read, if anything, once they all are. Notes in `refused` what GitHub did."""
 
-        def tried(repository: _Repository) -> tuple[T | None, list[str]]:
+        def tried(repository: Repository) -> tuple[T | None, list[str]]:
             try:
                 return read(self._gh, repository)
             except FetchError as error:
@@ -431,7 +456,7 @@ class _YourIssues:
             for id, issue in found.items():
                 self._read.add(id)
                 self._now.pop(id, None)
-                if issue.is_open and _repo(issue.node) in self._administered:
+                if issue.is_open and _repo(issue.node) in self._followed:
                     self._now[id] = issue.node
 
     def _repo_of(self, id: str) -> str:
@@ -439,14 +464,21 @@ class _YourIssues:
         return _repo(self._saved[id]) if id in self._saved else next(repo for repo, changed in self._changed.items() if id in changed)
 
 
-def _fetch_elsewhere(gh: Gh, before: Saved | None, is_full: bool) -> Fetched:
+def _fetch_elsewhere(gh: Gh, followed: Followed, before: Saved | None, is_full: bool) -> Fetched:
     """The open issues that involve you, updated within the widest period the page offers: it narrows them. Those of the
-    repositories you own are left to YOUR_ISSUES, as they would fill up the search's 1,000 results. What GitHub refuses
-    is kept as last fetched. It always reads everything again. Raises FetchError."""
+    repositories you own are left to YOUR_ISSUES, as they would fill up the search's 1,000 results, but for those you said
+    not to follow. What GitHub refuses is kept as last fetched. It always reads everything again. Raises FetchError."""
     previous = before.nodes() if before else []
     has_read = coverage(before).read if before else frozenset()
     since = (datetime.now(UTC) - timedelta(days=FollowWindow.widest())).date().isoformat()
+    involving = f"{_SEARCH} involves:@me updated:>={since}"
     nodes, problems = _search(gh, _Operation.INVOLVED, f"{_SEARCH} involves:@me -user:@me updated:>={since}")
+    unfollowed = sorted(choice.repo for choice in followed.choices().by_id.values() if not choice.is_followed)
+    for repos in batched(unfollowed, _SEARCHED_AT_ONCE):
+        found_there, more_problems = _search(gh, _Operation.INVOLVED, " ".join([involving, *(f"repo:{repo}" for repo in repos)]))
+        nodes += found_there
+        problems += more_problems
+    nodes = list({node["id"]: node for node in nodes}.values())
     if problems:  # GitHub doesn't say which issues it left out.
         found = {node["id"] for node in nodes}
         nodes += [node for node in previous if node["id"] not in found]
@@ -483,29 +515,7 @@ def _search(gh: Gh, operation: _Operation, search: str) -> tuple[list[dict[str, 
         cursor = ("-f", f"endCursor={page['pageInfo']['endCursor']}")
 
 
-def _repositories(gh: Gh) -> tuple[list[_Repository], list[str]]:
-    """Those you may administer that can have issues, and why some are left out."""
-    repositories: list[_Repository] = []
-    problems: list[str] = []
-    cursor: tuple[str, ...] = ()
-    while True:
-        data, page_problems = gh.graphql("repositories.graphql", *cursor)
-        page = data["viewer"]["repositories"]
-        lacking = incomplete(page_problems, "viewer", "repositories", "nodes")
-        repositories += [
-            _Repository(
-                node["nameWithOwner"], node["viewerPermission"] == "ADMIN", node["issues"]["totalCount"],
-                *(max((_changed_at(last) for last in node[latest]["nodes"]), default=_BEFORE_ALL) for latest in ("latest", "latestPull")),
-            )
-            for index, node in enumerate(page["nodes"]) if node and index not in lacking
-        ]
-        problems += [problem.message for problem in page_problems]
-        if not page["pageInfo"]["hasNextPage"]:
-            return repositories, problems
-        cursor = ("-f", f"endCursor={page['pageInfo']['endCursor']}")
-
-
-def _open_issues(gh: Gh, repository: _Repository) -> tuple[list[dict[str, Any]], list[str]]:
+def _open_issues(gh: Gh, repository: Repository) -> tuple[list[dict[str, Any]], list[str]]:
     """The repository's open issues, and why some are missing. More than a page of them is read from both ends at once,
     which takes about half the time, until the ends meet: an issue read by both then, whatever opened or closed meanwhile.
     Raises FetchError."""
@@ -533,7 +543,7 @@ def _open_issues(gh: Gh, repository: _Repository) -> tuple[list[dict[str, Any]],
                 return list(nodes.values()), problems
 
 
-def _changed(gh: Gh, repository: _Repository, since: datetime) -> tuple[dict[str, datetime], list[str]]:
+def _changed(gh: Gh, repository: Repository, since: datetime) -> tuple[dict[str, datetime], list[str]]:
     """When each issue there that changed since then did, by id, and why some are missing. One that changes meanwhile comes
     again on a later page. Raises FetchError."""
     changed: dict[str, datetime] = {}
@@ -548,7 +558,7 @@ def _changed(gh: Gh, repository: _Repository, since: datetime) -> tuple[dict[str
         cursor = ("-f", f"endCursor={page['pageInfo']['endCursor']}")
 
 
-def _changed_pulls(gh: Gh, repository: _Repository, since: datetime) -> tuple[list[_Pull], list[str]]:
+def _changed_pulls(gh: Gh, repository: Repository, since: datetime) -> tuple[list[_Pull], list[str]]:
     """Its pull requests that changed since then, and why some are missing. Raises FetchError."""
     changed: list[_Pull] = []
     problems: list[str] = []

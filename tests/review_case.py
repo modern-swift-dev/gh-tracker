@@ -130,6 +130,14 @@ def _cut(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [node | {"comments": {"nodes": node["comments"]["nodes"][-5:]}, "blockedBy": {"nodes": node["blockedBy"]["nodes"][:5]}} for node in deepcopy(nodes)]
 
 
+def _involves_you(node: dict[str, Any]) -> bool:
+    """What `involves:@me` finds, among those of one repository."""
+    comments = node["comments"]["nodes"]
+    texts = [node["bodyText"], *(comment["bodyText"] for comment in comments)]
+    writers = [node["author"], *(comment["author"] for comment in comments), *node["assignees"]["nodes"]]
+    return any(who and who["login"] == ME for who in writers) or any(f"@{ME}" in text for text in texts)
+
+
 def _commented_and_mentioned(node: dict[str, Any]) -> bool:
     """What `commenter:@me mentions:@me` finds."""
     comments = node["comments"]["nodes"]
@@ -201,6 +209,14 @@ class GitHub(Gh):
         self.repositories: dict[str, str] = {}  # What it lists, by name, with your permission there.
         self.issues: dict[str, list[dict[str, Any]]] = {}  # The open ones of each.
         self.issue_pages: dict[tuple[str, int], dict[str, Any]] = {}  # What queries/issue.graphql finds, by repository and number.
+        self.repository_ids: dict[str, str] = {}  # GitHub's id of those that were renamed: else it is made of the name.
+        self.contributed: list[str] = []  # Those you contributed to lately, by name.
+        self.public: dict[str, str] = {}  # Those it knows that you have nothing to do with, by name, with your permission there.
+        self.archived: set[str] = set()
+        self.without_issues: set[str] = set()  # Those that have them turned off.
+        self.refused_by_id: dict[str, str] = {}  # Why it refuses to say anything of one, by name, when asked by its id.
+        self.failing_contributed: str | None = None
+        self.repository_asks: list[tuple[str, list[str]]] = []  # Each operation of queries/repositories.graphql, with the ids or the name asked.
         self.unlisted_repositories: set[str] = set()  # Those the list leaves out: it says why, not which they are.
         self.refused_repositories: dict[str, str] = {}  # Why it refuses the issues of one.
         self.unread_issues: set[int] = set()  # Those it refuses to read.
@@ -293,7 +309,17 @@ class GitHub(Gh):
             assert variables["viewer"] == ME
             return self._opened(f"{variables['owner']}/{variables['name']}")
         if variables["query"].endswith("repositories.graphql"):
-            return self._repositories(int(variables.get("endCursor", "0")))
+            operation = variables["operationName"]
+            asked = [part.removeprefix("ids[]=") for part in command if part.startswith("ids[]=")]
+            self.repository_asks.append((operation, [f"{variables['owner']}/{variables['name']}"] if operation == "Named" else asked))
+            if operation == "ById":
+                return self._repositories_by_id(asked)
+            if operation == "Named":
+                return self._named_repository(f"{variables['owner']}/{variables['name']}")
+            if operation == "Contributed" and self.failing_contributed:
+                raise FetchError(self.failing_contributed)
+            names = self.repositories if operation == "Accessible" else self.contributed
+            return self._repositories(sorted(names), operation, int(variables.get("endCursor", "0")))
         if variables["query"].endswith("issues.graphql"):
             if variables["operationName"] == "One":
                 return self._one_issue(f"{variables['owner']}/{variables['name']}", int(variables["number"]))
@@ -519,8 +545,7 @@ class GitHub(Gh):
             raise _refused(f"Could not resolve to an issue or pull request with the number of {number}.")
         closed = self.closed.get(node["id"])
         state = {"state": "CLOSED", "stateReason": closed[2]} if closed else {"state": "OPEN", "stateReason": "REOPENED" if node["id"] in self.reopened else None}
-        permission = {"viewerPermission": self.repositories.get(repo, "READ")}
-        issue = _cut([node])[0] | state | {"repository": node["repository"] | permission}
+        issue = self._said_of([node])[0] | state
         if self.hidden_parents:
             error = {"message": self.hidden_parents, "path": ["repository", "issue", "parent"]}
             raise FetchError(f"gh: {self.hidden_parents}", json.dumps({"data": {"repository": {"issue": issue | {"parent": None}}}, "errors": [error]}).encode())
@@ -739,21 +764,60 @@ class GitHub(Gh):
             self._touch(repo, number)
         return json.dumps({"assignees": [{"login": login} for login in now]}).encode()
 
-    def _repositories(self, start: int) -> bytes:
-        names = sorted(self.repositories)
+    def repository_id(self, name: str) -> str:
+        return self.repository_ids.get(name, f"R_{name}")
+
+    def _permission(self, name: str) -> str:
+        return self.repositories.get(name) or self.public.get(name, "READ")
+
+    def _repository(self, name: str) -> dict[str, Any]:
+        """As queries/repositories.graphql reads one."""
+        return {
+            "id": self.repository_id(name), "nameWithOwner": name, "viewerPermission": self._permission(name),
+            "isArchived": name in self.archived, "hasIssuesEnabled": name not in self.without_issues,
+            "issues": {"totalCount": len(self.issues.get(name, []))},
+            "latest": {"nodes": [{"updatedAt": node["updatedAt"]} for node in self._by_change(name)[-1:]]},
+            "latestPull": {"nodes": [{"updatedAt": pull["updatedAt"]} for pull in self.pulls.get(name, [])[:1]]},
+        }
+
+    def _repositories(self, names: list[str], operation: str, start: int) -> bytes:
+        """A page of those you may access, or contributed to. The first leaves out what can't be followed, as asked."""
+        connection = "repositories" if operation == "Accessible" else "repositoriesContributedTo"
+        if operation == "Accessible":
+            names = [name for name in names if name not in self.archived | self.without_issues]
         shown = names[start : start + 100]
-        nodes = [
-            {
-                "nameWithOwner": name, "viewerPermission": self.repositories[name], "issues": {"totalCount": len(self.issues.get(name, []))},
-                "latest": {"nodes": [{"updatedAt": node["updatedAt"]} for node in self._by_change(name)[-1:]]},
-                "latestPull": {"nodes": [{"updatedAt": pull["updatedAt"]} for pull in self.pulls.get(name, [])[:1]]},
-            }
-            for name in shown
-        ]
         page = {"hasNextPage": start + 100 < len(names), "endCursor": str(start + 100)}
         refused = [() if name in self.unlisted_repositories else None for name in shown]
         self.on_list_read()
-        return _without({"viewer": {"repositories": {"pageInfo": page, "nodes": nodes}}}, ("viewer", "repositories", "nodes"), refused)
+        return _without({"viewer": {connection: {"pageInfo": page, "nodes": [self._repository(name) for name in shown]}}}, ("viewer", connection, "nodes"), refused)
+
+    def _repositories_by_id(self, ids: list[str]) -> bytes:
+        names = {self.repository_id(name): name for name in (*self.public, *self.repositories, *self.contributed)}
+        nodes: list[dict[str, Any] | None] = []
+        errors = []
+        for at, id in enumerate(ids):
+            name = names.get(id)
+            if name is None:
+                errors.append({"type": "NOT_FOUND", "path": ["nodes", at], "message": f"Could not resolve to a node with the global id of '{id}'"})
+            elif reason := self.refused_by_id.get(name):
+                errors.append({"type": "FORBIDDEN", "path": ["nodes", at], "message": reason})
+                name = None
+            nodes.append(None if name is None else self._repository(name))
+        answer = json.dumps({"data": {"nodes": nodes}} | ({"errors": errors} if errors else {})).encode()
+        if errors:
+            raise FetchError(f"gh: {errors[0]['message']}", answer)
+        return answer
+
+    def _named_repository(self, name: str) -> bytes:
+        found = next((known for known in (*self.public, *self.repositories, *self.contributed) if known.lower() == name.lower()), None)
+        if found is None:
+            reason = f"Could not resolve to a Repository with the name '{name}'."
+            raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "path": ["repository"], "message": reason}]}).encode())
+        return _answer({"repository": self._repository(found)})
+
+    def _said_of(self, nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Those issues as GitHub answers about them, which says of each repository what it is now."""
+        return [node | {"repository": node["repository"] | {"id": self.repository_id(name), "viewerPermission": self._permission(name)}} for node in _cut(nodes) for name in (node["repository"]["nameWithOwner"],)]
 
     def _issues(self, repo: str, direction: str, after: str | None) -> bytes:
         """A page of 100, as GitHub cuts them: after the last one of the page before, however many opened or closed since."""
@@ -771,7 +835,7 @@ class GitHub(Gh):
             ordered = [node for node in ordered if (key(node) > (created, int(number)) if is_ascending else key(node) < (created, int(number)))]
         nodes = ordered[:100]
         page = {"hasNextPage": len(ordered) > 100, "endCursor": f"{nodes[-1]['createdAt']}|{nodes[-1]['number']}" if nodes else None}
-        data = {"repository": {"issues": {"pageInfo": page, "nodes": _cut(nodes)}}}
+        data = {"repository": {"issues": {"pageInfo": page, "nodes": self._said_of(nodes)}}}
         self.on_issues_read()
         return _without(data, ("repository", "issues", "nodes"), [() if node["number"] in self.unread_issues else None for node in nodes])
 
@@ -819,7 +883,7 @@ class GitHub(Gh):
                 errors.append({"type": "FORBIDDEN", "path": ["nodes", at], "message": SAML})
                 node = None
             blocks = [{"id": other["id"]} for other in known.values() if node and node["url"] in (blocker["url"] for blocker in other["blockedBy"]["nodes"])]
-            nodes.append(node and _cut([node])[0] | {"state": "CLOSED" if id in self.closed else "OPEN", "blocking": {"nodes": blocks}})
+            nodes.append(node and self._said_of([node])[0] | {"state": "CLOSED" if id in self.closed else "OPEN", "blocking": {"nodes": blocks}})
         answer = json.dumps({"data": {"nodes": nodes}} | ({"errors": errors} if errors else {})).encode()
         if errors:
             raise FetchError(f"gh: {errors[0]['message']}", answer)
@@ -831,12 +895,14 @@ class GitHub(Gh):
             if self.failing_issue_search:
                 raise FetchError(self.failing_issue_search)
             found = self.involving
+            if repos := re.findall(r"repo:(\S+)", search):  # Those of these repositories that involve you.
+                found = [node for repo in repos for node in self.issues.get(repo, []) if _involves_you(node)]
         else:
             known = [*self.involving, *(node for nodes in self.issues.values() for node in nodes)]
             found = list({node["id"]: node for node in known if _commented_and_mentioned(node)}.values())
         shown = found[start : start + 100]
         page = {"hasNextPage": start + 100 < len(found), "endCursor": str(start + 100)}
-        data = {"search": {"pageInfo": page, "nodes": _cut(shown) if operation == "Involved" else [{"id": node["id"]} for node in shown]}}
+        data = {"search": {"pageInfo": page, "nodes": self._said_of(shown) if operation == "Involved" else [{"id": node["id"]} for node in shown]}}
         return _without(data, ("search", "nodes"), [() if node["number"] in self.unread_issues else None for node in shown])
 
     def _upload(self, command: tuple[str, ...], timeout: float) -> bytes:

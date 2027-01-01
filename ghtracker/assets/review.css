@@ -453,6 +453,23 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .new-issue .saved { margin: -10px 0 14px; }
 .new-issue > form > .none { margin: -8px 0 14px; font-size: 13px; }
 .new-issue .refusal { margin: 8px 0 0; }
+/* The settings page. */
+.settings { max-width: 860px; margin: 0 auto; padding: 16px 20px 48px; }
+.review:has(.settings) #header { padding-inline: max(20px, (100% - 860px) / 2 + 20px); }
+.settings .error { margin: 0 0 16px; }
+.settings h2 { margin: 0 0 4px; font-size: 16px; }
+.settings form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 14px 0; font-weight: 600; }
+.settings input:is([type="text"], [type="search"]) { padding: 8px 10px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--field); border-radius: 8px; }
+.settings form input { flex: 1; min-width: 220px; }
+.settings input[type="search"] { width: 100%; }
+.settings .refusal { margin: 0 0 14px; }
+.repositories { margin: 10px 0; padding: 0; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.repositories li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 14px; border-top: 1px solid var(--border); }
+.repositories li:first-child { border-top: 0; }
+.repositories li[hidden] { display: none; }
+.repositories label { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 200px; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
+.repositories input { flex: none; margin: 0; accent-color: var(--focus); }
+.repositories span { color: var(--muted); font-size: 12.5px; }
 /* The pickers of labels and of people: see pickers.js. */
 .choose-menu > input { margin: 2px 2px 6px; padding: 6px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: 7px; font: inherit; }
 .choose-menu > p { margin: 2px 8px 6px; }

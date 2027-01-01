@@ -84,6 +84,14 @@ _UPGRADES = (
         content TEXT NOT NULL -- JSON: null where you may not label issues.
     ) STRICT;
     """,
+    """
+    -- What you write. What you said of each repository, by GitHub's id, which a rename keeps.
+    CREATE TABLE repositories (
+        id TEXT PRIMARY KEY, -- GitHub's.
+        repo TEXT NOT NULL, -- `owner/name` as last seen.
+        content TEXT NOT NULL -- JSON.
+    ) STRICT;
+    """,
 )
 
 # In the file's header, as https://sqlite.org/fileformat.html says.
