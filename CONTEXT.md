@@ -8,6 +8,18 @@ Shows one person the open GitHub pull requests and issues that need their attent
 A pull request or an issue in a section that asks something of you, such as Review requested or Checks failing. One that is waiting on others, a draft, snoozed, a review request gone quiet or a pull request nobody has picked up doesn't.
 _Avoid_: Pending, actionable
 
+**Needs you view**:
+The first of the views, which gathers everything that **needs you**, each once and nothing else: what **others wait for you** on, longest wait first, then what is **yours to move on**, then what is to triage.
+_Avoid_: Inbox, dashboard, to-do list
+
+**Others wait for you**:
+Of what **needs you**, what somebody asked or said and waits for an answer to: a review request, a reply, new commits since your review, or a comment. The wait counts from then.
+_Avoid_: Blocking others, urgent
+
+**Yours to move on**:
+What **needs you** where nobody is waiting, but the next step is yours, such as merging, rebasing or working on an issue.
+_Avoid_: Backlog
+
 **Newly needs you**:
 A pull request or an issue that started to **need you**, or that already did and got a comment waiting for you. So is a pull request that got a review or a review request, whose checks now fail or that became ready to merge, and an issue that is no longer **blocked**. More commits alone don't count.
 _Avoid_: Updated, unread

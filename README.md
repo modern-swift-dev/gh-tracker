@@ -27,7 +27,7 @@ The server listens on 127.0.0.1 only. What GitHub said is saved in [the database
 
 ### How fresh is it?
 
-- **Data from…** next to your login, at the top, is the age of the oldest data on the page, kept current every minute. On [Issues](#issues) it's the age of the issues, and elsewhere that of the pull requests and statistics. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
+- **Data from…** next to your login, at the top, is the age of the oldest data on the page, kept current every minute. On [Issues](#issues) it's the age of the issues, on [Needs you](#needs-you) that of whichever of both is older, and elsewhere that of the pull requests and statistics. It turns amber once older than `GHT_CACHE_TTL` (plus 2 minutes to fetch), red after an hour (or twice `GHT_CACHE_TTL`, if longer) or when some data could not be fetched. Hover it for the exact time.
 - **A page left open stays current:** while it's visible, it checks every minute (and as soon as you come back to it) and fetches again once the data is older than `GHT_CACHE_TTL`. A hidden tab doesn't. It then shows whatever changed since: what a fetch brought or failed to, whoever started it, and what you did in another tab.
 - **It never reloads under your hands:** with text in the filter, a section you focused, a menu or a dialog open, comments, failing checks or a log open, issues you ticked, an agent that is starting, a [long section](#filters-and-rows) unfolded without its rows, or a message on screen, new data waits behind **Show new data**, also after **Refresh**. Once you're done, the page reloads at its next check. A reload you ask for waits only for an agent that is starting, or anything else that hasn't answered yet. The filter's text and the section you focused stay in the address (`?q=` and `?section=`), so they are still there after any reload.
 - **The server fetches too,** with no page open, while [notifications](#notifications) are on: it checks every minute as well. An error there is printed in its terminal, and the next minute it checks again.
@@ -70,13 +70,13 @@ What GitHub said, [saved copies](#saved-copies) of issues and repositories' labe
 
 ## What you see
 
-The top of the page is the same in the three [views](#views): the switch between them, then your login, the [age of the data](#how-fresh-is-it), **New issue** on Issues, **Refresh**, **Settings** and **?**, for the [keys](#keys-on-the-list). Under it are the banners of what went wrong, [your reviews](#your-reviews), then how many PRs or issues need you, next to what narrows the list: the filter, **Repositories**, on My Reviews **Authors** and **Hide failing checks**, and the **Period**. The tab is named after the view, with that number in front of it, as in **(7) My PRs · gh-tracker**.
+The top of the page is the same in the four [views](#views): the switch between them, then your login, the [age of the data](#how-fresh-is-it), **New issue** on Issues, **Refresh**, **Settings** and **?**, for the [keys](#keys-on-the-list). Under it are the banners of what went wrong, [your reviews](#your-reviews), then how many PRs or issues need you, next to what narrows the list: the filter, **Repositories**, on My Reviews **Authors** and **Hide failing checks**, and the **Period**. The tab is named after the view, with that number in front of it, as in **(7) Needs you · gh-tracker**.
 
 Three GitHub searches feed the pull requests: open PRs **you authored**, open PRs **where your review is requested** (directly or through a team), and others' open PRs **you're involved in**: you commented on them (code review comments included), they mention you, or they're assigned to you. A PR found by several searches counts as yours first, then as a review request. Those of [Nobody is reviewing](#nobody-is-reviewing) are none of these: they are read from the repositories you follow.
 
 ### Your reviews
 
-A line at the top of My PRs and My Reviews says how many you reviewed today and this week, with your [goals](#review-goals) when there are any. Click it to unfold the rest, which is over the **Period** picked next to the filter (7, 14, 30 by default, 60 or 90 days, `?days=`). It is folded until you unfold it, and this browser remembers what you chose (`localStorage`):
+A line at the top of Needs you, My PRs and My Reviews says how many you reviewed today and this week, with your [goals](#review-goals) when there are any. Click it to unfold the rest, which is over the **Period** picked next to the filter (7, 14, 30 by default, 60 or 90 days, `?days=`). It is folded until you unfold it, and this browser remembers what you chose (`localStorage`):
 
 | | |
 | --- | --- |
@@ -106,7 +106,25 @@ To pick the goals yourself, set `GHT_DAILY_REVIEW_GOAL`, `GHT_WEEKLY_REVIEW_GOAL
 
 ### Views
 
-The switch at the top picks one of three views (`?view=reviews` for the second, `?view=issues` for the third). Each shows how many PRs or issues need you there.
+The switch at the top picks one of four views: **Needs you**, which `/` opens, **My PRs** (`?view=mine`), **My Reviews** (`?view=reviews`) and **Issues** (`?view=issues`). Below 480px they are on two rows. Each shows how many PRs or issues need you there. An address without a view but with a section of another one (`?section=ready`, say) opens that view, so a bookmark made when `/` was My PRs still works.
+
+### Needs you
+
+Every pull request and issue that needs you in the other views, each once, and nothing else. Its count is theirs added up.
+
+| Section | What is in it | Order |
+| --- | --- | --- |
+| Others wait for you | **Review requested**, **Replies to you**, **New commits** and **Awaiting your reply**, pull requests and issues together | Longest wait first: since the review was asked for, since the oldest comment that waits, or since the first commit made after your review, as GitHub doesn't say when it was pushed. One whose wait isn't known, such as a draft you're asked to review, comes last |
+| Yours to move on | **Ready to merge**, **Changes requested**, **Needs rebase**, **Checks failing**, **Assigned to you** and **Ready for you** | In that order, then as in the view |
+| To triage | **To triage** | As on [Issues](#issues). Collapsed, as there can be hundreds |
+
+- **A row is the same as in its own view,** with the same buttons, and a tag that names its section there. The tag opens that section in its view, with your filters.
+- **[Stacks](#stacks) aren't shown as such:** only the PRs that need you are listed, each on its own row, with **Stacked on #N** when it applies. When a stack there is under another section than the row's own, the tag opens that one. **Merge…** on a row merges as it does elsewhere.
+- **[Sub-issues](#parent-issues)** are under their parent's title in **Yours to move on** and **To triage**, as on Issues. In **Others wait for you** each is alone, in the order of its wait.
+- **The Period, Repositories and the filter work as elsewhere.** The **Authors** and **Hide failing checks** of My Reviews aren't offered here, but what they leave out there isn't here either.
+- **When nothing needs you,** it says so, with links to what waits on others.
+- **Before the first fetch of issues** succeeds, it shows the pull requests, and says that the issues are being fetched, or that they could not be.
+- **What left the page with something of yours unsent** is named in the other views, not here.
 
 ### My PRs
 
@@ -305,7 +323,7 @@ Every open issue is read again by the first fetch that starts over a day after t
 - an issue that was deleted or transferred while another one was opened in its repository
 - a blocker or a sub-issue that was added or removed, in the few cases where GitHub dates neither of the two issues
 
-The others come from a search for those that involve you, outside the repositories you own, updated in the last 90 days, and from more of them for the repositories you stopped following, 50 at a time. Each search stops at 1,000 results too. A second search tells which issues mentioning you have a comment of yours, however old. The other views never wait for any of this. Until a first fetch of them succeeds, this view says that it is fetching them, or that they could not be fetched.
+The others come from a search for those that involve you, outside the repositories you own, updated in the last 90 days, and from more of them for the repositories you stopped following, 50 at a time. Each search stops at 1,000 results too. A second search tells which issues mentioning you have a comment of yours, however old. The other views never wait for any of this. Until a first fetch of them succeeds, this view says that it is fetching them, or that they could not be fetched. [Needs you](#needs-you) says the same, and shows the pull requests meanwhile.
 
 What you [do to an issue](#answering-and-closing-it) from here moves its row, or drops it, at once. Other issues may wait for the next fetch: its parent's progress, or what it was blocking.
 
@@ -327,7 +345,7 @@ Bots' comments don't bring it back, nor do your own, nor a comment that was answ
 
 While the server runs, macOS notifies you when a PR or an issue newly needs you, even with no page open.
 
-- **One per fetch,** for PRs and issues together: for one, it gives its title and the reason, and a click opens its page here. For several, it says how many need you and names them, and a click opens the view that has them, or **My PRs** when they are in several.
+- **One per fetch,** for PRs and issues together: for one, it gives its title and the reason, and a click opens its page here. For several, it says how many need you and names them, and a click opens the view that has them, or **Needs you** when they are in several.
 - **The same ones as the page,** with its default period and no filter. A snoozed one is silent until it comes back by itself.
 - **What you do here is silent,** but what happened before it, what others say meanwhile and what comes of it later aren't.
 - **What was there already is silent** when the comment after it is deleted, or the repository renamed.
@@ -407,7 +425,7 @@ GitHub's status is about merging into the PR's base branch. For a stacked PR, th
 | `Enter` | Open it |
 | `s` | [Snooze](#snooze) or unsnooze it, then go to the next row, or the one before if it was the last |
 | `m` | [Merge…](#merge), when the row has it |
-| `1` `2` `3` | My PRs, My Reviews, Issues, with your filters |
+| `1` `2` `3` `4` | Needs you, My PRs, My Reviews, Issues, with your filters |
 | `/` | Filter |
 | `Esc` | Clear the filter |
 | `?` | List these keys, as the **?** button and **Keyboard shortcuts**, at the bottom of the page, do |
@@ -924,8 +942,9 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/issues.py`: says what waits for you on each issue, decides its section and badges, and groups the sub-issues
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
+- `ghtracker/needs.py`: gathers what needs you in the views into the sections of [Needs you](#needs-you), and orders them
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py`, `ghtracker/render_settings.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, of what to confirm before a merge, and of the settings page. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `pickers.js` is the picker of labels and of people, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, `new-issue.js` is that form's, and `settings.js` is the settings page's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
+- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_needs.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py`, `ghtracker/render_settings.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, of what to confirm before a merge, and of the settings page. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `pickers.js` is the picker of labels and of people, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, `new-issue.js` is that form's, and `settings.js` is the settings page's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs no browser
 - `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands
