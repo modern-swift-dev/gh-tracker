@@ -1522,6 +1522,21 @@ class RestartTests(IssueNotificationCase):
                 node |= labelled("ready-for-human")
                 self.assertEqual(self.now(), told)
 
+    def test_also_when_the_first_one_after_the_start_waited_for_a_connection(self) -> None:
+        for later, told in ((timedelta(hours=22), ["Ready for you\nacme/app#1"]), (timedelta(days=3), [])):
+            with self.subTest(later=later):
+                self.start_over()
+                self.github.issues.clear()
+                node = self.add_issue(1, "needs-info")
+                self.refresh_ago(timedelta(hours=1))
+                with self.offline():
+                    self.restart()
+                    self.assertEqual(self.now(), [])
+                node |= labelled("ready-for-human")
+                self.notified.clear()
+                self.refresh_ago(-later)
+                self.assertEqual([notification.body for notification in self.notified], told)
+
     def test_what_you_did_since_does_not_make_the_last_fetch_younger(self) -> None:
         node = self.add_issue(1, "needs-info")
         self.add_issue(2, "ready-for-human")
@@ -1664,8 +1679,9 @@ class RestartTests(IssueNotificationCase):
         """As after an update that changed its shape: the first fetch is silent, and nothing else is affected."""
         node = self.add_issue(1, "needs-info")
         self.mine()
-        changes: tuple[Callable[[str], str], ...] = (
+        changes: tuple[Callable[[str], str | bytes], ...] = (
             lambda content: "{" + content,
+            lambda _: b"{\xff}",
             lambda _: "[]",
             lambda _: "{}",
             lambda content: content.replace('"needs_you"', '"wanted"'),

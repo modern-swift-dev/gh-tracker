@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
@@ -22,7 +21,7 @@ from .triage import Event, EventKind, FollowWindow, Lane, Reasons, Role, Triaged
 from .typed_json import from_json, to_json
 
 _OUTCOMES = (Lane.CHECKS_FAILING, Lane.READY_TO_MERGE)  # Of a push or a re-run: news even about one that already needed you.
-_TOLD_FOR = timedelta(days=1)  # How long after the last fetch a start still tells what came since.
+_TOLD_FOR = timedelta(days=1)  # How long after the last fetch the first one after a start still tells what came since.
 
 
 @dataclass(frozen=True)
@@ -152,7 +151,7 @@ class Watch:
         self._database = database
         self._snoozes = snoozes
         self._notify = notify
-        self._read_at_start = store.read_at()  # Until GitHub is read again, there is nothing new to tell.
+        self._read_at_start: float | None = store.read_at()  # Until GitHub is read again, there is nothing new to tell. None then.
         memory = self._load()
         self._lock = threading.Lock()  # Guards the fields below.
         self._issues = IssueWatch(store, issue_snoozes, memory.issues)
@@ -169,6 +168,10 @@ class Watch:
         if not self._store.has_cache() or (read_at := self._store.read_at()) == self._read_at_start:
             return
         with self._lock:
+            if self._read_at_start is not None and read_at - self._read_at >= _TOLD_FOR.total_seconds():
+                self._known, self._searched = {}, frozenset()
+                self._issues.forget()
+            self._read_at_start = None
             news = self._news()
             self._read_at = read_at
             self._save()  # Before it is told, which is then never done twice.
@@ -234,15 +237,13 @@ class Watch:
             self._known[id] = after
 
     def _load(self) -> _Memory:
-        """What was saved last. Nothing is known without that, when GitHub was read for it a day ago or more, or when it can't
-        be used, as after an update that changed it."""
+        """What was saved last. Nothing is known without that, or when it can't be used, as after an update that changed it."""
         with self._database.transaction() as db:
             row = db.execute("SELECT content FROM notifications").fetchone()
         try:
-            memory = from_json(_Memory, json.loads(row[0])) if row else _Memory()
+            return from_json(_Memory, json.loads(row[0])) if row else _Memory()
         except (ValueError, RecursionError):
             return _Memory()
-        return memory if time.time() - memory.read_at < _TOLD_FOR.total_seconds() else _Memory()
 
     def _save(self) -> None:
         """Requires _lock."""

@@ -93,6 +93,11 @@ class IssueWatch:
     def memory(self) -> IssueMemory:
         return IssueMemory(self._known, self._covered, frozenset(self._opened))
 
+    def forget(self) -> None:
+        """What is there the next time is seen in silence."""
+        self._known = {}
+        self._covered = {}
+
     def begin(self, viewer: str, ids: Collection[str]) -> None:
         """Call it before you do something to those issues."""
         for id in ids:
