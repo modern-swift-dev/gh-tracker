@@ -218,7 +218,11 @@ class SectionTests(UnpickedCase):
         status, body = self.get(address)
         self.assertEqual(status, 200)
         self.assertEqual(len(re.findall("data-ref", json.loads(body)["rows"])), 120)
-        self.fetch_quietly()  # Nothing changed there: they are still the same rows.
+        stamp = self.store.stamp
+        with self.database.transaction() as db:
+            db.execute("UPDATE downloads SET fetched_at = fetched_at - 60")
+        self.fetch_quietly()  # Nothing changed there but the age of the data: they are still the same rows.
+        self.assertNotEqual(self.store.stamp, stamp)
         self.assertIn("rows", json.loads(self.get(address)[1]))
         self.change(self.github.open_pulls["acme/app"][0])
         self.fetch_quietly()

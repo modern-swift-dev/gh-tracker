@@ -343,7 +343,7 @@ class Store:
                 self._failed_at = time.time()
             with self._state_lock:
                 if not is_same:
-                    self.mark_changed()  # First: once no fetch runs, a page that is behind can tell.
+                    self._stamp = uuid4().hex  # First: once no fetch runs, a page that is behind can tell. The rows were marked as they changed.
                 self._running = None
                 if self._next:
                     self._start_locked(self._next)
