@@ -29,11 +29,15 @@
     const names = lower(chosen());
     return listed.filter(({ name }) => names.has(name.toLowerCase()));
   };
-  // All you wrote, as it is saved; empty without a title and a description.
-  const written = () => title.value.trim() || description.value.trim()
-    ? JSON.stringify({ repository: repository.value, title: title.value, description: description.value, labels: wanted, assignees })
+  // All you wrote, as it is saved; empty without a title and a description. `of` is `defaultValue` for what the page came
+  // with.
+  const written = (of = "value", repo = repository.value) => title[of].trim() || description[of].trim()
+    ? JSON.stringify({ repository: repo, title: title[of], description: description[of], labels: wanted, assignees })
     : "";
-  saving.startFrom(written());
+  const pickedFirst = [...repository.options].find((option) => option.defaultSelected)?.value ?? "";
+  const saved = written("defaultValue", pickedFirst);
+  if (repository.value !== pickedFirst) assignees = []; // You picked another before the scripts ran, as below.
+  saving.startFrom(saved, written());
   writing.dress(description, { repo: () => repository.value });
 
   const showStatus = (text) => {

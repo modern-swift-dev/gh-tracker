@@ -38,11 +38,13 @@
       const [first, second] = [one, other].map((text) => text.replace(/\r\n?/g, "\n")[name === "title" ? "trim" : "trimEnd"]());
       return first === second;
     };
-    const isChanged = () => fields.some((field) => !same(field.name, field.value, since[field.name]));
+    // `of` is `defaultValue` for what the page came with.
+    const isChanged = (of = "value") => fields.some((field) => !same(field.name, field[of], since[field.name]));
     // As it is saved: empty when it says what it said.
-    const written = () => isChanged() ? JSON.stringify({ title: null, ...Object.fromEntries(fields.map((field) => [field.name, field.value])), since }) : "";
+    const written = (of = "value") => isChanged(of) ? JSON.stringify({ title: null, ...Object.fromEntries(fields.map((field) => [field.name, field[of]])), since }) : "";
     const saving = composing.knowingSaver((text, isLeaving) => server.post(`${location.pathname}/edit`, { title: heading(), comment, ...text }, isLeaving), form.querySelector(".saved"));
-    saving.startFrom(written());
+    const saved = written("defaultValue");
+    const isTyped = written() !== saved;
 
     // The texts you left alone say what GitHub has now.
     const follow = (now) => {
@@ -51,6 +53,7 @@
       }
     };
     follow(JSON.parse(form.dataset.now));
+    saving.startFrom(saved, isTyped ? written() : saved);
     // Shows what GitHub has in the texts you changed, when you can replace that. Null when there is nothing to show.
     const showReplaced = (now) => {
       replaced = now;
@@ -325,7 +328,7 @@
   answering = saving;
   if (area) {
     dress(area);
-    saving.startFrom(area.defaultValue);
+    saving.startFrom(area.defaultValue, area.value);
     area.addEventListener("input", () => saving.change(area.value));
   }
 

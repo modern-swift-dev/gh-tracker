@@ -87,6 +87,18 @@ class UiCase(ReviewCase):
         expect(back).to_have_attribute("href", re.compile("repo="))
         back.click()
 
+    def before_the_scripts(self, page: Page, address: str, act: Callable[[], None]) -> None:
+        """Opens that page, and does this before any of its scripts ran."""
+        held: list[Route] = []
+        page.route("**/assets/*.js", held.append)
+        page.goto(address, wait_until="commit")
+        act()
+        self.assertEqual(page.evaluate("document.readyState"), "loading")
+        page.route("**/assets/*.js", lambda route: route.continue_())  # Takes the place of the other.
+        for route in held:
+            route.continue_()
+        page.wait_for_load_state()
+
     def mark(self, page: Page) -> None:
         """A reload takes the mark away."""
         page.evaluate("document.body.dataset.isSame = ''")
@@ -193,11 +205,12 @@ class ListTests(UiCase, MergeCase):
     def late(self, answer: str | NotSent, number: int = 1) -> tuple[Page, Callable[[], None]]:
         """The list, where you cancelled a merge while it was read again. Also what makes that answer come: what to
         confirm, or an error."""
-        form, comes, is_first = self.app.merges.form, threading.Event(), itertools.count()
+        form, asked, comes, is_first = self.app.merges.form, threading.Event(), threading.Event(), itertools.count()
 
         def read(key: PullKey, heads: Sequence[str]) -> str:
             if next(is_first):
                 return form(key, heads)
+            asked.set()
             comes.wait(20)
             if isinstance(answer, NotSent):
                 raise answer
@@ -210,6 +223,7 @@ class ListTests(UiCase, MergeCase):
         page = self.open("/")
         page.route("**/merge?*", lambda route: route.continue_())  # Without its cache: Chrome would hold back the next one until this one is answered.
         page.locator(f'[data-review$="/{number}"] .merge-button').click()
+        self.assertTrue(asked.wait(20))  # Else what a test then puts in the place of `read` could be asked instead.
         page.get_by_role("button", name="Cancel").click()
 
         def arrive() -> None:
@@ -1334,6 +1348,7 @@ class OneIssueTests(UiCase):
     def test_by_way_of_its_pull_request_too(self) -> None:
         page = self.open("/?view=issues&repo=acme%2Fapp")
         page.locator(".issue .title").click()
+        expect(page.locator("#header .back")).to_have_attribute("href", "/?view=issues&repo=acme%2Fapp")  # Its script ran.
         page.get_by_role("link", name="#7 Work 7").click()
         back = page.locator("#header .back")
         expect(page.locator("#header h1")).to_contain_text("Add feature")
@@ -1985,6 +2000,26 @@ class AnswerTests(UiCase):
         page.locator(".issue a.stat").click()
         expect(page.locator("#answer textarea")).to_have_value("Typed right before leaving")
 
+    def test_what_you_type_right_before_a_reload_is_there_after_it(self) -> None:
+        page = self.issue()
+        area = page.locator("#answer textarea")
+        for text in ("One", "Two"):
+            area.fill(text)
+            page.reload()
+            expect(area).to_have_value(text)
+            page.wait_for_load_state("networkidle")  # It loaded itself again, and its scripts ran.
+        area.press("End")
+        page.keyboard.type(" and more")
+        expect(page.locator("#answer .saved")).to_have_text(SAVED)
+
+    def test_what_you_type_before_the_scripts_ran_is_saved(self) -> None:
+        page = self.issue()
+        self.write(page, "Half a thought")
+        self.before_the_scripts(page, "/issue/acme/app/7", lambda: page.locator("#answer textarea").fill("A whole one"))
+        expect(page.locator("#answer .saved")).to_have_text(SAVED)
+        page.reload()
+        expect(page.locator("#answer textarea")).to_have_value("A whole one")
+
     def test_a_comment_is_sent_and_shown(self) -> None:
         page = self.issue()
         self.write(page, "On it")
@@ -2284,6 +2319,21 @@ class EditTests(UiCase):
         expect(self.form(page)).to_be_hidden()
         self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "body": "    What is wrong"})
 
+    def test_what_you_type_right_before_a_reload_or_before_the_scripts_ran_is_saved(self) -> None:
+        page = self.issue()
+        self.edit(page)
+        form = self.form(page)
+        form.locator("textarea").fill("Right before")
+        page.reload()
+        expect(form.locator("textarea")).to_have_value("Right before")
+        self.before_the_scripts(page, "/issue/acme/app/7", lambda: form.locator("textarea").fill("Too early"))
+        expect(form.locator(".saved")).to_have_text(SAVED)
+        page.reload()
+        expect(form.locator("textarea")).to_have_value("Too early")
+        self.button(form, "Save").click()
+        expect(form).to_be_hidden()
+        self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/7", "body": "Too early"})
+
     def test_it_opens_in_the_place_of_the_text_and_closes_without_asking(self) -> None:
         page = self.issue()
         expect(self.form(page)).to_be_hidden()
@@ -2557,6 +2607,24 @@ class NewIssueTests(UiCase):
         self.button(page, "Create issue").click()
         expect(page.locator("#header h1")).to_have_text("It breaks")
         self.assertEqual(self.github.sent[0]["labels"], ["Delayed", "ready-for-human"])
+
+    def test_what_you_type_right_before_a_reload_or_before_the_scripts_ran_is_saved(self) -> None:
+        page = self.form()
+        repository, title, description = self.fields(page)
+        title.fill("It breaks")
+        page.reload()
+        expect(title).to_have_value("It breaks")
+
+        def write() -> None:
+            description.fill("Too early")
+            repository.select_option("acme/lib")
+
+        self.before_the_scripts(page, "/new-issue", write)
+        expect(page.locator("#new-issue .saved")).to_have_text(SAVED)
+        expect(self.chips(page)).to_have_count(0)  # Of the repository picked, where no label means needs triage.
+        page.reload()
+        expect(description).to_have_value("Too early")
+        expect(repository).to_have_value("acme/lib")
 
     def test_it_is_not_offered_where_you_may_not_label_issues(self) -> None:
         self.github.repositories["acme/app"] = "READ"
@@ -5612,6 +5680,7 @@ class ContrastTests(ReviewUiCase):
             expect(page.get_by_role("option").nth(1)).to_have_attribute("aria-selected", "true")
             self.assert_readable(page)
         self.github.failing_completions = "Bad Gateway (HTTP 502)"
+        expect(page.locator("#answer .saved")).to_have_text(SAVED)  # Else the page loads itself again, which closes them.
         page.reload()
         area.fill("#")
         expect(page.locator(".completions")).to_contain_text("GitHub couldn’t be asked.")
@@ -5922,6 +5991,7 @@ class NewIssuePeopleTests(Picking):
     def test_each_tick_changes_the_form_and_the_issue_is_created_with_them(self) -> None:
         page = self.form()
         self.title(page).fill("It breaks")
+        expect(self.choose(page)).to_be_enabled()  # Once the labels are read. A key on it does nothing until then.
         self.choose(page).press("Enter")
         expect(self.filter(page)).to_be_focused()
         expect(self.apply(page)).to_have_count(0)

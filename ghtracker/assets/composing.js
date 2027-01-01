@@ -66,12 +66,15 @@ const composing = (() => {
       unsaved.delete(saving);
       return isGone;
     };
-    const startFrom = (text) => {
+    // `text` is what gh-tracker has, and `now` what the box does: something else when you typed before the scripts ran.
+    const startFrom = (text, now = text) => {
       known = [text];
-      if (!saving.problem) return;
-      saving.problem = null;
-      status.textContent = "";
-      status.classList.remove("failed");
+      if (saving.problem) {
+        saving.problem = null;
+        status.textContent = "";
+        status.classList.remove("failed");
+      }
+      if (now !== text) saving.change(now);
     };
     const wasSent = () => {
       edits++; // What is being read again can still have it.
@@ -79,7 +82,18 @@ const composing = (() => {
     };
     return Object.assign(saving, { startFrom, wasSent, was: () => known, drop, status });
   };
-  addEventListener("pagehide", () => { for (const saving of unsaved) saving.leave(); });
+  // What you typed right before leaving is sent as the page closes, which is once the next one has come. A page that you
+  // reloaded then lacks it: it makes sure that gh-tracker has it, and loads itself again.
+  addEventListener("pagehide", () => {
+    for (const saving of unsaved) saving.leave();
+    const sent = server.sentLeaving();
+    if (sent.length) reading.remember(sessionStorage, "ght-left", JSON.stringify({ page: location.pathname, at: performance.timeOrigin + performance.now(), sent }));
+  });
+  const left = JSON.parse(reading.recall(sessionStorage, "ght-left"));
+  reading.remember(sessionStorage, "ght-left", null);
+  if (left?.page === location.pathname && left.at >= performance.timeOrigin) { // This one was asked for before that.
+    Promise.allSettled(left.sent.map(([address, body]) => server.post(address, body))).then(() => location.reload());
+  }
   addEventListener("beforeunload", (event) => [...unsaved].some((saving) => saving.problem) && event.preventDefault());
 
   const sendingKey = (event) => event.key === "Enter" && (event.metaKey || event.ctrlKey);

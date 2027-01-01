@@ -38,7 +38,17 @@ const server = (() => {
   };
   // Resolves to gh-tracker's answer, with `ok` false and an `error` when it refused. Rejects with NoAnswer without one.
   // `isLeaving` is for what must arrive though the page closes.
-  const post = (address, body = {}, isLeaving = false) => sendWithToken(address, "application/json", JSON.stringify(body), isLeaving);
+  const post = (address, body = {}, isLeaving = false) => {
+    if (isLeaving) leaving.push([address, body]);
+    return sendWithToken(address, "application/json", JSON.stringify(body), isLeaving);
+  };
+  let leaving = [];
+  // What was sent that way since this was last asked: each address and body.
+  const sentLeaving = () => {
+    const sent = leaving;
+    leaving = [];
+    return sent;
+  };
   // The same, with a file as the body.
   const upload = (address, file) => sendWithToken(address, "application/octet-stream", file, false);
   // `change` and `read`, a post and a get, also reject when gh-tracker refused, with its reason.
@@ -48,5 +58,5 @@ const server = (() => {
   };
   const change = async (address, body) => orThrow(await post(address, body));
   const read = async (address) => orThrow(await parsed(await send(address)));
-  return { SILENT, NoAnswer, get: (address) => send(address), read, post, upload, change };
+  return { SILENT, NoAnswer, get: (address) => send(address), read, post, sentLeaving, upload, change };
 })();
