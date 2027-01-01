@@ -3,23 +3,24 @@ fake gh and git commands. They only write down that they were started, and take 
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-from contextlib import suppress
+from contextlib import closing, suppress
 from http.client import HTTPConnection
 from pathlib import Path
 
 from ghtracker.config import ROOT
+from ghtracker.database import Database
 from ghtracker.github.store import Store
 
-from .test_server import _free_port, _ManyPullRequests
+from .test_server import _free_port, _ManyPullRequests, fetched_at
 
 # The one it starts is git's own git-remote-https, say.
 SLOW = """#!/bin/sh
@@ -36,6 +37,7 @@ class StartCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name).resolve()
         self.app = self.tmp / "app"
+        self.file = self.app / "data" / "ghtracker.db"
         for name in ("ghtracker", "queries"):
             shutil.copytree(ROOT / name, self.app / name, ignore=shutil.ignore_patterns("__pycache__"))
         self.log = self.tmp / "commands"
@@ -111,10 +113,7 @@ class StartCase(unittest.TestCase):
         self.assertEqual((process.returncode, [line for line in said.splitlines() if '"GET / ' not in line]), (0, []))
         self.assertEqual(self.started(), before)
         self.assertEqual([pid for pid in self.pids() if _is_running(pid)], [])
-        for path in (self.app / "build").rglob("*"):
-            self.assertNotEqual(path.suffix, ".tmp")
-            if path.suffix == ".json":
-                json.loads(path.read_text())
+        Database(self.file).close()  # It can be opened, and isn't damaged.
 
 
 class StopTests(StartCase):
@@ -127,10 +126,8 @@ class StopTests(StartCase):
             self.assert_stops(process, how)
 
     def test_ctrl_c_while_pull_requests_are_fetched_ahead(self) -> None:
-        build = self.app / "build"
-        Store(_ManyPullRequests(self.app / "queries"), build, ttl_seconds=60).refresh()
-        for path in build.iterdir():
-            os.utime(path, (0, 0))
+        with closing(Database(self.file)) as database, fetched_at(0):
+            Store(_ManyPullRequests(self.app / "queries"), database, ttl_seconds=60).refresh()
         self.commands_take(0.1)
         process = self.serving()
         self.assertEqual(self.ask().getresponse().status, 200)
@@ -164,6 +161,61 @@ class SettingTests(StartCase):
         for name, value in (("GHT_PORT", ""), ("GHT_PORT", "70000"), ("GHT_CACHE_TTL", "15m"), ("GHT_CACHE_TTL", "59"), ("GHT_CACHE_TTL", "0"), ("GHT_REVIEWS_PER_PR", "two"),
                             ("GHT_DAILY_REVIEW_GOAL", "-1"), ("GHT_REVIEW_TARGET_HOURS", "8h"), ("GHT_NOTIFICATIONS", "maybe"), ("GHT_AGENT", "nope")):
             self.assertIn(f"{name}={value}", self.refusal(**{name: value}))
+
+
+class DatabaseTests(StartCase):
+    """What you wrote may be in it: the server neither starts without it nor changes it."""
+
+    def made(self) -> bytes:
+        """One that the server made."""
+        self.assert_stops(self.serving())
+        self.assertEqual([path.name for path in self.file.parent.iterdir()], [self.file.name])
+        return self.file.read_bytes()
+
+    def assert_refused(self, why: str) -> None:
+        before = self.file.read_bytes()
+        said = self.refusal()
+        self.assertIn(str(self.file), said)
+        self.assertIn(why, said)
+        self.assertEqual(self.file.read_bytes(), before)
+        self.assertEqual([path.name for path in self.file.parent.iterdir()], [self.file.name])
+
+    def test_a_damaged_one(self) -> None:
+        good = self.made()
+        for content in (b"Not a database, but longer than the header of one is.\n" * 100, good[: len(good) // 2], good[:4096] + b"\xff" * 4096 + good[8192:]):
+            with self.subTest(content[:20]):
+                self.file.write_bytes(content)
+                self.assert_refused("damaged")
+        self.file.write_bytes(good)
+        self.assert_stops(self.serving())
+
+    def test_one_of_a_newer_version(self) -> None:
+        self.made()
+        with closing(sqlite3.connect(self.file)) as database:
+            database.execute("PRAGMA user_version = 1000")
+        self.assert_refused("newer version of gh-tracker")
+
+    def test_one_that_cannot_be_opened_or_written_to(self) -> None:
+        self.made()
+        for path, mode in ((self.file, 0o200), (self.file, 0o400), (self.file.parent, 0o500)):
+            with self.subTest(path=path.name, mode=oct(mode)):
+                before = path.stat().st_mode
+                content = self.file.read_bytes()
+                path.chmod(mode)
+                try:
+                    said = self.refusal()
+                finally:
+                    path.chmod(before)
+                self.assertIn(str(self.file), said)
+                self.assertIn("can’t be opened", said)
+                self.assertEqual(self.file.read_bytes(), content)
+
+    def test_a_folder_in_its_place(self) -> None:
+        self.file.mkdir(parents=True)
+        said = self.refusal()
+        self.assertIn(str(self.file), said)
+        self.assertIn("can’t be opened", said)
+        self.assertEqual(list(self.file.iterdir()), [])
 
 
 def _is_running(pid: int) -> bool:

@@ -5,7 +5,7 @@
 #   make test     Run the unit tests
 #   make test-ui  Run the tests that open the pages in a browser (via uvx; downloads the browser once, about 210 MB)
 #   make check    Type-check with mypy (via uvx, nothing is installed in the project)
-#   make clean    Delete build/ (the GitHub cache, its own clones, the scripts of past runs, your snoozes and the notifications' app, not drafts/)
+#   make clean    Delete build/ (its own clones, the scripts of past runs and the notifications' app, not data/: what GitHub said, your drafts and your snoozes)
 
 PYTHON := python3
 # Fixed, as each version comes with its own browser to download.

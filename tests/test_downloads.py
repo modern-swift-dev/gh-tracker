@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 from datetime import UTC, datetime
 from unittest import mock
 
 from ghtracker.github.command import FetchError, Gh
-from ghtracker.github.store import Download, Fetched, Store
+from ghtracker.github.store import Download, Fetched, Saved, Store
 
 from .review_case import ReviewCase
+from .test_server import fetched_at
 
 
 class DownloadTests(ReviewCase):
@@ -21,12 +21,12 @@ class DownloadTests(ReviewCase):
         self.before: list[bytes | None] = []  # What it was given of the last time.
         self.may_answer = threading.Event()
         self.may_answer.set()
-        self.numbers = Download("numbers.json", "the numbers", (), self.fetch_numbers, json.loads)
-        self.store = Store(self.github, self.build, self.config.cache_ttl_seconds, others=(self.numbers,))
+        self.numbers = Download("numbers", "the numbers", (), self.fetch_numbers, lambda fetched: json.loads(fetched.content))
+        self.store = Store(self.github, self.database, self.config.cache_ttl_seconds, others=(self.numbers,))
         self.serve()
 
-    def fetch_numbers(self, gh: Gh, before: bytes | None) -> Fetched:
-        self.before.append(before)
+    def fetch_numbers(self, gh: Gh, before: Saved | None) -> Fetched:
+        self.before.append(before.content if before else None)
         self.assertTrue(self.may_answer.wait(30))
         answer = self.answers.pop(0)
         if isinstance(answer, FetchError):
@@ -74,18 +74,19 @@ class DownloadTests(ReviewCase):
         self.assertEqual(self.numbers_saved(), b"[1, 2]")
 
     def test_each_has_its_own_age(self) -> None:
+        with fetched_at(1_000_000):
+            self.store.refresh()
+        self.answers = [FetchError("no more numbers")]
         self.store.refresh()
-        fetched_at = self.store.snapshot().fetched_at
-        os.utime(self.build / "numbers.json", (1_000_000, 1_000_000))
-        self.assertEqual(self.store.snapshot().fetched_at, fetched_at)
+        self.assertLess((datetime.now(UTC) - self.store.snapshot().fetched_at).total_seconds(), 60)
         saved = self.store.saved(self.numbers)
         assert saved is not None
         self.assertEqual(saved.fetched_at, datetime.fromtimestamp(1_000_000, UTC))
 
     def test_one_with_a_query_is_fetched_again_once_it_changes(self) -> None:
-        self.numbers = Download("numbers.json", "the numbers", ("search.graphql",), self.fetch_numbers, json.loads)
+        self.numbers = Download("numbers", "the numbers", ("search.graphql",), self.fetch_numbers, lambda fetched: json.loads(fetched.content))
         self.answers = [Fetched(b"[1]"), Fetched(b"[2]")]
-        self.store = Store(self.github, self.build, 10**9, others=(self.numbers,))
+        self.store = Store(self.github, self.database, 10**9, others=(self.numbers,))
         self.store.refresh()
         self.assertEqual(self.numbers_saved(), b"[1]")
         self.assertFalse(self.store.refresh_in_background_if_stale())

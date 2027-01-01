@@ -104,7 +104,7 @@ class WriteTests(DraftCase):
         self.write("x")
         self.write(" \n")
         self.assertEqual(self.bodies(), [])
-        self.assertEqual(list((self.tmp / "drafts").glob("*/*/*")), [])
+        self.assertNotIn("unsent", self.get("/?view=reviews")[1])
 
     def test_they_survive_a_restart(self) -> None:
         self.write("é ✓ \"quoted\"\n```suggestion\nnew\n```")
@@ -139,9 +139,9 @@ class WriteTests(DraftCase):
         self.assertEqual(self.fetch("POST", "/review/acme/app/7/draft", None, {})[0], 403)
 
     def test_they_are_not_in_what_make_clean_deletes_and_git_ignores_them(self) -> None:
-        from ghtracker.server import BUILD_DIR, DRAFTS_DIR
-        self.assertFalse(DRAFTS_DIR.is_relative_to(BUILD_DIR))
-        self.assertEqual(subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", str(DRAFTS_DIR / "acme" / "app" / "7.json")]).returncode, 0)
+        from ghtracker.server import BUILD_DIR, DATABASE
+        self.assertFalse(DATABASE.is_relative_to(BUILD_DIR))
+        self.assertEqual(subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", str(DATABASE)]).returncode, 0)
 
 
 class SendTests(DraftCase):
@@ -304,42 +304,38 @@ class LostAnswerTests(DraftCase):
                 self.assertEqual(self.send()[1]["error"], UNANSWERED)
 
 
-class DamagedFileTests(DraftCase):
+class DamagedTests(DraftCase):
     """Never taken for an empty one: what is left of it would be overwritten."""
 
     def setUp(self) -> None:
         super().setUp()
         self.write("x")
-        self.saved = self.tmp / "drafts" / "acme" / "app" / "7.json"
 
     def test_the_list_names_it_and_shows_the_others(self) -> None:
-        good = json.loads(self.saved.read_text())
-        other = self.saved.with_name("8.json")
-        other.write_text(json.dumps(good | {"title": "Merged since"}))
-        copy = self.saved.with_name("7 2.json")
-        for file, content, reason in (
-            (self.saved, '{"title": "Add', "It isn’t JSON: "), (self.saved, "", "It isn’t JSON: "), (self.saved, "[]", "It isn’t what gh-tracker saves."),
-            (self.saved, json.dumps(good | {"texts": []}), "It isn’t what gh-tracker saves."), (self.saved, json.dumps(good | {"comments": [{"id": "1"}]}), "It isn’t what gh-tracker saves."),
-            (self.saved, "[" * 100_000, "It isn’t JSON"), (copy, json.dumps(good), "Its name isn’t the number of a pull request."),
+        self.assertEqual(self.post("/review/acme/app/8/text", {"about": "summary", "body": "Hm", "was": [""]})[0], 200)
+        self.rewrite("drafts", lambda content: json.dumps(json.loads(content) | {"title": "Merged since"}), 8)
+        (content,) = self.rewrite("drafts", lambda content: content, 7)
+        good = json.loads(content)
+        for damaged, reason in (
+            ('{"title": "Add', "It isn’t JSON: "), ("", "It isn’t JSON: "), ("[]", "It isn’t what gh-tracker saves."),
+            (json.dumps(good | {"texts": []}), "It isn’t what gh-tracker saves."), (json.dumps(good | {"comments": [{"id": "1"}]}), "It isn’t what gh-tracker saves."),
+            ("[" * 100_000, "It isn’t JSON"),
         ):
-            self.saved.write_text(json.dumps(good))
-            file.write_text(content)
+            self.rewrite("drafts", lambda _: damaged, 7)
             status, page = self.get("/?view=reviews")
-            self.assertEqual(status, 200, content[:40])
-            self.assertIn(f"{file} can’t be read. {reason}", page, content[:40])
+            self.assertEqual(status, 200, damaged[:40])
+            self.assertIn(f"Your draft on acme/app#7, in {self.database.path}, can’t be read. {reason}", page, damaged[:40])
             self.assertIn("https://github.com/acme/app/pull/7", page)
             self.assertIn("Merged since", page)
-            self.assertEqual("1 unsent comment</a>" in page[: page.index("left this page")], file is copy)
-        self.saved.write_text(json.dumps(good))
-        copy.unlink()
+            self.assertNotIn("1 unsent comment</a>", page)
+        self.rewrite("drafts", lambda _: content, 7)
         page = self.get("/?view=reviews")[1]
         self.assertNotIn("can’t be read", page)
         self.assertEqual(self.bodies(), ["x"])
 
     def test_its_review_says_so_and_leaves_it_as_it_is(self) -> None:
-        left = self.saved.read_text()[:-20]
-        self.saved.write_text(left)
-        why = f"{self.saved} can’t be read. It isn’t JSON: "
+        self.damage("drafts")
+        why = f"Your draft on acme/app#7, in {self.database.path}, can’t be read. It isn’t JSON: "
         status, page = self.get("/review/acme/app/7")
         self.assertEqual(status, 200)
         self.assertIn(why, page)
@@ -353,9 +349,10 @@ class DamagedFileTests(DraftCase):
         ):
             self.assertEqual(status, 409)
             self.assertIn(why, answer["error"])
-        self.assertEqual((self.saved.read_text(), self.github.sent), (left, []))
-        self.saved.unlink()
+        self.assertEqual(self.github.sent, [])
+        self.repair("drafts")
         self.assertNotIn("can’t be read", self.get("/review/acme/app/7")[1])
+        self.assertEqual(self.bodies(), ["x"])
         self.assertEqual(self.write("y")[0], 200)
 
     def test_damaged_while_it_is_sent(self) -> None:
@@ -363,14 +360,17 @@ class DamagedFileTests(DraftCase):
 
         def damaging(command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
             if "--method" in command:
-                self.saved.write_text("{")
+                self.damage("drafts")
             return run(command, stdin)
 
+        self.write("")
+        self.save("PRRT_100", "Later")
         for path, body in (("comment", {"body": "Nice", "was": [""]}), ("send", {"verdict": "COMMENT", "summary": "Hm", "was": [""], "comments": {}, "base": self.base, "commit": self.head})):
-            self.saved.unlink()
             with mock.patch.object(self.github, "run", damaging):
                 status, answer = self.post(f"/review/acme/app/7/{path}", body)
-            self.assertEqual((status, self.saved.read_text()), (200, "{"), answer)
+            self.assertEqual(status, 200, answer)
+            self.repair("drafts")
+            self.assertEqual(self.drafts()["texts"]["PRRT_100"], "Later")
 
 
 BEING_SENT = "It is being sent already, maybe from another tab. Wait until that ends."
@@ -593,7 +593,6 @@ class ListTests(DraftCase):
         self.assertEqual(self.bodies(), ["x"])
         self.assertEqual(self.write("y")[0], 200)
         self.assertEqual(json.loads(self.get("/review/ACME/app/7/drafts")[1])["comments"][0]["body"], "y")
-        self.assertEqual(len(list((self.tmp / "drafts").glob("*/*/*.json"))), 1)
         self.write("")
         self.assertNotIn("unsent", self.get("/?view=reviews")[1])
 

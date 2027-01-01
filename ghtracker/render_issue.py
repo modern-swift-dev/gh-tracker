@@ -89,7 +89,7 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
         _section("Blocked by", _issue_items(issue.blockers.read, issue), issue.blockers.unread, issue),
         _section("Pull requests", "".join(_pull_item(pull, issue) for pull in issue.pulls.read), issue.pulls.unread, issue),
     ))
-    unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t sent can’t be read, and nothing you write here is saved.</strong> Repair or delete the file, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
+    unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t sent can’t be read, and nothing you write here is saved.</strong> Repair or delete it in the database, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
     body = f"""<div class="columns-issue">
   <main>{note}{unreadable}
 <div id="thread">
@@ -288,7 +288,7 @@ def render_new_issue_page(token: str, repositories: list[str], picked: str, writ
     labels = written.labels if written else (TriageLabel.NEEDS_TRIAGE.value,)
     assignees = written.assignees if written else ()
     title, body = (written.title, written.body) if written else ("", "")
-    unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t created can’t be read, and nothing you write here is saved.</strong> Repair or delete the file, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
+    unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t created can’t be read, and nothing you write here is saved.</strong> Repair or delete it in the database, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
     none = "" if repositories else '<p class="none">No repository to choose yet: your issues haven’t been fetched, or you have none.</p>'
     # A line break right after the tag isn't part of the text, so that one that starts it is.
     content = f"""<main class="new-issue">{unreadable}

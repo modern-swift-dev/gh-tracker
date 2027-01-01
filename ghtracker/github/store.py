@@ -1,22 +1,22 @@
-"""Your pull requests, and what else a fetch downloads, whose raw JSON is cached in build/ to spare GitHub's API."""
+"""Your pull requests, and what else a fetch downloads, whose JSON is saved in the database to spare GitHub's API."""
 
 from __future__ import annotations
 
 import json
-import os
 import re
+import sqlite3
 import threading
 import time
 import traceback
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence, Set
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ..database import Database
 from ..model import Mergeable, PullRequest, PullRequestHistory, PullRequestState, may_be_left_behind, parse_history, parse_pull_request, parse_search, parse_teams, repo_of
 from ..stats import goal_weeks
 from ..triage import FollowWindow, Role, TriagedPR, triage_all
@@ -24,19 +24,19 @@ from .command import UNREADABLE, FetchError, Gh, Problem, incomplete, joined, un
 
 _SEARCH = "is:open is:pr archived:false"
 
-# Cache file, search qualifiers and role, by priority: a pull request found by several keeps the first role.
+# Name, search qualifiers and role, by priority: a pull request found by several keeps the first role.
 _SEARCHES: tuple[tuple[str, str, Role], ...] = (
-    ("authored.json", "author:@me", Role.AUTHOR),
-    ("review-requested.json", "review-requested:@me", Role.REVIEWER),
+    ("authored", "author:@me", Role.AUTHOR),
+    ("review-requested", "review-requested:@me", Role.REVIEWER),
     # Commented on (code review comments included), mentioned in or assigned to.
-    ("involved.json", "involves:@me -author:@me", Role.PARTICIPANT),
+    ("involved", "involves:@me -author:@me", Role.PARTICIPANT),
 )
 # For the review statistics: open and closed pull requests, over the widest period the page offers.
-_REVIEWED = ("reviewed.json", "is:pr reviewed-by:@me -author:@me")
-_AUTHORED_HISTORY = ("authored-history.json", "is:pr author:@me")
+_REVIEWED = ("reviewed", "is:pr reviewed-by:@me -author:@me")
+_AUTHORED_HISTORY = ("authored-history", "is:pr author:@me")
 # For the review goals: everyone's recently opened pull requests in the repositories you review.
-_OPENED = "opened.json"
-_TEAMS = "teams.json"
+_OPENED = "opened"
+_TEAMS = "teams"
 
 # Pull requests read per request, by id. GitHub may time out on a request reading many more.
 _BATCH = 25
@@ -65,8 +65,8 @@ class Snapshot:
 
 
 @dataclass(frozen=True)
-class _File:
-    """What is known of a cache file of the pull requests' and the statistics', whatever it is fetched with."""
+class _About:
+    """What is known of a download, whatever it is fetched with."""
 
     label: str  # The name errors give it.
     queries: tuple[str, ...] = ()  # Of queries/, those it is fetched with, if any.
@@ -74,15 +74,17 @@ class _File:
 
 _PULLS = ("pulls.graphql", "merged-base.graphql")
 _HISTORY = ("history.graphql",)
-_FILES = {
-    "authored.json": _File("your pull requests", _PULLS),
-    "review-requested.json": _File("your review requests", _PULLS),
-    "involved.json": _File("pull requests you're involved in", _PULLS),
-    _REVIEWED[0]: _File("your reviews (for the statistics)", _HISTORY),
-    _AUTHORED_HISTORY[0]: _File("your pull requests' reviews (for the statistics)", _HISTORY),
-    _OPENED: _File("the pull requests opened in the repositories you review (for the goals)", _HISTORY),
-    _TEAMS: _File("your teams"),
+_OWN = {
+    "authored": _About("your pull requests", _PULLS),
+    "review-requested": _About("your review requests", _PULLS),
+    "involved": _About("pull requests you're involved in", _PULLS),
+    _REVIEWED[0]: _About("your reviews (for the statistics)", _HISTORY),
+    _AUTHORED_HISTORY[0]: _About("your pull requests' reviews (for the statistics)", _HISTORY),
+    _OPENED: _About("the pull requests opened in the repositories you review (for the goals)", _HISTORY),
+    _TEAMS: _About("your teams"),
 }
+_PAGE = frozenset(name for name, _, _ in _SEARCHES)
+_STATISTICS = _OWN.keys() - _PAGE
 _SSO_HINT = (
     " An organization requires single sign-on: run `gh auth refresh` and authorize it in the browser,"
     " or grant it under GitHub Settings > Applications > Authorized OAuth Apps > GitHub CLI. Then press Refresh."
@@ -91,20 +93,21 @@ _SSO_HINT = (
 
 @dataclass(frozen=True)
 class Fetched:
-    content: bytes
+    content: bytes  # JSON.
     problem: str | None = None  # Why GitHub left some of it out, if it did.
+    nodes: Sequence[dict[str, Any]] = ()  # The issues or pull requests it is about, if any, which have an `id` each and aren't in `content`.
 
 
 @dataclass(frozen=True)
 class Download:
-    """Something a fetch brings besides the pull requests and the statistics, saved in a file of its own. The page never
-    waits for it. It succeeds or fails on its own: a failing one keeps its previous file."""
+    """Something a fetch brings besides the pull requests and the statistics. The page never waits for it. It succeeds or
+    fails on its own: a failing one keeps what it last brought."""
 
-    file: str  # In the cache's folder.
+    name: str  # In the database.
     label: str  # The name errors give it: "Could not fetch <label>".
-    queries: tuple[str, ...]  # Of queries/, those it is fetched with: once they change, the file isn't used until fetched again.
-    fetch: Callable[[Gh, bytes | None], Fetched]  # Given what it last brought, if anything. Raises FetchError.
-    parse: Callable[[bytes], object]  # How the file is read later: an answer it can't read isn't saved.
+    queries: tuple[str, ...]  # Of queries/, those it is fetched with: once they change, what it brought isn't used until fetched again.
+    fetch: Callable[[Gh, Saved | None], Fetched]  # Given what it last brought, if anything. Raises FetchError.
+    parse: Callable[[Fetched], object]  # How what it brings is read later: an answer it can't read isn't saved.
 
 
 @dataclass(frozen=True)
@@ -113,20 +116,25 @@ class Saved:
 
     content: bytes
     fetched_at: datetime
+    rows: tuple[str, ...]  # Each of its nodes, as JSON.
+
+    def nodes(self) -> list[dict[str, Any]]:
+        nodes: list[dict[str, Any]] = json.loads(f"[{','.join(self.rows)}]")
+        return nodes
 
 
 @dataclass(frozen=True)
 class _Task:
     """A download, in a fetch that runs."""
 
-    path: Path
+    name: str
     fetch: Callable[[], Fetched]
-    parse: Callable[[bytes], object]
+    parse: Callable[[Fetched], object]
 
     def run(self) -> Fetched:
         try:
             fetched = self.fetch()
-            self.parse(fetched.content)
+            self.parse(fetched)
         except UNREADABLE as error:
             raise unreadable(error) from error
         return fetched
@@ -138,8 +146,9 @@ class _Reread:
     asked_at: float
 
 
-# Puts what was read again in what `others` saved: given what each of them holds, returns what it holds then.
-type Amendment = Callable[[Mapping[Download, bytes]], Mapping[Download, bytes]]
+# Puts an issue that was read again in what `others` saved: given the copy that each of them has, if any, returns those
+# they have then.
+type Amendment = Callable[[Mapping[Download, dict[str, Any] | None]], Mapping[Download, dict[str, Any] | None]]
 
 
 @dataclass(frozen=True)
@@ -162,32 +171,26 @@ class _Fetch:
 
     page_saved: threading.Event = field(default_factory=threading.Event)  # The page's searches are saved.
     done: threading.Event = field(default_factory=threading.Event)
-    # It may have read these before. The files' lock guards both.
+    # It may have read these before. A transaction guards them.
     reread: dict[str, _Reread] = field(default_factory=dict)  # The pull requests read again since it started, by id.
     reviewed: set[str] = field(default_factory=set)  # The ids of those among them that you reviewed.
     amended: dict[str, _Amended] = field(default_factory=dict)  # What `others` may have read before too, by id.
 
 
 class Store:
-    """The searches, cached as raw JSON. Readers get the cache at once; it is re-fetched in the background once
-    older than the TTL. Each download succeeds or fails on its own: a failing one keeps its previous file.
+    """The searches, saved as JSON. Readers get what is saved at once; it is re-fetched in the background once
+    older than the TTL. Each download succeeds or fails on its own: a failing one keeps what it last brought.
 
-    Each file is saved with a digest of the query that fetched it. One fetched with another version of its query
+    Each is saved with a digest of the query that fetched it. One fetched with another version of its query
     may lack fields the code now reads, so it is not used until fetched again."""
 
-    def __init__(self, gh: Gh, cache_dir: Path, ttl_seconds: int, long_lived_branches: frozenset[str] = frozenset(), others: tuple[Download, ...] = ()) -> None:
+    def __init__(self, gh: Gh, database: Database, ttl_seconds: int, long_lived_branches: frozenset[str] = frozenset(), others: tuple[Download, ...] = ()) -> None:
         self.gh = gh
-        self._others = {cache_dir / other.file: other for other in others}
-        self._files = {cache_dir / name: file for name, file in _FILES.items()} | {path: _File(other.label, other.queries) for path, other in self._others.items()}
-        self._paths = tuple(cache_dir / name for name, _, _ in _SEARCHES)
-        self._reviewed_path = cache_dir / _REVIEWED[0]
-        self._authored_path = cache_dir / _AUTHORED_HISTORY[0]
-        self._opened_path = cache_dir / _OPENED
-        self._teams_path = cache_dir / _TEAMS
+        self._database = database
+        self._others = {other.name: other for other in others}
+        self._downloads = _OWN | {other.name: _About(other.label, other.queries) for other in others}
         self._ttl = ttl_seconds
         self._long_lived_branches = long_lived_branches
-        self._parse_search = partial(parse_search, long_lived_branches=long_lived_branches)
-        self._files_lock = threading.Lock()  # Readers never see a half-written set of the page's or the statistics' files.
         self._merged: set[str] = set()  # The ids of those merged here: a fetch that started before still finds them open.
         self._stamp = ""
         self.mark_changed()
@@ -274,80 +277,81 @@ class Store:
             fetch.page_saved.set()
             fetch.done.set()
 
-    def _brought(self) -> tuple[str, datetime | None, list[bytes]]:
+    def _brought(self) -> tuple[str, datetime | None, list[tuple[bytes, tuple[str, ...]]]]:
         """What the last fetches did. The same again after one that failed the way the one before it did, and found nothing new:
         what has digits in it, such as a request's ID or a port, is another one each time."""
-        with self._files_lock:
-            brought = [path for path in self._files if self._usable(path)]
-            return re.sub(r"\S*\d\S*", "", self._last_error or ""), _oldest(brought), [path.read_bytes() for path in brought]
+        with self._database.transaction() as db:
+            brought = [saved for name in self._downloads if (saved := self._read(db, name))]
+        return re.sub(r"\S*\d\S*", "", self._last_error or ""), _oldest(brought), [(saved.content, saved.rows) for saved in brought]
 
     def snapshot(self) -> Snapshot:
-        """The cached data, as of each download's last success; a download that never succeeded counts as empty.
+        """What is saved, as of each download's last success; a download that never succeeded counts as empty.
         Requires has_cache()."""
-        with self._files_lock:
-            results = [self._parse_search(path.read_bytes()) if self._usable(path) else None for path in self._paths]
-            teams = parse_teams(self._teams_path.read_bytes()) if self._usable(self._teams_path) else frozenset()
-            history = (
-                History(
-                    reviewed=parse_history(self._reviewed_path.read_bytes()) if self._usable(self._reviewed_path) else (),
-                    authored=parse_history(self._authored_path.read_bytes()) if self._usable(self._authored_path) else (),
-                    opened=parse_history(self._opened_path.read_bytes()) if self._usable(self._opened_path) else None,
-                    teams=teams,
-                )
-                if self._ready(self._history_paths())
-                else None
+        with self._database.transaction() as db:
+            saved = {name: self._read(db, name) for name in _OWN}
+            has_history = self._ready(db, _STATISTICS)
+        searches = [(role, parse_search(json.loads(found.content)["viewer"], found.nodes(), self._long_lived_branches)) for name, _, role in _SEARCHES if (found := saved[name])]
+        teams = parse_teams(found.content) if (found := saved[_TEAMS]) else frozenset()
+        history = (
+            History(
+                reviewed=parse_history(found.content) if (found := saved[_REVIEWED[0]]) else (),
+                authored=parse_history(found.content) if (found := saved[_AUTHORED_HISTORY[0]]) else (),
+                opened=parse_history(found.content) if (found := saved[_OPENED]) else None,
+                teams=teams,
             )
-            fetched_at = self._fetched_at()
-        assert fetched_at is not None, "snapshot() requires has_cache()"
-        viewer = next(result.viewer for result in results if result is not None)
-        searches = [(role, [pr for pr in result.pull_requests if pr.id not in self._merged] if result else []) for (_, _, role), result in zip(_SEARCHES, results, strict=True)]
-        searched = frozenset(role for (_, _, role), result in zip(_SEARCHES, results, strict=True) if result)
-        return Snapshot(viewer=viewer, items=tuple(triage_all(searches, viewer, teams)), history=history, fetched_at=fetched_at, searched=searched, teams=teams)
-
-    def _fetched_at(self) -> datetime | None:
-        """When the oldest pull requests and statistics shown were fetched; None before any fetch succeeded."""
-        return _oldest([path for path in (*self._paths, *self._history_paths()) if self._usable(path)])
+            if has_history
+            else None
+        )
+        fetched_at = _oldest(found for found in saved.values() if found)
+        assert fetched_at is not None and searches, "snapshot() requires has_cache()"
+        viewer = searches[0][1].viewer
+        pulls = [(role, [pr for pr in result.pull_requests if pr.id not in self._merged]) for role, result in searches]
+        return Snapshot(viewer=viewer, items=tuple(triage_all(pulls, viewer, teams)), history=history, fetched_at=fetched_at, searched=frozenset(role for role, _ in searches), teams=teams)
 
     def saved(self, download: Download) -> Saved | None:
         """What one of `others` last brought; None until it succeeds with its current queries, and for one not among them."""
-        path = next((path for path, other in self._others.items() if other == download), None)
-        if path is None:
-            return None
-        with self._files_lock:
-            fetched_at = _oldest([path] if self._usable(path) else [])
-            return Saved(path.read_bytes(), fetched_at) if fetched_at else None
+        return self._last(download.name) if self._others.get(download.name) == download else None
 
     def has_cache(self) -> bool:
         """Whether the page can be shown: one of its searches succeeded once, and none is outdated.
         The statistics may still be missing (Snapshot.history)."""
-        return self._ready(self._paths)
+        with self._database.transaction() as db:
+            return self._ready(db, _PAGE)
 
-    def _ready(self, paths: tuple[Path, ...]) -> bool:
+    def _ready(self, db: sqlite3.Connection, names: Set[str]) -> bool:
         """Whether one of the downloads succeeded once, and none is outdated."""
-        return any(path.exists() for path in paths) and not any(self._outdated(path) for path in paths)
+        return bool(names & self._usable(db).keys()) and not names & self._outdated(db)
 
-    def _history_paths(self) -> tuple[Path, ...]:
-        return (self._reviewed_path, self._authored_path, self._opened_path, self._teams_path)
+    def _usable(self, db: sqlite3.Connection) -> dict[str, float]:
+        """When each download last succeeded, but for the outdated ones."""
+        outdated = self._outdated(db)
+        return {name: fetched_at for name, fetched_at in db.execute("SELECT name, fetched_at FROM downloads") if name in self._downloads and name not in outdated}
 
-    def _usable(self, path: Path) -> bool:
-        return path.exists() and not self._outdated(path)
+    def _outdated(self, db: sqlite3.Connection) -> set[str]:
+        """Those last fetched with another version of their queries."""
+        return {name for name, digest in db.execute("SELECT name, digest FROM downloads") if name in self._downloads and self._digest(name) not in ("", digest)}
 
-    def _digest(self, path: Path) -> str | None:
-        """Of the queries the file is fetched with; None for one fetched without a query, or when they are missing."""
-        return self.gh.digest(*self._files[path].queries) or None
+    def _digest(self, name: str) -> str:
+        """Of the queries it is fetched with; empty for one fetched without a query, or when they are missing."""
+        return self.gh.digest(*self._downloads[name].queries)
 
-    def _outdated(self, path: Path) -> bool:
-        """Whether the file was fetched with another version of its queries (or before digests were saved)."""
-        now = self._digest(path)
-        if now is None or not path.exists():
-            return False
-        digest = _digest_path(path)
-        return not digest.exists() or digest.read_text() != now
+    def _last(self, name: str) -> Saved | None:
+        with self._database.transaction() as db:
+            return self._read(db, name)
+
+    def _read(self, db: sqlite3.Connection, name: str) -> Saved | None:
+        """What it last brought, if that can be used."""
+        fetched_at = self._usable(db).get(name)
+        if fetched_at is None:
+            return None
+        (content,) = db.execute("SELECT content FROM downloads WHERE name = ?", (name,)).fetchone()
+        rows = tuple(row for (row,) in db.execute("SELECT content FROM nodes WHERE download = ? ORDER BY rowid", (name,)))
+        return Saved(content, datetime.fromtimestamp(int(fetched_at), UTC), rows)
 
     def _age_seconds(self) -> float:
-        if not all(self._usable(path) for path in self._files):
-            return float("inf")
-        return time.time() - min(path.stat().st_mtime for path in self._files)
+        with self._database.transaction() as db:
+            usable = self._usable(db)
+        return time.time() - min(usable.values()) if usable.keys() == self._downloads.keys() else float("inf")
 
     def _fetch(self, page_saved: threading.Event) -> str | None:
         """Runs every download at once and saves those that succeed: the page's searches as soon as they are all
@@ -355,24 +359,18 @@ class Store:
         which repositories you review, and last the others. Returns what failed, if anything.
 
         Last, it reads again the pull requests GitHub was still working out the mergeability of."""
-        self._paths[0].parent.mkdir(parents=True, exist_ok=True)
         # Others' pull requests you only took part in, and the statistics' history: the widest period; the page narrows it.
         since = (datetime.now(UTC) - timedelta(days=FollowWindow.widest())).date().isoformat()
         downloads = [
-            _Task(
-                path,
-                partial(self._pulls, path, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")),
-                self._parse_search,
-            )
-            for path, (_, qualifiers, role) in zip(self._paths, _SEARCHES, strict=True)
+            _Task(name, partial(self._pulls, name, f"{_SEARCH} {qualifiers}" + (f" updated:>={since}" if role is Role.PARTICIPANT else "")), _parse_pulls)
+            for name, qualifiers, role in _SEARCHES
         ]
         downloads += [
-            _Task(self._reviewed_path, partial(self._history, self._reviewed_path, f"{_REVIEWED[1]} updated:>={since}"), parse_history),
-            _Task(self._authored_path, partial(self._history, self._authored_path, f"{_AUTHORED_HISTORY[1]} updated:>={since}"), parse_history),
-            _Task(self._teams_path, self._teams, parse_teams),
+            *(_Task(name, partial(self._history, name, f"{search} updated:>={since}"), _parse_opened) for name, search in (_REVIEWED, _AUTHORED_HISTORY)),
+            _Task(_TEAMS, self._teams, lambda fetched: parse_teams(fetched.content)),
         ]
-        others = [_Task(path, partial(other.fetch, self.gh, saved.content if saved else None), other.parse) for path, other in self._others.items() for saved in (self.saved(other),)]
-        page = len(self._paths)
+        others = [_Task(name, partial(other.fetch, self.gh, self._last(name)), other.parse) for name, other in self._others.items()]
+        page = len(_SEARCHES)
         with ThreadPoolExecutor(max_workers=len(downloads) + len(others)) as pool:
             futures = [pool.submit(d.run) for d in downloads]
             other_futures = [pool.submit(other.run) for other in others]
@@ -381,8 +379,8 @@ class Store:
             if self.has_cache():
                 self.on_page_saved()
             errors += self._save(downloads[page:], futures[page:])
-            if self._usable(self._reviewed_path):
-                opened = _Task(self._opened_path, self._opened, parse_history)
+            if reviewed := self._last(_REVIEWED[0]):
+                opened = _Task(_OPENED, partial(self._opened, reviewed), _parse_opened)
                 errors += self._save([opened], [pool.submit(opened.run)])
             errors += self._save(others, other_futures)
         self._reread_unknown_mergeability()
@@ -393,35 +391,38 @@ class Store:
 
     def _save(self, downloads: list[_Task], futures: list[Future[Fetched]]) -> list[str]:
         """Waits for the downloads and saves those that succeed, with their queries' digest. Returns what failed."""
-        digests = [self._digest(download.path) for download in downloads]
+        digests = [self._digest(download.name) for download in downloads]
         results: list[Fetched | None] = []
         errors: list[str] = []
         for download, future in zip(downloads, futures, strict=True):
-            name = self._files[download.path].label
+            label = self._downloads[download.name].label
             try:
                 fetched = future.result()
             except FetchError as error:
                 results.append(None)
-                errors.append(f"Could not fetch {name}: {error}")
+                errors.append(f"Could not fetch {label}: {error}")
             else:
                 results.append(fetched)
                 if fetched.problem:
-                    errors.append(f"Could not fetch all {name}: {fetched.problem}")
-        with self._files_lock:
+                    errors.append(f"Could not fetch all {label}: {fetched.problem}")
+        with self._database.transaction() as db:
+            outdated = self._outdated(db)
             for download, digest, result in zip(downloads, digests, results, strict=True):
+                if result is not None or download.name in outdated:  # Can't be read anymore: better shown as missing, with the error.
+                    db.execute("DELETE FROM downloads WHERE name = ?", (download.name,))
+                    db.execute("DELETE FROM nodes WHERE download = ?", (download.name,))
                 if result is not None:
-                    write(download.path, result.content)
-                    if digest is not None:
-                        write(_digest_path(download.path), digest.encode())
-                elif self._outdated(download.path):
-                    download.path.unlink()  # Can't be read anymore: better shown as missing, with the error.
+                    db.execute("INSERT INTO downloads (name, digest, fetched_at, content) VALUES (?, ?, ?, ?)", (download.name, digest, time.time(), result.content))
+                    # It can have one twice, as of a repository that was renamed: the first is the latest.
+                    db.executemany("INSERT INTO nodes (download, id, content) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", ((download.name, node["id"], json.dumps(node)) for node in result.nodes))
             if fetch := self._running:
-                self._put({pr_id: reread.node for pr_id, reread in fetch.reread.items()}, fetch.reviewed)
-                self._amend([amended.change for amended in fetch.amended.values()])
+                self._put(db, {pr_id: reread.node for pr_id, reread in fetch.reread.items()}, fetch.reviewed)
+                for id, amended in fetch.amended.items():
+                    self._amend(db, id, amended.change)
         return errors
 
-    def _pulls(self, path: Path, search: str) -> Fetched:
-        """Finds the pull requests, then reads them by id, as JSON for parse_search. GitHub charges a search for all
+    def _pulls(self, name: str, search: str) -> Fetched:
+        """Finds the pull requests, then reads them by id, for parse_search. GitHub charges a search for all
         it could return for each of its results, found or not; reading by id is charged only for those found.
         One that is found but can't be read is kept as last fetched. So is one that an incomplete search didn't find:
         it may be among those GitHub refused, which it doesn't name."""
@@ -429,35 +430,30 @@ class Store:
         ids = [node["id"] for page in pages for node in page["search"]["nodes"] if node]  # Non-PR hits are empty.
         viewer = pages[0]["viewer"]["login"]
         if problems:
-            ids += [pr_id for pr_id in self._cached_nodes(path) if pr_id not in ids]  # Read too: they may be closed.
+            ids += [pr_id for pr_id in self._cached_nodes(name) if pr_id not in ids]  # Read too: they may be closed.
         nodes, more_problems = self.read(ids, viewer)
         if len(nodes) < len(ids):  # One that another search found the last time is cached there.
-            nodes = {pr_id: node for cached in (*self._paths, path) for pr_id, node in self._cached_nodes(cached).items()} | nodes
-        content = {"viewer": viewer, "pullRequests": [nodes[pr_id] for pr_id in ids if pr_id in nodes]}
-        return Fetched(json.dumps(content).encode(), joined(problems + more_problems))
+            nodes = {pr_id: node for cached in (*(search[0] for search in _SEARCHES), name) for pr_id, node in self._cached_nodes(cached).items()} | nodes
+        return Fetched(json.dumps({"viewer": viewer}).encode(), joined(problems + more_problems), [nodes[pr_id] for pr_id in ids if pr_id in nodes])
 
-    def _history(self, path: Path, search: str) -> Fetched:
+    def _history(self, name: str, search: str) -> Fetched:
         pages, problems = self._search("history.graphql", search)
         if problems:
-            pages.append(_not_found(self._cached_histories(path), pages))
+            pages.append(_not_found(_histories(self._last(name)), pages))
         return Fetched(json.dumps(pages).encode(), joined(problems))
 
-    def _cached_histories(self, path: Path) -> list[dict[str, Any]]:
-        """A statistics' search's pull requests as last fetched."""
-        return [node for page in json.loads(path.read_bytes()) for node in page["search"]["nodes"] if node] if self._usable(path) else []
-
-    def _opened(self) -> Fetched:
+    def _opened(self, reviewed: Saved) -> Fetched:
         """The pull requests opened in the repositories you reviewed in, or are asked to, before this week and since a
         week before the goals' weeks, when some of those reviewed in them were opened: the same ones all week. One search
         per repository: GitHub finds at most 1,000 pull requests per search. What one that failed, or was incomplete,
         didn't find is kept as last fetched. Raises FetchError when all failed."""
-        repos = {pr.repo for pr in parse_history(self._reviewed_path.read_bytes())}
-        for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
+        repos = {pr.repo for pr in parse_history(reviewed.content)}
+        for name, _, role in _SEARCHES:
             if role is Role.REVIEWER:
-                repos |= {node["repository"]["nameWithOwner"] for node in self._cached_nodes(path).values()}
+                repos |= {node["repository"]["nameWithOwner"] for node in self._cached_nodes(name).values()}
         start, end = goal_weeks(datetime.now(UTC))
         opened = f"{start - timedelta(weeks=1, days=1)}..{end}"  # A day more on both sides: GitHub's days are in UTC.
-        cached = self._cached_histories(self._opened_path)
+        cached = _histories(self._last(_OPENED))
         pages: list[dict[str, Any]] = []
         problems: list[str] = []
         failed = 0
@@ -488,8 +484,8 @@ class Store:
                 parse_pull_request(node)
         except UNREADABLE as error:
             raise unreadable(error) from error
-        with self._files_lock:
-            if self._put(self._latest(fetch, nodes, asked_at)) and not in_fetch:
+        with self._database.transaction() as db:
+            if self._put(db, self._latest(fetch, nodes, asked_at)) and not in_fetch:
                 self.mark_changed()
         if not nodes.keys() >= set(ids):
             raise FetchError(joined(problems) or "it left some of them out")
@@ -502,7 +498,7 @@ class Store:
     def _reread_unknown_mergeability(self, among: Collection[str] | None = None) -> None:
         """GitHub starts working out whether a pull request can be merged when asked, and answers UNKNOWN meanwhile.
         `among` is the ids of those that matter; None for all, in a fetch."""
-        nodes = [node for path in self._paths for node in self._cached_nodes(path).values() if among is None or node["id"] in among]
+        nodes = [node for name, _, _ in _SEARCHES for node in self._cached_nodes(name).values() if among is None or node["id"] in among]
         open_nodes = [n for n in nodes if n["state"] == PullRequestState.OPEN and not n["mergeQueueEntry"]]  # Queued ones stay UNKNOWN.
         ids = {n["id"] for n in open_nodes if n["mergeable"] == Mergeable.UNKNOWN}
         if not ids:
@@ -520,15 +516,15 @@ class Store:
         nodes, problems = self.read([pr_id], self._viewer())
         if not nodes:
             raise FetchError(joined(problems) or "it left it out")
-        with self._files_lock:
+        with self._database.transaction() as db:
             if fetch:
                 fetch.reviewed.add(pr_id)
-            if self._put(self._latest(fetch, nodes, asked_at), {pr_id}):
+            if self._put(db, self._latest(fetch, nodes, asked_at), {pr_id}):
                 self.mark_changed()
 
     def _latest(self, fetch: _Fetch | None, nodes: dict[str, dict[str, Any]], asked_at: float) -> dict[str, dict[str, Any]]:
         """What was asked for last about those pull requests. It is kept for the end of `fetch`, the one that ran at
-        `asked_at`, if any. Requires _files_lock."""
+        `asked_at`, if any. Call it in a transaction."""
         if fetch is None:
             return nodes
         for pr_id, node in nodes.items():
@@ -536,25 +532,25 @@ class Store:
                 fetch.reread[pr_id] = _Reread(node, asked_at)
         return {pr_id: fetch.reread[pr_id].node for pr_id in nodes}
 
-    def _put(self, nodes: Mapping[str, dict[str, Any]], reviewed: Collection[str] = ()) -> bool:
+    def _put(self, db: sqlite3.Connection, nodes: Mapping[str, dict[str, Any]], reviewed: Collection[str] = ()) -> bool:
         """Puts those in place of their cached copies, and those you just reviewed among the ones you take part in. The
-        cache's age stays the same. Returns whether anything changed. Requires _files_lock."""
+        cache's age stays the same. Returns whether anything changed."""
         is_changed = False
         moved = {pr_id: nodes[pr_id] for pr_id in reviewed}
-        for path, (_, _, role) in zip(self._paths, _SEARCHES, strict=True):
-            if not self._usable(path):
+        usable = self._usable(db)
+        for name, _, role in _SEARCHES:
+            if name not in usable:
                 continue
-            data = json.loads(path.read_bytes())
-            found = {node["id"]: nodes.get(node["id"], node) for node in data["pullRequests"]}
+            found = {pr_id: nodes[pr_id] for (pr_id,) in db.execute("SELECT id FROM nodes WHERE download = ?", (name,)) if pr_id in nodes}
+            gone: Collection[str] = ()
             if role is Role.AUTHOR:
                 moved = {pr_id: node for pr_id, node in moved.items() if pr_id not in found}  # Your own stay there.
             elif role is Role.REVIEWER:
-                found = {pr_id: node for pr_id, node in found.items() if pr_id not in moved}
+                gone = found.keys() & moved.keys()
             elif role is Role.PARTICIPANT:
                 found |= moved
-            if (pulls := list(found.values())) != data["pullRequests"]:
-                write(path, json.dumps(data | {"pullRequests": pulls}).encode(), modified_at=path.stat().st_mtime)
-                is_changed = True
+            for pr_id, node in found.items():
+                is_changed |= _put_node(db, name, pr_id, None if pr_id in gone else node)
         return is_changed
 
     def ask(self) -> Asked:
@@ -563,40 +559,39 @@ class Store:
 
     def put_in_saved(self, about: str, change: Amendment, asked: Asked) -> None:
         """Puts what was read again, about what has that id, in what `others` saved, as reread does for pull requests: each
-        file's age stays, the list is marked as changed only if something did, and what was asked for last wins over what
+        download's age stays, the list is marked as changed only if something did, and what was asked for last wins over what
         a fetch that runs brings."""
-        with self._files_lock:
+        with self._database.transaction() as db:
             if fetch := asked.fetch:
                 if about not in fetch.amended or fetch.amended[about].asked_at <= asked.at:
                     fetch.amended[about] = _Amended(change, asked.at)
                 change = fetch.amended[about].change
-            if self._amend([change]):
+            if self._amend(db, about, change):
                 self.mark_changed()
 
-    def _amend(self, changes: Sequence[Amendment]) -> bool:
-        """Returns whether anything changed. Requires _files_lock."""
-        paths = {other: path for path, other in self._others.items() if self._usable(path)}
-        before = {other: path.read_bytes() for other, path in paths.items()}
-        after: Mapping[Download, bytes] = before
-        for change in changes:
-            after = change(after)
-        changed = [other for other, content in after.items() if content != before[other]]
-        for other in changed:
-            write(paths[other], after[other], modified_at=paths[other].stat().st_mtime)
-        return bool(changed)
+    def _amend(self, db: sqlite3.Connection, id: str, change: Amendment) -> bool:
+        """Returns whether anything changed."""
+        usable = self._usable(db)
+        before: dict[Download, dict[str, Any] | None] = {}
+        for name, other in self._others.items():
+            if name in usable:
+                row = db.execute("SELECT content FROM nodes WHERE download = ? AND id = ?", (name, id)).fetchone()
+                before[other] = json.loads(row[0]) if row else None
+        # All of them, whatever changed.
+        return any([_put_node(db, other.name, id, node) for other, node in change(before).items()])
 
     def forget(self, merged: Iterable[PullRequest]) -> None:
         """Takes those that were merged off the list for good."""
         self._merged |= {pr.id for pr in merged}
         self.mark_changed()
 
-    def _cached_nodes(self, path: Path) -> dict[str, dict[str, Any]]:
+    def _cached_nodes(self, name: str) -> dict[str, dict[str, Any]]:
         """A page's search's pull requests as last fetched, by id."""
-        return {node["id"]: node for node in json.loads(path.read_bytes())["pullRequests"]} if self._usable(path) else {}
+        return {node["id"]: node for node in saved.nodes()} if (saved := self._last(name)) else {}
 
     def _viewer(self) -> str:
         """Requires has_cache()."""
-        return next(str(json.loads(path.read_bytes())["viewer"]) for path in self._paths if self._usable(path))
+        return next(str(json.loads(saved.content)["viewer"]) for name, _, _ in _SEARCHES if (saved := self._last(name)))
 
     def read(self, ids: Sequence[str], viewer: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
         """The pull requests that could be read, by id, and why others couldn't. `viewer` is your login."""
@@ -648,21 +643,35 @@ def _not_found(cached: Iterable[dict[str, Any]], pages: list[dict[str, Any]]) ->
     return {"search": {"nodes": [node for node in cached if node["url"] not in found]}}
 
 
-def _oldest(paths: Iterable[Path]) -> datetime | None:
-    """When the first of those files was fetched, to the second; None without any."""
-    times = [path.stat().st_mtime for path in paths]
-    return datetime.fromtimestamp(int(min(times)), UTC) if times else None
+def _histories(saved: Saved | None) -> list[dict[str, Any]]:
+    """A statistics' search's pull requests as last fetched."""
+    return [node for page in json.loads(saved.content) for node in page["search"]["nodes"] if node] if saved else []
 
 
-def write(path: Path, content: bytes, modified_at: float | None = None) -> None:
-    """Replaces the file at once, so it's never seen half-written."""
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_bytes(content)
-    if modified_at is not None:
-        os.utime(tmp, (modified_at, modified_at))
-    tmp.replace(path)
+def _parse_pulls(fetched: Fetched) -> None:
+    parse_search(json.loads(fetched.content)["viewer"], fetched.nodes)
 
 
-def _digest_path(path: Path) -> Path:
-    """Where the digest of the queries that fetched the file is saved: `authored.json` -> `authored.query.sha256`."""
-    return path.with_suffix(".query.sha256")
+def _parse_opened(fetched: Fetched) -> None:
+    parse_history(fetched.content)
+
+
+def _put_node(db: sqlite3.Connection, download: str, id: str, node: dict[str, Any] | None) -> bool:
+    """In the place of the copy saved with that download, or else after the others. None takes it out. Returns whether
+    anything changed."""
+    row = db.execute("SELECT content FROM nodes WHERE download = ? AND id = ?", (download, id)).fetchone()
+    if node == (json.loads(row[0]) if row else None):
+        return False
+    if node is None:
+        db.execute("DELETE FROM nodes WHERE download = ? AND id = ?", (download, id))
+    else:
+        db.execute(
+            "INSERT INTO nodes (download, id, content) VALUES (?, ?, ?) ON CONFLICT (download, id) DO UPDATE SET content = excluded.content",
+            (download, id, json.dumps(node)),
+        )
+    return True
+
+
+def _oldest(saved: Iterable[Saved]) -> datetime | None:
+    """When the first of those was fetched; None without any."""
+    return min((one.fetched_at for one in saved), default=None)

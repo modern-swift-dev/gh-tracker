@@ -2,22 +2,23 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
-from pathlib import Path
+from enum import Enum
 from typing import Any, Generic, TypeVar
 
+from .database import Database
 from .github.store import Snapshot
 from .issues import FetchedIssues, IssueSection, TriagedIssue, in_page_order
 from .model import Actor, RollupState
 from .news import Seen
 from .triage import Event, EventKind, Lane, Reasons, TriagedPR, View
+from .unreadable import Unreadable, reason_of
 
 _OF_COMMENTS = frozenset({Lane.AWAITING_REPLY, Lane.REPLIES})
 
@@ -130,81 +131,91 @@ def comment_events(item: TriagedIssue) -> list[Event]:
     return said + ([event("description", issue.url, issue.created_at, issue.author)] if issue.url in waiting else [])
 
 
-_Entry = TypeVar("_Entry")
+class _Kind(Enum):
+    """What is snoozed."""
+
+    PULL = "pull"
+    ISSUE = "issue"
 
 
-class _File(Generic[_Entry]):
-    """Snoozes in a JSON file, by key. Hold `lock` from reading it to writing it."""
+_Entry = TypeVar("_Entry", bound=Snoozed | SnoozedIssue)
 
-    def __init__(self, path: Path, load: Callable[[Any], _Entry], dump: Callable[[_Entry], Any]) -> None:
-        """`load` raises ValueError for what `dump` didn't give."""
-        self._path = path
+
+class _Rows(Generic[_Entry]):
+    """The snoozes of one kind in the database, by GitHub's id. Hold `lock` from reading them to changing them."""
+
+    def __init__(self, database: Database, kind: _Kind, load: Callable[[Any], _Entry]) -> None:
+        """`load` raises ValueError for what `saved` didn't give."""
+        self._database = database
+        self._kind = kind
         self._load = load
-        self._dump = dump
         self.lock = threading.Lock()
 
-    def read(self) -> dict[str, _Entry]:
-        try:
-            content = json.loads(self._path.read_text())
-        except (FileNotFoundError, ValueError):  # None yet, or not readable: nothing is snoozed.
-            return {}
+    def read(self) -> tuple[dict[str, _Entry], list[Unreadable]]:
+        """And those that can't be read."""
+        with self._database.transaction() as db:
+            rows = db.execute("SELECT id, repo, number, content FROM snoozes WHERE kind = ? ORDER BY repo, number", (self._kind.value,)).fetchall()
         entries: dict[str, _Entry] = {}
-        for key, saved in content.items() if isinstance(content, dict) else ():
+        problems: list[Unreadable] = []
+        for id, repo, number, content in rows:
             try:
-                entries[key] = self._load(saved)
-            except ValueError:
-                pass  # This one isn't readable.
-        return entries
+                entries[id] = self._load(json.loads(content))
+            except (ValueError, RecursionError) as error:
+                problems.append(Unreadable(f"Your snooze of {repo}#{number}, in {self._database.path},", reason_of(error)))
+        return entries, problems
 
-    def write(self, entries: dict[str, _Entry]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({key: self._dump(entry) for key, entry in entries.items()}, indent=1))
-        tmp.replace(self._path)
+    def add(self, id: str, repo: str, number: int, entry: _Entry) -> None:
+        """In the place of the one that is there, if any."""
+        with self._database.transaction() as db:
+            db.execute("REPLACE INTO snoozes (id, kind, repo, number, content) VALUES (?, ?, ?, ?, ?)", (id, self._kind.value, repo, number, json.dumps(entry.saved())))
 
+    def change(self, id: str, entry: _Entry | None) -> None:
+        """One that is there. None deletes it."""
+        with self._database.transaction() as db:
+            if entry:
+                db.execute("UPDATE snoozes SET content = ? WHERE id = ?", (json.dumps(entry.saved()), id))
+            else:
+                db.execute("DELETE FROM snoozes WHERE id = ?", (id,))
 
-def _load_pull(saved: Any) -> Snoozed | str:
-    """Those that an earlier version saved are digests, by address."""
-    return saved if isinstance(saved, str) else Snoozed.read(saved)
-
-
-def _dump_pull(snoozed: Snoozed | str) -> Any:
-    return snoozed if isinstance(snoozed, str) else snoozed.saved()
+    def forget_others(self, known: Collection[str]) -> None:
+        with self._database.transaction() as db:
+            ids = [id for (id,) in db.execute("SELECT id FROM snoozes WHERE kind = ?", (self._kind.value,)) if id not in known]
+            db.executemany("DELETE FROM snoozes WHERE id = ?", [(id,) for id in ids])
 
 
 class Snoozes:
-    """Kept in a JSON file, by GitHub's id of each pull request."""
+    """Kept in the database, by GitHub's id of each pull request."""
 
-    def __init__(self, path: Path) -> None:
-        self._file = _File(path, _load_pull, _dump_pull)
+    def __init__(self, database: Database) -> None:
+        self._rows = _Rows(database, _Kind.PULL, Snoozed.read)
+
+    def unreadable(self) -> list[Unreadable]:
+        return self._rows.read()[1]
 
     def snooze(self, item: TriagedPR, shown: Snoozed, items: Sequence[TriagedPR]) -> None:
         """`shown` is what you saw: what came since is new. `items` are all the ones known: snoozes of pull requests that
         aren't open anymore are forgotten."""
-        known = {key for one in items for key in (one.pr.id, one.pr.url)}
-        with self._file.lock:
-            kept = {key: snoozed for key, snoozed in self._file.read().items() if key in known and key != item.pr.url}
-            self._file.write(kept | {item.pr.id: shown})
+        with self._rows.lock:
+            self._rows.forget_others({one.pr.id for one in items})
+            self._rows.add(item.pr.id, item.pr.repo, item.pr.number, shown)
 
     def wake(self, item: TriagedPR) -> None:
-        with self._file.lock:
-            self._file.write({key: snoozed for key, snoozed in self._file.read().items() if key not in (item.pr.id, item.pr.url)})
+        with self._rows.lock:
+            self._rows.change(item.pr.id, None)
 
     def apply(self, read: Callable[[], Snapshot]) -> Snapshot:
         """What `read` gives, with the snoozed ones moved to their view's Snoozed section. Forgets the snoozes that are
         over. It reads meanwhile, so that none is taken for over by what was there before you snoozed."""
-        with self._file.lock:
-            snapshot, snoozes = read(), self._file.read()
-            kept = dict(snoozes)
+        with self._rows.lock:
+            snapshot, (snoozes, _) = read(), self._rows.read()
+            kept: set[str] = set()
             for item in snapshot.items:
-                old = kept.pop(item.pr.url, None)  # From before snoozes were kept by id.
-                snoozed = kept.pop(item.pr.id, None) or (Snoozed.of(item) if old == _digest(item) else None)
-                if isinstance(snoozed, Snoozed) and (still := snoozed.still(item)):
-                    kept[item.pr.id] = still
-                elif old and (item.reasons.unsure or not item.lane.needs_you):
-                    kept[item.pr.url] = old  # It may be the same again.
-            if kept != snoozes:
-                self._file.write(kept)
+                if snoozed := snoozes.get(item.pr.id):
+                    still = snoozed.still(item)
+                    if still:
+                        kept.add(item.pr.id)
+                    if still != snoozed:
+                        self._rows.change(item.pr.id, still)
         return replace(snapshot, items=tuple(
             replace(item, lane=Lane.SNOOZED if item.lane.view is View.MY_PRS else Lane.REVIEW_SNOOZED, wait=None) if item.lane.needs_you and item.pr.id in kept else item
             for item in snapshot.items
@@ -212,60 +223,62 @@ class Snoozes:
 
 
 class IssueSnoozes:
-    """Kept in a JSON file of their own, by GitHub's id of each issue."""
+    """Kept in the database too, by GitHub's id of each issue."""
 
-    def __init__(self, path: Path) -> None:
-        self._file = _File(path, SnoozedIssue.read, SnoozedIssue.saved)
-        self._changing: Counter[str] = Counter()  # What is being done to each, by id. Guarded by the file's lock.
+    def __init__(self, database: Database) -> None:
+        self._rows = _Rows(database, _Kind.ISSUE, SnoozedIssue.read)
+        self._changing: Counter[str] = Counter()  # What is being done to each, by id. Guarded by the rows' lock.
+
+    def unreadable(self) -> list[Unreadable]:
+        return self._rows.read()[1]
 
     def snooze(self, item: TriagedIssue, shown: SnoozedIssue, fetched: FetchedIssues) -> None:
         """`shown` is what you saw: what came since is new. Snoozes of issues that aren't open anymore are forgotten, when
         `fetched` can tell."""
-        known = {one.issue.id for one in fetched.issues}
-        with self._file.lock:
-            kept = {key: snoozed for key, snoozed in self._file.read().items() if key in known or not fetched.is_complete}
-            self._file.write(kept | {item.issue.id: shown})
+        with self._rows.lock:
+            if fetched.is_complete:
+                self._rows.forget_others({one.issue.id for one in fetched.issues})
+            self._rows.add(item.issue.id, item.issue.repo, item.issue.number, shown)
 
     def wake(self, item: TriagedIssue) -> None:
-        with self._file.lock:
-            self._file.write({key: snoozed for key, snoozed in self._file.read().items() if key != item.issue.id})
+        with self._rows.lock:
+            self._rows.change(item.issue.id, None)
 
     @contextmanager
     def keeping(self, issue_id: str, read: Callable[[], TriagedIssue]) -> Iterator[None]:
         """Around what you do to an issue, so that it doesn't bring a snoozed one back. `read` gives it as it is, before
         and after. A snooze that others ended before stays over, and nothing more is accepted when what you do fails."""
-        if issue_id not in self._file.read():
+        if issue_id not in self._rows.read()[0]:
             yield
             return
         before = read()
-        with self._file.lock:
-            snoozes = self._file.read()
-            if snoozed := snoozes.pop(issue_id, None):
-                still = snoozed.still(before)
-                self._file.write(snoozes | ({issue_id: still} if still else {}))
+        with self._rows.lock:
+            if snoozed := self._rows.read()[0].get(issue_id):
+                self._rows.change(issue_id, snoozed.still(before))
             self._changing[issue_id] += 1  # Until it is accepted, what you do must not look like something new.
         try:
             yield
             after = read()
-            with self._file.lock:
-                snoozes = self._file.read()
-                if snoozed := snoozes.get(issue_id):
-                    self._file.write(snoozes | {issue_id: snoozed.accepting(before, after)})
+            with self._rows.lock:
+                if snoozed := self._rows.read()[0].get(issue_id):
+                    self._rows.change(issue_id, snoozed.accepting(before, after))
         finally:
-            with self._file.lock:
+            with self._rows.lock:
                 self._changing[issue_id] -= 1
 
     def apply(self, read: Callable[[], FetchedIssues]) -> FetchedIssues:
         """What `read` gives, with the snoozed ones moved to Snoozed. Forgets the snoozes that are over. It reads
         meanwhile, so that none is taken for over by what was there before you snoozed."""
-        with self._file.lock:
-            fetched, snoozes = read(), self._file.read()
-            kept = dict(snoozes)
+        with self._rows.lock:
+            fetched, (snoozes, _) = read(), self._rows.read()
+            kept = set(snoozes)
             for item in fetched.issues:
-                if not self._changing[item.issue.id] and (snoozed := kept.pop(item.issue.id, None)) and (still := snoozed.still(item)):
-                    kept[item.issue.id] = still
-            if kept != snoozes:
-                self._file.write(kept)
+                if not self._changing[item.issue.id] and (snoozed := snoozes.get(item.issue.id)):
+                    still = snoozed.still(item)
+                    if not still:
+                        kept.remove(item.issue.id)
+                    if still != snoozed:
+                        self._rows.change(item.issue.id, still)
         return replace(fetched, issues=tuple(in_page_order(
             replace(item, section=IssueSection.SNOOZED) if item.section.needs_you and item.issue.id in kept else item
             for item in fetched.issues
@@ -282,15 +295,3 @@ def _read_seen(saved: Any) -> Seen:
 
 def _saved_seen(seen: Seen) -> dict[str, Any]:
     return {"names": sorted(seen.names), "last": {place: at.isoformat() for place, at in seen.last.items()}}
-
-
-def _digest(item: TriagedPR) -> str:
-    """What an earlier version kept of a snoozed pull request. As long as it is the same, it is still snoozed."""
-    asked_of_you = [
-        item.lane.value,
-        item.pr.head_oid,
-        sorted(comment.url for comment in item.pending_comments),
-        sorted(review.url for review in item.pr.latest_reviews if not review.by_bot),
-        item.pr.review_timeline[-1].at.isoformat() if item.pr.review_timeline else "",
-    ]
-    return hashlib.sha256(json.dumps(asked_of_you).encode()).hexdigest()

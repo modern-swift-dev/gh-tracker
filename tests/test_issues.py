@@ -3,23 +3,22 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from html import unescape
-from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse, parse_repositories
+from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, parse_repositories
 from ghtracker.github.store import Download
+from ghtracker.issues import parse_issue
 
 from .review_case import ME, SAML, ReviewCase, user
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import BEING_SENT, OTHER_TAB
-from .test_server import shown_by
+from .test_server import fetched_at, shown_by
 from .test_triage import STATUSES, TODAY, assigned, blocked_by, closed_by, comments, connection, linked, part_of, planning_status, split_into
 from .test_writes import UNANSWERED
 
@@ -29,7 +28,7 @@ class IssueCase(ReviewCase):
         """The issues saved, by repository and number."""
         saved = self.store.saved(download)
         assert saved is not None
-        return sorted((issue.repo, issue.number) for issue in parse(saved.content))
+        return sorted((node["repository"]["nameWithOwner"], node["number"]) for node in saved.nodes())
 
     def banner(self) -> str:
         page = self.get("/?view=issues")[1]
@@ -212,7 +211,7 @@ class FetchElsewhereTests(IssueCase):
         self.refresh()
         saved = self.store.saved(ISSUES_ELSEWHERE)
         assert saved is not None
-        self.assertEqual({issue.number: issue.you_commented for issue in parse(saved.content)}, {1: True, 2: False})
+        self.assertEqual({issue.number: issue.you_commented for issue in map(parse_issue, saved.nodes())}, {1: True, 2: False})
         self.assertIn("is:open is:issue archived:false commenter:@me mentions:@me", self.github.issue_searches)
 
 
@@ -295,8 +294,10 @@ class IssuePageTests(IssueCase):
 
     def test_its_age_is_that_of_the_issues(self) -> None:
         self.add_issue(1)
-        self.refresh()
-        os.utime(self.build / "your-issues.json", (1_000_000, 1_000_000))
+        with fetched_at(1_000_000):
+            self.store.refresh()
+        self.github.unreadable = "repositories.graphql"
+        self.store.refresh()
         self.assertIn('datetime="1970-01-12T13:46:40+00:00" data-generated', self.page())
         self.assertNotIn("1970", self.page("/"))
 
@@ -384,8 +385,10 @@ class IssuePageTests(IssueCase):
 
     def test_its_age_is_that_of_the_oldest_issues(self) -> None:
         self.add_involving_issue(1)
-        self.refresh()
-        os.utime(self.build / "involving-issues.json", (1_000_000, 1_000_000))
+        with fetched_at(1_000_000):
+            self.store.refresh()
+        self.github.failing_issue_search = "gh: Bad Gateway (HTTP 502)"
+        self.store.refresh()
         self.assertIn('datetime="1970-01-12T13:46:40+00:00" data-generated', self.page())
 
     def test_a_row_opens_to_show_the_comments_that_wait(self) -> None:
@@ -861,12 +864,13 @@ class SnoozeIssueTests(SnoozeCase):
         self.add_involving_issue(2, "ready-for-human")
         self.refresh()
         self.assertEqual(self.press_on_issue("snooze", 2, repo="other/tool"), (200, {}))
-        self.github.failing_issue_search = "gh: Bad Gateway (HTTP 502)"  # A page would fetch it again.
-        cached = self.build / ISSUES_ELSEWHERE.file
-        data = cached.read_bytes()
-        cached.unlink()
+        self.github.failing_issue_search = "gh: Bad Gateway (HTTP 502)"
+        self.change_queries()
+        self.store.refresh()
+        self.assertIsNone(self.store.saved(ISSUES_ELSEWHERE))
         self.snooze(1)
-        cached.write_bytes(data)
+        self.github.failing_issue_search = None
+        self.store.refresh()
         self.assertEqual(self.section_of(2, "other/tool"), "Snoozed")
 
     def test_only_what_the_page_shows_can_be_snoozed(self) -> None:
@@ -939,8 +943,6 @@ class WrittenTests(AnswerCase):
         self.assertEqual(self.save("\nWhy <b>?\nAnd & how"), (200, {}))
         self.serve()
         self.assertEqual(self.area(), "\nWhy <b>?\nAnd & how")
-        saved = json.loads((self.tmp / "drafts" / "acme" / "app" / "7.json").read_text())
-        self.assertEqual((saved["kind"], saved["title"], saved["texts"]), ("issue", "Fix it", {"comment": "\nWhy <b>?\nAnd & how"}))
 
     def test_one_changed_in_another_tab_stays(self) -> None:
         self.save("One")
@@ -950,17 +952,18 @@ class WrittenTests(AnswerCase):
     def test_an_empty_one_is_deleted(self) -> None:
         self.save("One")
         self.save("", was="One")
-        self.assertFalse((self.tmp / "drafts" / "acme" / "app" / "7.json").exists())
+        self.assertNotIn("unsent", self.get("/?view=issues")[1])
 
-    def test_a_damaged_file_is_said_and_left_as_it_is(self) -> None:
+    def test_a_damaged_one_is_said_and_left_as_it_is(self) -> None:
         self.save("One")
-        saved = self.tmp / "drafts" / "acme" / "app" / "7.json"
-        saved.write_text("{")
+        self.damage("drafts")
         page = self.get("/issue/acme/app/7")[1]
         self.assertIn("What you wrote and haven’t sent can’t be read, and nothing you write here is saved.", page)
         status, answer = self.comment("Two")
-        self.assertEqual((status, saved.read_text(), self.github.sent), (409, "{", []))
-        self.assertIn(str(saved), answer["error"])
+        self.assertEqual((status, self.github.sent), (409, []))
+        self.assertIn(f"Your draft on acme/app#7, in {self.database.path}, can’t be read", answer["error"])
+        self.repair("drafts")
+        self.assertEqual(self.area(), "One")
 
     def test_the_row_says_that_one_is_not_sent(self) -> None:
         self.save("One")
@@ -1012,34 +1015,30 @@ class WrittenTests(AnswerCase):
         self.now_at("acme/new", 12)
         self.assertEqual(self.redirect("/issue/acme/app/7"), (302, "/issue/acme/new/12"))
         self.assertEqual(self.area(12, "acme/new"), "One")
-        self.assertFalse((self.tmp / "drafts" / "acme" / "app" / "7.json").exists())
+        self.assertNotIn("acme/app#7", self.get("/?view=issues")[1].split('<section class="left-with-drafts">')[1].split("</section>")[0])
 
     def test_both_stay_when_there_is_something_written_at_the_new_address(self) -> None:
         self.save("One")
         self.save("Two", number=12, repo="acme/new")
         self.now_at("acme/new", 12)
         self.assertEqual(self.redirect("/issue/acme/app/7"), (302, "/issue/acme/new/12"))
-        texts = [json.loads((self.tmp / "drafts" / name).read_text())["texts"] for name in ("acme/app/7.json", "acme/new/12.json")]
-        self.assertEqual(texts, [{"comment": "One"}, {"comment": "Two"}])
+        self.assertEqual(self.area(12, "acme/new"), "Two")
+        self.now_at("acme/app", 7)
+        self.assertEqual(self.area(), "One")
 
-    def test_a_damaged_file_stays_where_it_is(self) -> None:
+    def test_a_damaged_one_stays_where_it_is(self) -> None:
         self.save("One")
-        saved = self.tmp / "drafts" / "acme" / "app" / "7.json"
-        saved.write_text("{")
+        self.damage("drafts")
         self.now_at("acme/new", 7)
         self.assertEqual(self.redirect("/issue/acme/app/7"), (302, "/issue/acme/new/7"))
-        self.assertEqual((saved.read_text(), (self.tmp / "drafts" / "acme" / "new" / "7.json").exists()), ("{", False))
+        self.repair("drafts")
+        self.assertEqual(self.area(7, "acme/new"), "")
+        self.now_at("acme/app", 7)
+        self.assertEqual(self.area(), "One")
 
     def test_other_capitals_in_the_address_are_the_same_issue(self) -> None:
         self.github.issue_pages[("Acme/App", 7)] = self.github.issue_pages[("acme/app", 7)]
         self.assertEqual(self.redirect("/issue/Acme/App/7"), (200, None))
-
-    def test_one_saved_before_issues_had_any_is_a_pull_requests(self) -> None:
-        saved = self.tmp / "drafts" / "acme" / "app" / "8.json"
-        saved.parent.mkdir(parents=True)
-        saved.write_text('{"title": "Old", "texts": {"comment": "Before"}, "comments": []}')
-        self.assertIn('href="/review/acme/app/8"', self.get("/")[1])
-        self.assertNotIn("/8", self.get("/?view=issues")[1].split('<section class="left-with-drafts">')[-1].split("</section>")[0])
 
 
 class CommentTests(AnswerCase):
@@ -1067,7 +1066,7 @@ class CommentTests(AnswerCase):
         self.assertEqual(self.sections()["Waiting on others"], ["other/tool#2"])
         saved = self.store.saved(ISSUES_ELSEWHERE)
         assert saved is not None
-        self.assertEqual([issue.you_commented for issue in parse(saved.content)], [True])
+        self.assertEqual([issue.you_commented for issue in map(parse_issue, saved.nodes())], [True])
 
     def test_nothing_is_sent_without_a_text(self) -> None:
         self.assertEqual(self.comment("  \n"), (409, {"error": "Write something first."}))
@@ -1105,7 +1104,7 @@ class CommentTests(AnswerCase):
         self.assertEqual(self.github.sent, [{"path": "repos/acme/app/issues/7/comments", "body": "On it"}])
         saved = self.store.saved(YOUR_ISSUES)
         assert saved is not None
-        self.assertEqual([node["comments"]["nodes"] for node in json.loads(saved.content)["issues"]], [[]])
+        self.assertEqual([node["comments"]["nodes"] for node in saved.nodes()], [[]])
 
     def test_an_issue_that_cannot_be_read_again_is_not_a_failed_comment(self) -> None:
         self.github.on_write = lambda: setattr(self.github, "unreadable", "issues.graphql")
@@ -1171,8 +1170,8 @@ class CloseTests(AnswerCase):
         self.assertEqual((self.cached(), self.cached(ISSUES_ELSEWHERE)), ([("acme/app", 7)], [("other/tool", 2)]))
 
     def test_the_cache_keeps_its_age_and_the_list_is_behind_only_when_something_changed(self) -> None:
-        saved = self.build / "your-issues.json"
-        os.utime(saved, (1_000_000, 1_000_000))
+        with fetched_at(1_000_000):
+            self.refresh()
         before = self.app.store.stamp
         self.github.refused_state = "Forbidden"
         self.close()
@@ -1180,7 +1179,9 @@ class CloseTests(AnswerCase):
         self.github.refused_state = None
         self.close()
         self.assertNotEqual(self.app.store.stamp, before)
-        self.assertEqual(saved.stat().st_mtime, 1_000_000)
+        saved = self.store.saved(YOUR_ISSUES)
+        assert saved is not None
+        self.assertEqual(saved.fetched_at, datetime.fromtimestamp(1_000_000, UTC))
 
     def test_a_fetch_that_runs_meanwhile_does_not_bring_it_back(self) -> None:
         may_answer, reading = threading.Event(), threading.Event()
@@ -1888,8 +1889,8 @@ class EditCase(AnswerCase):
     def page(self) -> str:
         return self.get("/issue/acme/app/7")[1]
 
-    def saved_file(self) -> Path:
-        return self.tmp / "drafts" / "acme" / "app" / "7.json"
+    def is_kept(self) -> bool:
+        return "unsent" in self.get("/?view=issues")[1]
 
     def row(self) -> str:
         return self.get("/?view=issues")[1].split('<li class="issue"')[1].split("</li>")[0]
@@ -1931,20 +1932,15 @@ class EditSavedTests(EditCase):
         self.assertNotIn(" hidden>", forms["issue"].split("\n")[0])
         self.assertIn('value="Fix &lt;it&gt;"', forms["issue"])
         self.assertIn(">\nMine, longer</textarea>", forms["700"])
-        saved = json.loads(self.saved_file().read_text())
-        self.assertEqual((saved["kind"], saved["title"], saved["edits"]), ("issue", "Fix it", {
-            "issue": {"title": "Fix <it>", "body": "What is wrong", "since": {"title": "Fix it", "body": "What is wrong"}},
-            "700": {"title": None, "body": "Mine, longer", "since": {"title": None, "body": "Mine"}},
-        }))
 
     def test_one_that_says_what_it_said_is_not_kept(self) -> None:
         self.edit("edit", self.of_issue(title="Other"))
         self.assertEqual(self.edit("edit", self.of_issue(body="What is wrong\r\n\n"), was=(self.of_issue(title="Other"),)), (200, {}))
-        self.assertFalse(self.saved_file().exists())
+        self.assertFalse(self.is_kept())
 
     def test_spaces_inside_are_a_change(self) -> None:
         self.edit("edit", self.of_issue(body="What  is wrong"))
-        self.assertTrue(self.saved_file().exists())
+        self.assertTrue(self.is_kept())
 
     def test_one_changed_in_another_tab_stays(self) -> None:
         self.edit("edit", self.of_issue(title="One"))
@@ -1996,7 +1992,7 @@ class EditSentTests(EditCase):
         self.assertEqual(self.github.sent[-2:], [
             {"path": "repos/acme/app/issues/7", "title": "Fix the crash"}, {"path": "repos/acme/app/issues/7", "body": "It <crashes>"},
         ])
-        self.assertFalse(self.saved_file().exists())
+        self.assertFalse(self.is_kept())
         self.assertIn("Fix the crash", self.row())
         self.assertIn("<p>It <crashes></p>", self.page())
 
@@ -2017,7 +2013,7 @@ class EditSentTests(EditCase):
         self.assertEqual(self.edit("save", self.of_comment("Mine, fixed"), comment=700), (200, {}))
         self.assertEqual(self.github.sent[-1], {"path": "repos/acme/app/issues/comments/700", "body": "Mine, fixed"})
         self.assertIn("<p>Mine, fixed</p>", self.page())
-        self.assertFalse(self.saved_file().exists())
+        self.assertFalse(self.is_kept())
 
     def test_a_description_can_be_emptied_and_the_others_cannot(self) -> None:
         before = len(self.github.sent)
@@ -2063,7 +2059,7 @@ class EditSentTests(EditCase):
         before = len(self.github.sent)
         self.assertEqual(self.edit("save", self.of_issue(title="Mine now")), (200, {}))
         self.assertEqual(len(self.github.sent), before)
-        self.assertFalse(self.saved_file().exists())
+        self.assertFalse(self.is_kept())
 
     def test_a_refusal_keeps_it(self) -> None:
         self.github.refusal = "Body is too long"
@@ -2075,7 +2071,7 @@ class EditSentTests(EditCase):
             with self.subTest(comment):
                 self.github.lost_answer, self.github.lost = "gh: Bad Gateway (HTTP 502)", {"edit", "700"}
                 self.assertEqual(self.edit("save", edit, comment=comment), (200, {}))
-                self.assertFalse(self.saved_file().exists())
+                self.assertFalse(self.is_kept())
 
     def test_one_that_never_arrived_is_kept_and_not_sent_again(self) -> None:
         self.github.lost_answer, self.github.lost, self.github.arrives = "gh: Bad Gateway (HTTP 502)", {"edit"}, False
@@ -2088,7 +2084,7 @@ class EditSentTests(EditCase):
         self.github.down = "no route to host"
         status, answer = self.edit("save", self.of_issue(title="Mine now"))
         self.assertEqual((status, answer), (409, {"error": "GitHub can’t be reached: no route to host"}))
-        self.assertTrue(self.saved_file().exists())
+        self.assertTrue(self.is_kept())
 
     def test_it_is_not_news(self) -> None:
         self.notified.clear()  # alice's comment was.
@@ -2465,7 +2461,9 @@ class NewIssueCase(IssueCase):
         self.github.repositories["acme/empty"] = "ADMIN"
         self.add_involving_issue(2)
         self.refresh()
-        self.draft = self.tmp / "drafts" / "new-issue.json"
+
+    def is_kept(self) -> bool:
+        return ">Continue your new issue</a>" in self.get("/?view=issues")[1]
 
     def form(self, query: str = "") -> str:
         status, page = self.get(f"/new-issue{query}")
@@ -2497,11 +2495,6 @@ class NewIssueFormTests(NewIssueCase):
         self.assertEqual(self.filled("?repo=Acme%2FEmpty")[0], ["acme/app", "*acme/empty", "other/tool"])
         self.assertEqual(self.filled("?repo=not%2Foffered")[0], ["acme/app", "acme/empty", "other/tool"])
 
-    def test_one_fetched_before_your_repositories_were_saved_offers_those_with_issues(self) -> None:
-        saved = self.build / "your-issues.json"
-        saved.write_text(json.dumps({"issues": json.loads(saved.read_text())["issues"]}))
-        self.assertEqual(self.filled()[0], ["acme/app", "other/tool"])
-
     def test_the_list_links_to_it_with_the_one_repository_picked(self) -> None:
         for query, address in (("", "/new-issue"), ("&repo=acme%2Fapp", "/new-issue?repo=acme%2Fapp"), ("&repo=acme%2Fapp&repo=other%2Ftool", "/new-issue")):
             with self.subTest(query):
@@ -2517,7 +2510,6 @@ class NewIssueFormTests(NewIssueCase):
             self.filled("?repo=acme%2Fapp"),
             (["acme/app", "acme/empty", "*other/tool"], 'A "quoted" <title>', "\nLines & more", ["delayed", 'a <b> "c"']),
         )
-        self.assertEqual(json.loads(self.draft.read_text()), {"repository": "other/tool", "title": 'A "quoted" <title>', "description": "\nLines & more", "labels": ["delayed", 'a <b> "c"'], "assignees": []})
         self.assertIn(">Continue your new issue</a>", self.get("/?view=issues")[1])
 
     def test_no_label_picked_stays_so(self) -> None:
@@ -2525,10 +2517,11 @@ class NewIssueFormTests(NewIssueCase):
         self.assertEqual(self.filled()[3], [])
 
     def test_one_saved_with_a_single_label_is_still_read(self) -> None:
-        self.draft.parent.mkdir(parents=True, exist_ok=True)
         for label, labels in (("delayed", ["delayed"]), (None, [])):
             with self.subTest(label):
-                self.draft.write_text(json.dumps({"repository": "acme/app", "title": "Old", "description": "", "label": label}))
+                self.start_over()
+                self.refresh()
+                self.assertEqual(self.save(json.dumps({"repository": "acme/app", "title": "Old", "description": "", "label": label}))[0], 200)
                 self.assertEqual(self.filled()[1:], ("Old", "", labels))
 
     def test_the_address_picks_the_repository_when_none_is_kept(self) -> None:
@@ -2546,10 +2539,9 @@ class NewIssueFormTests(NewIssueCase):
     def test_an_empty_one_is_not_kept(self) -> None:
         self.save(written())
         self.assertEqual(self.save("", was=written()), (200, {}))
-        self.assertFalse(self.draft.exists())
         self.assertIn(">New issue</a>", self.get("/?view=issues")[1])
         self.save(written(title=" ", description="\n"))
-        self.assertFalse(self.draft.exists())
+        self.assertIn(">New issue</a>", self.get("/?view=issues")[1])
 
     def test_one_changed_in_another_tab_stays(self) -> None:
         self.save(written(title="One"))
@@ -2557,16 +2549,19 @@ class NewIssueFormTests(NewIssueCase):
         self.assertEqual(self.create(written(title="Two")), (409, {"error": OTHER_TAB}))
         self.assertEqual((self.filled()[1], self.github.sent), ("One", []))
 
-    def test_a_damaged_file_is_said_and_left_as_it_is(self) -> None:
+    def test_a_damaged_one_is_said_and_left_as_it_is(self) -> None:
         self.save(written())
-        self.draft.write_text("{")
+        self.damage("new_issue")
         self.assertIn("can’t be read, and nothing you write here is saved.", self.form())
         status, answer = self.create()
-        self.assertEqual((status, self.draft.read_text(), self.github.sent), (409, "{", []))
-        self.assertIn(str(self.draft), answer["error"])
+        self.assertEqual((status, self.github.sent), (409, []))
+        why = f"The issue you haven’t created yet, in {self.database.path}, can’t be read. It isn’t JSON"
+        self.assertIn(why, answer["error"])
         page = self.get("/?view=issues")[1]
-        self.assertIn(str(self.draft), page.split('<strong>Some files are left out.</strong>')[1].split("</p>")[0])
+        self.assertIn(why, page.split('<strong>Some things are left out.</strong>')[1].split("</p>")[0])
         self.assertIn(">New issue</a>", page)
+        self.repair("new_issue")
+        self.assertEqual(self.filled()[1], json.loads(written())["title"])
 
     def test_a_malformed_request(self) -> None:
         for text in ("x", written("acme/app/../x"), json.dumps({"repository": "acme/app", "title": "T", "description": "", "labels": "bug"}), "[]"):
@@ -2587,13 +2582,11 @@ class NewIssueAssigneeTests(NewIssueCase):
 
     def test_they_are_kept_with_what_you_wrote(self) -> None:
         self.assertEqual(self.save(written(assignees=["alice", "bob"])), (200, {}))
-        self.assertEqual(json.loads(self.draft.read_text())["assignees"], ["alice", "bob"])
         self.serve()
         self.assertEqual(self.kept(), ["alice", "bob"])
 
     def test_one_saved_before_they_could_be_picked_still_loads(self) -> None:
-        self.draft.parent.mkdir(parents=True, exist_ok=True)
-        self.draft.write_text(json.dumps({"repository": "acme/app", "title": "Old", "description": "", "labels": []}))
+        self.assertEqual(self.save(json.dumps({"repository": "acme/app", "title": "Old", "description": "", "labels": []}))[0], 200)
         self.assertEqual((self.kept(), self.filled()[1]), ([], "Old"))
         self.assertEqual(self.create(written(assignees=["alice"]), was=json.dumps({"repository": "acme/app", "title": "Old", "description": "", "labels": []}))[0], 200)
 
@@ -2607,7 +2600,7 @@ class NewIssueAssigneeTests(NewIssueCase):
         self.assertEqual(self.create(written(assignees=["alice", "bob"])), (200, {
             "address": "/issue/acme/app/2", "problem": "GitHub didn’t assign @bob. You or they may not be allowed to in this repository.",
         }))
-        self.assertFalse(self.draft.exists())
+        self.assertFalse(self.is_kept())
 
     def test_after_a_lost_answer_they_are_read_from_the_issue(self) -> None:
         self.github.lost_answer, self.github.lost = "gh: timeout", {"issues"}
@@ -2640,7 +2633,7 @@ class CreateIssueTests(NewIssueCase):
         self.save(text)
         self.assertEqual(self.create(text, was=text, labels=["ready-for-agent"]), (200, {"address": "/issue/acme/empty/1"}))
         self.assertEqual(self.github.sent, [{"path": "repos/acme/empty/issues", "title": "It breaks", "body": "When I **click**.", "labels": ["Ready-For-Agent"]}])
-        self.assertFalse(self.draft.exists())
+        self.assertFalse(self.is_kept())
         self.assertEqual(self.sections()["Ready for agents"], ["acme/empty#1"])
         self.assertIn("It breaks", self.get("/issue/acme/empty/1")[1])
 
@@ -2684,7 +2677,7 @@ class CreateIssueTests(NewIssueCase):
         self.github.lost_answer, self.github.lost = "gh: timeout", {"issues"}
         self.github.reads_before_sent_shows = 2
         self.assertEqual(self.create(), (200, {"address": "/issue/acme/app/2"}))
-        self.assertEqual((len(self.github.sent), self.draft.exists()), (1, False))
+        self.assertEqual((len(self.github.sent), self.is_kept()), (1, False))
         self.assertIn("acme/app#2", self.sections()["To triage"])
 
     def test_one_that_cannot_be_found_is_kept_and_never_sent_again_by_itself(self) -> None:
@@ -2708,7 +2701,7 @@ class CreateIssueTests(NewIssueCase):
     def test_one_that_cannot_be_read_again_is_created_all_the_same(self) -> None:
         self.github.on_write = lambda: setattr(self.github, "unreadable", "issues.graphql")
         self.assertEqual(self.create(), (200, {"address": "/issue/acme/app/2"}))
-        self.assertFalse(self.draft.exists())
+        self.assertFalse(self.is_kept())
 
     def test_it_is_not_created_twice_at_the_same_time(self) -> None:
         sending, may_answer = threading.Event(), threading.Event()

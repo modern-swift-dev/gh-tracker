@@ -4,21 +4,21 @@ the issue you haven't created yet."""
 from __future__ import annotations
 
 import json
-import re
-import threading
+import sqlite3
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from pathlib import Path
 from typing import Any
 
+from .database import Database
 from .model import Place, Side, Span
 from .unreadable import Unreadable, reason_of
 
 
 GENERAL_COMMENT = "comment"
 SUMMARY = "summary"  # Of the review.
-_ISSUE_EDIT = "issue"  # In the file, beside the edits by their comment's id.
+_ISSUE_EDIT = "issue"  # As saved, beside the edits by their comment's id.
+_DAMAGED = (ValueError, KeyError, TypeError, AttributeError, RecursionError)  # What reading something else than what is saved raises.
 
 
 @dataclass(frozen=True)
@@ -124,14 +124,14 @@ class NewIssue:
 
 
 def new_issue_from(content: object) -> NewIssue | None:
-    """As its file and its form have it. Raises ValueError, KeyError or TypeError when it isn't one."""
+    """As it is saved and its form has it. Raises ValueError, KeyError or TypeError when it isn't one."""
     if not isinstance(content, dict):
         raise TypeError(content)
     if "labels" in content:
         labels = content["labels"]
-    else:  # One saved when you could pick a single label.
+    else:  # From a page opened when you could pick a single label.
         labels = [] if content["label"] is None else [content["label"]]
-    assignees = content.get("assignees", [])  # None saved before they could be picked.
+    assignees = content.get("assignees", [])  # None from one opened before they could be picked.
     if not isinstance(labels, list) or not isinstance(assignees, list):
         raise TypeError(content)
     repo, title, body = (_text(content[name]) for name in ("repository", "title", "description"))
@@ -139,158 +139,145 @@ def new_issue_from(content: object) -> NewIssue | None:
 
 
 class Drafts:
-    """Kept in a JSON file for each pull request and issue, and one for the new issue, until you delete or send them.
-    Everything but `all` raises Unreadable when that file is damaged, and leaves it as it is."""
+    """Kept in the database, those of each pull request and issue together, and the new issue, until you delete or send
+    them. Everything but `all` raises Unreadable when what is there is damaged, and leaves it as it is."""
 
-    def __init__(self, folder: Path) -> None:
-        self._folder = folder
-        self._new_issue_path = folder / "new-issue.json"
-        self._lock = threading.Lock()
+    def __init__(self, database: Database) -> None:
+        self._database = database
         self.on_changed: Callable[[], None] = lambda: None  # Called when what the list says of them changed.
 
     def of(self, repo: str, number: int) -> ItemDrafts:
-        with self._lock:
-            return self._read(repo, number)
+        with self._database.transaction() as db:
+            return self._read(db, repo, number)
 
     def move(self, repo: str, number: int, to_repo: str, to_number: int) -> None:
         """Takes what you wrote on an issue along when GitHub now has it elsewhere. Nothing moves when there is something
-        written there already, or when the file can't be read."""
-        with self._lock:
-            path, to = self._path(repo, number), self._path(to_repo, to_number)
-            if to.exists() or not path.exists():
-                return
+        written there already, or when it can't be read."""
+        with self._database.transaction() as db:
             try:
-                self._read(repo, number)
+                if self._read(db, repo, number).is_empty or not self._read(db, to_repo, to_number).is_empty:
+                    return
             except Unreadable:
                 return
-            to.parent.mkdir(parents=True, exist_ok=True)
-            path.rename(to)
+            db.execute("UPDATE drafts SET repo = ?, number = ? WHERE repo = ? AND number = ?", (to_repo, to_number, repo, number))
             self.on_changed()
 
     def all(self) -> tuple[list[ItemDrafts], list[Unreadable]]:
-        """And the files that can't be read."""
+        """And those that can't be read."""
         found: list[ItemDrafts] = []
         problems: list[Unreadable] = []
-        with self._lock:
-            for path in sorted(self._folder.glob("*/*/*.json")):
+        with self._database.transaction() as db:
+            for repo, number in db.execute("SELECT repo, number FROM drafts ORDER BY repo, number").fetchall():
                 try:
-                    if not re.fullmatch(r"[1-9][0-9]*", path.stem):
-                        raise Unreadable(path, "Its name isn’t the number of a pull request.")
-                    found.append(self._read(f"{path.parts[-3]}/{path.parts[-2]}", int(path.stem)))
+                    found.append(self._read(db, repo, number))
                 except Unreadable as problem:
                     problems.append(problem)
             try:
-                self._read_new_issue()
+                self._read_new_issue(db)
             except Unreadable as problem:
                 problems.append(problem)
         return found, problems
 
     def new_issue(self) -> NewIssue | None:
-        with self._lock:
-            return self._read_new_issue()
+        with self._database.transaction() as db:
+            return self._read_new_issue(db)
 
     def save_new_issue(self, issue: NewIssue | None, was: Collection[NewIssue | None]) -> bool:
         """None deletes it. Only when what is there is one of `was`, or that one. Returns whether it is there now."""
-        with self._lock:
-            saved = self._read_new_issue()
+        with self._database.transaction() as db:
+            saved = self._read_new_issue(db)
             if saved != issue and saved not in was:
                 return False
             if issue is None:
-                self._new_issue_path.unlink(missing_ok=True)
+                db.execute("DELETE FROM new_issue")
             else:
-                _write_json(self._new_issue_path, {"repository": issue.repo, "title": issue.title, "description": issue.body, "labels": issue.labels, "assignees": issue.assignees})
+                content = {"repository": issue.repo, "title": issue.title, "description": issue.body, "labels": issue.labels, "assignees": issue.assignees}
+                db.execute("REPLACE INTO new_issue (only, content) VALUES (1, ?)", (json.dumps(content),))
             if (saved is None) != (issue is None):
                 self.on_changed()
             return True
 
-    def _read_new_issue(self) -> NewIssue | None:
+    def _read_new_issue(self, db: sqlite3.Connection) -> NewIssue | None:
+        row = db.execute("SELECT content FROM new_issue").fetchone()
         try:
-            return new_issue_from(json.loads(self._new_issue_path.read_text()))
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
-            raise Unreadable(self._new_issue_path, reason_of(error)) from error
+            return new_issue_from(json.loads(row[0])) if row else None
+        except _DAMAGED as error:
+            raise Unreadable(f"The issue you haven’t created yet, in {self._database.path},", reason_of(error)) from error
 
     def save(self, repo: str, number: int, title: str, draft: Draft) -> None:
         """In the place of the one with the same id, if there is one."""
-        with self._lock:
-            drafts = self._read(repo, number)
+        with self._database.transaction() as db:
+            drafts = self._read(db, repo, number)
             comments = drafts.comments if any(kept.id == draft.id for kept in drafts.comments) else (*drafts.comments, draft)
-            self._write(replace(drafts, title=title or drafts.title, comments=tuple(draft if kept.id == draft.id else kept for kept in comments)))
+            self._write(db, replace(drafts, title=title or drafts.title, comments=tuple(draft if kept.id == draft.id else kept for kept in comments)))
 
     def save_text(self, repo: str, number: int, title: str, about: str, text: str, was: Collection[str], kind: DraftKind = DraftKind.PULL) -> bool:
         """An empty one is deleted. Only when what is there is one of `was`, or that text. Returns whether it is there now."""
-        with self._lock:
-            drafts = self._read(repo, number)
+        with self._database.transaction() as db:
+            drafts = self._read(db, repo, number)
             if not is_known_text(drafts.texts.get(about, ""), was, text):
                 return False
             texts = {kept: other for kept, other in drafts.texts.items() if kept != about} | ({about: text} if text.strip() else {})
-            self._write(replace(drafts, title=title or drafts.title, texts=texts, kind=kind))
+            self._write(db, replace(drafts, title=title or drafts.title, texts=texts, kind=kind))
             return True
 
     def save_edit(self, repo: str, number: int, title: str, about: Edited, edit: Edit | None, was: Collection[Edit | None]) -> bool:
         """Of an issue or a comment there. None deletes it. Only when what is there is one of `was`, or that one. Returns
         whether it is there now."""
-        with self._lock:
-            drafts = self._read(repo, number)
+        with self._database.transaction() as db:
+            drafts = self._read(db, repo, number)
             saved = drafts.edits.get(about)
             if saved != edit and saved not in was:
                 return False
             edits = {kept: other for kept, other in drafts.edits.items() if kept != about} | ({about: edit} if edit else {})
-            self._write(replace(drafts, title=title or drafts.title, edits=edits, kind=DraftKind.ISSUE))
+            self._write(db, replace(drafts, title=title or drafts.title, edits=edits, kind=DraftKind.ISSUE))
             return True
 
     def delete(self, repo: str, number: int, id: str) -> None:
-        with self._lock:
-            drafts = self._read(repo, number)
-            self._write(replace(drafts, comments=tuple(kept for kept in drafts.comments if kept.id != id)))
+        with self._database.transaction() as db:
+            drafts = self._read(db, repo, number)
+            self._write(db, replace(drafts, comments=tuple(kept for kept in drafts.comments if kept.id != id)))
 
     def forget_sent(self, repo: str, number: int, summary: str, sent: Sequence[Draft]) -> None:
         """Deletes that summary and those comments. One that isn't as it was sent is kept."""
-        with self._lock:
-            drafts = self._read(repo, number)
-            self._write(replace(drafts, texts={about: text for about, text in drafts.texts.items() if (about, text) != (SUMMARY, summary)}, comments=tuple(kept for kept in drafts.comments if kept not in sent)))
+        with self._database.transaction() as db:
+            drafts = self._read(db, repo, number)
+            self._write(db, replace(drafts, texts={about: text for about, text in drafts.texts.items() if (about, text) != (SUMMARY, summary)}, comments=tuple(kept for kept in drafts.comments if kept not in sent)))
 
-    def _path(self, repo: str, number: int) -> Path:
-        """Where they are, in whichever capitals: GitHub ignores them, and an address can have others than the list."""
-        return next(self._folder.glob(f"{repo}/{number}.json", case_sensitive=False), self._folder / repo / f"{number}.json")
-
-    def _read(self, repo: str, number: int) -> ItemDrafts:
-        """Raises Unreadable for a damaged file: taken for an empty one, the next save would overwrite what is left of it."""
-        path = self._path(repo, number)
+    def _read(self, db: sqlite3.Connection, repo: str, number: int) -> ItemDrafts:
+        """In whichever capitals: GitHub ignores them, and an address can have others than the list. Raises Unreadable for
+        damaged ones: taken for none, the next save would overwrite what is left of them."""
+        row = db.execute("SELECT content FROM drafts WHERE repo = ? AND number = ?", (repo, number)).fetchone()
+        if row is None:
+            return ItemDrafts(repo, number)
         try:
-            content = json.loads(path.read_text())
+            content = json.loads(row[0])
             texts = {about: _text(text) for about, text in content["texts"].items()}
-            kind = DraftKind(content.get("kind", DraftKind.PULL.value))  # Those saved before issues had any don't say.
             edits: dict[Edited, Edit] = {}
-            for key, saved in content.get("edits", {}).items():  # Files saved before there were any don't have it.
+            for key, saved in content["edits"].items():
                 about = None if key == _ISSUE_EDIT else int(key)
                 if edit := edit_from(saved, about):
                     edits[about] = edit
-            return ItemDrafts(repo, number, _text(content["title"]), tuple(_draft(comment) for comment in content["comments"]), texts, kind, edits)
-        except FileNotFoundError:
-            return ItemDrafts(repo, number)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
-            raise Unreadable(path, reason_of(error)) from error
+            return ItemDrafts(repo, number, _text(content["title"]), tuple(_draft(comment) for comment in content["comments"]), texts, DraftKind(content["kind"]), edits)
+        except _DAMAGED as error:
+            raise Unreadable(f"Your draft on {repo}#{number}, in {self._database.path},", reason_of(error)) from error
 
-    def _write(self, drafts: ItemDrafts) -> None:
-        before = self._read(drafts.repo, drafts.number)
-        self._write_file(drafts)
+    def _write(self, db: sqlite3.Connection, drafts: ItemDrafts) -> None:
+        before = self._read(db, drafts.repo, drafts.number)
+        if drafts.is_empty:
+            db.execute("DELETE FROM drafts WHERE repo = ? AND number = ?", (drafts.repo, drafts.number))
+        else:
+            content = {
+                "kind": drafts.kind.value, "title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments],
+                "edits": {_ISSUE_EDIT if about is None else str(about): edit_json(edit) for about, edit in drafts.edits.items()},
+            }
+            db.execute("INSERT INTO drafts (repo, number, content) VALUES (?, ?, ?) ON CONFLICT (repo, number) DO UPDATE SET content = excluded.content", (drafts.repo, drafts.number, json.dumps(content)))
         if (before.is_empty, before.unsent_comments, before.unsent_edits) != (drafts.is_empty, drafts.unsent_comments, drafts.unsent_edits):
             self.on_changed()
 
-    def _write_file(self, drafts: ItemDrafts) -> None:
-        path = self._path(drafts.repo, drafts.number)
-        if drafts.is_empty:
-            path.unlink(missing_ok=True)
-            return
-        edits = {_ISSUE_EDIT if about is None else str(about): edit_json(edit) for about, edit in drafts.edits.items()}
-        content = {"kind": drafts.kind.value, "title": drafts.title, "texts": dict(drafts.texts), "comments": [_json(draft) for draft in drafts.comments]}
-        _write_json(path, content | ({"edits": edits} if edits else {}))
-
 
 def edit_from(content: object, about: Edited) -> Edit | None:
-    """As its file and its form have it. Raises ValueError, KeyError or TypeError when it isn't one of `about`."""
+    """As it is saved and its form has it. Raises ValueError, KeyError or TypeError when it isn't one of `about`."""
     if not isinstance(content, dict):
         raise TypeError(content)
     edit = Edit(_wording(content, about), _wording(content["since"], about))
@@ -310,14 +297,6 @@ def _wording(content: dict[str, Any], about: Edited) -> Wording:
     if (title is None) != (about is not None):
         raise ValueError(content)
     return Wording(None if title is None else _text(title), _text(content["body"]))
-
-
-def _write_json(path: Path, content: dict[str, Any]) -> None:
-    """Replaces the file at once, so it's never seen half-written."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(content, indent=1))
-    tmp.replace(path)
 
 
 def is_known_text(saved: str, was: Collection[str], text: str) -> bool:

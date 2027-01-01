@@ -25,6 +25,7 @@ from uuid import uuid4
 from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect, sync_playwright
 
 from ghtracker.config import Agent
+from ghtracker.drafts import NewIssue
 from ghtracker.github.command import FetchError
 from ghtracker.github.store import Store
 from ghtracker.launch import LaunchError
@@ -656,7 +657,7 @@ class OpenListTests(UiCase, FetchCase):
     def test_after_a_restart(self) -> None:
         self.github.down = "no network"
         self.store.refresh()
-        self.store = Store(self.github, self.build, self.config.cache_ttl_seconds)
+        self.store = Store(self.github, self.database, self.config.cache_ttl_seconds)
         self.restart()
         self.expect_reload()
         self.store.refresh()
@@ -1972,7 +1973,7 @@ class EditTests(UiCase):
         self.button(self.form(page), "Cancel").click()
         expect(self.form(page)).to_be_hidden()
         self.assertEqual(self.asked, ["Drop your changes?"])
-        self.assertFalse((self.tmp / "drafts" / "acme" / "app" / "7.json").exists())
+        self.assertTrue(self.app.drafts.of("acme/app", 7).is_empty)
         self.edit(page)
         expect(self.form(page).locator("textarea")).to_have_value("What is wrong")
 
@@ -2035,8 +2036,7 @@ class EditTests(UiCase):
         page.keyboard.type("!")  # It is the same box, and still saves.
         expect(self.form(page).locator(".saved")).to_have_text(SAVED)
         page.unroute_all()
-        saved = self.tmp / "drafts" / "acme" / "app" / "7.json"
-        while "Be!re and after" not in saved.read_text():  # The status said so already, of what was typed before.
+        while self.app.drafts.of("acme/app", 7).edits[None].new.body != "Be!re and after":  # The status said so already, of what was typed before.
             page.wait_for_timeout(20)
         page.reload()
         expect(self.form(page).locator("textarea")).to_have_value("Be!re and after")
@@ -2051,7 +2051,7 @@ class EditTests(UiCase):
         page.get_by_role("button", name="Delete this edit").click()
         expect(page.locator(".lost-edit")).to_have_count(0)
         self.assertEqual(self.asked, ["Delete this unsent edit?"])
-        self.assertFalse((self.tmp / "drafts" / "acme" / "app" / "7.json").exists())
+        self.assertTrue(self.app.drafts.of("acme/app", 7).is_empty)
 
     def test_an_edit_changed_in_another_tab_is_not_saved_over(self) -> None:
         one, other = self.issue(), self.issue()
@@ -2241,7 +2241,7 @@ class NewIssueTests(UiCase):
         expect(self.chips(page)).to_have_text(["wontfix"])
         self.button(page, "Discard").click()
         expect(page.get_by_role("link", name="New issue")).to_be_visible()
-        self.assertFalse((self.tmp / "drafts" / "new-issue.json").exists())
+        self.assertIsNone(self.app.drafts.new_issue())
 
     def test_enter_in_the_title_creates_nothing(self) -> None:
         page = self.form()
@@ -2527,25 +2527,26 @@ class ReviewTests(ReviewUiCase):
         expect(page.locator("#general .saved")).to_have_text(SAVED)
         self.assertEqual(self.texts(), {"comment": "Nice"})
 
-    def test_a_damaged_drafts_file_is_left_as_it_is(self) -> None:
-        file = self.tmp / "drafts" / "acme" / "app" / "7.json"
-        file.parent.mkdir(parents=True)
-        file.write_text("{")
+    def test_a_damaged_draft_is_left_as_it_is(self) -> None:
+        why = f"Your draft on acme/app#7, in {self.database.path}, can’t be read."
+        self.app.drafts.save_text("acme/app", 7, "", "comment", "Before", [""])
+        self.damage("drafts")
         page = self.review()
-        expect(page.locator(".error")).to_contain_text(f"{file} can’t be read.")
-        expect(page.locator("#said")).to_contain_text(f"{file} can’t be read.")
+        expect(page.locator(".error")).to_contain_text(why)
+        expect(page.locator("#said")).to_contain_text(why)
         expect(page.locator("#general textarea")).not_to_be_editable()
-        self.assertEqual(file.read_text(), "{")
 
-        file.unlink()
+        self.repair("drafts")
         page.reload()
         expect(page.locator(".error")).to_have_count(0)
+        expect(page.locator("#general textarea")).to_have_value("Before")
         page.locator("#general textarea").fill("Nice")
         expect(page.locator("#general .saved")).to_have_text(SAVED)
-        file.write_text("{")
+        self.damage("drafts")
         page.locator("#general textarea").fill("Nice one")
-        expect(page.locator("#general .saved")).to_contain_text(f"Not saved. {file} can’t be read.")
-        self.assertEqual(file.read_text(), "{")
+        expect(page.locator("#general .saved")).to_contain_text(f"Not saved. {why}")
+        self.repair("drafts")
+        self.assertEqual(self.texts(), {"comment": "Nice"})
 
     def test_what_you_type_is_saved_when_you_leave_the_page(self) -> None:
         page = self.review()
@@ -3587,8 +3588,7 @@ class ToolbarTests(Writing):
         return page, self.box(area), area
 
     def saved(self) -> str:
-        path = self.tmp / "drafts" / "acme" / "app" / "7.json"
-        return str(json.loads(path.read_text())["texts"].get("comment", "")) if path.exists() else ""
+        return self.app.drafts.of("acme/app", 7).texts.get("comment", "")
 
     def assert_soon_saved(self, page: Page, text: str) -> None:
         deadline = time.monotonic() + 10
@@ -3900,10 +3900,10 @@ class NewIssueWritingTests(Writing):
         page.locator("#new-issue [name=title]").fill("It breaks")
         area.evaluate(SELECT, [0, 3])
         self.tool(box, "Bold").click()
-        draft = self.tmp / "drafts" / "new-issue.json"
-        while not (draft.exists() and "**See** #1" in draft.read_text()) and time.monotonic() < deadline:
+        while "**See** #1" not in ((draft := self.app.drafts.new_issue()) and draft.body or "") and time.monotonic() < deadline:
             page.wait_for_timeout(20)
-        self.assertIn("**See** #1", draft.read_text())
+        assert draft is not None
+        self.assertIn("**See** #1", draft.body)
 
 
 class ReviewWritingTests(Writing, ReviewUiCase):
@@ -4327,11 +4327,10 @@ class CompletionTests(Completing):
         self.expect_numbers(page, 2)
         page.keyboard.press("Enter")
         expect(page.locator("#answer .saved")).to_have_text(SAVED)
-        path = self.tmp / "drafts" / "acme" / "app" / "7.json"
         deadline = time.monotonic() + 10
-        while "See #2" not in (path.read_text() if path.exists() else "") and time.monotonic() < deadline:
+        while "See #2" not in self.app.drafts.of("acme/app", 7).texts.get("comment", "") and time.monotonic() < deadline:
             page.wait_for_timeout(20)
-        self.assertIn("See #2", path.read_text())
+        self.assertIn("See #2", self.app.drafts.of("acme/app", 7).texts.get("comment", ""))
 
     def test_it_closes_when_the_caret_leaves_the_word_the_box_the_focus_or_for_a_preview(self) -> None:
         page, area = self.issue()
@@ -4566,7 +4565,7 @@ class IssueFileTests(FileCase):
 
     def saved(self, page: Page) -> str:
         expect(page.locator("#answer .saved")).to_have_text(SAVED)
-        return str(json.loads((self.tmp / "drafts" / "acme" / "app" / "7.json").read_text())["texts"]["comment"])
+        return self.app.drafts.of("acme/app", 7).texts["comment"]
 
     def test_a_picked_image_goes_where_the_cursor_is_and_can_be_undone(self) -> None:
         page, box, area = self.issue()
@@ -5289,7 +5288,6 @@ class NewIssuePeopleTests(Picking):
         self.add_issue(1, repo="acme/lib", title="Older")
         self.github.assignable["acme/lib"] = [person("alice")]
         self.refresh()
-        self.draft = self.tmp / "drafts" / "new-issue.json"
 
     def form(self) -> Page:
         return self.visit("/new-issue?repo=acme%2Fapp")
@@ -5348,9 +5346,8 @@ class NewIssuePeopleTests(Picking):
         expect(self.rows(page)).to_have_text(["@carol Carol Sample", "@alice Alice Example", "@bob"])
         expect(self.box(page, "carol")).to_be_checked()
 
-    def test_a_draft_saved_before_they_could_be_picked_still_loads(self) -> None:
-        self.draft.parent.mkdir(parents=True, exist_ok=True)
-        self.draft.write_text(json.dumps({"repository": "acme/app", "title": "It breaks", "description": "", "labels": []}))
+    def test_a_draft_without_any_loads_and_sends_none(self) -> None:
+        self.app.drafts.save_new_issue(NewIssue("acme/app", "It breaks", "", ()), [None])
         page = self.form()
         expect(self.title(page)).to_have_value("It breaks")
         expect(self.choose(page)).to_be_enabled()

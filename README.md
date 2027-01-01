@@ -23,7 +23,7 @@ mkdir -p ~/.config/ghtracker/prompts
 cp config.env.example ~/.config/ghtracker/config.env
 ```
 
-The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default, and 60 at least). The list's page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, [Issues](#issues) that it is fetching your issues, and the page reloads itself when they arrive. A query counts as changed when its content does (each cache file is saved with a digest of its query), so `git checkout` or `pull` alone doesn't empty the cache. The server uses the queries it started with until you restart it. While you are [doing something](#how-fresh-is-it), the button says **Show new data** instead. **Refresh** always fetches again.
+The server listens on 127.0.0.1 only. GitHub results are cached in [the database](#where-things-are-saved) for `GHT_CACHE_TTL` seconds (900, 15 minutes, by default, and 60 at least). The list's page never waits for GitHub, except on the very first fetch and after an update changes a query: it shows the cache at once and, when the cache is older than that, fetches in the background and reloads itself when done. Even then it waits only for its own searches: **Your reviews** says it is fetching the statistics, [Issues](#issues) that it is fetching your issues, and the page reloads itself when they arrive. A query counts as changed when its content does (each download is saved with a digest of its queries), so `git checkout` or `pull` alone doesn't empty the cache. The server uses the queries it started with until you restart it. While you are [doing something](#how-fresh-is-it), the button says **Show new data** instead. **Refresh** always fetches again.
 
 ### How fresh is it?
 
@@ -47,6 +47,15 @@ The server listens on 127.0.0.1 only. GitHub results are cached in `build/` for 
 Each fetch makes 3 searches for the page, 2 for the statistics, one call for your teams and reads the issues, all at once, then makes one search per repository you review, for the goals. The page's searches find only the PRs' ids, then read the PRs 25 at a time: GitHub charges a search for everything it could return for each result, found or not, but a read by id only for the PRs asked for. GitHub's GraphQL budget is 5,000 points an hour, shared by everything that uses your `gh` login. A search costs 1 point per 100 PRs found, reading 25 PRs 23 points and a page of 100 PRs of history 1, so a fetch costs from 5 points (no open PRs) to about 100 (a hundred open review requests), plus at least 1 per repository you review. Reading a PR's description, threads and conversation for its review costs 2 more, when it is new or changed since the last fetch, and each time you open it. [Opening an issue](#reading-an-issue) costs 1 point. What you do on GitHub from here first reads the PRs it changes once more, for 1 point each (**Ask to review again** does it twice): what happened to them since the last fetch still [notifies](#notifications) you. Commenting on, closing or reopening an issue, or picking its status, reads it before and after, again until what you did shows, for 1 point each time. A status is first checked against the issue's page, read once more for 1 point, and so is the issue a duplicate names. Saving an [edit](#editing) reads it once more, between the two. [Picking labels](#triaging-and-taking-it) on an issue's page costs 1 point per 100 labels of the repository when the picker first opens, and **Apply** the same again, and 1 point before and after. **Apply** on its [picker of assignees](#picking-people) costs 1 point before and after too, and **Assign to me** as much. A picker of people costs 5 points when a page first opens it, and 1 each time GitHub is asked about what you typed in it. A [new issue](#writing-a-new-issue) costs 1 point per 100 labels for each repository you pick in its form, and 2 or 3 to create.
 
 Issues cost more where there are many. Those elsewhere cost 5 points for each 100 that involve you, or part of 100, and the search for your comments on issues that mention you 1 point. In your repositories, the list of repositories costs 1 point for each 100 of them, then each of yours with open issues costs 5 points for each 100 issues, or part of 100. They are read 4 repositories at a time, and one with more than 100 open issues from both ends at once, oldest and newest first, which halves the time and can read one page twice. So 1,000 open issues in one repository cost about 60 points a fetch and take some 15 seconds, which the page doesn't wait for. At the default `GHT_CACHE_TTL`, that is 240 points an hour with a page open.
+
+### Where things are saved
+
+What GitHub said, your snoozes, and what you wrote and haven't sent are in one file, `data/ghtracker.db`, an [SQLite](https://sqlite.org) database that Git ignores. `make clean` leaves it alone: it only deletes `build/`, which holds what gh-tracker can make again.
+
+- **An update upgrades it** when the server starts, and your drafts and snoozes come along. It is upgraded whole or not at all. A version of gh-tracker older than the database can't use it.
+- **The server doesn't start** when the database is damaged, can't be opened or comes from a newer version. It says which file and why, and leaves it as it is.
+- **When a single draft or snooze can't be read,** the page names it, and everything else works. It stays as it is until you repair it, or delete it with the `sqlite3` command that comes with macOS: `sqlite3 data/ghtracker.db "DELETE FROM drafts WHERE repo = 'acme/app' AND number = 7"`. Snoozes are in `snoozes`, found the same way, and the issue you haven't created is alone in `new_issue`.
+- **To start afresh,** stop the server and delete `data/`. That deletes your drafts and snoozes too.
 
 ## What you see
 
@@ -229,9 +238,9 @@ What you [do to an issue](#answering-and-closing-it) from here moves its row, or
 
 ### Snooze
 
-**Snooze** sets a PR or an issue that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. What came since the page was loaded, and isn't on it yet, is new too. `make clean` forgets snoozes.
+**Snooze** sets a PR or an issue that needs you aside, in **Snoozed**, where it no longer counts. It comes back by itself when there is something new for you. Once back, it stays back until you snooze it again. **Unsnooze** does it at once. What came since the page was loaded, and isn't on it yet, is new too.
 
-A PR comes back for a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed, nor renaming the repository. Snoozes of PRs are kept in `build/snoozed.json`.
+A PR comes back for a push, a comment waiting for you, a review by somebody else, a new request for your review, or a reason to be in another section, once GitHub has worked out whether it can be merged. Bots' comments and labels don't bring it back. Neither do your own reviews, the author's answers to others, nor a comment that was answered, resolved or deleted, nor a conflict that GitHub was still working out when you snoozed, nor renaming the repository.
 
 An issue comes back when:
 
@@ -239,7 +248,7 @@ An issue comes back when:
 - it has a reason to be in another section that needs you.
 - it was blocked and its last open blocker closes. This counts too when it got blocked after you snoozed it.
 
-Bots' comments don't bring it back, nor do your own, nor a comment that was answered or deleted. Neither does leaving a section and coming back to it. Nor does what you do to the issue on [its page](#reading-an-issue): only what others did, before or meanwhile. Snoozes of issues are kept in `build/snoozed-issues.json`.
+Bots' comments don't bring it back, nor do your own, nor a comment that was answered or deleted. Neither does leaving a section and coming back to it. Nor does what you do to the issue on [its page](#reading-an-issue): only what others did, before or meanwhile.
 
 ### Notifications
 
@@ -457,8 +466,8 @@ GitHub only takes comments on the lines its own diff shows: the changed ones and
 
 **Your comments are drafts until you send your review.** Only you see them.
 
-- They are saved as you type, with the commit they were written on, in `drafts/`. A reload or a restart loses nothing, `make clean` leaves them alone, and Git ignores them. The summary of your review is saved the same way.
-- When a file there is damaged, the page names it and says why. Its review saves and sends nothing, and leaves the file as it is, until you repair or delete it and reload the page.
+- They are saved as you type, with the commit they were written on, in [the database](#where-things-are-saved). A reload or a restart loses nothing, and `make clean` leaves them alone. The summary of your review is saved the same way.
+- When what you wrote on a PR is damaged, its page says so and why. Its review saves and sends nothing, and leaves it as it is, until you [repair or delete it](#where-things-are-saved) and reload the page.
 - `d` lists them all, with the code they are on, to edit or delete before sending. A reply you can't send anymore, as its [thread](#threads) is gone or locked, is there too, to read and delete.
 - The pull request's row says how many there are. When a pull request leaves the page, because it was merged or closed for example, your drafts are kept until you delete or send them, and the page lists it at the bottom.
 - Comments go on the pull request's latest commit. When the diff doesn't end there, because you narrowed it to some commits or new ones arrived, `c` offers to go there instead. Comments on removed lines need the whole diff: in a part of it, `c` offers to show it.
@@ -600,7 +609,7 @@ Where GitHub lets you set it, with triage access or more, the badge opens a menu
 
 The box under the conversation comments on the issue, in Markdown, with **Comment** or `⌘Enter`. An open issue can be closed with **Close as completed** or **Close as not planned**, and a closed one reopened with **Reopen**. Closing sends what is in the box as a comment first. Each asks GitHub at once, without asking you to confirm. Once done, the page is read again, and the list moves the issue to its new section, or drops it, in other tabs too.
 
-- **What you haven't sent is kept,** saved as you type in `drafts/`, like [a review's](#commenting): a reload, a restart and `make clean` leave it alone. The issue's row says so. When the issue leaves the page, the list names it at the bottom. Empty the box to delete it. Open a renamed or transferred issue at its old address, and what you wrote moves with it.
+- **What you haven't sent is kept,** saved as you type, like [a review's](#commenting): a reload, a restart and `make clean` leave it alone. The issue's row says so. When the issue leaves the page, the list names it at the bottom. Empty the box to delete it. Open a renamed or transferred issue at its old address, and what you wrote moves with it.
 - **Only what GitHub lets you do is offered.** An archived repository takes nothing. A locked conversation takes comments only from people with triage or write access. What you wrote before that stays in the box, to copy or delete.
 - **When the comment was sent and the issue couldn't be closed,** the page says both, and the box is empty: trying again only closes.
 - **When GitHub refuses,** the page says why and keeps what you wrote. When its answer is lost, gh-tracker looks on GitHub for your comment, or for the state and the reason you asked for, and counts it as done if it is there. It never sends it again by itself. A comment that is being sent, or an issue being closed or reopened, can't be sent twice, from another tab either.
@@ -609,7 +618,7 @@ The box under the conversation comments on the issue, in Markdown, with **Commen
 
 **Edit**, next to the description, opens the title and the description as Markdown, in their place. **Edit** on a comment you wrote opens that comment. **Save**, or `⌘Enter`, saves it on GitHub, and **Cancel** drops what you changed, after asking when you changed something. It is only offered where GitHub lets you, and never on other people's comments.
 
-- **What you change is kept,** saved as you type in `drafts/`, like your comment: a reload, a restart and `make clean` leave it alone, and the page opens with the edit still open. The issue's row says **1 unsent edit**, and the list names it at the bottom when the issue left the page. Commenting, closing, labelling or assigning meanwhile doesn't lose it.
+- **What you change is kept,** saved as you type, like your comment: a reload, a restart and `make clean` leave it alone, and the page opens with the edit still open. The issue's row says **1 unsent edit**, and the list names it at the bottom when the issue left the page. Commenting, closing, labelling or assigning meanwhile doesn't lose it.
 - **Only what you changed is sent:** an edited title leaves the description alone, and the other way round. A title or a comment can't be emptied; a description can.
 - **What changed on GitHub isn't written over.** When a text you changed was also changed there since you started, nothing is sent: the page shows what GitHub has now, and you can **Replace it** or cancel. GitHub can't refuse a write for that itself, so a change made in the instant between gh-tracker's check and its write is replaced.
 - **When an edit can't be saved anymore,** as the comment was deleted or GitHub doesn't let you, the page shows it with the reason, to read and to delete. Only the last 100 comments can be edited.
@@ -642,7 +651,7 @@ The pickers of assignees and reviewers, on an [issue's page](#triaging-and-takin
 - **Repositories:** yours, also those without an open issue, and any other with an issue in your list, whatever the **Period**. With one repository picked in the **Repositories** menu, the form starts on it.
 - **Labels:** **Choose labels** opens the same picker as [an issue's page](#triaging-and-taking-it), without **Apply**: each tick counts at once, and those ticked show beside the button. `needs-triage` starts ticked, if the repository has it. Pick another repository and those it has too stay ticked. The others are kept, in case you go back. gh-tracker creates none: when one you ticked is gone, the form says so and creates nothing. None are offered where you may not label issues, as GitHub would drop them. **Create issue** waits while they are read, and creates nothing if that fails. When they can't be read, pressing it again creates the issue without any.
 - **Assignees:** **Choose assignees** opens the [picker of people](#picking-people), without **Apply**, and those ticked show beside the button. Pick another repository and none stay ticked. They are offered where labels are. GitHub leaves out, without saying so, those you may not assign: the new issue's page then names them.
-- **What you haven't created is kept,** saved as you type in `drafts/new-issue.json`, until you create it or **Discard** it: a reload, a restart and `make clean` leave it alone. There is one at a time, and the link says **Continue your new issue** meanwhile.
+- **What you haven't created is kept,** saved as you type, until you create it or **Discard** it: a reload, a restart and `make clean` leave it alone. There is one at a time, and the link says **Continue your new issue** meanwhile.
 - **When GitHub refuses,** the form says why and keeps everything. When its answer is lost, gh-tracker looks among your latest issues there for one with the same title and description, and counts it as created if it is there. Otherwise the form says that it may be there all the same: look before you create it again. It never creates it again by itself, nor twice at the same time.
 
 ## Writing in Markdown
@@ -721,7 +730,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 | `make test` | Unit tests (`unittest`) |
 | `make test-ui` | Tests of how the pages talk to gh-tracker, in a real browser (`tests/ui.py`), run through `uvx`. The first run downloads [Playwright](https://playwright.dev/python/) and its headless Chromium, about 210 MB, into `~/Library/Caches/ms-playwright`; `make clean` leaves it there |
 | `make check` | `mypy --strict`, run through `uvx`, which also downloads Playwright for its types, without the browser |
-| `make clean` | Delete `build/`: the cache, gh-tracker's own clones, past runs, snoozes and the app that shows notifications. Not `drafts/`, what you wrote and haven't sent. Stops if agents have [folders](#repositories-you-havent-cloned) there |
+| `make clean` | Delete `build/`: gh-tracker's own clones, past runs and the app that shows notifications. Not `data/`, where [everything else is saved](#where-things-are-saved). Stops if agents have [folders](#repositories-you-havent-cloned) there |
 
 ## Layout
 
@@ -745,11 +754,11 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/send.graphql`: what sends a review that comments on whole files, resolves threads, marks files as viewed, deletes branches and sets an issue's status
 - `ghtracker/github/`: everything asked of GitHub
   - `command.py`: runs `gh`
-  - `store.py`: runs the searches, and caches your pull requests and what else a fetch downloads
+  - `store.py`: runs the searches, and saves your pull requests and what else a fetch downloads
   - `issues.py`: reads the open issues of your repositories, and those elsewhere that involve you, and one of them again
   - `issue.py`: reads one issue for its page, and the labels of a repository
   - `completions.py`: reads what `#` and `@` suggest, and what the pickers of people offer
-  - `details.py`: what a review page needs of a pull request besides code, cached too
+  - `details.py`: what a review page needs of a pull request besides code, saved too
   - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, changes who is asked to review and who is assigned, re-runs checks, registers stacks, merges, changes base branches and deletes branches
   - `issue_writes.py`: what you do to issues there: creates them, comments, closes and reopens them, sets their status, changes their labels and assignees
   - `uploads.py`: uploads the images and videos you add to a box
@@ -758,6 +767,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `checks.py`: reads checks, and finds out why one failed
   - `merging.py`: reads how a pull request can be merged, and the stacks that GitHub knows
 - `ghtracker/server.py`: the local web server
+- `ghtracker/database.py`: opens the [database](#where-things-are-saved), upgrades it, and lets everything use it at once
 - `ghtracker/commands.py`: runs `gh`, `git` and others, and ends them when the server stops
 - `ghtracker/config.py`: reads your [configuration](#configuration): settings, agents and actions
 - `ghtracker/launch.py`: fills a prompt, for a pull request or an issue, and opens the agent in a terminal
@@ -779,7 +789,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/placing.py`: says where your comments and agents' findings are on the diff on screen, whichever version they were made on
 - `ghtracker/drafts.py`: the comments you wrote and haven't sent, the edits you haven't saved, and the issue you haven't created
 - `ghtracker/findings.py`: reads what review agents found
-- `ghtracker/unreadable.py`: why one of your files can't be read
+- `ghtracker/unreadable.py`: why something you wrote or saved can't be read
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
 - `ghtracker/snooze.py`: the PRs and issues you snoozed
 - `ghtracker/news.py`: what was said and asked on a PR or an issue already, to tell what is new

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import threading
 import unittest
@@ -18,6 +17,7 @@ from ghtracker.config import ROOT
 from .review_case import ME, user
 from .test_drafts import DraftCase
 from .test_merge import MergeCase
+from .test_server import fetched_at
 from .test_triage import actions_check, asking, review, rollup
 
 REVIEW = "/review/acme/app/7"
@@ -131,9 +131,10 @@ class RunningFetchTests(FetchCase):
                 self.assertEqual(self.row(number), after)
 
     def test_the_rest_of_the_fetch_is_saved(self) -> None:
-        self.add_pull(8, self.head, title="New")
-        for path in self.build.glob("*.json"):
-            os.utime(path, (1_000_000, 1_000_000))
+        self.add_pull(8, self.head, search=None, title="New", reviewRequests=asking({"login": ME}))
+        with fetched_at(1_000_000):
+            self.store.refresh()
+        self.github.listed["review-requested:@me"].append(8)
         with self.running_fetch():
             self.approve()
             self.assertEqual(self.lanes(8), [])
@@ -273,7 +274,7 @@ class RefusedStatisticsTests(FetchCase):
     def test_goals_that_are_not_known_yet_are_not_missing(self) -> None:
         day = datetime.now(UTC) - timedelta(days=7)
         self.github.history = {"reviewed-by:@me": [reviewed(1, day)], "repo:acme/app": [reviewed(number, day) for number in range(10, 30)]}
-        (self.build / "opened.json").unlink()
+        self.start_over()
         self.github.failing_repository = "acme/app"
         self.refused()
         page = self.get("/")[1]
@@ -287,8 +288,9 @@ class RefusedStatisticsTests(FetchCase):
 
     def test_goals_you_set_are_always_known(self) -> None:
         self.config = replace(self.config, weekly_review_goal=10)
-        self.serve()
-        (self.build / "opened.json").unlink()
+        self.start_over()
+        self.github.failing_repository = "acme/app"
+        self.refused()
         self.assertEqual(self.figures()[2], 10)
 
     @contextmanager

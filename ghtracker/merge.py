@@ -214,7 +214,7 @@ class Merges:
                 if not self._drafts.of(key.repo, pr.number).is_empty:
                     warnings.append(f"You have unsent comments on {it}. They are kept.")
             except Unreadable as error:
-                warnings.append(f"What you wrote on {it} is kept, but {error}")
+                warnings.append(f"What you wrote on {it} is kept. {error}")
             if options.also_from_it and (options.deletable or options.is_deleted_by_github):
                 others = _joined(options.also_from_it)
                 after = f"GitHub can delete by itself after the merge. That would close {others}" if options.is_deleted_by_github else "is kept"

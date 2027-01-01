@@ -25,6 +25,7 @@ from unittest import mock
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from ghtracker.config import ROOT, Config
+from ghtracker.database import Database
 from ghtracker.github.command import FetchError, Gh
 from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES
 from ghtracker.github.store import Store
@@ -1141,16 +1142,27 @@ class ReviewCase(RepositoryCase):
         self.port = _free_port()
         self.config = Config(port=self.port, cache_ttl_seconds=10**9, workdir_template=self.workdir_template, agents=(), default_agent="claude",
                              daily_review_goal=5, weekly_review_goal=25, reviews_per_pr=2, review_target_hours=8, long_lived_branches=frozenset({"develop"}), notifications=True)
-        self.store = Store(self.github, self.build, self.config.cache_ttl_seconds, self.config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
         self.server: LocalServer | None = None
         self.token = "secret"
-        self.serve()
+        self.start_over()
         self.addCleanup(self.stop)
+
+    def start_over(self) -> None:
+        """With nothing saved."""
+        self.stop()
+        self.start_with(Path(tempfile.mkdtemp(dir=self.tmp)) / "ghtracker.db")
+
+    def start_with(self, database: Path) -> None:
+        self.database = Database(database)
+        self.addCleanup(self.database.close)
+        self.addCleanup(wait_for, "prefetch")
+        self.store = Store(self.github, self.database, self.config.cache_ttl_seconds, self.config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
+        self.serve()
 
     def serve(self) -> None:
         """Starts the server, again if it was running: nothing is left but what it saved."""
         self.stop()
-        self.app: App = make_app(self.config, self.store, self.build, self.tmp / "drafts", self.tmp / "prompts", token=self.token, notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
+        self.app: App = make_app(self.config, self.store, self.database, self.build, self.tmp / "prompts", token=self.token, notifier=Notifier(self.build, f"http://127.0.0.1:{self.port}", run=self.mac))
         self.server = server = self.listen()
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -1202,6 +1214,28 @@ class ReviewCase(RepositoryCase):
         found = issue_node(number, *labels, repo=repo, **node)
         self.github.involving.append(found)
         return found
+
+    def change_queries(self) -> None:
+        """As an update of gh-tracker that reads more: what was fetched before isn't used until it is fetched again."""
+        changed = mock.patch.object(self.github, "digest", lambda *queries: "another")
+        changed.start()
+        self.addCleanup(changed.stop)
+
+    def rewrite(self, table: str, change: Callable[[str], str], number: int | None = None) -> list[str]:
+        """Changes what you wrote, or snoozed, behind the server's back, on all pull requests and issues or on that one.
+        Returns what was there."""
+        with self.database.transaction() as db:
+            rows = db.execute(f"SELECT rowid, content FROM {table}" + (f" WHERE number = {number}" if number else "")).fetchall()
+            db.executemany(f"UPDATE {table} SET content = ? WHERE rowid = ?", [(change(content), rowid) for rowid, content in rows])
+        self.assertTrue(rows)
+        return [content for _, content in rows]
+
+    def damage(self, table: str) -> None:
+        """Whoever takes it for nothing and saves over it loses what repair brings back."""
+        self.rewrite(table, lambda content: "{" + content)
+
+    def repair(self, table: str) -> None:
+        self.rewrite(table, lambda content: content.removeprefix("{"))
 
     def refresh(self) -> None:
         """Fetches the list, then the code and descriptions of its pull requests."""

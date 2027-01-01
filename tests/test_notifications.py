@@ -3,7 +3,6 @@ review_case.py runs. How macOS shows them is checked by hand."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import threading
@@ -22,7 +21,6 @@ from unittest import mock
 
 from ghtracker.config import load_config
 from ghtracker.github.command import FetchError
-from ghtracker.github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES
 from ghtracker.github.store import Snapshot
 from ghtracker.server import LocalServer, _handler, keep_fetching
 from ghtracker.snooze import Snoozed
@@ -244,7 +242,7 @@ class NotificationTests(NotificationCase):
         self.github.failing_search = None
         self.assertEqual(self.bodies(), [])
         self.github.failing_search = "review-requested:@me"
-        (self.build / "review-requested.json").unlink()  # As when gh-tracker's query changed.
+        self.change_queries()
         self.assertEqual(self.bodies(), [])
         self.github.failing_search = None
         self.assertEqual(self.bodies(), [])
@@ -631,9 +629,7 @@ class OldNewsTests(NotificationCase):
         self.mine(3, commits=red())
         self.fetched()
         self.assertEqual(self.press("snooze")[0], 200)
-        kept = ["checks", self.commit, [], [], ""]  # As the version before saved it.
-        snoozes = json.loads((self.build / "snoozed.json").read_text()) | {"https://github.com/acme/app/pull/3": hashlib.sha256(json.dumps(kept).encode()).hexdigest()}
-        (self.build / "snoozed.json").write_text(json.dumps(snoozes))
+        self.assertEqual(self.press("snooze", 3)[0], 200)
         self.assertEqual(self.bodies(), [])
         for number, node in self.github.nodes.items():
             self.github.nodes[number] = json.loads(json.dumps(node).replace("acme/app", "acme/new"))
@@ -877,34 +873,6 @@ class SnoozedTests(NotificationCase):
             with self.subTest(wrong):
                 self.assertEqual(self.post("/snooze", {"url": "https://github.com/acme/app/pull/1", "shown": wrong}), (400, {"error": "Stale page: reload it and try again."}))
         self.assertFalse(self.is_snoozed())
-
-    def test_a_snooze_from_the_version_before_holds(self) -> None:
-        """It kept a digest of the section, the commit, what waited for you, the reviews and the last request."""
-        self.mine(commits=red(), comments={"nodes": [comment("alice")]})
-        self.fetched()
-        kept = ["checks", self.commit, ["https://example.com/alice"], [], ""]
-        (self.build / "snoozed.json").write_text(json.dumps({"https://github.com/acme/app/pull/1": hashlib.sha256(json.dumps(kept).encode()).hexdigest()}))
-        self.serve()
-        self.assertTrue(self.is_snoozed())
-        self.assert_silent(reviews={"nodes": [review(ME, "COMMENTED", answers=1)]})  # As one from this version.
-        self.assert_back("Checks failing", headRefOid="c9")
-
-    def test_a_snooze_from_the_version_before_is_forgotten_once_it_is_over(self) -> None:
-        cases: tuple[tuple[str, dict[str, Any], dict[str, Any], bool], ...] = (
-            ("rebase", CONFLICT, UNKNOWN | {"commits": red()}, True), ("checks", SETTLED | {"commits": red()}, {"commits": running()}, True),
-            ("checks", SETTLED | {"commits": red()}, {"comments": {"nodes": [comment("alice")]}}, False),
-        )
-        for section, there, then, holds in cases:
-            with self.subTest(section, **then):
-                self.github.listed["author:@me"].clear()
-                self.serve()
-                self.mine(**there | then)
-                digest = hashlib.sha256(json.dumps([section, self.commit, [], [], ""]).encode()).hexdigest()
-                (self.build / "snoozed.json").write_text(json.dumps({"https://github.com/acme/app/pull/1": digest}))
-                self.fetched()
-                self.assertFalse(self.is_snoozed())
-                self.fetched(1, **{"commits": rollup("SUCCESS"), "comments": {"nodes": []}} | there)
-                self.assertEqual(self.is_snoozed(), holds)
 
 
 class ProblemTests(ReviewCase):
@@ -1193,20 +1161,10 @@ class IssueNotificationTests(IssueNotificationCase):
         self.add_involving_issue(1, updated=days_ago(1), bodyText=f"@{ME}?")
         self.told()
         self.github.failing_issue_search = "gh: Bad Gateway (HTTP 502)"
-        (self.build / ISSUES_ELSEWHERE.file).unlink()  # As when gh-tracker's query changed.
+        self.change_queries()
         self.assertEqual(self.now(), [])
         self.github.failing_issue_search = None
         self.assertEqual(self.now(), [])
-
-    def test_a_file_saved_before_it_said_what_was_refused(self) -> None:
-        self.add_issue(1, "needs-info")
-        self.told()
-        saved = self.build / YOUR_ISSUES.file
-        saved.write_text(json.dumps({"issues": json.loads(saved.read_text())["issues"]}))
-        self.serve()
-        self.assertEqual(self.told(), [])
-        self.add_issue(2, "ready-for-human")
-        self.assertEqual(self.now(), ["Ready for you\nacme/app#2"])
 
     def test_one_elsewhere_that_is_too_old_is_silent(self) -> None:
         node = self.add_involving_issue(1, "needs-info", updated=days_ago(40))
@@ -1277,7 +1235,9 @@ class IssueSnoozeNotificationTests(IssueNotificationCase):
         self.press_on_issue("snooze")
         node |= labelled("needs-triage")
         self.assertEqual(self.now(), ["To triage\nacme/app#1"])
-        self.assertEqual(json.loads((self.build / "snoozed-issues.json").read_text()), {})
+        node |= labelled("ready-for-human")
+        self.store.refresh()
+        self.assertIn(">Snooze</button>", self.get("/?view=issues")[1])
 
     def test_a_label_you_add_does_not_bring_it_back_though_github_shows_it_late(self) -> None:
         self.add_issue(1, "ready-for-human")

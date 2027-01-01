@@ -1,19 +1,19 @@
-"""What a review page needs of a pull request besides code, cached in build/ too."""
+"""What a review page needs of a pull request besides code, saved in the database too."""
 
 from __future__ import annotations
 
 import json
-import threading
+import time
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import Path
 from typing import Any
 
+from ..database import Database
 from ..model import MergedPull, PreviousBase, PullRequestDetails, ViewedState, parse_details, parse_merged_from, parse_pull_request
 from ..triage import Role, TriagedPR, triage
 from .command import UNREADABLE, FetchError, Gh, joined, unreadable
-from .store import Store, write
+from .store import Store
 
 _DETAILS_KEPT_SECONDS = 14 * 24 * 60 * 60
 _MERGED_WITHIN = timedelta(minutes=1)  # Some tools move what is based on a branch right before they merge it.
@@ -28,12 +28,11 @@ class DetailedPR:
 
 
 class Details:
-    def __init__(self, gh: Gh, store: Store, cache_dir: Path, long_lived_branches: frozenset[str]) -> None:
+    def __init__(self, gh: Gh, store: Store, database: Database, long_lived_branches: frozenset[str]) -> None:
         self._gh = gh
         self._store = store
-        self._dir = cache_dir / "details"
+        self._database = database
         self._long_lived_branches = long_lived_branches
-        self._lock = threading.Lock()  # One file is written at a time.
 
     def read(self, repo: str, number: int) -> DetailedPR:
         """Reads one pull request for its review page, on the list or not, open or not. Raises FetchError."""
@@ -41,7 +40,7 @@ class Details:
         data, _ = self._gh.graphql("review.graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}")
         try:
             node = data["repository"]["pullRequest"]
-            content: dict[str, Any] = {"queries": self._digest(), "details": node, "unlisted": None}
+            content: dict[str, Any] = {"details": node, "unlisted": None}
             snapshot = self._store.snapshot()
             if snapshot.find(pull_url(repo, number)) is None:
                 nodes, problems = self._store.read([node["id"]], snapshot.viewer)
@@ -51,18 +50,17 @@ class Details:
             detailed = self._detailed(repo, number, content)
         except UNREADABLE as error:
             raise unreadable(error) from error
-        path = self._path(repo, number)
-        with self._lock:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write(path, json.dumps(content).encode())
+        with self._database.transaction() as db:
+            db.execute("REPLACE INTO details (repo, number, digest, read_at, content) VALUES (?, ?, ?, ?, ?)", (repo, number, self._digest(), time.time(), json.dumps(content)))
         return detailed
 
     def cached(self, repo: str, number: int) -> DetailedPR | None:
         """The pull request as last read, if it was."""
+        with self._database.transaction() as db:
+            row = db.execute("SELECT content FROM details WHERE repo = ? AND number = ? AND digest = ?", (repo, number, self._digest())).fetchone()
         try:
-            content = json.loads(self._path(repo, number).read_bytes())
-            return self._detailed(repo, number, content) if content["queries"] == self._digest() else None
-        except (OSError, *UNREADABLE):
+            return self._detailed(repo, number, json.loads(row[0])) if row else None
+        except UNREADABLE:
             return None
 
     def viewed(self, repo: str, number: int) -> dict[str, ViewedState]:
@@ -93,10 +91,9 @@ class Details:
 
     def prune(self, urls: Collection[str], now: float) -> None:
         """Forgets the pull requests read over two weeks ago, but for those at `urls`."""
-        for path in self._dir.glob("*/*/*.json"):
-            repo, number = path.parent.relative_to(self._dir), path.stem
-            if now - path.stat().st_mtime > _DETAILS_KEPT_SECONDS and pull_url(str(repo), int(number)) not in urls:
-                path.unlink()
+        with self._database.transaction() as db:
+            old = db.execute("SELECT repo, number FROM details WHERE read_at < ?", (now - _DETAILS_KEPT_SECONDS,)).fetchall()
+            db.executemany("DELETE FROM details WHERE repo = ? AND number = ?", [(repo, number) for repo, number in old if pull_url(repo, number) not in urls])
 
     def _detailed(self, repo: str, number: int, content: dict[str, Any]) -> DetailedPR:
         details = parse_details(content["details"])
@@ -106,9 +103,6 @@ class Details:
             pr = parse_pull_request(content["unlisted"], self._long_lived_branches)
             item = triage(pr, Role.AUTHOR if pr.author_login == snapshot.viewer else Role.PARTICIPANT, snapshot.viewer)
         return DetailedPR(item, details)
-
-    def _path(self, repo: str, number: int) -> Path:
-        return self._dir / repo / f"{number}.json"
 
     def _digest(self) -> str:
         return self._gh.digest("review.graphql", "pulls.graphql")

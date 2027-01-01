@@ -1636,8 +1636,8 @@ class ViewedTests(ReviewCase):
 
     def test_one_that_left_the_list(self) -> None:
         self.github.listed["review-requested:@me"].clear()
+        self.change_queries()
         self.refresh()
-        shutil.rmtree(self.build / "details")  # As after an update that reads more.
         self.assertEqual(self.mark("a.py", False), (200, {}))
 
     def test_a_failure_says_why(self) -> None:

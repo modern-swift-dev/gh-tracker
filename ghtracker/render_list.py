@@ -46,7 +46,7 @@ class Controls:
     drafts: Mapping[str, ItemDrafts] = field(default_factory=dict)  # What you haven't sent yet on what the view lists, by its URL.
     left_with_drafts: tuple[ItemDrafts, ...] = ()  # Those on what isn't on the page anymore.
     merges: Mapping[str, Merge] = field(default_factory=dict)  # What merging each pull request takes along, by its URL.
-    unreadable: tuple[Unreadable, ...] = ()  # Prompts and drafts left out.
+    unreadable: tuple[Unreadable, ...] = ()  # Prompts, drafts and snoozes left out.
     notifications_problem: str = ""  # Why notifications can't be shown; empty when nothing is to be said.
 
 
@@ -93,7 +93,7 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
         else ""
     )
     if controls.unreadable:
-        error += f'<p class="error" role="alert"><strong>Some files are left out.</strong> {escape(" ".join(map(str, controls.unreadable)))}</p>'
+        error += f'<p class="error" role="alert"><strong>Some things are left out.</strong> {escape(" ".join(map(str, controls.unreadable)))}</p>'
     if controls.notifications_problem:
         error += f'<p class="error" role="alert"><strong>Notifications can&#x27;t be shown.</strong> {escape(controls.notifications_problem)}</p>'
 

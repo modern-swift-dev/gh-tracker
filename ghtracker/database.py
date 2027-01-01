@@ -1,0 +1,129 @@
+"""The file that keeps what GitHub said and what you wrote: opens it, brings it up to this version, and lets every thread
+use it. Each module reads and writes its own tables."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+# What brings the file from each version to the next: a new one goes through them all. Never change one that was released,
+# add another. What GitHub says can be dropped there, and is read again. Drafts and snoozes have to come along.
+_UPGRADES = (
+    """
+    -- What GitHub says. Each download, and the issues or pull requests that it brought, in the order of their rowid.
+    CREATE TABLE downloads (
+        name TEXT PRIMARY KEY,
+        digest TEXT NOT NULL, -- Of the queries it was fetched with; empty without any.
+        fetched_at REAL NOT NULL,
+        content BLOB NOT NULL -- JSON: what it says besides those.
+    ) STRICT;
+    CREATE TABLE nodes (
+        download TEXT NOT NULL,
+        id TEXT NOT NULL, -- GitHub's.
+        content TEXT NOT NULL, -- JSON.
+        PRIMARY KEY (download, id)
+    ) STRICT;
+    CREATE INDEX nodes_in_order ON nodes (download); -- It has their rowid too: reading them in order sorts nothing.
+    -- What the page of a pull request needs besides.
+    CREATE TABLE details (
+        repo TEXT NOT NULL COLLATE NOCASE,
+        number INTEGER NOT NULL,
+        digest TEXT NOT NULL,
+        read_at REAL NOT NULL,
+        content TEXT NOT NULL,
+        PRIMARY KEY (repo, number)
+    ) STRICT;
+
+    -- What you write.
+    CREATE TABLE drafts (
+        repo TEXT NOT NULL COLLATE NOCASE,
+        number INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        PRIMARY KEY (repo, number)
+    ) STRICT;
+    CREATE TABLE new_issue (
+        only INTEGER PRIMARY KEY CHECK (only = 1), -- There is one at a time.
+        content TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE snoozes (
+        id TEXT PRIMARY KEY, -- GitHub's.
+        kind TEXT NOT NULL,
+        repo TEXT NOT NULL, -- This and the number only name one that can't be read.
+        number INTEGER NOT NULL,
+        content TEXT NOT NULL
+    ) STRICT;
+    """,
+)
+
+
+class NotOpened(Exception):
+    """Why the database can't be used, which is left as it is."""
+
+
+class Database:
+    def __init__(self, path: Path) -> None:
+        """Makes it when there is none. Raises NotOpened."""
+        self.path = path
+        self._lock = threading.Lock()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists():
+                self._check_version()
+            self._connection = sqlite3.connect(path, autocommit=True, check_same_thread=False)
+            try:
+                self._check_content()
+                self._upgrade()
+            except BaseException:
+                self.close()
+                raise
+        except (OSError, sqlite3.Error) as error:
+            if isinstance(error, sqlite3.Error) and error.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                raise self._damaged(str(error)) from error
+            raise NotOpened(f"{path} can’t be opened: {error}.") from error
+
+    def close(self) -> None:
+        with self._lock:  # Closing it under a thread that uses it crashes Python.
+            self._connection.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """What is done with what it gives is saved together, or not at all when something raises. One thread at a time: the
+        others wait, so don't wait for anything meanwhile."""
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._connection
+                self._connection.execute("COMMIT")
+            except BaseException:
+                if self._connection.in_transaction:  # SQLite ends it itself when the disk is full, say.
+                    self._connection.execute("ROLLBACK")
+                raise
+
+    def _check_version(self) -> None:
+        """Without locks or recovery, as either could write to a file that isn't this version's to change."""
+        with closing(sqlite3.connect(f"{self.path.absolute().as_uri()}?immutable=1", uri=True)) as connection:
+            if _version(connection) > len(_UPGRADES):
+                raise NotOpened(f"{self.path} comes from a newer version of gh-tracker. Update this one to use it.")
+
+    def _check_content(self) -> None:
+        (found,) = self._connection.execute("PRAGMA integrity_check(1)").fetchone()
+        if found != "ok":
+            raise self._damaged(found)
+
+    def _upgrade(self) -> None:
+        """All or nothing. It writes even when there is nothing to upgrade: better to know now that the file can't be."""
+        with self.transaction() as db:
+            for upgrade in _UPGRADES[_version(db) :]:
+                db.executescript(upgrade)
+            db.execute(f"PRAGMA user_version = {len(_UPGRADES)}")
+
+    def _damaged(self, why: str) -> NotOpened:
+        return NotOpened(f"{self.path} is damaged, and is left as it is: {' '.join(why.split())}.")
+
+
+def _version(connection: sqlite3.Connection) -> int:
+    version: int = connection.execute("PRAGMA user_version").fetchone()[0]
+    return version

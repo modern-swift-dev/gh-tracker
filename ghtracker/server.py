@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import commands
 from .config import PROMPTS_DIR, ROOT, Config, NotCreated, Target, create_action, load_actions
+from .database import Database, NotOpened
 from .diff import ReviewError
 from .drafts import DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, edit_from, new_issue_from, span_from, wording_json
 from .github.checks import Checks
@@ -72,7 +73,7 @@ from .watch import Watch
 from .whitespace import WhitespaceView
 
 BUILD_DIR = ROOT / "build"
-DRAFTS_DIR = ROOT / "drafts"  # What you wrote: not in the build folder, which can be deleted.
+DATABASE = ROOT / "data" / "ghtracker.db"  # It has what you wrote: not in the build folder, which can be deleted.
 TOKEN_HEADER = "X-GHT-Token"
 _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 _PATIENCE_SECONDS = 1.0  # What stopping waits for.
@@ -119,14 +120,14 @@ class App:
     token: str
 
 
-def make_app(config: Config, store: Store, build_dir: Path, drafts_dir: Path, prompts_dir: Path, token: str, notifier: Notifier | None) -> App:
+def make_app(config: Config, store: Store, database: Database, build_dir: Path, prompts_dir: Path, token: str, notifier: Notifier | None) -> App:
     clones = Clones(config.workdir_template, build_dir)
     lfs = LfsDownloads(build_dir)
     worktrees = Worktrees(config.workdir_template, build_dir, clones, lfs)
-    drafts = Drafts(drafts_dir)
-    details = Details(store.gh, store, build_dir, config.long_lived_branches)
-    snoozes = Snoozes(build_dir / "snoozed.json")
-    issue_snoozes = IssueSnoozes(build_dir / "snoozed-issues.json")
+    drafts = Drafts(database)
+    details = Details(store.gh, store, database, config.long_lived_branches)
+    snoozes = Snoozes(database)
+    issue_snoozes = IssueSnoozes(database)
     watch = Watch(store, snoozes, issue_snoozes, notifier.notify if notifier else lambda notification: None)
     checks = Checks(store.gh)
     merging = Merging(store.gh, config.long_lived_branches)
@@ -200,10 +201,14 @@ def _interrupt_when_asked_to_end() -> None:
 def serve(config: Config) -> None:
     """Until you stop it, which ends the process. Raises NotStarted."""
     _claim(ROOT)
-    store = Store(Gh(ROOT / "queries"), BUILD_DIR, config.cache_ttl_seconds, config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
+    try:
+        database = Database(DATABASE)
+    except NotOpened as error:
+        raise NotStarted(str(error)) from error
+    store = Store(Gh(ROOT / "queries"), database, config.cache_ttl_seconds, config.long_lived_branches, others=(YOUR_ISSUES, ISSUES_ELSEWHERE))
     address = f"http://127.0.0.1:{config.port}"
     notifier = Notifier(BUILD_DIR, address) if config.notifications else None
-    app = make_app(config, store, BUILD_DIR, DRAFTS_DIR, PROMPTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
+    app = make_app(config, store, database, BUILD_DIR, PROMPTS_DIR, token=secrets.token_urlsafe(24), notifier=notifier)
     server = LocalServer(("127.0.0.1", config.port), _handler(app))
     try:
         _interrupt_when_asked_to_end()
@@ -380,7 +385,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
         agents=tuple(a.name for a in app.config.agents),
         default_agent=app.config.default_agent,
         error=app.store.last_error,
-        unreadable=(*unreadable_prompts, *damaged_drafts),
+        unreadable=(*unreadable_prompts, *damaged_drafts, *app.snoozes.unreadable(), *app.issue_snoozes.unreadable()),
         notifications_problem=_notifications_problem(app),
         refreshing=refreshing,
         cache_ttl_seconds=app.config.cache_ttl_seconds,
@@ -406,7 +411,7 @@ def _page(app: App, query: PageQuery, refreshing: bool) -> str:
 
 
 def _has_new_issue(app: App) -> bool:
-    """A damaged file is named on the list with the other drafts, and offers nothing to go on with."""
+    """A damaged one is named on the list with the other drafts, and offers nothing to go on with."""
     try:
         return app.issues.new_issue() is not None
     except Unreadable:

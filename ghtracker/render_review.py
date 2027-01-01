@@ -33,7 +33,7 @@ def render_review_page(repo: str, number: int, item: TriagedPR | None, cached: D
     your drafts can't be read, if they can't."""
     details = render_details(cached) if cached else '<p class="loading" role="status">Reading the description…</p>'
     fetching = f"You have no full clone of {repo}, so gh-tracker is making its own, once…" if is_cloning else "Fetching the code…"
-    unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t sent can’t be read, and nothing you write here is saved.</strong> Repair or delete the file, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
+    unreadable = f'<p class="error" role="alert"><strong>What you wrote and haven’t sent can’t be read, and nothing you write here is saved.</strong> Repair or delete it in the database, then reload the page. {escape(drafts_problem)}</p>' if drafts_problem else ""
     title = f"{item.pr.title} · {repo}#{number}" if item else f"{repo}#{number}"
     return f"""<!doctype html>
 <html lang="en">

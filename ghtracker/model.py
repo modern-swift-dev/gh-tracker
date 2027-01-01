@@ -595,12 +595,9 @@ def _event(node: dict[str, Any]) -> TimelineEvent | None:
             return None
 
 
-def parse_search(content: bytes, long_lived_branches: frozenset[str] = frozenset()) -> SearchResult:
+def parse_search(viewer: str, nodes: Iterable[dict[str, Any]], long_lived_branches: frozenset[str] = frozenset()) -> SearchResult:
     """Reads what Store saves for a search: the viewer's login and the pull requests read with queries/pulls.graphql."""
-    data: dict[str, Any] = json.loads(content)
-    return SearchResult(
-        viewer=data["viewer"], pull_requests=tuple(parse_pull_request(node, long_lived_branches) for node in data["pullRequests"])
-    )
+    return SearchResult(viewer=viewer, pull_requests=tuple(parse_pull_request(node, long_lived_branches) for node in nodes))
 
 
 def parse_merge_options(node: dict[str, Any], branch: str, long_lived_branches: frozenset[str]) -> MergeOptions:

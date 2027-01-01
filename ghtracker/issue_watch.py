@@ -114,7 +114,7 @@ class IssueWatch:
     def news(self, viewer: str, left_out: Collection[str]) -> list[News]:
         """What newly needs you since the last time. Those `left_out` aren't compared: they may have been read before what
         you did to them."""
-        answered = {download: coverage(saved.content) for download in (YOUR_ISSUES, ISSUES_ELSEWHERE) if (saved := self._store.saved(download))}
+        answered = {download: coverage(saved) for download in (YOUR_ISSUES, ISSUES_ELSEWHERE) if (saved := self._store.saved(download))}
         # One that is gone was closed or left you alone, unless its download has no data.
         known = {id: one for id, one in self._known.items() if id in left_out or one.download not in answered}
         news: list[News] = []

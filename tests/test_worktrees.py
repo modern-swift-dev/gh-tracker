@@ -225,6 +225,9 @@ class MakeCleanTests(unittest.TestCase):
         self.folder = Path(tmp.name)
         shutil.copy(ROOT / "Makefile", self.folder)
         (self.folder / "build" / "clones").mkdir(parents=True)
+        self.database = self.folder / "data" / "ghtracker.db"
+        self.database.parent.mkdir()
+        self.database.touch()
 
     def clean(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["make", "-C", str(self.folder), "clean"], capture_output=True, text=True)
@@ -249,6 +252,7 @@ class MakeCleanTests(unittest.TestCase):
         self.assertEqual(self.clean().returncode, 0)
         self.assertFalse((self.folder / "build").exists())
         self.assertEqual(self.clean().returncode, 0)
+        self.assertTrue(self.database.exists())  # It has what you wrote.
 
 
 class WorkdirTests(WorktreeCase):

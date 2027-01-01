@@ -118,7 +118,7 @@ def load_actions(prompts_dir: Path) -> tuple[tuple[Action, ...], tuple[Unreadabl
         except Unreadable as error:
             problems.append(error)
         except (OSError, UnicodeDecodeError) as error:
-            problems.append(Unreadable(path, reason_of(error)))
+            problems.append(Unreadable(str(path), reason_of(error)))
     return tuple(actions), tuple(problems)
 
 
@@ -186,7 +186,7 @@ def _target(path: Path, value: str) -> Target:
         return Target(value)
     except ValueError as error:
         known = " or ".join(f"“for: {target.value}”" for target in (Target.ISSUE, Target.PULL_REQUEST))
-        raise Unreadable(path, f"Its “for:” line says “{value}”: write {known}.") from error
+        raise Unreadable(str(path), f"Its “for:” line says “{value}”: write {known}.") from error
 
 
 def _field(name: str, front_matter: str) -> str | None:
@@ -234,7 +234,7 @@ def _read_env_file(path: Path) -> dict[str, str]:
     try:
         text = path.read_text()
     except (OSError, UnicodeDecodeError) as error:
-        raise ValueError(str(Unreadable(path, reason_of(error)))) from error
+        raise ValueError(str(Unreadable(str(path), reason_of(error)))) from error
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue

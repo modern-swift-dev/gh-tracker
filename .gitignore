@@ -1,5 +1,5 @@
 /build/
-/drafts/
+/data/
 __pycache__/
 .mypy_cache/
 .env
