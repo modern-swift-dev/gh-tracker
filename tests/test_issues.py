@@ -1326,7 +1326,7 @@ class LabelsOfferedTests(AnswerCase):
         self.add_issue_page(7, **node)
         page = self.get("/issue/acme/app/7")[1]
         labels = re.search(r'<button type="button" class="action labels-edit"[^>]*>([^<]*)</button>', page)
-        assign = re.search(r'<button type="button" class="button assign"[^>]*>([^<]*)</button>', page)
+        assign = re.search(r'<button type="button" class="action assign"[^>]*>([^<]*)</button>', page)
         return labels[1] if labels else None, assign[1] if assign else None
 
     def test_its_labels_can_be_edited(self) -> None:
