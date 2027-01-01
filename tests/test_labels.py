@@ -191,7 +191,7 @@ class SettingsLabelTests(LabelCase):
         self.github.down = NO_NAME
         page = self.settings()
         self.assertEqual(list(self.listed()), ["pub/lib"])  # Those of pub/web were never read.
-        self.assertIn("Only those you follow whose labels were read are listed.", page)
+        self.assertIn("GitHub’s list can’t be read, so only the repositories you follow whose labels were read before are listed.", page)
         answer = self.labels_of("pub/lib")
         self.assertEqual([label["name"] for label in answer["labels"]], ["seen"])
         self.assertIn("savedAt", answer)

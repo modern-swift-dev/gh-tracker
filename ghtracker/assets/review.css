@@ -460,7 +460,7 @@ li:has(> .edit-form:not([hidden])) > .markdown, li:has(> .edit-form:not([hidden]
 .settings h2 { margin: 0 0 4px; font-size: 16px; }
 .settings form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 14px 0; font-weight: 600; }
 .settings input:is([type="text"], [type="search"]) { padding: 8px 10px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--field); border-radius: 8px; }
-.settings form input { flex: 1; min-width: 220px; }
+.settings form input { flex: 1; min-width: 220px; font-weight: 400; }
 .settings input[type="search"] { width: 100%; }
 .settings .refusal { margin: 0 0 14px; }
 .repositories { margin: 10px 0; padding: 0; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }

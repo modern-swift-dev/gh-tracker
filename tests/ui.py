@@ -2833,7 +2833,7 @@ class SettingsTests(UiCase):
     def test_following_another_after_a_restart(self) -> None:
         page = self.open("/settings")
         self.restart()
-        field = page.get_by_role("textbox", name="Follow another")
+        field = page.get_by_role("textbox", name="Follow another repository")
         field.fill("pub/nowhere")
         field.press("Enter")
         expect(page.get_by_role("alert")).to_contain_text("pub/nowhere can’t be read")
@@ -2849,7 +2849,7 @@ class SettingsTests(UiCase):
         self.github.down = NO_CONNECTION
         page = self.open("/settings")
         expect(page.get_by_role("alert")).to_contain_text("GitHub can’t be reached")
-        field = page.get_by_role("textbox", name="Follow another")
+        field = page.get_by_role("textbox", name="Follow another repository")
         field.fill("pub/tool")
         field.press("Enter")
         expect(page.locator(".refusal")).to_contain_text("GitHub can’t be reached")

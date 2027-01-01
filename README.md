@@ -235,7 +235,7 @@ Click a title to [read the issue](#reading-an-issue). Its row, or its title over
 A **followed repository** is one whose every open issue is on the page, as are the open pull requests [nobody is reviewing](#nobody-is-reviewing) there. Until you say otherwise of one, you follow it when you administer it. **Settings**, at the top of the list, opens the page where you choose:
 
 - **It lists** the repositories you may access through your account, those you contributed to lately and those you follow already, each with your permission there and how many issues are open. Archived ones, and those whose issues are turned off, are left out. The filter finds one by name.
-- **Tick one** to follow it, untick it to stop. **Follow another** adds any other, by `owner/name` or its address on GitHub. One that can't be read says why, and isn't added.
+- **Tick one** to follow it, untick it to stop. **Follow another repository** adds any other, by `owner/name` or a link to it on GitHub. One that can't be read says why, and isn't added.
 - **Only what you said is kept,** so a repository you create later is followed, and renaming one changes nothing.
 - **Following one fetches its issues** and the pull requests nobody is reviewing. Stopping drops them from the list at once, but for the issues that involve you, which then follow the rules of those elsewhere. Neither [notifies](#notifications) you of what was already there.
 - **It is gh-tracker's own choice:** it changes nothing on GitHub, and isn't watching the repository there.
