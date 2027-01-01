@@ -23,6 +23,7 @@ from functools import partial
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import chain
 from pathlib import Path
 from typing import IO, Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -80,6 +81,8 @@ _REPOSITORY = re.compile(r"[A-Za-z0-9][\w-]*/(?!\.\.?$)[\w.-]+")  # <owner>/<nam
 # /review/<owner>/<name>/<number>, /issue/<owner>/<name>/<number>, and the parts of those pages.
 _REVIEW_PATH = re.compile(rf"/review/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
 _ISSUE_PATH = re.compile(rf"/issue/{_NUMBERED}(?:/(?P<part>[a-z-]+))?")
+# /pull/<owner>/<name>/<number>, what the links of descriptions and comments to a pull request open.
+_PULL_PATH = re.compile(rf"/pull/{_NUMBERED}")
 _NEW_ISSUE_PATH = re.compile(r"/new-issue/(?P<part>text|create)")
 # An issue's address on GitHub, as its row and its page give it.
 _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/issues/(?P<number>[1-9]\d{0,9})")
@@ -474,6 +477,19 @@ def _issues(app: App, viewer: str) -> FetchedIssues | None:
     return fetched if fetched.issues or fetched.is_complete else None
 
 
+def _pull_address(app: App, key: PullKey) -> str:
+    """Its review here, unless that would first download the code of a repository that is none of yours: GitHub then."""
+    return review_path(key.repo, key.number) if _is_on_a_list(app, key.repo) or app.reviews.has_clone(key.repo) else key.url
+
+
+def _is_on_a_list(app: App, repo: str) -> bool:
+    if not app.store.has_cache():
+        return False
+    snapshot = app.store.snapshot()
+    listed = chain((item.pr.repo for item in snapshot.items), (item.issue.repo for item in fetched_issues(app.store, snapshot.viewer).issues))
+    return repo.lower() in map(str.lower, listed)
+
+
 def _keeping_snoozed(store: Store, snoozes: IssueSnoozes, issue_id: str, read: Callable[[], IssueRead]) -> AbstractContextManager[None]:
     """Around what you do to an issue, as IssueSnoozes.keeping. Without the list, nothing can be told of it."""
     return snoozes.keeping(issue_id, lambda: _triaged_now(store, read())) if store.has_cache() else nullcontext()
@@ -544,6 +560,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._review(PullKey(match["repo"], int(match["number"])), match["part"], parse_qs(url.query, errors="surrogateescape"))
             elif (match := _ISSUE_PATH.fullmatch(url.path)) and match["part"] is None:
                 self._issue(match["repo"], int(match["number"]))
+            elif match := _PULL_PATH.fullmatch(url.path):
+                self._redirect(_pull_address(app, PullKey(match["repo"], int(match["number"]))))
             elif url.path == "/new-issue":
                 self._new_issue_page(parse_qs(url.query).get("repo", [""])[0])
             else:
@@ -627,7 +645,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._page_of_github(status, render_issue_problem(repo, number, str(error)))
                 return
             if isinstance(found, IsPullRequest):
-                self._redirect(review_path(found.repo, found.number))
+                self._redirect(_pull_address(app, PullKey(found.repo, found.number)))
                 return
             if (found.repo.lower(), found.number) != (repo.lower(), number):  # Renamed or transferred.
                 app.drafts.move(repo, number, found.repo, found.number)

@@ -111,6 +111,10 @@ class Reviews:
         """Where an agent works on it. Raises GitError."""
         return self._worktrees.workdir(item.pr.repo, _pull_ref(item))
 
+    def has_clone(self, repo: str) -> bool:
+        """Whether its reviews have the code without downloading all of it."""
+        return not self._clones.is_new(repo)
+
     def page(self, key: PullKey, token: str) -> str:
         """The page without its diff, which it asks for next: it shows at once. Its description is as last read."""
         item, cached = self._known(key)
@@ -119,7 +123,7 @@ class Reviews:
             drafts_problem = ""
         except Unreadable as error:
             drafts_problem = str(error)
-        return render_review_page(key.repo, key.number, item, cached, token, is_cloning=self._clones.is_new(key.repo), merge=self._merge(key), drafts_problem=drafts_problem)
+        return render_review_page(key.repo, key.number, item, cached, token, is_cloning=not self.has_clone(key.repo), merge=self._merge(key), drafts_problem=drafts_problem)
 
     def details(self, key: PullKey) -> dict[str, str]:
         """The header, and the description, checks and merge status, as HTML. Raises ReviewError."""

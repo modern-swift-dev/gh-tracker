@@ -263,7 +263,7 @@ class IssuePageTests(IssueCase):
         self.assertIn('data-url="https://github.com/acme/app/issues/7"', row)
         self.assertIn('data-search="fix &lt;b&gt; acme/app#7 @alice ready-for-human"', row)
         self.assertIn('href="/issue/acme/app/7" title="Read it here">Fix &lt;b&gt;</a>', row)
-        self.assertIn('href="https://github.com/acme/app/issues/7" target="_blank" rel="noopener" title="Open acme/app#7 on GitHub">acme/app#7</a>', row)
+        self.assertIn('<a class="ref" href="/issue/acme/app/7" title="Read it here">acme/app#7</a><a class="out" href="https://github.com/acme/app/issues/7" target="_blank" rel="noopener" title="Open acme/app#7 on GitHub"', row)
         self.assertIn(">@alice</span>", row)
         self.assertIn('datetime="2026-12-02T10:00:00+00:00"', row)
         self.assertIn(">ready-for-human</span>", row)
@@ -410,9 +410,9 @@ class IssuePageTests(IssueCase):
         self.assertNotIn("toggle", second.split("</li>")[0])
 
     def groups(self, page: str) -> list[str]:
-        """Each group's header, as it reads."""
+        """Each group's header, as it reads, without the way to GitHub."""
         heads = re.findall(r'<summary class="family-head">(.*?)</summary>', page, re.DOTALL)
-        return [" ".join(part.strip() for part in re.split(r"<[^>]+>", head) if part.strip()) for head in heads]
+        return [" ".join(part.strip() for part in re.split(r"<[^>]+>", head) if part.strip() not in ("", "↗")) for head in heads]
 
     def test_sub_issues_are_under_their_parent(self) -> None:
         plan = {"title": "Ship <it>"}
@@ -426,7 +426,7 @@ class IssuePageTests(IssueCase):
         self.assertEqual(self.groups(page), ["Ship &lt;it&gt; acme/app#1 12 of 90 done"] * 2)
         self.assertIn('<li class="family" data-parent="acme/app#1" data-search="ship &lt;it&gt;"><details open>', page)
         self.assertIn('<a class="title" href="/issue/acme/app/1" title="Read it here">Ship &lt;it&gt;</a>', page)
-        self.assertIn('<a class="ref" href="https://github.com/acme/app/issues/1" target="_blank" rel="noopener" title="Open acme/app#1 on GitHub">acme/app#1</a>', page)
+        self.assertIn('<a class="ref" href="/issue/acme/app/1" title="Read it here">acme/app#1</a><a class="out" href="https://github.com/acme/app/issues/1" target="_blank" rel="noopener" title="Open acme/app#1 on GitHub"', page)
         self.assertIn("<strong>1</strong> issue needs you.", page)  # The header isn't counted.
         self.assertEqual(re.findall(r'<span class="count">(\d+)</span><span class="name">([^<]+)', page)[3:5], [("1", "Ready for you"), ("2", "Ready for agents")])
 
@@ -587,6 +587,24 @@ class OneIssueTests(IssueCase):
         self.github.issue_pages[("acme/app", 7)] = {"__typename": "PullRequest", "number": 7, "repository": {"nameWithOwner": "acme/app"}}
         status, _, headers = self.fetch("GET", "/issue/acme/app/7")
         self.assertEqual((status, headers["Location"]), (302, "/review/acme/app/7"))
+
+    def linked_pull(self, repo: str) -> str:
+        """Where a link to its #7 goes, which is the same for the address of an issue that turns out to be one."""
+        self.github.issue_pages[(repo, 7)] = {"__typename": "PullRequest", "number": 7, "repository": {"nameWithOwner": repo}}
+        found = {self.fetch("GET", f"/{kind}/{repo}/7")[2]["Location"] for kind in ("pull", "issue")}
+        self.assertEqual(len(found), 1)
+        return str(found.pop())
+
+    def test_a_pull_request_opens_on_github_when_its_code_is_none_of_yours(self) -> None:
+        self.assertEqual(self.linked_pull("acme/app"), "/review/acme/app/7")  # You have a clone.
+        for repo in ("other/tool", "other/listed"):
+            self.assertEqual(self.linked_pull(repo), f"https://github.com/{repo}/pull/7")
+        self.add_involving_issue(1, repo="other/tool")
+        self.add_pull(2, self.origin.head, repository={"nameWithOwner": "other/listed", "defaultBranchRef": {"name": "main"}})
+        self.refresh()
+        for repo in ("other/tool", "Other/Tool", "other/listed"):
+            self.assertEqual(self.linked_pull(repo), f"/review/{repo}/7")
+        self.assertEqual(self.linked_pull("other/library"), "https://github.com/other/library/pull/7")
 
     def test_one_that_cannot_be_read_says_why(self) -> None:
         for status, reason, down in (

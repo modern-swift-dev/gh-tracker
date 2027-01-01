@@ -887,7 +887,7 @@ class StackTests(unittest.TestCase):
         self.assertIn('<span class="lane-tag" data-lane="waiting">Waiting on others</span>', page)  # #2, shown under Changes requested.
         self.assertIn('data-lane="changes" aria-pressed="false"><span class="count">2</span>', page)  # Sections count the rows they show...
         self.assertIn("<strong>1</strong> pull request needs you", page)  # ...the headline, the pull requests in a section that needs you.
-        self.assertIn('href="https://github.com/acme/app/pull/4" target="_blank" rel="noopener" title="Stacked on #4 Part 4: merge it first">Stacked on #4</a>', page)
+        self.assertIn('href="/review/acme/app/4" title="Stacked on #4 Part 4: merge it first">Stacked on #4</a>', page)
 
 
 class RenderTests(unittest.TestCase):
@@ -910,8 +910,8 @@ class RenderTests(unittest.TestCase):
         everything = page_for(frozenset())
         self.assertIn('<div class="line1"><a class="title"', everything)
         self.assertIn('<a class="title" href="/review/acme/app/1"', everything)
-        self.assertIn('title="Open acme/app#1 on GitHub">acme/app#1</a>', everything)
-        self.assertIn('title="Open acme/app#1 on GitHub">#1</a>', page_for(frozenset({"acme/app"})))
+        self.assertIn('<a class="ref" href="/review/acme/app/1" title="Review it here">acme/app#1</a><a class="out" href="https://github.com/acme/app/pull/1" target="_blank" rel="noopener" title="Open acme/app#1 on GitHub"', everything)
+        self.assertIn('title="Review it here">#1</a>', page_for(frozenset({"acme/app"})))
 
     def test_rows_show_what_matters_in_each_view(self) -> None:
         failing = rollup("FAILURE", check_run("build", "FAILURE"))

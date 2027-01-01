@@ -974,8 +974,9 @@ class IssuesViewTests(UiCase):
         self.add_issue_page(100, title="The plan")
         blocked.locator("> summary").click()
         expect(folded).to_have_count(1)
-        with page.context.expect_page():
-            blocked.locator(".family-head .ref").click()  # Opens the parent on GitHub, and folds nothing.
+        with page.context.expect_page() as opened:
+            blocked.locator(".family-head .out").click()  # Opens the parent on GitHub, and folds nothing.
+        self.assertEqual(opened.value.url, "https://github.com/acme/app/issues/100")
         expect(folded).to_have_count(1)
         blocked.locator(".family-head .title").click()  # Opens its page here, in the same tab.
         expect(page.locator("#header h1")).to_have_text("The plan")
@@ -1064,6 +1065,48 @@ class OneIssueTests(UiCase):
             page.get_by_role("link", name="the wiki").click()
         self.assertEqual(opened.value.url, "https://github.com/acme/app/wiki")
         self.assertIn("/issue/acme/app/7", page.url)
+
+    def test_its_links_to_issues_and_pull_requests_open_here_in_a_new_tab(self) -> None:
+        here, github = f"http://127.0.0.1:{self.port}", "https://github.com"
+        links = {
+            "/acme/app/issues/8": f"{here}/issue/acme/app/8",
+            f"{github}/acme/app/issues/8#issuecomment-1": f"{here}/issue/acme/app/8#issuecomment-1",
+            f"{github}/other/library/issues/8": f"{here}/issue/other/library/8",
+            f"{github}/acme/app/pull/7#issuecomment-1": f"{here}/review/acme/app/7#issuecomment-1",
+            f"{github}/acme/app/pull/7/files": f"{here}/review/acme/app/7",
+            f"{github}/other/library/pull/8": f"{github}/other/library/pull/8",
+            f"{github}/acme/app/pull/7/changes#diff-1": f"{github}/acme/app/pull/7/changes#diff-1",
+            f"{github}/acme/app/pull/7/commits": f"{github}/acme/app/pull/7/commits",
+            f"{github}/acme/app/issues": f"{github}/acme/app/issues",
+            "https://example.com/acme/app/issues/8": "https://example.com/acme/app/issues/8",
+        }
+        for repo in ("acme/app", "other/library"):
+            self.add_issue_page(8, repo=repo)
+        self.add_issue_page(7, bodyHTML="".join(f'<p><a href="{address}">Link {index}.</a></p>' for index, address in enumerate(links)))
+        page = self.open("/issue/acme/app/7")
+        for site in (github, "https://example.com"):
+            page.context.route(f"{site}/**", lambda route: route.fulfill(body="Elsewhere", content_type="text/html"))
+        for index, (address, expected) in enumerate(links.items()):
+            for button in ("left", "middle") if index < 2 else ("left",):
+                with self.subTest(address, button=button):
+                    with page.context.expect_page() as opened:
+                        page.get_by_text(f"Link {index}.").click(button="middle" if button == "middle" else "left")
+                    expect(opened.value).to_have_url(expected)
+                    self.assertEqual(len(page.context.pages), 2)
+                    opened.value.close()
+        self.assertIn("/issue/acme/app/7", page.url)
+
+    def test_the_number_on_a_row_opens_it_here_and_the_arrow_on_github(self) -> None:
+        page = self.open("/?view=issues")
+        page.context.route("https://github.com/**", lambda route: route.fulfill(body="GitHub", content_type="text/html"))
+        for view, row, github, here in (("issues", ".issue", "issues", "issue"), ("reviews", ".pr", "pull", "review")):
+            with self.subTest(view):
+                page.goto(f"/?view={view}")
+                with page.context.expect_page() as opened:
+                    page.locator(f"{row} .out").click()
+                self.assertEqual(opened.value.url, f"https://github.com/acme/app/{github}/7")
+                page.locator(f"{row} .ref").click()
+                expect(page).to_have_url(f"http://127.0.0.1:{self.port}/{here}/acme/app/7")
 
 
 class IssueLabelTests(UiCase):

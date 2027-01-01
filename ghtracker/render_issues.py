@@ -20,6 +20,7 @@ from .render_list import (
     comments_toggle,
     label_tags,
     left_with_drafts,
+    number_links,
     plural,
     render_list,
     run_badges,
@@ -116,7 +117,7 @@ def _group(group: SubIssueGroup, section: IssueSection, show_repo: bool, control
         <li class="family{" folds" if folds else ""}" data-parent="{escape(name)}" data-search="{escape(parent.title.lower())}">{_tick("tick-group", parent.title, section)}<details{"" if folds else " open"}>
           <summary class="family-head">
             <a class="title" href="{escape(issue_path(parent.repo, parent.number))}" title="Read it here">{escape(parent.title)}</a>
-            <a class="ref" href="{escape(parent.url)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub">{escape(ref)}</a>
+            {number_links(name, ref, issue_path(parent.repo, parent.number), "Read it here", parent.url)}
             <span class="progress">{parent.sub_issues.completed} of {parent.sub_issues.total} done</span>{_unsent(controls.drafts.get(parent.url))}
             <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
           </summary>
@@ -139,7 +140,7 @@ def _row(item: TriagedIssue, show_repo: bool, controls: Controls) -> str:
           {_ICON_ISSUE}
           <div class="main">
             <div class="line1"><a class="title" href="{escape(issue_path(issue.repo, issue.number))}" title="Read it here">{escape(issue.title)}</a></div>
-            <div class="line2"><a class="ref" href="{escape(issue.url)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub">{escape(name if show_repo else f"#{issue.number}")}</a><span class="sep">·</span><span class="author">@{escape(issue.author_login)}</span><span class="sep">·</span><span>updated {time_tag(issue.updated_at)}</span></div>
+            <div class="line2">{number_links(name, name if show_repo else f"#{issue.number}", issue_path(issue.repo, issue.number), "Read it here", issue.url)}<span class="sep">·</span><span class="author">@{escape(issue.author_login)}</span><span class="sep">·</span><span>updated {time_tag(issue.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
           <div class="actions">{_snooze(item)}{run_button(issue.number)}</div>{panel}

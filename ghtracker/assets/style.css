@@ -438,7 +438,10 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
 /* Line 1: status icon, title. Line 2: id, author, last update. Line 3: comments, commits, labels, extras. */
 .line1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .ref { flex: none; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
-a.ref:hover { color: var(--focus); text-decoration: underline; text-underline-offset: 2px; }
+a.ref:hover, .out:hover { color: var(--focus); text-decoration: underline; text-underline-offset: 2px; }
+.number { flex: none; }
+/* To GitHub. Its padding makes it easier to click, without moving what is around it. */
+.out { padding: 5px 8px; margin: -5px -6px -5px -2px; color: var(--muted); }
 .title { font-weight: 600; font-size: 14.5px; min-width: 0; overflow-wrap: anywhere; }
 .title:hover { color: var(--focus); text-decoration: underline; text-underline-offset: 2px; }
 /* Size chip after the id: S, M, L, H(uge) */

@@ -17,14 +17,22 @@ const reading = (() => {
   };
   setInterval(updateTimes, 60 * 1000);
 
+  // An issue's or a pull request's page here, when that is what the address on GitHub is of. Not a place in a diff or
+  // what else GitHub has of one, such as its commits.
+  const pageHere = (url) => {
+    const [, repo, kind, number] = (url.origin === "https://github.com" && /^\/([^/]+\/[^/]+)\/(issues(?=\/\d+\/?$)|pull)\/([1-9]\d*)(?:\/(?:files|changes)?)?$/.exec(url.pathname)) || [];
+    return repo && !url.hash.startsWith("#diff-") ? `/${kind === "pull" ? "pull" : "issue"}/${repo}/${number}${url.hash}` : null;
+  };
   // Links GitHub rendered in descriptions and comments: some are relative to GitHub, and all open in a new tab.
-  document.addEventListener("click", (event) => {
+  const openLink = (event) => {
     const link = event.target.closest(".markdown a[href]");
-    if (!link) return;
+    if (!link || event.button > 1) return; // The right button's menu is the browser's.
     event.preventDefault();
     const url = new URL(link.getAttribute("href"), "https://github.com/");
-    if (url.protocol === "https:" || url.protocol === "http:") open(url, "_blank", "noopener");
-  });
+    if (url.protocol === "https:" || url.protocol === "http:") open(pageHere(url) ?? url, "_blank", "noopener");
+  };
+  document.addEventListener("click", openLink);
+  document.addEventListener("auxclick", openLink); // The middle button.
 
   // Remembered by this browser, or by this tab only. Works without storage too.
   const remember = (storage, key, value) => { try { value === null ? storage.removeItem(key) : storage.setItem(key, value); } catch {} };

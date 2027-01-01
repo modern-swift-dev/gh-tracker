@@ -389,6 +389,14 @@ def comment_item(comment: PendingComment, url: str, tip: str, where: str) -> str
     )
 
 
+def number_links(name: str, shown: str, here: str, tip: str, github: str) -> str:
+    """Its number, which opens its page here, and the way to GitHub."""
+    return (
+        f'<span class="number"><a class="ref" href="{escape(here)}" title="{tip}">{escape(shown)}</a>'
+        f'<a class="out" href="{escape(github)}" target="_blank" rel="noopener" title="Open {escape(name)} on GitHub" aria-label="Open {escape(name)} on GitHub">↗</a></span>'
+    )
+
+
 def badge_tag(badge: Badge) -> str:
     """A link to GitHub opens in a tab of its own, one to a page of gh-tracker's doesn't."""
     attrs = f'class="badge tone-{badge.tone.value}" title="{escape(badge.tip or badge.label)}"'

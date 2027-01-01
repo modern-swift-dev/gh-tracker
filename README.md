@@ -196,11 +196,11 @@ A row shows the title, `owner/repo#number`, author, last update and labels, the 
 - **#34 will close it**, linking to that pull request's [review](#reviewing-a-pull-request).
 - **4 of 11 sub-issues done**, on the row of a parent issue with open sub-issues, or **All sub-issues closed**, for you to check and close.
 
-Click a title to [read the issue](#reading-an-issue). Its row, or its title over its sub-issues, says when you have an [unsent comment](#answering-and-closing-it) or an unsent [edit](#editing) there. Its `owner/repo#number` opens it on GitHub. **Run** starts [an agent](#actions) on it, and the row says which ones run. The **Repositories** menu and the filter work as in the other views. **Your reviews** has no part in it.
+Click a title to [read the issue](#reading-an-issue). Its row, or its title over its sub-issues, says when you have an [unsent comment](#answering-and-closing-it) or an unsent [edit](#editing) there. Its `owner/repo#number` opens it here too, and the **↗** next to it on GitHub. **Run** starts [an agent](#actions) on it, and the row says which ones run. The **Repositories** menu and the filter work as in the other views. **Your reviews** has no part in it.
 
 #### Parent issues
 
-In every section, sub-issues are under their **parent issue**'s title, with its number and progress (**12 of 90 done**, closed sub-issues counted). The title opens the parent's page, and the number opens it on GitHub. A group shows only the rows of its section, so a parent can head a group in several. Groups sit among the other issues by their newest row. In **Ready for you**, a group lists what you can start first, and one with nothing to start comes after. Under **Blocked**, groups are folded, and this browser remembers the ones you unfold.
+In every section, sub-issues are under their **parent issue**'s title, with its number and progress (**12 of 90 done**, closed sub-issues counted). The title and the number open the parent's page, and the **↗** opens it on GitHub. A group shows only the rows of its section, so a parent can head a group in several. Groups sit among the other issues by their newest row. In **Ready for you**, a group lists what you can start first, and one with nothing to start comes after. Under **Blocked**, groups are folded, and this browser remembers the ones you unfold.
 
 While it has an open sub-issue on the page, the parent has no row of its own, only that header: nobody starts work on it. It has one all the same when a comment there waits for you, in **Awaiting your reply**. When none of its open sub-issues is on the page, because you didn't pick their repositories for instance, it has one in **Waiting on others**. Once they are all closed, it is in **Ready for you**, even assigned to you, whatever its labels. A sub-issue with sub-issues of its own is only their header: groups aren't nested. Sections, tiles and the headline count issues, not headers.
 
@@ -283,7 +283,7 @@ On My Reviews, the **Authors** dropdown lists everyone with a PR there: untick t
 Each pull request is three lines (an [issue](#issues) has the same ones, without what only a pull request has):
 
 1. Merge status icon, title. Click the title to [review](#reviewing-a-pull-request) the pull request
-2. `owner/repo#number` (just `#number` with one repository picked), which opens it on GitHub, size, author, last update
+2. `owner/repo#number` (just `#number` with one repository picked), which opens its review too, **↗** to open it on GitHub, size, author, last update
 3. Comments (and, in My Reviews, unseen commits), labels, then failing checks (My PRs) and a few badges (re-review requested, via which of your teams, merge conflicts, draft)
 
 The **size** chip says how many lines the PR changes, added plus deleted: **S** up to 50, **M** up to 250, **L** up to 1,000, **H** (huge) above. Hover it for the exact figures.
@@ -317,10 +317,18 @@ A PR is **stacked** on another when its base branch is the head branch of an ope
 - **Order:** bottom first, each row numbered by its level. Where several PRs are stacked on one, each branch follows in turn.
 - **Merge status:** the header shows each PR's status in merge order and how many can be merged, bottom first, then what holds up the next one. Its icon is green when the whole stack can be merged, otherwise the status of that next PR.
 - **Merging:** each PR that is ready, as are all those under it, has a button that [merges them together](#merge-a-stack).
-- **Not in the list:** a PR stacked on one that isn't in the view (someone else's, or outside the period) shows **Stacked on #N**, linking to it, and its stack waits for it.
+- **Not in the list:** a PR stacked on one that isn't in the view (someone else's, or outside the period) shows **Stacked on #N**, linking to its review, and its stack waits for it.
 - **Folding:** click a stack's header to fold its PRs away, leaving the header. It stays folded until you unfold it, even as its bottom PRs are merged and new ones are put on top: this browser remembers the PRs of the stacks you fold (`localStorage`).
 
 The filter shows a whole stack when any of its PRs matches, unfolded while the filter's text matches it.
+
+### Links
+
+Links to an issue or a pull request open it here, and the ones marked **↗** leave for GitHub. In descriptions and comments, they are in GitHub's own text, without the mark, and open in a new tab, so that what you were reading stays where it was:
+
+- **An issue** (`#12`, `owner/repo#12` or its full address) opens [its page](#reading-an-issue), at the comment if the link is to one.
+- **A pull request** opens its [review](#reviewing-a-pull-request), if you have a clone of the repository or it is one on your lists. Any other opens on GitHub, as its review would first download the whole repository.
+- **The rest** opens on GitHub or its own site, such as a commit, a wiki page or a place in a diff.
 
 ### Tips
 
@@ -560,7 +568,7 @@ Other sites can't show gh-tracker's pages in a frame, where they could lead your
 
 ## Reading an issue
 
-Click an issue's title to read it: title, [status](#its-status), author, labels, assignees, description and comments, as GitHub renders them. There you can [edit](#editing) it. Under them, you can [answer and close it](#answering-and-closing-it), and beside them, [say who it waits for](#triaging-and-taking-it). Each issue has its own address, `/issue/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for issues that aren't on the list, and for closed ones, and says so. The address of a pull request goes to its [review](#reviewing-a-pull-request). **← Issues** goes back to the list you came from, with its filters.
+Click an issue's title to read it: title, [status](#its-status), author, labels, assignees, description and comments, as GitHub renders them. There you can [edit](#editing) it. Under them, you can [answer and close it](#answering-and-closing-it), and beside them, [say who it waits for](#triaging-and-taking-it). Each issue has its own address, `/issue/<owner>/<name>/<number>`, to bookmark, reload or open in several tabs. It also works for issues that aren't on the list, and for closed ones, and says so. The address of a pull request goes where [a link to it](#links) does. **← Issues** goes back to the list you came from, with its filters.
 
 - **Run starts [an agent](#actions) on it,** and the page says which ones run.
 - **Beside the status of an open issue, badges say where the work is:** **Blocked by #12** and **#34 will close it**, as on [the list](#issues).

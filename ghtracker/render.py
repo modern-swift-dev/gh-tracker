@@ -22,6 +22,7 @@ from .render_list import (
     comments_toggle,
     label_tags,
     left_with_drafts,
+    number_links,
     plural,
     render_list,
     run_badges,
@@ -371,7 +372,7 @@ def _stacked_on_badge(item: TriagedPR) -> str:
     if parent is None:
         return ""
     tip = f"Stacked on #{parent.number} {parent.title}: merge it first"
-    return f'<a class="badge tone-info" href="{escape(parent.url)}" target="_blank" rel="noopener" title="{escape(tip)}">Stacked on #{parent.number}</a>'
+    return f'<a class="badge tone-info" href="{escape(review_path(item.pr.repo, parent.number))}" title="{escape(tip)}">Stacked on #{parent.number}</a>'
 
 
 def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None = None) -> str:
@@ -404,7 +405,7 @@ def _row(item: TriagedPR, rows: _RowContext, extras: str = "", level: int | None
           {status_icon(item)}
           <div class="main">
             <div class="line1">{_level(level)}<a class="title" href="{escape(review_path(pr.repo, pr.number))}" title="Review it here">{escape(pr.title)}</a></div>
-            <div class="line2"><a class="ref" href="{escape(pr.url)}" target="_blank" rel="noopener" title="Open {escape(pr.repo)}#{pr.number} on GitHub">{escape(ref)}</a>{size_chip(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
+            <div class="line2">{number_links(f"{pr.repo}#{pr.number}", ref, review_path(pr.repo, pr.number), "Review it here", pr.url)}{size_chip(item)}<span class="sep">·</span><span class="author">@{escape(author)}</span><span class="sep">·</span><span>updated {time_tag(pr.updated_at)}</span></div>
             <div class="line3">{line3}</div>
           </div>
           <div class="actions">{merge_button(rows.merges.get(pr.url), "action")}{move_button(item, "action")}{_snooze(item)}{run_button(pr.number)}</div>{_panels(item, panel_id)}
