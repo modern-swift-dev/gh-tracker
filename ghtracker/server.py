@@ -128,7 +128,7 @@ def make_app(config: Config, store: Store, database: Database, build_dir: Path, 
     details = Details(store.gh, store, database, config.long_lived_branches)
     snoozes = Snoozes(database)
     issue_snoozes = IssueSnoozes(database)
-    watch = Watch(store, snoozes, issue_snoozes, notifier.notify if notifier else lambda notification: None)
+    watch = Watch(store, database, snoozes, issue_snoozes, notifier.notify if notifier else lambda notification: None)
     checks = Checks(store.gh)
     merging = Merging(store.gh, config.long_lived_branches)
     writes = Writes(store.gh, store, details, checks, merging, watch.acting_on)

@@ -326,6 +326,12 @@ class Store:
         """What one of `others` last brought; None until it succeeds with its current queries, and for one not among them."""
         return self._last(download.name) if self._others.get(download.name) == download else None
 
+    def read_at(self) -> float:
+        """When GitHub last gave one of what notifications are about, in seconds since 1970; 0 before it did."""
+        with self._database.transaction() as db:
+            usable = self._usable(db)
+        return max((usable[name] for name in (*_PAGE, *self._others) if name in usable), default=0.0)
+
     def has_cache(self) -> bool:
         """Whether the page can be shown: one of its searches succeeded once, and none is outdated.
         The statistics may still be missing (Snapshot.history)."""

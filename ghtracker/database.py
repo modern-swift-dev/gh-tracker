@@ -56,6 +56,13 @@ _UPGRADES = (
         content TEXT NOT NULL
     ) STRICT;
     """,
+    """
+    -- What the notifications know of each pull request and issue, which a restart would forget.
+    CREATE TABLE notifications (
+        only INTEGER PRIMARY KEY CHECK (only = 1), -- All of it is saved at once.
+        content TEXT NOT NULL -- JSON.
+    ) STRICT;
+    """,
 )
 
 # In the file's header, as https://sqlite.org/fileformat.html says.

@@ -4,13 +4,13 @@ meanwhile."""
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 
 from .github.issues import ISSUES_ELSEWHERE, YOUR_ISSUES, Coverage, coverage, fetched_issues
-from .github.store import Download, Store
+from .github.store import Store
 from .issues import IssueSection, TriagedIssue, within_period, without_headers
 from .news import News, Seen
 from .snooze import IssueSnoozes, comment_events
@@ -29,7 +29,7 @@ class _Known:
     blocked: bool
     seen: Seen  # All the comments there ever were.
     waited: frozenset[str]  # The names of those that ever waited for you.
-    download: Download
+    download: str  # The name of the one that brings it.
 
     @classmethod
     def of(cls, item: TriagedIssue, is_shown: bool) -> _Known:
@@ -41,7 +41,7 @@ class _Known:
             blocked=item.is_blocked,
             seen=Seen.of(events),
             waited=frozenset(event.name for event in events if event.is_for_you),
-            download=YOUR_ISSUES if item.in_your_repository else ISSUES_ELSEWHERE,
+            download=(YOUR_ISSUES if item.in_your_repository else ISSUES_ELSEWHERE).name,
         )
 
     def after(self, before: _Known) -> _Known:
@@ -68,18 +68,30 @@ class _Known:
         return event.name in self.waited or (event.name not in self.seen.names and self.seen.has(event))
 
 
+@dataclass(frozen=True)
+class IssueMemory:
+    """What IssueWatch knows that a restart would forget."""
+
+    known: Mapping[str, _Known] = field(default_factory=dict)  # By GitHub's id.
+    covered: Mapping[str, Coverage] = field(default_factory=dict)  # The downloads that answered, by name, with what they were refused then.
+    opened: frozenset[str] = frozenset()  # The ids of the issues you created: that they are there is never news.
+
+
 class IssueWatch:
     """Compares what each issue asks of you with the last time. A download's issues are first seen in silence. Not
     thread-safe."""
 
-    def __init__(self, store: Store, snoozes: IssueSnoozes) -> None:
+    def __init__(self, store: Store, snoozes: IssueSnoozes, memory: IssueMemory) -> None:
         self._store = store
         self._snoozes = snoozes
-        self._known: dict[str, _Known] = {}  # By GitHub's id.
-        self._covered: dict[Download, Coverage] = {}  # Those that answered, with what they were refused then.
+        self._known = dict(memory.known)  # By GitHub's id.
+        self._covered = dict(memory.covered)  # The downloads that answered, by name, with what they were refused then.
         self._began: dict[str, _Known] = {}  # What each asked of you when you began, if it was on the list.
         self._opening: Counter[str] = Counter()  # The repositories you are creating an issue in now, in lowercase.
-        self._opened: set[str] = set()  # The ids of those you created: that they are there is never news.
+        self._opened = set(memory.opened)  # The ids of those you created: that they are there is never news.
+
+    def memory(self) -> IssueMemory:
+        return IssueMemory(self._known, self._covered, frozenset(self._opened))
 
     def begin(self, viewer: str, ids: Collection[str]) -> None:
         """Call it before you do something to those issues."""
@@ -114,7 +126,7 @@ class IssueWatch:
     def news(self, viewer: str, left_out: Collection[str]) -> list[News]:
         """What newly needs you since the last time. Those `left_out` aren't compared: they may have been read before what
         you did to them."""
-        answered = {download: coverage(saved) for download in (YOUR_ISSUES, ISSUES_ELSEWHERE) if (saved := self._store.saved(download))}
+        answered = {download.name: coverage(saved) for download in (YOUR_ISSUES, ISSUES_ELSEWHERE) if (saved := self._store.saved(download))}
         # One that is gone was closed or left you alone, unless its download has no data.
         known = {id: one for id, one in self._known.items() if id in left_out or one.download not in answered}
         news: list[News] = []

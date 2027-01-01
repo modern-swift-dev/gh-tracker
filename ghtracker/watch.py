@@ -3,21 +3,26 @@ notification."""
 
 from __future__ import annotations
 
+import json
 import threading
+import time
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 
+from .database import Database
 from .github.store import Snapshot, Store
-from .issue_watch import IssueWatch
+from .issue_watch import IssueMemory, IssueWatch
 from .model import Job, ReviewDecision, ReviewRequest, ReviewState, RollupState, StackedOn, failed_jobs
 from .news import News, Seen
 from .snooze import IssueSnoozes, Snoozes
 from .triage import Event, EventKind, FollowWindow, Lane, Reasons, Role, TriagedPR, View, review_path, within_window
+from .typed_json import from_json, to_json
 
 _OUTCOMES = (Lane.CHECKS_FAILING, Lane.READY_TO_MERGE)  # Of a push or a re-run: news even about one that already needed you.
+_TOLD_FOR = timedelta(days=1)  # How long after the last fetch a start still tells what came since.
 
 
 @dataclass(frozen=True)
@@ -127,28 +132,46 @@ class _Known:
         return any(times > before.get(run, times) for run, times in now.times_failed().items())
 
 
-class Watch:
-    """Compares what each pull request asks of you with the last time. Pull requests are first seen in silence when their
-    search had no answer before: at the first fetch after a start, say. IssueWatch does the same for issues."""
+@dataclass(frozen=True)
+class _Memory:
+    """What is saved of what Watch and IssueWatch know."""
 
-    def __init__(self, store: Store, snoozes: Snoozes, issue_snoozes: IssueSnoozes, notify: Callable[[Notification], None]) -> None:
+    read_at: float = 0.0  # When GitHub was last read for it, in seconds since 1970.
+    known: Mapping[str, _Known] = field(default_factory=dict)
+    searched: frozenset[Role] = frozenset()
+    issues: IssueMemory = field(default_factory=IssueMemory)
+
+
+class Watch:
+    """Compares what each pull request asks of you with the last time, also the last one before a restart, when that was
+    less than a day ago. Pull requests are first seen in silence when their search had no answer before: at the first
+    fetch ever, say. IssueWatch does the same for issues."""
+
+    def __init__(self, store: Store, database: Database, snoozes: Snoozes, issue_snoozes: IssueSnoozes, notify: Callable[[Notification], None]) -> None:
         self._store = store
+        self._database = database
         self._snoozes = snoozes
         self._notify = notify
+        self._read_at_start = store.read_at()  # Until GitHub is read again, there is nothing new to tell.
+        memory = self._load()
         self._lock = threading.Lock()  # Guards the fields below.
-        self._issues = IssueWatch(store, issue_snoozes)
-        self._known: dict[str, _Known] = {}  # By GitHub's id, as every pull request here: it stays when the repository is renamed.
-        self._searched: frozenset[Role] = frozenset()  # The searches that answered.
+        self._issues = IssueWatch(store, issue_snoozes, memory.issues)
+        self._read_at = memory.read_at
+        self._known = dict(memory.known)  # By GitHub's id, as every pull request here: it stays when the repository is renamed.
+        self._searched = memory.searched  # The searches that answered.
         self._acting: Counter[str] = Counter()  # Those you are acting on now.
         self._began: dict[str, _Known] = {}  # What each asked of you when you began.
         self._outdated: set[str] = set()  # Those you acted on since the running fetch started: it may have read them before.
 
     def fetched(self) -> None:
         """Notifies about what a fetch that just ended brought, in one notification at most."""
-        if not self._store.has_cache():
+        # One that read nothing since the start only has what can be from days ago: not to be taken for where things stand.
+        if not self._store.has_cache() or (read_at := self._store.read_at()) == self._read_at_start:
             return
         with self._lock:
             news = self._news()
+            self._read_at = read_at
+            self._save()  # Before it is told, which is then never done twice.
         if news:
             self._notify(_notification(news))
 
@@ -174,6 +197,7 @@ class Watch:
                     snapshot = self._read()
                     self._settle(snapshot, ids, decides_merging)
                     self._issues.settle(snapshot.viewer, ids)
+                    self._save()
 
     @contextmanager
     def opening(self, repo: str) -> Iterator[Callable[[str], None]]:
@@ -183,6 +207,7 @@ class Watch:
         def opened(id: str) -> None:
             with self._lock:
                 self._issues.opened(id)
+                self._save()
 
         with self.acting_on([]):  # What is posted meanwhile is yours.
             with self._lock:
@@ -207,6 +232,23 @@ class Watch:
             if decides_merging:
                 after = replace(after, reasons=replace(after.reasons, unsure=now.reasons.unsure), branches=now.branches, readiness=now.readiness)
             self._known[id] = after
+
+    def _load(self) -> _Memory:
+        """What was saved last. Nothing is known without that, when GitHub was read for it a day ago or more, or when it can't
+        be used, as after an update that changed it."""
+        with self._database.transaction() as db:
+            row = db.execute("SELECT content FROM notifications").fetchone()
+        try:
+            memory = from_json(_Memory, json.loads(row[0])) if row else _Memory()
+        except (ValueError, RecursionError):
+            return _Memory()
+        return memory if time.time() - memory.read_at < _TOLD_FOR.total_seconds() else _Memory()
+
+    def _save(self) -> None:
+        """Requires _lock."""
+        content = json.dumps(to_json(_Memory(self._read_at, self._known, self._searched, self._issues.memory())))
+        with self._database.transaction() as db:
+            db.execute("REPLACE INTO notifications (only, content) VALUES (1, ?)", (content,))
 
     def _read(self) -> Snapshot:
         return self._snoozes.apply(self._store.snapshot)

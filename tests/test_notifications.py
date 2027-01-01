@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import threading
 import time
+from collections.abc import Callable
 from contextlib import redirect_stderr
 from copy import deepcopy
 from dataclasses import replace
@@ -27,7 +29,7 @@ from ghtracker.snooze import Snoozed
 from ghtracker.watch import Notification
 
 from .review_case import ME, SAML, ReviewCase, shown_by, user
-from .test_server import run
+from .test_server import fetched_at, run, wait_for
 from .test_triage import TODAY, actions_check, asking, assigned, blocked_by, comment, comments, commit, linked, part_of, requested, review, rollup, split_into, thread
 
 READY: dict[str, Any] = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
@@ -72,10 +74,8 @@ class NotificationTests(NotificationCase):
         self.theirs(2)
         self.assertEqual(self.bodies(2), ["Review requested\nacme/app#2"])
 
-    def test_the_first_fetch_after_a_start_is_silent(self) -> None:
+    def test_the_very_first_fetch_is_silent(self) -> None:
         self.mine(**READY)
-        self.assertEqual(self.fetched(), [])
-        self.serve()
         self.theirs(2)
         self.assertEqual(self.fetched(), [])
 
@@ -221,7 +221,7 @@ class NotificationTests(NotificationCase):
         for more in changes:
             with self.subTest(**more):
                 self.github.listed["author:@me"].clear()
-                self.serve()
+                self.start_over()
                 self.mine(**CONFLICT, **more)
                 self.fetched()
                 self.assertEqual(self.bodies(**UNKNOWN, comments={"nodes": [comment("alice")]}), ["Comment by @alice\nacme/app#1"])
@@ -341,7 +341,7 @@ class NewsWhileYouActTests(NotificationCase):
     def start(self, **node: Any) -> None:
         """A server that has fetched the pull request as it was, with that."""
         self.github.nodes[1] = deepcopy(self.before) | node
-        self.serve()
+        self.start_over()
         self.assertEqual(self.fetched(), [])
 
     def act(self, part: str, body: dict[str, Any], number: int = 1) -> None:
@@ -570,13 +570,13 @@ class OldNewsTests(NotificationCase):
         for before, last, new in ([{"comments": {"nodes": [one]}} for one in (alice, bob, carol)], in_a_thread):
             with self.subTest(before):
                 self.github.listed["author:@me"].clear()
-                self.serve()
+                self.start_over()
                 self.mine(commits=red(), **before)
                 self.fetched()
                 self.assertEqual(self.bodies(1, **last), ["Comment by @bob\nacme/app#1"])
                 self.assertEqual(self.bodies(1, **before), [])
                 self.assertEqual(self.bodies(1, **last), [])
-                self.serve()
+                self.start_over()
                 self.fetched()  # It only sees bob's.
                 self.assertEqual(self.bodies(1, **before), [])
                 self.assertEqual(self.bodies(1, **new), ["Comment by @carol\nacme/app#1"])
@@ -587,7 +587,7 @@ class OldNewsTests(NotificationCase):
         for number, hides in ((1, yours), (2, carols), (2, yours)):
             with self.subTest(number, hides=hides):
                 self.github.listed = {name: [] for name in self.github.listed}
-                self.serve()
+                self.start_over()
                 waiting: dict[str, Any] = {"comments": {"nodes": [mention]}}
                 self.mine(**waiting) if number == 1 else self.theirs(2, "involves:@me", reviewRequests=asking(), **waiting)
                 self.fetched()
@@ -738,7 +738,7 @@ class SnoozedTests(NotificationCase):
         for fetched_before in (CONFLICT, UNKNOWN):
             with self.subTest(**fetched_before):
                 self.github.listed["author:@me"].clear()
-                self.serve()
+                self.start_over()
                 self.mine(**talk | fetched_before)
                 self.fetched()
                 self.fetched(**UNKNOWN)
@@ -754,7 +754,7 @@ class SnoozedTests(NotificationCase):
         for between in betweens:
             with self.subTest(**between):
                 self.github.listed["author:@me"].clear()
-                self.serve()
+                self.start_over()
                 self.mine(commits=red(), reviewDecision="APPROVED", **UNKNOWN)
                 self.snoozed()
                 if between:
@@ -809,7 +809,7 @@ class SnoozedTests(NotificationCase):
             with self.subTest(teams=yours):
                 self.github.teams = yours
                 self.github.listed["review-requested:@me"].clear()
-                self.serve()
+                self.start_over()
                 self.theirs(reviewRequests=asking(core), timelineItems={"nodes": [first]})
                 self.snoozed()
                 self.assert_back("Review requested", timelineItems={"nodes": [first, again]})
@@ -1069,12 +1069,10 @@ class IssueNotificationTests(IssueNotificationCase):
         self.theirs(2)
         self.assertEqual([(one.title, one.path) for one in self.told()], [("3 pull requests and issues need you", "/")])
 
-    def test_the_first_fetch_after_a_start_is_silent(self) -> None:
+    def test_the_very_first_fetch_is_silent(self) -> None:
         self.add_issue(1, "ready-for-human")
+        self.add_involving_issue(2, updated=days_ago(1), bodyText=f"@{ME}?")
         self.assertEqual(self.told(), [])
-        self.serve()
-        self.add_issue(2, "ready-for-human")
-        self.assertEqual(self.now(), [])
 
     def test_each_download_is_silent_the_first_time_it_answers(self) -> None:
         self.add_issue(1, "ready-for-human")
@@ -1471,3 +1469,219 @@ class IssueOpenedHereNotificationTests(IssueNotificationCase):
         self.create()
         self.assertEqual([notification.body for notification in self.notified], ["Ready for you\nacme/app#3"])
         self.assertEqual(self.now(), ["To triage\nacme/app#4"])  # Held back until yours had its number.
+
+
+class RestartTests(IssueNotificationCase):
+    """After a restart, the first fetch tells what newly needs you since the last one, when that was less than a day ago."""
+
+    def refresh_ago(self, ago: timedelta) -> None:
+        """A fetch from that long before now."""
+        with fetched_at(time.time() - ago.total_seconds()):
+            self.store.refresh()
+
+    def restart(self) -> None:
+        """As you do it: nothing is left but what was saved."""
+        watch, store = self.app.watch, self.store
+        self.stop()
+        wait_for("fetch")
+        wait_for("prefetch")
+        self.database.close()
+        self.start_with(self.database.path)
+        self.assertIsNot(self.app.watch, watch)
+        self.assertIsNot(self.store, store)
+
+    def test_what_newly_needs_you_is_told_in_one_notification(self) -> None:
+        node = self.add_issue(1, "needs-info")
+        self.mine()
+        self.assertEqual(self.told(), [])
+        self.restart()
+        node |= labelled("ready-for-human")
+        self.github.nodes[1] |= READY
+        self.assertEqual(self.told(), [Notification("2 pull requests and issues need you", "Mine 1: ready to merge\nIssue 1: ready for you", "/")])
+        self.assertEqual(self.told(), [])
+
+    def test_what_was_told_is_not_told_again(self) -> None:
+        self.add_issue(1, "needs-info")
+        self.mine(commits=red())
+        self.told()
+        self.said("alice")
+        self.github.nodes[1]["comments"] = {"nodes": [comment("bob")]}
+        self.assertEqual(len(self.told()), 1)
+        self.notified.clear()
+        self.restart()
+        self.assertEqual(self.told(), [])
+
+    def test_the_last_fetch_has_to_be_less_than_a_day_old(self) -> None:
+        for ago, told in ((timedelta(hours=23), ["Ready for you\nacme/app#1"]), (timedelta(days=1), [])):
+            with self.subTest(ago=ago):
+                self.start_over()
+                self.github.issues.clear()
+                node = self.add_issue(1, "needs-info")
+                self.refresh_ago(ago)
+                self.restart()
+                node |= labelled("ready-for-human")
+                self.assertEqual(self.now(), told)
+
+    def test_what_you_did_since_does_not_make_the_last_fetch_younger(self) -> None:
+        node = self.add_issue(1, "needs-info")
+        self.add_issue(2, "ready-for-human")
+        self.add_issue_page(2, **labelled("ready-for-human"))
+        self.refresh_ago(timedelta(days=2))
+        self.assertEqual(self.post("/issue/acme/app/2/triage", {"label": "needs-info"}), (200, {}))
+        self.restart()
+        node |= labelled("ready-for-human")
+        self.assertEqual(self.now(), [])
+
+    def test_a_fetch_that_reads_nothing_does_not_count_as_one(self) -> None:
+        """Without a connection, say: after the restart, and before it."""
+        node = self.add_issue(1, "needs-info")
+        self.mine()
+        for ago, told in ((timedelta(days=2), []), (timedelta(hours=1), ["2 pull requests and issues need you"])):
+            with self.subTest(ago=ago):
+                self.start_over()
+                node |= labelled("needs-info")
+                self.github.nodes[1] |= {"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED"}
+                self.refresh_ago(ago)
+                with self.offline():
+                    self.store.refresh()  # It is the saved copy that is still there.
+                    self.restart()
+                    self.assertEqual(self.told(), [])
+                node |= labelled("ready-for-human")
+                self.github.nodes[1] |= READY
+                self.assertEqual([notification.title for notification in self.told()], told)
+
+    def offline(self) -> Any:
+        """GitHub doesn't answer."""
+        def unanswered(*args: object, **kwargs: object) -> bytes:
+            raise FetchError("gh: could not resolve host")
+
+        return mock.patch.object(self.github, "run", unanswered)
+
+    def test_the_first_fetch_of_a_download_that_never_succeeded_is_silent(self) -> None:
+        self.add_issue(1, "ready-for-human")
+        self.github.failing_issue_search = "gh: Bad Gateway (HTTP 502)"
+        self.told()
+        self.restart()
+        self.add_involving_issue(2, updated=days_ago(1), bodyText=f"@{ME}?")
+        self.github.failing_issue_search = None
+        self.assertEqual(self.now(), [])
+        self.add_involving_issue(3, updated=days_ago(1), bodyText=f"@{ME}?")
+        self.assertEqual(self.now(), ["Awaiting your reply\nother/tool#3"])
+
+    def test_what_github_refused_is_still_known_not_to_be_news(self) -> None:
+        self.add_issue(1, "needs-info")
+        self.add_issue(2, "ready-for-human", repo="acme/lib")
+        self.github.refused_repositories["acme/lib"] = SAML
+        self.told()
+        self.restart()
+        del self.github.refused_repositories["acme/lib"]
+        self.assertEqual(self.now(), [])
+
+    def test_what_you_did_before_is_not_news(self) -> None:
+        self.mine(commits=red())
+        self.mine(2, mergeStateStatus="BLOCKED")
+        self.github.discuss(2, 100, "alice", "Why?", isResolved=True)
+        self.add_issue(1, "ready-for-human")
+        self.add_issue_page(1, **labelled("ready-for-human"))
+        self.told()
+        self.assertEqual(self.post("/review/acme/app/1/rerun", {})[0], 200)
+        self.assertEqual(self.post("/review/acme/app/2/resolve", {"thread": "PRRT_100", "resolved": False})[0], 200)
+        self.assertEqual(self.post("/issue/acme/app/1/triage", {"label": "needs-triage"}), (200, {}))
+        self.restart()
+        self.assertEqual(self.told(), [])
+
+    def test_a_snooze_you_ended_before_is_not_news(self) -> None:
+        self.mine(commits=red())
+        self.told()
+        self.assertEqual(self.press("snooze")[0], 200)
+        self.assertEqual(self.told(), [])
+        self.assertEqual(self.post("/wake", {"url": "https://github.com/acme/app/pull/1"})[0], 200)
+        self.restart()
+        self.assertEqual(self.told(), [])
+
+    def test_an_issue_you_created_is_not_news(self) -> None:
+        """Also one that couldn't be read again."""
+        written = json.dumps({"repository": "acme/app", "title": "It breaks", "description": "", "labels": []})
+        for is_read in (True, False):
+            with self.subTest(is_read=is_read):
+                self.start_over()
+                self.github.issues.clear()
+                self.add_issue(1, "needs-info")
+                self.told()
+                self.github.on_write = lambda: setattr(self.github, "unreadable", None if is_read else "issues.graphql")
+                self.assertEqual(self.post("/new-issue/create", {"body": written, "was": [""], "labels": []})[0], 200)
+                self.github.on_write, self.github.unreadable = lambda: None, None
+                self.restart()
+                self.assertEqual(self.told(), [])
+
+    def test_an_issue_you_created_is_not_news_when_the_server_is_killed_right_after(self) -> None:
+        """While it reads it back."""
+        self.add_issue(1, "needs-info")
+        self.told()
+        run, copy, created = self.github.run, self.tmp / "killed.db", threading.Event()
+
+        def watched(command: tuple[str, ...], stdin: bytes | None = None) -> bytes:
+            if created.is_set() and not copy.exists() and "operationName=One" in command:
+                shutil.copy(self.database.path, copy)  # As it is left then.
+            return run(command, stdin)
+
+        self.github.on_write = created.set
+        written = json.dumps({"repository": "acme/app", "title": "It breaks", "description": "", "labels": []})
+        with mock.patch.object(self.github, "run", watched):
+            self.assertEqual(self.post("/new-issue/create", {"body": written, "was": [""], "labels": []})[0], 200)
+        self.github.on_write = lambda: None
+        self.assertTrue(copy.exists())
+        self.stop()
+        self.start_with(copy)
+        self.assertEqual(self.told(), [])
+
+    def test_what_others_did_while_you_acted_is_still_told(self) -> None:
+        self.mine(commits=red())
+        self.add_issue(1, "ready-for-human")
+        self.add_issue_page(1)
+        self.told()
+        self.github.nodes[1]["comments"] = {"nodes": [comment("alice")]}
+        self.assertEqual(self.post("/review/acme/app/1/rerun", {})[0], 200)  # It reads the pull request again.
+        self.github.on_write = partial(self.said, "carol")
+        self.assertEqual(self.post("/issue/acme/app/1/comment", {"title": "Issue 1", "was": [""], "body": "Because."}), (200, {}))
+        self.github.on_write = lambda: None
+        self.restart()
+        self.assertEqual([notification.body for notification in self.told()], ["Mine 1: comment by @alice\nIssue 1: comment by @carol"])
+
+    def test_what_is_known_of_one_that_is_gone_is_deleted(self) -> None:
+        node = self.add_issue(1, "ready-for-human")
+        self.mine(commits=red())
+        self.told()
+        self.github.issues["acme/app"].remove(node)
+        self.github.listed["author:@me"].remove(1)
+        self.told()
+        self.restart()
+        self.github.issues["acme/app"].append(node)
+        self.github.listed["author:@me"].append(1)
+        self.assertEqual([notification.title for notification in self.told()], ["2 pull requests and issues need you"])
+
+    def test_when_what_was_saved_cannot_be_used(self) -> None:
+        """As after an update that changed its shape: the first fetch is silent, and nothing else is affected."""
+        node = self.add_issue(1, "needs-info")
+        self.mine()
+        changes: tuple[Callable[[str], str], ...] = (
+            lambda content: "{" + content,
+            lambda _: "[]",
+            lambda _: "{}",
+            lambda content: content.replace('"needs_you"', '"wanted"'),
+            lambda content: content.replace('"issue-waiting"', '"issue-gone"'),
+        )
+        for number, change in enumerate(changes):
+            with self.subTest(number):
+                self.start_over()
+                node |= labelled("needs-info")
+                self.github.nodes[1] |= {"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED"}
+                self.told()
+                self.rewrite("notifications", change)
+                self.restart()
+                node |= labelled("ready-for-human")
+                self.github.nodes[1] |= READY
+                self.assertEqual(self.told(), [])
+                self.assertNotIn('class="error"', self.get("/")[1])
+                node |= labelled("needs-triage")
+                self.assertEqual(self.now(), ["To triage\nacme/app#1"])

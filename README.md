@@ -52,7 +52,7 @@ Once a day, and when you press **Refresh**, every open issue of your repositorie
 
 ### Where things are saved
 
-What GitHub said, your snoozes, and what you wrote and haven't sent are in one file, `data/ghtracker.db`, an [SQLite](https://sqlite.org) database that Git ignores. `make clean` leaves it alone: it only deletes `build/`, which holds what gh-tracker can make again.
+What GitHub said, what the [notifications](#notifications) know of it, your snoozes, and what you wrote and haven't sent are in one file, `data/ghtracker.db`, an [SQLite](https://sqlite.org) database that Git ignores. `make clean` leaves it alone: it only deletes `build/`, which holds what gh-tracker can make again.
 
 - **An update upgrades it** when the server starts, and your drafts and snoozes come along. It is upgraded whole or not at all. A version of gh-tracker older than the database can't use it.
 - **The server doesn't start** when the database is damaged, can't be opened or comes from a newer version. It says which file and why, and leaves it as it is.
@@ -275,7 +275,7 @@ While the server runs, macOS notifies you when a PR or an issue newly needs you,
 - **The same ones as the page,** with its default period and no filter. A snoozed one is silent until it comes back by itself.
 - **What you do here is silent,** but what happened before it, what others say meanwhile and what comes of it later aren't.
 - **What was there already is silent** when the comment after it is deleted, or the repository renamed.
-- **The first fetch after a start is silent:** it only shows where things stand.
+- **After a restart,** the first fetch tells what newly needs you since the last one, when that was less than a day ago. Otherwise it is silent, as the very first one is: it only shows where things stand. It is silent too when what was saved for this can't be used, after an update say. A fetch that read nothing, without a connection say, doesn't count as the last one.
 
 A PR newly needs you when it enters a section that asks something of you, such as **Review requested** or **Checks failing**, or is in one already and gets a comment waiting for you, a review or a review request, or moves to **Checks failing** or **Ready to merge**. More commits alone don't count, even when checks fail again.
 
@@ -807,6 +807,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/drafts.py`: the comments you wrote and haven't sent, the edits you haven't saved, and the issue you haven't created
 - `ghtracker/findings.py`: reads what review agents found
 - `ghtracker/unreadable.py`: why something you wrote or saved can't be read
+- `ghtracker/typed_json.py`: saves dataclasses as JSON, and checks it against their types when it is read back
 - `ghtracker/logs.py`: finds the failed step in a GitHub Actions log
 - `ghtracker/snooze.py`: the PRs and issues you snoozed
 - `ghtracker/news.py`: what was said and asked on a PR or an issue already, to tell what is new
