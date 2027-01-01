@@ -635,6 +635,7 @@ The boxes that take Markdown have a toolbar: comments on issues, the description
 - **Shortcuts:** `⌘B` is bold, `⌘I` italic, `⌘E` code and `⌘K` a link.
 - **`Enter` in a list** starts the next item, and on an empty one ends the list.
 - **With the keyboard,** the toolbar is one stop of `Tab`, and the arrows go between its buttons.
+- **`#` suggests issues and pull requests of the repository, and `@` its people,** as you type: by number or words of the title, by login or name, those of the conversation first. `↑` and `↓` move, `Enter` or `Tab` picks, and `Esc` closes. Code, and a `#` or `@` inside a word or an address, suggest nothing. gh-tracker asks GitHub for the titles and the people, and for what you typed after the sign when those it read don't have it: it posts nothing. `owner/repo#12` and teams you type by hand.
 - **Preview** shows the text as GitHub renders it, with mentions, links to issues, tasks and images, and **Write** goes back to it, where you were. A preview sends your text to GitHub, which renders it and posts nothing. When GitHub can't, because the text is over 400 KB for example, the preview says why, and your text stays.
 
 ### Images and videos
@@ -711,6 +712,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `queries/issues.graphql`: the queries of a page of one repository's open issues, of the issues that involve you, of those you commented on, and of one issue read again after something was done to it
 - `queries/issue.graphql`: the query of what an issue's page shows, or of which pull request its number is
 - `queries/labels.graphql`: the query of all of one repository's labels, for the picker of an issue's page and of a new one, and to find its triage labels
+- `queries/completions.graphql`: the queries of what `#` and `@` suggest in a box you write in: the people of a repository and of a conversation, the issues and pull requests changed last, the one of a number and those of words in their title
 - `queries/upload.graphql`: the query of a repository's number and your permission there, before a file is added to it
 - `queries/opened.graphql`: the query of your latest issues in a repository, to find the one just created when GitHub's answer is lost
 - `queries/pulls.graphql`: the GraphQL query that reads the PRs found, by id. It reads the first 50 review threads of each PR, and the open PR its base branch belongs to
@@ -728,6 +730,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
   - `store.py`: runs the searches, and caches your pull requests and what else a fetch downloads
   - `issues.py`: reads the open issues of your repositories, and those elsewhere that involve you, and one of them again
   - `issue.py`: reads one issue for its page, and the labels of a repository
+  - `completions.py`: reads what `#` and `@` suggest
   - `details.py`: what a review page needs of a pull request besides code, cached too
   - `writes.py`: what you do to pull requests there: sends reviews, replies and comments, resolves threads, marks files as viewed, asks for another review, re-runs checks, registers stacks, merges, changes base branches and deletes branches
   - `issue_writes.py`: what you do to issues there: creates them, comments, closes and reopens them, sets their status, changes their labels and assigns them to you
@@ -771,7 +774,7 @@ Without a clone of yours, each run gets its own folder in `build/worktrees/`: a 
 - `ghtracker/whitespace.py`: decides which whitespace changes a review hides, by language
 - `ghtracker/stats.py`: review goals and times
 - `ghtracker/tips.py`: the tips for first-time users, and what each one points at
-- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `labels.js` is the picker of labels, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, and `new-issue.js` is that form's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
+- `ghtracker/render_list.py`, `ghtracker/render.py`, `ghtracker/render_issues.py`, `ghtracker/render_issue.py`, `ghtracker/render_review.py`, `ghtracker/render_conversation.py`, `ghtracker/render_merge.py` and `ghtracker/assets/`: the HTML of the list's page, of the pull requests and of the issues on it, of an issue and of a new one, of a review, of what was said on either, and of what to confirm before a merge. `requests.js` sends the requests of the pages, `run.js` is the **Run** menu of the list and an issue's page, `ticking.js` ticks issues on the list and labels them, `labels.js` is the picker of labels, `writing.js` gives a box for Markdown its toolbar and preview, `attaching.js` adds images and videos to it, `completing.js` suggests what you may mean by `#` and `@`, `reading.js` is what a review's page and an issue's share, `composing.js` saves what you write on either, or in the form for a new issue, as you type, and sends it, and `new-issue.js` is that form's. `highlight.min.js` is highlight.js 11.11.1 as published, and `highlight-*.min.js` are its modules for more languages, at the same version, with their licence in `highlight.LICENSE`. `highlight-terraform.js` and `highlight-zig.js` are gh-tracker's own
 - `tests/review_case.py`: what the review's tests run on: real Git repositories that Git's own configuration puts in place of github.com, and a fake `gh`
 - `tests/ui.py`: the tests that `make test-ui` runs, on the same server. `make test` leaves them out: it needs only Python and Git
 - `tests/test_start.py`: starts and stops the server as a process of its own, on a copy, with fake `gh` and `git` commands

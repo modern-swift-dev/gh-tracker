@@ -1,5 +1,5 @@
-// What gives a box where you write Markdown its toolbar, its preview and, with attaching.js, its files, on a review, an
-// issue and the form for a new one.
+// What gives a box where you write Markdown its toolbar, its preview, with attaching.js its files and with completing.js
+// what `#` and `@` suggest, on a review, an issue and the form for a new one.
 const writing = (() => {
   const isMac = navigator.platform.startsWith("Mac");
 
@@ -222,9 +222,10 @@ const writing = (() => {
   };
 
   let boxes = 0;
-  // Gives `area` its toolbar, its preview and its files, once. `repo` says which repository the text is for, empty when
-  // none is picked yet. A `compact` one shows its toolbar while you write.
-  const dress = (area, { repo, compact = false }) => {
+  // Gives `area` its toolbar, its preview, its files and its suggestions, once. `repo` says which repository the text is for,
+  // empty when none is picked yet, and `number` the issue or pull request there, if there is one. A `compact` one shows its
+  // toolbar while you write.
+  const dress = (area, { repo, number = null, compact = false }) => {
     if (area.closest(".writing")) return;
     const box = make("div", { className: compact ? "writing compact" : "writing" });
     area.id ||= `writing-${++boxes}`;
@@ -249,9 +250,13 @@ const writing = (() => {
     bar.addEventListener("mousedown", (event) => event.preventDefault()); // The box keeps the focus.
     area.before(box);
     box.append(bar, area);
+    const suggesting = completing.setUp(box, area, { repo, number, apply });
 
     // A box that is read only takes nothing.
-    const lock = () => { for (const button of buttons) button.disabled = area.readOnly || area.disabled; };
+    const lock = () => {
+      for (const button of buttons) button.disabled = area.readOnly || area.disabled;
+      if (area.readOnly || area.disabled) suggesting.close();
+    };
     new MutationObserver(lock).observe(area, { attributes: true, attributeFilter: ["readonly", "disabled"] });
     lock();
 
@@ -289,6 +294,7 @@ const writing = (() => {
     };
     preview.addEventListener("click", () => {
       if (shown) return;
+      suggesting.close();
       const pane = make("div", { className: "preview", role: "tabpanel", ariaLabel: "Preview", tabIndex: 0 });
       pane.style.minHeight = `${area.offsetHeight}px`;
       // Its text can change while it can't be seen, or its form be closed: then there is nothing to go back from.

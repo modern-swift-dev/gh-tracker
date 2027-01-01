@@ -108,7 +108,7 @@ def render_issue_page(issue: IssueDetails, is_listed: bool | None, controls: Age
 {_label_picker(applies=True)}
 <div class="toast" id="toast" role="status" hidden></div>"""
     return _page(
-        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "labels.js", "attaching.js", "writing.js", "issue.js"),
+        f"{issue.title} · {name}", header, body, scripts=("requests.js", "reading.js", "run.js", "composing.js", "labels.js", "attaching.js", "completing.js", "writing.js", "issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(controls.token)}">', header_attrs=f' data-url="{escape(issue.url)}" data-ref="{escape(name)}"',
     )
 
@@ -311,7 +311,7 @@ def render_new_issue_page(token: str, repositories: list[str], picked: str, writ
 </main>
 {_label_picker(applies=False)}"""
     return _page(
-        "New issue", '<div class="heading"><h1>New issue</h1></div>', content, scripts=("requests.js", "reading.js", "composing.js", "labels.js", "attaching.js", "writing.js", "new-issue.js"),
+        "New issue", '<div class="heading"><h1>New issue</h1></div>', content, scripts=("requests.js", "reading.js", "composing.js", "labels.js", "attaching.js", "completing.js", "writing.js", "new-issue.js"),
         head=f'\n<meta name="ght-token" content="{escape(token)}">',
     )
 

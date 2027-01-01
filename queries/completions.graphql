@@ -1,0 +1,62 @@
+# What typing `#` or `@` in a box suggests: see completing.js. Four operations, picked with operationName. Each costs 1
+# point.
+
+# Those of a repository who can be mentioned, all or those $q finds by login or name. With $isNumbered, also those of one
+# conversation there.
+query People($owner: String!, $name: String!, $first: Int!, $q: String, $number: Int!, $isNumbered: Boolean!) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) @include(if: $isNumbered) {
+      ... on Issue { participants(first: 100) { ...people } }
+      ... on PullRequest { participants(first: 100) { ...people } }
+    }
+    mentionableUsers(first: $first, query: $q) { ...people }
+  }
+}
+
+# The issues and pull requests changed last, open or closed.
+query Recent($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage }
+      nodes { ...issue updatedAt }
+    }
+    pullRequests(first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage }
+      nodes { ...pull updatedAt }
+    }
+  }
+}
+
+query Numbered($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) { ...issue ...pull }
+  }
+}
+
+query Titled($q: String!) {
+  search(query: $q, type: ISSUE, first: 10) {
+    pageInfo { hasNextPage }
+    nodes { ...issue ...pull }
+  }
+}
+
+fragment people on UserConnection {
+  pageInfo { hasNextPage }
+  nodes { login name }
+}
+
+fragment issue on Issue {
+  __typename
+  number
+  title
+  state
+  stateReason(enableDuplicate: true)
+}
+
+fragment pull on PullRequest {
+  __typename
+  number
+  title
+  pullState: state
+  isDraft
+}

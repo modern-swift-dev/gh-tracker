@@ -4,7 +4,8 @@
   const review = document.body.dataset.review;
   const { SILENT } = server;
   const repo = review.split("/").slice(2, 4).join("/");
-  const dress = (area, compact) => writing.dress(area, { repo: () => repo, compact });
+  const number = Number(review.split("/")[4]);
+  const dress = (area, compact) => writing.dress(area, { repo: () => repo, number, compact });
   const { relative, updateTimes, remember, recall, listAddress } = reading;
   const $ = (id) => document.getElementById(id);
 

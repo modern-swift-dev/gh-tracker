@@ -12,7 +12,8 @@
 
   const heading = () => document.querySelector("#header h1").textContent;
   const repo = location.pathname.split("/").slice(2, 4).join("/");
-  const dress = (area) => writing.dress(area, { repo: () => repo });
+  const number = Number(location.pathname.split("/")[4]);
+  const dress = (area) => writing.dress(area, { repo: () => repo, number });
   // What an edit can change. The rest stays, as buttons there may be waiting for what was asked of them.
   const showText = () => show("#header .heading", "#thread");
   let answering = null; // What saves the comment under the conversation.

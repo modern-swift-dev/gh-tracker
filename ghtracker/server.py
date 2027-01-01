@@ -17,7 +17,7 @@ import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from html import escape
@@ -34,6 +34,7 @@ from .diff import ReviewError
 from .drafts import DraftKind, Drafts, Edit, Edited, ItemDrafts, NewIssue, edit_from, new_issue_from, span_from, wording_json
 from .github.checks import Checks
 from .github.command import FetchError, Gh
+from .github.completions import CompletionKind, Completions, Person, Reference, read_people, read_references
 from .github.details import Details
 from .github.issue import IsPullRequest, read_issue, read_labels
 from .github.issue_writes import CloseReason, IssueWrites
@@ -74,6 +75,7 @@ DRAFTS_DIR = ROOT / "drafts"  # What you wrote: not in the build folder, which c
 TOKEN_HEADER = "X-GHT-Token"
 _FRESHNESS_CHECK_SECONDS = 60  # As a page left open does.
 _PATIENCE_SECONDS = 1.0  # What stopping waits for.
+_COMPLETED_LENGTH = 100  # Of what is typed after `#` or `@`, the most that is asked about.
 _CHUNK = 1024 * 1024  # Of a file you add, how much is in memory at once.
 # <owner>/<name>/<number>, of a pull request or an issue.
 _NUMBERED = r"(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.?/)[\w.-]+)/(?P<number>[1-9]\d{0,9})"
@@ -90,7 +92,7 @@ _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9][\w-]*/(?!\.\.
 _GITHUB_IMAGES = "https://*.githubusercontent.com https://github.com https://github.githubassets.com https://github-production-user-asset-6210df.s3.amazonaws.com"
 # The files the pages of a review and of an issue load: what they run is only ever one of these.
 _ASSET_TYPES = {
-    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "writing.js": "text/javascript", "attaching.js": "text/javascript", "labels.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
+    "style.css": "text/css", "review.css": "text/css", "requests.js": "text/javascript", "reading.js": "text/javascript", "run.js": "text/javascript", "review.js": "text/javascript", "composing.js": "text/javascript", "issue.js": "text/javascript", "new-issue.js": "text/javascript", "writing.js": "text/javascript", "completing.js": "text/javascript", "attaching.js": "text/javascript", "labels.js": "text/javascript", "check-logs.js": "text/javascript", "merge.js": "text/javascript", "highlight-worker.js": "text/javascript", "highlight.min.js": "text/javascript",
     "highlight-dockerfile.min.js": "text/javascript", "highlight-gradle.min.js": "text/javascript", "highlight-cmake.min.js": "text/javascript",
     "highlight-terraform.js": "text/javascript", "highlight-zig.js": "text/javascript",
 }
@@ -421,6 +423,40 @@ def _labels(gh: Gh, repo: str) -> list[dict[str, str]]:
     return [{"name": label.name, "color": label.color, "description": label.description} for label in read_labels(gh, repo)]
 
 
+@dataclass(frozen=True)
+class _Asked:
+    """What /completions is asked for."""
+
+    kind: CompletionKind
+    repo: str
+    number: int | None  # Of the issue or pull request the box is on.
+    text: str  # What is typed after `#` or `@`.
+
+
+def _asked(query: str) -> _Asked | None:
+    """As completing.js asks; None when it isn't that."""
+    values = parse_qs(query, keep_blank_values=True)
+    if not {"kind", "repo"} <= values.keys() <= {"kind", "repo", "number", "q"} or any(len(found) != 1 for found in values.values()):
+        return None
+    repo, number, text = values["repo"][0], values.get("number", [None])[0], values.get("q", [""])[0]
+    if not _REPOSITORY.fullmatch(repo) or (number is not None and not re.fullmatch(r"[1-9][0-9]{0,8}", number)) or len(text) > _COMPLETED_LENGTH or "\0" in text:
+        return None
+    try:
+        kind = CompletionKind(values["kind"][0])
+    except ValueError:
+        return None
+    return _Asked(kind, repo, None if number is None else int(number), text)
+
+
+def _completions(gh: Gh, asked: _Asked) -> Completions[Person] | Completions[Reference]:
+    """Raises FetchError."""
+    match asked.kind:
+        case CompletionKind.PEOPLE:
+            return read_people(gh, asked.repo, asked.number, asked.text)
+        case CompletionKind.REFERENCES:
+            return read_references(gh, asked.repo, asked.text)
+
+
 def _offered_repositories(store: Store, viewer: str, kept: str) -> list[str]:
     """Those a new issue is offered for: yours, also without an open issue, any other with an issue on the page, and the
     one `kept` with an issue you started, if any, as it was saved."""
@@ -551,6 +587,8 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._labels_of(parse_qs(url.query).get("repo", [""])[0], _triage_labels)
             elif url.path == "/labels":
                 self._labels_of(parse_qs(url.query).get("repo", [""])[0], _labels)
+            elif url.path == "/completions":
+                self._completions(_asked(url.query))
             elif url.path == "/":
                 if self._cache_ready():
                     self._serve_page(PageQuery.parse(url.query))
@@ -696,6 +734,20 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
                 else:
                     self._json(HTTPStatus.OK, {"labels": labels})
+
+        def _completions(self, asked: _Asked | None) -> None:
+            # Each time asks GitHub: only for gh-tracker's own pages.
+            if self._from_another_site():
+                self._send(HTTPStatus.FORBIDDEN, "text/plain", b"Not from this page")
+            elif asked is None:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Malformed request"})
+            else:
+                try:
+                    completions = _completions(app.store.gh, asked)
+                except FetchError as error:
+                    self._json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+                else:
+                    self._json(HTTPStatus.OK, {"found": [asdict(one) for one in completions.found], "isAll": completions.is_all})
 
         def _redirect(self, address: str) -> None:
             self._send(HTTPStatus.FOUND, "text/plain", b"", {"Location": address})

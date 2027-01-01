@@ -44,6 +44,24 @@ def not_answered(status: int, message: str) -> FetchError:
     return FetchError(f"gh: {message} (HTTP {status})", json.dumps({"message": message, "status": str(status)}).encode())
 
 
+def person(login: str, name: str = "") -> dict[str, str]:
+    """Somebody who can be mentioned, as queries/completions.graphql reads them."""
+    return {"login": login, "name": name}
+
+
+def issue_reference(number: int, title: str, state: str = "OPEN", reason: str | None = None, updated: str = "2026-12-01T00:00:00Z") -> dict[str, Any]:
+    """An issue to name by its number, as queries/completions.graphql reads it."""
+    return {"__typename": "Issue", "number": number, "title": title, "state": state, "stateReason": reason, "updatedAt": updated}
+
+
+def pull_reference(number: int, title: str, state: str = "OPEN", is_draft: bool = False, updated: str = "2026-12-01T00:00:00Z") -> dict[str, Any]:
+    return {"__typename": "PullRequest", "number": number, "title": title, "pullState": state, "isDraft": is_draft, "updatedAt": updated}
+
+
+def _connection(nodes: Sequence[dict[str, Any]], first: int = 100) -> dict[str, Any]:
+    return {"pageInfo": {"hasNextPage": len(nodes) > first}, "nodes": list(nodes[:first])}
+
+
 class Repo:
     """A repository on the pretend github.com. Pull requests are its refs/pull/<number>/head."""
 
@@ -182,6 +200,12 @@ class GitHub(Gh):
         self.kept_labels: dict[str, str] = {}  # Why it refuses to remove one from an issue, by name.
         self.label_looks: dict[str, tuple[str, str | None]] = {}  # The colour and description of a label, when not the usual ones.
         self.label_lists: list[str] = []  # The repositories asked for all their labels, once per page.
+        self.mentionable: dict[str, list[dict[str, str]]] = {}  # Who can be mentioned in each repository.
+        self.conversations: dict[tuple[str, int], list[dict[str, str]]] = {}  # Who takes part in one issue or pull request there.
+        self.references: dict[str, list[dict[str, Any]]] = {}  # The issues and pull requests of each.
+        self.completion_asks: list[dict[str, str]] = []  # The variables of each question of queries/completions.graphql.
+        self.failing_completions: str | None = None  # Why it answers none of those.
+        self.on_completions: Callable[[dict[str, str]], object] = lambda variables: None  # What happens before it answers one.
         self.ignores_assignees = False  # As it silently does with an assignment you may not make.
         self.opened: dict[str, list[dict[str, Any]]] = {}  # Your latest issues in each, newest first, as queries/opened.graphql reads them.
         self.upload_permission = "WRITE"  # Yours, on any repository a file is added for.
@@ -218,6 +242,8 @@ class GitHub(Gh):
             raise FetchError("gh: Bad Gateway (HTTP 502)")
         if variables["query"] == "upload.graphql":
             return _answer({"repository": {"databaseId": 4321, "viewerPermission": self.upload_permission}})
+        if variables["query"] == "completions.graphql":
+            return self._completions({name: value for name, value in variables.items() if name != "query"})
         if variables["query"] == "labels.graphql":
             return self._labels(f"{variables['owner']}/{variables['name']}", int(variables.get("endCursor", "0")))
         if variables["query"].endswith("issue.graphql"):
@@ -324,6 +350,45 @@ class GitHub(Gh):
         nodes = [dict(zip(("name", "color", "description"), (name, *self.label_looks.get(name, ("0e8a16", None))))) for name in names[start : start + 100]]
         page = {"hasNextPage": start + 100 < len(names), "endCursor": str(start + 100)}
         return _answer({"repository": {"viewerPermission": self.repositories[repo], "labels": {"pageInfo": page, "nodes": nodes}}})
+
+    def _completions(self, asked: dict[str, str]) -> bytes:
+        self.completion_asks.append(asked)
+        self.on_completions(asked)
+        if self.failing_completions:
+            raise FetchError(f"gh: {self.failing_completions}")
+        if asked["operationName"] == "Titled":
+            repo, words = re.fullmatch(r"repo:(\S+) in:title (.+)", asked["q"]).groups()  # type: ignore[union-attr]
+            titled = [node for node in self.references.get(repo, []) if set(words.split()) <= set(re.findall(r"\w+", node["title"].lower()))]  # Whole words only.
+            return _answer({"search": _connection(titled, 10)})
+        repo = f"{asked['owner']}/{asked['name']}"
+        if repo not in self.repositories:
+            reason = f"Could not resolve to a Repository with the name '{repo}'."
+            raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "path": ["repository"], "message": reason}]}).encode())
+        known = self.references.get(repo, [])
+        match asked["operationName"]:
+            case "Recent":
+                newest = sorted(known, key=lambda node: str(node["updatedAt"]), reverse=True)
+                return _answer({"repository": {name: _connection([node for node in newest if node["__typename"] == kind]) for name, kind in (("issues", "Issue"), ("pullRequests", "PullRequest"))}})
+            case "Numbered":
+                found = next((node for node in known if node["number"] == int(asked["number"])), None)
+                return _answer({"repository": {"issueOrPullRequest": found}}) if found else self._without_number({}, int(asked["number"]))
+            case "People":
+                text = asked.get("q", "").lower()
+                people = [one for one in self.mentionable.get(repo, []) if text in one["login"].lower() or text in one["name"].lower()]
+                repository: dict[str, Any] = {"mentionableUsers": _connection(people, int(asked["first"]))}
+                if asked["isNumbered"] == "true":
+                    conversation = self.conversations.get((repo, int(asked["number"])))
+                    if conversation is None:
+                        return self._without_number(repository, int(asked["number"]))
+                    repository["issueOrPullRequest"] = {"participants": _connection(conversation)}
+                return _answer({"repository": repository})
+        raise AssertionError(f"Unknown operation: {asked}")
+
+    def _without_number(self, repository: dict[str, Any], number: int) -> bytes:
+        """As GitHub says that there is no issue or pull request of that number, beside the rest."""
+        reason = f"Could not resolve to an issue or pull request with the number of {number}."
+        error = {"type": "NOT_FOUND", "path": ["repository", "issueOrPullRequest"], "message": reason}
+        raise FetchError(f"gh: {reason}", json.dumps({"data": {"repository": repository | {"issueOrPullRequest": None}}, "errors": [error]}).encode())
 
     def _opened(self, repo: str) -> bytes:
         """What was opened last can take a while to show."""
@@ -1151,4 +1216,4 @@ def _run(*command: str, stdin: bytes | None = None) -> str:
     return result.stdout.decode().strip()
 
 
-__all__ = ["ME", "SAML", "Files", "GitHub", "Repo", "RepositoryCase", "ReviewCase", "file_part", "git", "lfs_pointer", "lfs_store", "not_answered", "shown_by", "shown_query", "repository", "user"]
+__all__ = ["ME", "SAML", "Files", "GitHub", "Repo", "RepositoryCase", "ReviewCase", "file_part", "git", "issue_reference", "lfs_pointer", "lfs_store", "not_answered", "person", "pull_reference", "shown_by", "shown_query", "repository", "user"]

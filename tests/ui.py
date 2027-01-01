@@ -32,7 +32,7 @@ from ghtracker.review_app import PullKey
 from ghtracker.runs import findings_path, record_run
 from ghtracker.sending import NotSent
 
-from .review_case import ME, Files, ReviewCase, user
+from .review_case import ME, Files, GitHub, ReviewCase, issue_reference, person, pull_reference, user
 from .test_checks import log, step
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
@@ -4008,6 +4008,447 @@ class ReviewWritingTests(Writing, ReviewUiCase):
         expect(page.locator("#keys dt", has_text="⌘B")).to_be_visible()
 
 
+def know(github: GitHub) -> None:
+    """What `#` and `@` suggest in acme/app."""
+    github.repositories.setdefault("acme/app", "ADMIN")
+    github.mentionable["acme/app"] = [person("alice", "Alice Example"), person("bob"), person("zed", "Bobby Friend"), person("carol", "Carol Sample")]
+    github.conversations[("acme/app", 7)] = [person("carol", "Carol Sample")]
+    github.references["acme/app"] = [
+        issue_reference(1, "Crash when saving", updated="2026-12-05T00:00:00Z"),
+        pull_reference(2, "Save in the background", updated="2026-12-09T00:00:00Z"),
+        issue_reference(10, "Dark mode", "CLOSED", "COMPLETED", updated="2026-11-01T00:00:00Z"),
+        pull_reference(100, "Rounded corners", "MERGED", updated="2026-12-20T00:00:00Z"),
+    ]
+
+
+def many(github: GitHub) -> None:
+    """More than the lists that are read hold, with one of each that only asking GitHub finds."""
+    github.mentionable["acme/app"] = [*(person(f"user{number:03}") for number in range(100)), person("zoe", "Zoe Later")]
+    github.references["acme/app"] = [
+        *(issue_reference(number, f"Issue number {number}", updated="2026-12-01T00:00:00Z") for number in range(1, 121)),
+        issue_reference(900, "Ancient wording", updated="2020-01-01T00:00:00Z"),
+        issue_reference(901, "Relic of old", updated="2020-01-01T00:00:00Z"),
+    ]
+
+
+class Completing(Writing):
+    """What the tests of the suggestions share."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        know(self.github)
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+
+    def popup(self, page: Page) -> Locator:
+        return page.locator(".completions:popover-open")
+
+    def options(self, page: Page) -> Locator:
+        return page.get_by_role("option")
+
+    def expect_numbers(self, page: Page, *numbers: int) -> None:
+        expect(page.locator(".suggested-number")).to_have_text([f"#{number}" for number in numbers])
+
+    def expect_logins(self, page: Page, *logins: str) -> None:
+        expect(page.locator(".suggested-login")).to_have_text([f"@{login}" for login in logins])
+
+    def asked(self) -> list[str]:
+        return [asked["operationName"] for asked in self.github.completion_asks]
+
+
+class CompletionTests(Completing):
+    """In the comment on an issue."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(7, "ready-for-human", title="Fix it")
+        self.add_issue_page(7, title="Fix it", labels={"nodes": [{"name": "ready-for-human", "color": "0e8a16"}]})
+        self.refresh()
+
+    def issue(self) -> tuple[Page, Locator]:
+        page = self.open("about:blank")
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.goto("/issue/acme/app/7")
+        area = page.locator("#answer textarea")
+        area.click()
+        return page, area
+
+    def test_an_issue_or_a_pull_request_is_picked_with_enter_tab_and_the_mouse(self) -> None:
+        page, area = self.issue()
+        for how in ("Enter", "Tab", "mouse"):
+            with self.subTest(how):
+                area.fill("See #sa")
+                self.expect_numbers(page, 2, 1)
+                expect(self.options(page).first).to_have_attribute("aria-selected", "true")
+                expect(self.options(page).first.get_by_role("img", name="Open pull request")).to_be_visible()
+                if how == "mouse":
+                    self.options(page).nth(1).click()
+                else:
+                    page.keyboard.press("ArrowDown")
+                    expect(self.options(page).nth(1)).to_have_attribute("aria-selected", "true")
+                    expect(area).to_have_attribute("aria-activedescendant", self.options(page).nth(1).get_attribute("id") or "")
+                    page.keyboard.press(how)
+                expect(area).to_have_value("See #1 ")
+                expect(area).to_be_focused()
+                expect(self.popup(page)).to_be_hidden()
+                expect(area).not_to_have_attribute("aria-controls", re.compile(""))
+
+    def test_a_person_is_picked_with_enter_tab_and_the_mouse(self) -> None:
+        page, area = self.issue()
+        for how in ("Enter", "Tab", "mouse"):
+            with self.subTest(how):
+                area.fill("cc @")
+                self.expect_logins(page, "carol", "alice", "bob", "zed")  # The conversation's first.
+                expect(self.options(page).first).to_contain_text("Carol Sample")
+                if how == "mouse":
+                    self.options(page).nth(2).click()
+                else:
+                    page.keyboard.press("ArrowUp")  # Around to the last.
+                    page.keyboard.press("ArrowUp")
+                    page.keyboard.press(how)
+                expect(area).to_have_value("cc @bob ")
+                expect(area).to_be_focused()
+
+    def test_typing_narrows_by_number_words_login_and_name(self) -> None:
+        page, area = self.issue()
+        area.press_sequentially("#")
+        self.expect_numbers(page, 100, 2, 1, 10)
+        area.press_sequentially("1")
+        self.expect_numbers(page, 1, 100, 10)  # The one of that number first.
+        area.fill("#saving CRA")
+        self.expect_numbers(page, 1)
+        area.fill("#background save")
+        self.expect_numbers(page, 2)
+        for typed, logins in (("@AL", ["alice"]), ("@bo", ["bob", "zed"]), ("@sam", ["carol"]), ("@ar", ["carol"]), ("@lice", ["alice"])):
+            with self.subTest(typed):
+                area.fill(typed)
+                self.expect_logins(page, *logins)
+        self.assertEqual(self.asked(), ["Recent", "People"])  # Once each: these are all of them.
+        area.fill("@nobody")
+        expect(self.popup(page)).to_be_hidden()
+
+    def test_the_one_with_the_number_typed_comes_first_however_old(self) -> None:
+        self.github.references["acme/app"] = [*(issue_reference(number, f"Issue number {number}") for number in range(120, 240)), issue_reference(12, "Ancient", updated="2020-01-01T00:00:00Z")]
+        page, area = self.issue()
+        area.fill("#12")
+        expect(self.popup(page)).to_contain_text("Looking…")
+        page.keyboard.press("Enter")  # Picks no other that starts with it.
+        expect(area).to_have_value("#12\n")
+        area.fill("#12")
+        self.expect_numbers(page, 12, 120, 121, 122, 123, 124, 125, 126)
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("#12 ")
+
+    def test_what_the_list_lacks_is_asked_of_github_once(self) -> None:
+        many(self.github)
+        page, area = self.issue()
+        area.fill("#issue")
+        expect(self.options(page)).to_have_count(8)
+        page.wait_for_timeout(400)
+        self.assertEqual(self.asked(), ["Recent"])  # Eight are enough.
+        area.fill("#ancient")
+        self.expect_numbers(page, 900)
+        area.press_sequentially(" ")
+        self.expect_numbers(page, 900)
+        page.keyboard.press("Backspace")
+        self.expect_numbers(page, 900)
+        page.wait_for_timeout(400)
+        self.assertEqual(self.asked(), ["Recent", "Titled"])
+        area.fill("#901")
+        self.expect_numbers(page, 901)
+        area.fill("@zoe")
+        self.expect_logins(page, "zoe")
+        self.assertEqual(self.asked(), ["Recent", "Titled", "Numbered", "People", "People"])
+
+    def test_what_github_finds_comes_after_what_the_list_has(self) -> None:
+        many(self.github)
+        self.github.references["acme/app"].append(issue_reference(902, "Wording of the new", updated="2026-12-30T00:00:00Z"))
+        page, area = self.issue()
+        area.fill("#wording")
+        self.expect_numbers(page, 902, 900)
+
+    def test_github_is_asked_after_a_pause_in_typing(self) -> None:
+        many(self.github)
+        page, area = self.issue()
+        area.fill("#")
+        expect(self.options(page)).to_have_count(8)
+        area.press_sequentially("ancient")
+        self.expect_numbers(page, 900)
+        self.assertEqual([asked.get("q") for asked in self.github.completion_asks], [None, "repo:acme/app in:title ancient"])
+
+    def test_what_was_found_for_earlier_text_is_not_shown(self) -> None:
+        many(self.github)
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.github.on_completions = lambda asked: asked.get("q", "").endswith("ancient") and release.wait(20)
+        page, area = self.issue()
+        area.fill("#ancient")
+        expect(self.popup(page)).to_have_text("Looking…")
+        deadline = time.monotonic() + 10
+        while len(self.github.completion_asks) < 2 and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        area.fill("#relic")
+        self.expect_numbers(page, 901)
+        with page.expect_response(lambda response: "q=ancient" in response.url) as late:
+            release.set()
+        late.value.finished()
+        page.wait_for_timeout(100)
+        self.expect_numbers(page, 901)
+
+    def test_while_it_looks_the_keys_do_what_they_always_do(self) -> None:
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.github.on_completions = lambda asked: release.wait(20)
+        page, area = self.issue()
+        area.fill("- #sa")
+        expect(self.popup(page)).to_have_text("Looking…")
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("- #sa\n- ")
+        release.set()
+
+    def test_it_says_why_when_github_cannot_be_asked_and_never_blocks_writing(self) -> None:
+        self.github.failing_completions = "Bad Gateway (HTTP 502)"
+        page, area = self.issue()
+        area.fill("- #sa")
+        expect(self.popup(page)).to_contain_text("GitHub couldn’t be asked.")
+        expect(self.popup(page)).to_contain_text("Bad Gateway")
+        area.press_sequentially("ve")
+        expect(self.popup(page)).to_contain_text("GitHub couldn’t be asked.")
+        self.assertEqual(self.asked(), ["Recent"])  # Not again at every key.
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("- #save\n- ")
+        self.github.failing_completions = None
+        area.press_sequentially("#sav")
+        self.expect_numbers(page, 2, 1)
+
+    def test_it_does_not_open_in_code_in_words_in_headings_or_in_addresses(self) -> None:
+        page, area = self.issue()
+        for text in (
+            "word#1", "a@b", "a@b.c", "owner/repo#1", "https://x.dev/page#s", "https://x.dev/_#s", "www.x.dev/(@a", "# ", "## ", "##s", "# Sa",
+            "#1 ", "#1 then", "#1.", "(#1)", "**#1**", "_#1_", "#1, #2:", "#sa  ", "#a b c d e f", "`@al", "a `b` `#sa", "``a ` @al", "```\n@al", "```py @al", "~~~\n#sa", "> ```\n> @al", "- ```\n  @al",
+            "1. ~~~\n   @al", "````\n```\n@al", "```\n~~~\n@al", "``` \n``` not a closing\n@al",
+        ):
+            with self.subTest(text):
+                area.fill("")
+                area.fill(text)
+                expect(self.popup(page)).to_be_hidden()
+        for text in (
+            "@al", "(@al", "[#sa", "{#sa", '"@al', "'@al", "**@al", "_#sa", "~~@al", "> @al", "see:@al", "a,#sa", "a;@al", "```\ncode\n```\n@al",
+            "`code` @al", "\\` @al", "```a``` @al", "> ```\n> x\n\n@al", "#sa ", "line\n#sa", "https://x.dev/a (#sa",
+        ):
+            with self.subTest(text):
+                area.fill("")
+                area.fill(text)
+                expect(self.popup(page)).to_be_visible()
+
+    def test_escape_closes_it_for_that_word(self) -> None:
+        page, area = self.issue()
+        area.press_sequentially("@al")
+        self.expect_logins(page, "alice")
+        page.keyboard.press("Escape")
+        expect(self.popup(page)).to_be_hidden()
+        expect(area).to_be_focused()
+        area.press_sequentially("i")
+        expect(area).to_have_value("@ali")
+        expect(self.popup(page)).to_be_hidden()
+        page.keyboard.press("ArrowLeft")
+        expect(self.popup(page)).to_be_hidden()
+        page.keyboard.press("ArrowRight")
+        area.press_sequentially(" @")
+        expect(self.popup(page)).to_be_visible()
+        page.keyboard.press("Escape")
+        page.keyboard.press("Backspace")
+        area.press_sequentially("@")  # Another one, where the closed one was.
+        expect(self.popup(page)).to_be_visible()
+
+    def test_enter_in_a_list_picks_and_continues_the_list_when_nothing_is_shown(self) -> None:
+        page, area = self.issue()
+        area.fill("- one @al")
+        self.expect_logins(page, "alice")
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("- one @alice ")
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("- one @alice \n- ")
+        area.press_sequentially("@nobody")
+        expect(self.popup(page)).to_be_hidden()
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("- one @alice \n- @nobody\n- ")
+
+    def test_no_second_space_and_undo_takes_a_pick_back(self) -> None:
+        page, area = self.issue()
+        area.press_sequentially("See  now")
+        area.evaluate(SELECT, [4, 4])
+        area.press_sequentially("@al")
+        self.expect_logins(page, "alice")
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("See @alice now")
+        self.assertEqual(area.evaluate(CURSOR), ["See @alice now", 11, 11])
+        page.keyboard.press("ControlOrMeta+z")
+        expect(area).to_have_value("See @al now")
+
+    def test_what_is_picked_is_saved(self) -> None:
+        page, area = self.issue()
+        area.press_sequentially("See #back")
+        self.expect_numbers(page, 2)
+        page.keyboard.press("Enter")
+        expect(page.locator("#answer .saved")).to_have_text(SAVED)
+        path = self.tmp / "drafts" / "acme" / "app" / "7.json"
+        deadline = time.monotonic() + 10
+        while "See #2" not in (path.read_text() if path.exists() else "") and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        self.assertIn("See #2", path.read_text())
+
+    def test_it_closes_when_the_caret_leaves_the_word_the_box_the_focus_or_for_a_preview(self) -> None:
+        page, area = self.issue()
+        area.press_sequentially("x @al")
+        self.expect_logins(page, "alice")
+        page.keyboard.press("ArrowLeft")
+        self.expect_logins(page, "alice", "carol")  # Of what is before the caret.
+        page.keyboard.press("Home")
+        expect(self.popup(page)).to_be_hidden()
+        page.keyboard.press("End")
+        expect(self.popup(page)).to_be_hidden()  # Moving there doesn't open it.
+        area.press_sequentially("i")
+        expect(self.popup(page)).to_be_visible()
+        page.keyboard.press("Shift+ArrowLeft")
+        expect(self.popup(page)).to_be_hidden()
+        area.fill("@al")
+        area.blur()
+        expect(self.popup(page)).to_be_hidden()
+        area.fill("@ali")
+        self.tab(self.box(area), "Preview").click()
+        expect(self.popup(page)).to_be_hidden()
+
+    def test_with_shift_or_the_sending_keys_it_lets_the_box_do_its_part(self) -> None:
+        page, area = self.issue()
+        area.press_sequentially("@al")
+        page.keyboard.press("Shift+Enter")
+        expect(area).to_have_value("@al\n")
+        area.fill("@al")
+        self.expect_logins(page, "alice")
+        page.keyboard.press("ControlOrMeta+Enter")
+        expect(page.locator("#thread")).to_contain_text("@al")
+        self.assertEqual([sent["body"] for sent in self.github.sent], ["@al"])
+
+    def test_it_stays_in_a_narrow_window_by_its_sign(self) -> None:
+        page, area = self.issue()
+        page.set_viewport_size({"width": 360, "height": 640})
+        area.fill("A line long enough to reach the right side of a narrow box where you write @al")
+        popup = self.popup(page)
+        expect(popup).to_be_visible()
+        place = popup.bounding_box()
+        assert place
+        self.assertTrue(place["x"] >= 0 and place["x"] + place["width"] <= 360, place)
+        area.fill("@al")
+        box, place = area.bounding_box(), popup.bounding_box()
+        assert box and place
+        self.assertAlmostEqual(place["x"], box["x"] + 11, delta=3)  # The sign, inside the border and the padding.
+        self.assertTrue(box["y"] < place["y"] < box["y"] + 50, (box, place))
+        page.evaluate("window.scrollBy(0, 40)")
+        expect(popup).to_be_visible()
+        page.wait_for_timeout(100)
+        moved, field = popup.bounding_box(), area.bounding_box()
+        assert moved and field
+        self.assertAlmostEqual(moved["y"] - field["y"], place["y"] - box["y"], delta=2)
+
+    def test_it_goes_above_the_line_without_room_under_it(self) -> None:
+        page, area = self.issue()
+        area.scroll_into_view_if_needed()
+        box = area.bounding_box()
+        assert box
+        page.set_viewport_size({"width": 900, "height": int(box["y"] + 40)})
+        area.fill("@")
+        popup = self.popup(page)
+        expect(popup).to_be_visible()
+        place, field = popup.bounding_box(), area.bounding_box()
+        assert place and field
+        self.assertLess(place["y"] + place["height"], field["y"] + 12)
+
+
+class CompletionNewIssueTests(Completing):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_issue(1, title="Old")
+        self.add_issue(1, repo="acme/lib", title="Older")
+        self.github.references["acme/lib"] = [issue_reference(5, "Of the library")]
+        self.refresh()
+
+    def test_the_description_suggests_for_the_repository_picked_once_there_is_one(self) -> None:
+        page = self.open("/new-issue")
+        area = page.get_by_label("Description", exact=True)
+        area.fill("See #")
+        page.wait_for_timeout(200)
+        expect(self.popup(page)).to_be_hidden()
+        self.assertEqual(self.asked(), [])
+        page.locator("#new-issue [name=repository]").select_option("acme/lib")
+        area.fill("About #")
+        self.expect_numbers(page, 5)
+        page.locator("#new-issue [name=repository]").select_option("acme/app")
+        area.fill("Then @")
+        self.expect_logins(page, "alice", "bob", "zed", "carol")  # No conversation yet.
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("Then @alice ")
+        page.locator("#new-issue [name=title]").fill("@al")
+        expect(self.popup(page)).to_be_hidden()
+
+
+class CompletionReviewTests(Completing, ReviewUiCase):
+    def test_a_comment_on_a_line_suggests_and_escape_keeps_it(self) -> None:
+        page = self.review()
+        self.number(page, 11).click()
+        page.keyboard.press("c")
+        area = page.locator(".draft textarea")
+        area.press_sequentially("@")
+        self.expect_logins(page, "carol", "alice", "bob", "zed")
+        page.keyboard.press("Escape")
+        expect(self.popup(page)).to_be_hidden()
+        expect(area).to_be_focused()
+        expect(area).to_have_value("@")
+        area.press_sequentially("al")
+        page.keyboard.press("Backspace")
+        page.keyboard.press("Backspace")
+        page.keyboard.press("Backspace")
+        area.press_sequentially("see #back")
+        self.expect_numbers(page, 2)
+        page.keyboard.press("Tab")
+        expect(area).to_have_value("see #2 ")
+        expect(area).to_be_focused()
+
+    def test_the_summary_in_its_dialog_suggests_and_escape_leaves_the_dialog_open(self) -> None:
+        page = self.review()
+        self.finish(page, "")
+        summary = page.locator("#finishing [name=summary]")
+        summary.press_sequentially("#sa")
+        self.expect_numbers(page, 2, 1)
+        page.keyboard.press("Escape")
+        expect(self.popup(page)).to_be_hidden()
+        expect(page.locator("#finishing")).to_be_visible()
+        expect(summary).to_be_focused()
+        summary.fill("")
+        summary.press_sequentially("#sa")
+        self.options(page).nth(1).click()
+        expect(summary).to_have_value("#1 ")
+        expect(summary).to_be_focused()
+        expect(page.locator("#finishing")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("#finishing")).to_be_hidden()
+
+    def test_the_general_comment_and_a_reply_suggest(self) -> None:
+        page = self.review()
+        general = page.locator("#general textarea")
+        general.press_sequentially("@al")
+        self.expect_logins(page, "alice")
+        page.keyboard.press("Enter")
+        expect(general).to_have_value("@alice ")
+        page.locator(".thread .reply").click()
+        area = page.locator(".thread textarea")
+        area.press_sequentially("@al")
+        self.expect_logins(page, "alice")
+        page.keyboard.press("Enter")
+        expect(area).to_have_value("@alice ")
+        expect(page.locator(".thread .saved")).to_have_text(SAVED)
+
+
 # A file as a test gives it to a page: its name, its type and what it holds.
 type Sample = tuple[str, str, str]
 SHOT: Sample = ("shot.png", "image/png", "picture")
@@ -4515,6 +4956,24 @@ class ContrastTests(ReviewUiCase):
                 page.get_by_role("button", name="Duplicate", exact=True).click()
                 page.get_by_role("textbox", name="The issue it duplicates").blur()
             self.assert_readable(page)
+
+    def test_what_is_suggested(self) -> None:
+        know(self.github)
+        self.add_issue(7, "ready-for-human", title="Fix it")
+        self.add_issue_page(7, title="Fix it")
+        self.refresh()
+        page = self.open("/issue/acme/app/7")
+        area = page.locator("#answer textarea")
+        for typed in ("#", "@"):
+            area.fill(typed)
+            page.get_by_role("option").nth(1).hover()
+            expect(page.get_by_role("option").nth(1)).to_have_attribute("aria-selected", "true")
+            self.assert_readable(page)
+        self.github.failing_completions = "Bad Gateway (HTTP 502)"
+        page.reload()
+        area.fill("#")
+        expect(page.locator(".completions")).to_contain_text("GitHub couldn’t be asked.")
+        self.assert_readable(page)
 
     def test_a_review(self) -> None:
         page = self.review()
