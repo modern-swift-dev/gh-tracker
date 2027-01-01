@@ -240,6 +240,11 @@ class Store:
         return self._failures.unreached
 
     @property
+    def brought_everything(self) -> bool:
+        """Whether nothing failed in the last fetch, for whatever reason: what it didn't bring isn't known to be gone."""
+        return self._failures == _Failures()
+
+    @property
     def stamp(self) -> str:
         """Another one after each change to what the list shows, and after a restart. Read it before what it is about: at
         worst, a page then takes what it has for outdated."""
@@ -310,7 +315,7 @@ class Store:
             traceback.print_exc()
             self._failures = _Failures(others=f"The fetch stopped unexpectedly ({type(error).__name__}: {error}).")
         finally:
-            if self._failures != _Failures():
+            if not self.brought_everything:
                 self._failed_at = time.time()
             with self._state_lock:
                 if not is_same:

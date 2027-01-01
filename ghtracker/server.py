@@ -1202,7 +1202,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 return
             with app.watch.acting_on([item.pr.id]):
                 snapshot = app.store.snapshot()
-                app.snoozes.snooze(item, shown, snapshot.items if snapshot.is_complete and not app.store.last_error else None)
+                app.snoozes.snooze(item, shown, snapshot.items if snapshot.is_complete and app.store.brought_everything else None)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 
@@ -1219,7 +1219,7 @@ def _handler(app: App) -> type[BaseHTTPRequestHandler]:
                 self._stale()
                 return
             with app.watch.acting_on([item.issue.id]):
-                app.issue_snoozes.snooze(item, shown, fetched.issues if fetched.is_complete and not app.store.last_error else None)
+                app.issue_snoozes.snooze(item, shown, fetched.issues if fetched.is_complete and app.store.brought_everything else None)
             app.store.mark_changed()
             self._json(HTTPStatus.OK, {})
 

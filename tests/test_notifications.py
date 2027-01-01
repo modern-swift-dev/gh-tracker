@@ -29,6 +29,7 @@ from ghtracker.snooze import Snoozed
 from ghtracker.watch import Notification
 
 from .review_case import ME, SAML, ReviewCase, shown_by, user
+from .test_offline import NO_NAME
 from .test_server import fetched_at, run, wait_for
 from .test_triage import TODAY, actions_check, asking, assigned, blocked_by, comment, comments, commit, linked, part_of, requested, review, rollup, split_into, thread
 
@@ -238,6 +239,21 @@ class NotificationTests(NotificationCase):
 
     def test_a_download_that_fails_and_comes_back_is_silent(self) -> None:
         self.theirs()
+        self.github.failing_search = "review-requested:@me"  # From the start.
+        self.fetched()
+        self.github.failing_search = None
+        self.assertEqual(self.bodies(), [])
+        self.github.failing_search = "review-requested:@me"
+        self.change_queries()
+        self.assertEqual(self.bodies(), [])
+        self.github.failing_search = None
+        self.assertEqual(self.bodies(), [])
+        self.theirs(2)
+        self.assertEqual(self.bodies(2), ["Review requested\nacme/app#2"])
+
+    def test_a_download_that_could_not_reach_github_and_comes_back_is_silent(self) -> None:
+        self.theirs()
+        self.github.search_failure = NO_NAME
         self.github.failing_search = "review-requested:@me"  # From the start.
         self.fetched()
         self.github.failing_search = None

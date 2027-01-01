@@ -16,6 +16,7 @@ from ghtracker import database
 
 from .review_case import ME, SAML, user
 from .test_issues import SnoozeCase
+from .test_offline import NO_NAME
 from .test_start import StartCase
 
 
@@ -108,6 +109,31 @@ class ChangedQueriesTests(SnoozedCase):
         self.press_on("snooze", 11)
         self.github.failing_search = None
         del self.github.refused_repositories["acme/lib"]
+        self.refresh()
+        self.assertEqual(self.snoozed(), [1, 11])
+        self.assertIn('data-ref="acme/lib#21"', self.get("/?view=issues")[1].split('<details class="lane" data-lane="issue-snoozed"')[1])
+
+    def test_a_snooze_outlives_what_could_not_be_reached(self) -> None:
+        """What one search lists no more can be what another would have, had GitHub been reached for it."""
+        self.add_pull(5, self.origin.head, "author:@me", author=user(ME), title="Mine", mergeStateStatus="CLEAN", reviewDecision="APPROVED")
+        issue = self.add_issue(21, "ready-for-human", repo="acme/lib", title="Issue 21")
+        self.refresh()
+        self.press_on("snooze", 1)
+        self.assertEqual(self.press_on_issue("snooze", 21, repo="acme/lib"), (200, {}))
+        self.github.listed["review-requested:@me"].remove(1)  # You aren't asked anymore,
+        self.github.listed["involves:@me"].append(1)
+        self.github.issues["acme/lib"] = []  # and the repository isn't yours anymore.
+        del self.github.repositories["acme/lib"]
+        self.github.involving.append(issue)
+        self.github.failing_search, self.github.search_failure = "involves:@me", NO_NAME
+        self.github.failing_issue_search = NO_NAME
+        self.store.refresh()
+        self.assertEqual((self.store.last_error, self.store.unreached), (None, NO_NAME))
+        self.press_on("snooze", 5)
+        self.press_on("snooze", 11)
+        self.github.failing_search = self.github.failing_issue_search = None
+        self.github.listed["involves:@me"].remove(1)  # You are asked again.
+        self.github.listed["review-requested:@me"].append(1)
         self.refresh()
         self.assertEqual(self.snoozed(), [1, 11])
         self.assertIn('data-ref="acme/lib#21"', self.get("/?view=issues")[1].split('<details class="lane" data-lane="issue-snoozed"')[1])

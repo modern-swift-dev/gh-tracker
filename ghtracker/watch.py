@@ -263,7 +263,7 @@ class Watch:
         news: list[News] = []
         snapshot = self._read()
         # One that is gone was closed or left you alone, unless its download failed.
-        known = dict(self._known) if self._store.last_error else {}
+        known = {} if self._store.brought_everything else dict(self._known)
         for item, is_shown in self._shown(snapshot):
             id = item.pr.id
             before, now = self._known.get(id), _Known.of(item, is_shown)

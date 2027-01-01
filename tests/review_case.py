@@ -146,6 +146,7 @@ class GitHub(Gh):
         self.details: dict[int, dict[str, Any]] = {}  # As queries/review.graphql does.
         self.listed: dict[str, list[int]] = {"author:@me": [], "review-requested:@me": [], "involves:@me": []}
         self.failing_search: str | None = None  # The one it refuses, among those of `listed`.
+        self.search_failure = "gh: Bad Gateway (HTTP 502)"  # What gh says of it.
         self.teams: list[str] | None = []  # Yours, in acme; None when it refuses to say.
         self.hidden: str | None = None  # Why pull requests that are listed can't be read, if they can't.
         self.unfound: set[int] = set()  # Those a search finds, but can't be named: GitHub refuses them there already.
@@ -348,7 +349,7 @@ class GitHub(Gh):
             return _without(json.loads(answer)["data"], ("nodes",), [self.unread.get(int(number)) for number in ids])
         search = variables["q"]
         if self.failing_search and f" {self.failing_search}" in search:
-            raise FetchError("gh: Bad Gateway (HTTP 502)")
+            raise FetchError(self.search_failure)
         if self.failing_repository and f"repo:{self.failing_repository} " in search:
             raise FetchError("gh: Bad Gateway (HTTP 502)")
         if "is:open" not in search:
