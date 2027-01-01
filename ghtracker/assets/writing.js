@@ -306,7 +306,7 @@ const writing = (() => {
       box.classList.add("previewing");
       area.after(pane);
       select();
-      if (!bar.contains(document.activeElement)) pane.focus({ preventScroll: true });
+      if (!tabs.contains(document.activeElement)) pane.focus({ preventScroll: true });
       render();
     });
     write.addEventListener("click", () => (shown ? back(true, true) : area.focus()));

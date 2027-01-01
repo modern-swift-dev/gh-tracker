@@ -3987,7 +3987,8 @@ class ReviewWritingTests(Writing, ReviewUiCase):
         page.keyboard.press("a")
         expect(page.locator("#keys")).to_be_hidden()
         expect(page.locator("#finishing")).to_be_hidden()
-        self.tab(box, "Preview").click()
+        self.tab(box, "Preview").click()  # It hides the button that has the focus.
+        expect(box.get_by_role("tabpanel")).to_be_focused()
         page.keyboard.press("?")
         expect(page.locator("#keys")).to_be_hidden()
 
