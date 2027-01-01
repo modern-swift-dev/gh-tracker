@@ -39,7 +39,7 @@ from .test_drafts import UNANSWERED as REVIEW_NOT_FOUND
 from .test_drafts import BEING_SENT, NEW, OTHER_TAB, DraftCase
 from .test_fetching import FetchCase
 from .test_merge import MergeCase, based_on
-from .test_triage import STATUSES, actions_check, asking, check_run, comments, connection, linked, part_of, repository, review, rollup
+from .test_triage import STATUSES, TODAY, actions_check, asking, check_run, comments, connection, linked, part_of, repository, review, rollup
 from .test_writes import UNANSWERED, UNREAD
 
 SILENT = "gh-tracker doesn’t answer. Is it still running?"
@@ -911,7 +911,7 @@ class IssuesViewTests(UiCase):
 
     def test_the_period_narrows_the_issues_elsewhere(self) -> None:
         self.add_issue(1)
-        self.add_involving_issue(2, updated=(datetime.now(UTC) - timedelta(days=20)).isoformat())
+        self.add_involving_issue(2, updated=(TODAY - timedelta(days=20)).isoformat())
         self.refresh()
         page = self.open_issues()
         expect(page.locator(".issue")).to_have_count(2)

@@ -34,7 +34,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.watch import Notification, Watch
 
 from .test_server import _answer, _free_port, _pr_node, _search_data, shown_by
-from .test_triage import ME, STATUSES, asking, commit, issue_node, issue_page_node, repository, review, reviews_by, user
+from .test_triage import ME, STATUSES, asking, commit, hold_today, issue_node, issue_page_node, repository, review, reviews_by, user
 
 Files = dict[str, str | bytes | None]
 SAML = "Resource protected by organization SAML enforcement."
@@ -1119,6 +1119,7 @@ class ReviewCase(RepositoryCase):
 
     def setUp(self) -> None:
         super().setUp()
+        hold_today(self)
         (self.tmp / "prompts").mkdir()
         (self.tmp / "prompts" / "review-pr.md").write_text("# Review PR\n\nReview {{url}} in {{workdir}}. Write what you find to `{{findings}}`.\n")
         self.github = GitHub()

@@ -5,8 +5,9 @@ from collections.abc import Sequence
 from html import escape
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest import mock
 
-from ghtracker.issues import IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues, parse_issue, triage_issues, without_headers
+from ghtracker.issues import IssueSection, SubIssueGroup, TriagedIssue, group_sub_issues, parse_issue, triage_issues, within_period, without_headers
 from ghtracker.model import MergeState, PullRequest, StackedOn, parse_pull_request
 from ghtracker.render import render_page
 from ghtracker.render_list import Controls
@@ -34,7 +35,17 @@ from ghtracker.triage import (
 )
 
 ME = "me"
+# When the dates written in the tests are read, so that none of them gets too old to be shown.
+TODAY = datetime(2026, 12, 31, 12, tzinfo=UTC)
 NO_STATS = review_stats([], [], ME, frozenset(), Goals(per_workday=5, per_workweek=25), days=30, now=datetime.now(UTC))
+
+
+def hold_today(test: unittest.TestCase) -> None:
+    """Until the test ends, the app counts its windows of days back from TODAY. Its other clocks go on."""
+    for module in ("server", "watch"):
+        test.enterContext(mock.patch(f"ghtracker.{module}.within_window", lambda items, window, _: within_window(items, window, TODAY)))
+    for module in ("server", "issue_watch"):
+        test.enterContext(mock.patch(f"ghtracker.{module}.within_period", lambda issues, window, _: within_period(issues, window, TODAY)))
 
 
 def make_pr(**overrides: Any) -> PullRequest:

@@ -11,7 +11,7 @@ import time
 from contextlib import redirect_stderr
 from copy import deepcopy
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from functools import partial
 from html import unescape
 from io import StringIO
@@ -29,7 +29,7 @@ from ghtracker.snooze import Snoozed
 from ghtracker.watch import Notification
 
 from .review_case import ME, SAML, ReviewCase, shown_by, user
-from .test_triage import actions_check, asking, assigned, blocked_by, comment, comments, commit, linked, part_of, requested, review, rollup, split_into, thread
+from .test_triage import TODAY, actions_check, asking, assigned, blocked_by, comment, comments, commit, linked, part_of, requested, review, rollup, split_into, thread
 
 READY: dict[str, Any] = {"mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED"}
 UNKNOWN: dict[str, Any] = {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
@@ -268,7 +268,7 @@ class NotificationTests(NotificationCase):
         self.assertEqual([notification.path for notification in self.fetched(3)], ["/?view=reviews"])  # The list that has them.
 
     def test_only_what_the_page_shows_by_default_is_notified(self) -> None:
-        old, recent = (f"{datetime.now(UTC) - timedelta(days=days):%Y-%m-%dT%H:%M:%SZ}" for days in (40, 2))
+        old, recent = days_ago(40), days_ago(2)
         self.mine()
         self.fetched()
         mention = {"comments": {"nodes": [comment("bob", body=f"@{ME}?")]}, "reviewRequests": {"nodes": []}}
@@ -979,7 +979,8 @@ def labelled(*names: str) -> dict[str, Any]:
 
 
 def days_ago(days: int) -> str:
-    return f"{datetime.now(UTC) - timedelta(days=days):%Y-%m-%dT%H:%M:%SZ}"
+    """Before TODAY, as the windows count."""
+    return f"{TODAY - timedelta(days=days):%Y-%m-%dT%H:%M:%SZ}"
 
 
 class IssueNotificationCase(NotificationCase):

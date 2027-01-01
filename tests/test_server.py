@@ -31,7 +31,7 @@ from ghtracker.server import TOKEN_HEADER, App, LocalServer, _handler, make_app
 from ghtracker.snooze import Snoozed, Snoozes
 from ghtracker.triage import Lane, Role, TriagedPR, triage
 
-from .test_triage import ME, asking, check_run, comment, commit, make_pr, repository, review, rollup, user
+from .test_triage import ME, asking, check_run, comment, commit, hold_today, make_pr, repository, review, rollup, user
 
 
 class ConfigTests(unittest.TestCase):
@@ -183,6 +183,7 @@ class ServerTests(unittest.TestCase):
     app: App
 
     def setUp(self) -> None:
+        hold_today(self)
         self.tmp = tempfile.TemporaryDirectory()
         cache = Path(self.tmp.name)
         (cache / "authored.json").write_text(json.dumps({"viewer": ME, "pullRequests": [_pr_node()]}))

@@ -20,7 +20,7 @@ from .review_case import ME, SAML, ReviewCase, user
 from .test_conversation import UNANSWERED as NOT_FOUND
 from .test_drafts import BEING_SENT, OTHER_TAB
 from .test_server import shown_by
-from .test_triage import STATUSES, assigned, blocked_by, closed_by, comments, connection, linked, part_of, planning_status, split_into
+from .test_triage import STATUSES, TODAY, assigned, blocked_by, closed_by, comments, connection, linked, part_of, planning_status, split_into
 from .test_writes import UNANSWERED
 
 
@@ -350,7 +350,7 @@ class IssuePageTests(IssueCase):
 
     def test_the_period_narrows_only_the_issues_elsewhere(self) -> None:
         def ago(days: int) -> str:
-            return (datetime.now(UTC) - timedelta(days=days)).isoformat()
+            return (TODAY - timedelta(days=days)).isoformat()
 
         self.add_issue(1, updated=ago(200))
         self.add_involving_issue(2, updated=ago(20))
@@ -441,7 +441,7 @@ class IssuePageTests(IssueCase):
 
     def test_a_sub_issue_older_than_the_period_is_not_on_the_page(self) -> None:
         def ago(days: int) -> str:
-            return (datetime.now(UTC) - timedelta(days=days)).isoformat()
+            return (TODAY - timedelta(days=days)).isoformat()
 
         self.add_involving_issue(1, "ready-for-human", updated=ago(2), **split_into(1))
         self.add_involving_issue(2, "ready-for-human", updated=ago(20), **part_of(1, repo="other/tool"))
