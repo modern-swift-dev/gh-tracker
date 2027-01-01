@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -32,6 +33,7 @@ from .render_list import (
     render_list,
     run_badges,
     run_button,
+    snoozed_until,
     time_tag,
     unsent_link,
 )
@@ -47,7 +49,7 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
     fetched."""
     # A stack is shown once, whole, in the first lane of any of its pull requests: lanes count the rows they show.
     by_lane: dict[Lane, list[TriagedPR | Stack | UnpickedPull]] = {lane: [] for lane in Lane}
-    for group in group_stacks(items):
+    for group in sorted(group_stacks(items), key=_back_at):
         by_lane[group.lane].append(group)
     by_lane[Lane.NOBODY_REVIEWING] += unpicked.pulls
     rows = RowContext.of(controls)
@@ -62,6 +64,12 @@ def render_page(items: list[TriagedPR], viewer: str, generated_at: datetime, con
         after=left_with_drafts(controls.left_with_drafts),
     )
     return render_list(listing, viewer, generated_at, controls)
+
+
+def _back_at(group: TriagedPR | Stack) -> float:
+    """To sort Snoozed by: those that come back at a time first, soonest first. The other sections keep their order."""
+    lane, items = (group.lane, [entry.item for entry in group.entries]) if isinstance(group, Stack) else (group.lane, [group])
+    return min((item.snoozed_until.timestamp() for item in items if item.snoozed_until and lane.is_snoozed), default=math.inf)
 
 
 def _author_picker(authors: tuple[tuple[str, int], ...], hidden: frozenset[str]) -> str:
@@ -438,6 +446,7 @@ def pull_row(item: TriagedPR, rows: RowContext, extras: str = "", level: int | N
             _checks_toggle(item, panel_id) + (rerun_button(item) if _is_rerun_off(item) else "") if mine else "",
             run_badges(pr.url, rows.runs),
             _wait(item, item.wait, rows) if item.wait else "",
+            snoozed_until(item.snoozed_until) if item.lane.is_snoozed else "",
             extras,
             *(badge_tag(b) for b in item.badges),
         ]
@@ -490,8 +499,8 @@ def _snooze(item: TriagedPR) -> str:
         return '<button class="action wake" type="button" title="Put it back in its section">Unsnooze</button>'
     if not item.lane.needs_you:
         return ""
-    tip = "Set it aside until there is something new for you: a push, a comment, a review, or another section"
-    return f'<button class="action snooze" type="button" data-shown="{escape(json.dumps(Snoozed.of(item).saved()))}" title="{tip}">Snooze</button>'
+    tip = "Set it aside until there is something new for you (a push, a comment, a review, or another section), or until a time you pick"
+    return f'<button class="action snooze" type="button" popovertarget="snooze-menu" aria-haspopup="dialog" data-shown="{escape(json.dumps(Snoozed.of(item).saved()))}" title="{tip}">Snooze</button>'
 
 
 def _is_rerun_off(item: TriagedPR) -> bool:

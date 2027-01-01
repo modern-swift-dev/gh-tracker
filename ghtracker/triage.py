@@ -177,7 +177,7 @@ _LANE_TEXT: dict[Lane, tuple[str, str]] = {
     Lane.AWAITING_REPLY: ("Awaiting your reply", "Unresolved review threads or new comments from others."),
     Lane.WAITING: ("Waiting on others", "Reviews or checks still in progress. Nothing to do yet."),
     Lane.DRAFT: ("Drafts", "Your work in progress."),
-    Lane.SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
+    Lane.SNOOZED: ("Snoozed", "Back once there is something new for you, or at the time you picked."),
     Lane.REVIEW_REQUESTED: ("Review requested", "Someone is waiting on your review, for the first time or again."),
     Lane.REPLIES: ("Replies to you", "Someone answered in a thread you started, or @mentioned you."),
     Lane.NEW_COMMITS: ("New commits", "Pull requests you reviewed, with commits pushed since."),
@@ -185,7 +185,7 @@ _LANE_TEXT: dict[Lane, tuple[str, str]] = {
     Lane.REVIEW_QUIET: ("Review requested, gone quiet", "Nobody updated these for 30 days. Back in Review requested once they are."),
     Lane.REVIEW_CHECKS_FAILING: ("Checks failing", "Not worth reviewing until CI is green."),
     Lane.NOBODY_REVIEWING: ("Nobody is reviewing", "Open pull requests of the repositories you follow that nobody has picked up."),
-    Lane.REVIEW_SNOOZED: ("Snoozed", "Back as soon as there is something new for you."),
+    Lane.REVIEW_SNOOZED: ("Snoozed", "Back once there is something new for you, or at the time you picked."),
 }
 
 
@@ -304,6 +304,7 @@ class TriagedPR:
     unseen_commits: UnseenCommits | None  # None on your own, and on ones you only commented on or were mentioned in.
     wait: Wait | None  # Only in Review requested and Waiting on others, when a review was asked.
     ask_again: tuple[str, ...]  # On your own, who requested changes and hasn't been asked to review the commits since.
+    snoozed_until: datetime | None = None  # When it comes back at the latest, if at a time.
 
     @property
     def checks_url(self) -> str:

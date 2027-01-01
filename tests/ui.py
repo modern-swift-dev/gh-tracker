@@ -57,6 +57,12 @@ LABELS_SAVED = "GitHub can’t be reached: these labels were read just now."
 expect.set_options(timeout=10_000)
 
 
+def snooze(button: Locator) -> None:
+    """Until something new."""
+    button.click()
+    button.page.get_by_role("menuitem", name="Until something new").click()
+
+
 class UiCase(ReviewCase):
     browser: Browser
 
@@ -162,7 +168,7 @@ class ListTests(UiCase, MergeCase):
         page.locator("#q").fill("Mine")  # It doesn't reload meanwhile.
         self.github.nodes[1]["reviews"]["nodes"].append(review("bob", "CHANGES_REQUESTED", on="c1", at="2026-12-02T12:00:00Z"))
         self.refresh()
-        page.locator(".snooze").click()
+        snooze(page.locator(".snooze"))
         expect(page.locator(".ask-again")).to_contain_text("@alice, @bob")  # It reloaded.
         expect(page.locator(".snooze")).to_have_count(1)
         page.locator("#q").fill("Mine")
@@ -171,7 +177,7 @@ class ListTests(UiCase, MergeCase):
         page.locator(".ask-again").click()
         expect(page.locator(".ask-again")).to_contain_text("Ask @carol to")
         self.assertEqual([sent["reviewers"] for sent in self.github.sent], [["alice", "bob"]])
-        page.locator(".snooze").click()
+        snooze(page.locator(".snooze"))
         expect(page.locator(".wake")).to_have_count(1)
 
     def test_without_gh_tracker_a_button_can_be_used_again(self) -> None:
@@ -179,13 +185,13 @@ class ListTests(UiCase, MergeCase):
         self.refresh()
         page = self.open("/?view=mine")
         self.stop()
-        page.locator(".snooze").click()
+        snooze(page.locator(".snooze"))
         expect(page.locator("#toast")).to_have_text(SILENT)
         page.locator(".merge-button").click()
         expect(page.locator("dialog.merging [role=alert]")).to_have_text(SILENT)
         page.get_by_role("button", name="Close").click()
         self.restart()
-        page.locator(".snooze").click()
+        snooze(page.locator(".snooze"))
         expect(page.locator(".wake")).to_have_count(1)
 
     def test_without_gh_tracker_a_merge_can_be_tried_again(self) -> None:
@@ -307,7 +313,8 @@ class ListTests(UiCase, MergeCase):
                 self.mark(page)
                 self.github.listed["author:@me"].clear()  # It is closed meanwhile.
                 self.refresh()
-                page.locator(button).click()
+                press = snooze if button == ".snooze" else Locator.click
+                press(page.locator(button))
                 expect(page.locator("#toast")).to_have_class("toast is-error")
                 expect(page.locator(button)).to_be_enabled()
                 expect(page.locator("body[data-is-same]")).to_have_count(1)
@@ -428,7 +435,8 @@ class ListTests(UiCase, MergeCase):
             expect(page.locator("#q")).to_have_value("mine 1")
             expect(page.locator(".pr:visible")).to_have_count(1)
             self.mark(page)
-            page.locator(f'[data-review$="/1"] {button}').click()
+            press = snooze if button == ".snooze" else Locator.click
+            press(page.locator(f'[data-review$="/1"] {button}'))
             self.expect_reload(page)
         page.locator("#q").focus()
         page.keyboard.press("Escape")
@@ -479,7 +487,7 @@ class ListTests(UiCase, MergeCase):
             self.come_back(page)
             page.locator("#refresh").click()
 
-        asking: dict[str, Callable[[Page], None]] = {"snooze": lambda page: page.locator('[data-review$="/2"] .snooze').click(), "show": show_new_data, "merge": merge}
+        asking: dict[str, Callable[[Page], None]] = {"snooze": lambda page: snooze(page.locator('[data-review$="/2"] .snooze')), "show": show_new_data, "merge": merge}
         self.to_read()
         for name, ask in asking.items():
             with self.subTest(name):
@@ -665,7 +673,7 @@ class OpenListTests(UiCase, FetchCase):
         self.expect_none()
 
     def test_the_tab_where_you_did_something_reloads_once(self) -> None:
-        self.page.locator(".snooze").click()
+        snooze(self.page.locator(".snooze"))
         expect(self.page.locator(".wake")).to_have_count(1)
         self.expect_none()
         self.page.locator(".lane:has(.wake) > summary").click()
@@ -908,7 +916,7 @@ class IssuesViewTests(UiCase):
         waiting = page.locator('.lane[data-lane="issue-waiting"]')
         waiting.locator("> summary").click()
         expect(waiting.locator(".snooze")).to_have_count(0)
-        page.locator(".issue .snooze").click()
+        snooze(page.locator(".issue .snooze"))
         snoozed = page.locator('.lane[data-lane="issue-snoozed"]')
         expect(page.locator('.tile[data-lane="issue-snoozed"] .count')).to_have_text("1")
         expect(page.locator(".headline")).to_contain_text("Nothing needs you")
@@ -1182,7 +1190,7 @@ class LongIssueSectionTests(LongSectionCase):
         self.add_issue(6, title="Ask me", **comments(("alice", "Why?")))
         self.refresh()
         page = self.open_list("/?view=issues")
-        page.locator('.issue[data-ref="acme/app#6"] .snooze').click()
+        snooze(page.locator('.issue[data-ref="acme/app#6"] .snooze'))
         self.counts(page, "issue-snoozed", 1)
         snoozed = self.unfold(page, "issue-snoozed")
         toggle, panel = snoozed.locator(".comments-toggle"), snoozed.locator(".panel")
@@ -1269,7 +1277,7 @@ class LongPullSectionTests(LongSectionCase, MergeCase):
         self.refresh()
         page = self.open_list("/?view=mine")
         for number in (1, 2):
-            page.locator(f'[data-review$="/{number}"] .snooze').click()
+            snooze(page.locator(f'[data-review$="/{number}"] .snooze'))
             expect(page.locator('.tile[data-lane="snoozed"] .count')).to_have_text(str(number))
         snoozed = self.unfold(page, "snoozed")
         snoozed.locator(".ask-again").click()
@@ -3301,10 +3309,15 @@ class ListPageTests(UiCase, MergeCase):
         first, second, third = self.rows(page)
         page.keyboard.press("j")
         page.keyboard.press("j")
-        self.reloads(page, lambda: page.keyboard.press("s"))
+
+        def snooze_by_keys() -> None:
+            page.keyboard.press("s")
+            page.keyboard.press("Enter")
+
+        self.reloads(page, snooze_by_keys)
         self.assertEqual(self.rows(page), [first, third])
         expect(self.title(page, third)).to_be_focused()
-        self.reloads(page, lambda: page.keyboard.press("s"))  # The last one: the focus goes to the one before.
+        self.reloads(page, snooze_by_keys)  # The last one: the focus goes to the one before.
         self.assertEqual(self.rows(page), [first])
         expect(self.title(page, first)).to_be_focused()
         page.locator('.lane[data-lane="snoozed"] > summary').click()
@@ -3351,7 +3364,7 @@ class ListPageTests(UiCase, MergeCase):
         for open_it in openers:
             expect(dialog).to_be_hidden()
             open_it()
-            expect(dialog).to_contain_text("Snooze or unsnooze it")
+            expect(dialog).to_contain_text("Snooze it until something new or a time, or unsnooze it")
             page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
         expect(page.locator(".help")).to_have_attribute("aria-label", "Keyboard shortcuts")
@@ -3449,6 +3462,236 @@ class ListPageTests(UiCase, MergeCase):
         expect(page.locator("#q")).to_have_value("")
         expect(page.locator("#empty")).to_be_hidden()
         self.assertEqual(len(self.rows(page)), 3)
+
+
+class SnoozeMenuTests(UiCase, MergeCase):
+    """The menu of Snooze, on the list, and what Snoozed says of its rows. acme/app#1 to #3 are yours and ready to merge,
+    and acme/app#11 is an issue for you to do."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.errors: list[str] = []
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))
+        for number in (1, 2, 3):
+            self.mine(number)
+        self.add_issue(11, "ready-for-human")
+        self.refresh()
+
+    def visit(self, address: str = "/?view=mine", hour: int | None = 10, height: int = 900) -> Page:
+        """Without tips, which would cover what is clicked. The page opens today at that hour, by its own clock and the
+        snoozes'."""
+        context = self.browser.new_context(base_url=f"http://127.0.0.1:{self.port}", viewport={"width": 1440, "height": height}, reduced_motion="reduce")
+        self.addCleanup(context.close)
+        context.add_init_script("localStorage.setItem('ght-tips-off', '1')")
+        page = context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        if hour is not None:
+            self.now = datetime.now().astimezone().replace(hour=hour, minute=30, second=0, microsecond=0)
+            page.clock.install(time=self.now)
+            self.enterContext(mock.patch("ghtracker.snooze._now", lambda: self.now.astimezone(UTC)))
+        page.goto(address)
+        return page
+
+    def row(self, page: Page, number: int) -> Locator:
+        return page.locator(f'[data-ref="acme/app#{number}"]')
+
+    def title(self, page: Page, number: int) -> Locator:
+        return self.row(page, number).locator(".line1 > .title")
+
+    def choices(self, page: Page) -> Locator:
+        return page.get_by_role("menuitem")
+
+    def in_days(self, days: int) -> datetime:
+        """9:00 on that day from now."""
+        day = (self.now + timedelta(days=days)).date()
+        return datetime(day.year, day.month, day.day, 9).astimezone()
+
+    def unfold(self, page: Page, section: str = "snoozed") -> Locator:
+        lane = page.locator(f'.lane[data-lane="{section}"]')
+        lane.locator("> summary").click()
+        return lane
+
+    def test_it_says_what_each_choice_means(self) -> None:
+        page = self.visit()
+        for address, number in (("/?view=mine", 1), ("/?view=issues", 11), ("/", 11)):
+            with self.subTest(address):
+                page.goto(address)
+                button = self.row(page, number).get_by_role("button", name="Snooze")
+                button.click()
+                expect(page.get_by_role("dialog", name="Snooze")).to_contain_text(f"acme/app#{number}")
+                menu = page.get_by_role("menu", name="Snooze")
+                expect(menu).to_have_accessible_description("Something new for you always brings it back sooner.")
+                names = ("Until something new However long that takes", "Later today In 3 hours", "Tomorrow At 9:00", "Next week On Monday at 9:00", "Pick a day… At 9:00 on that day")
+                expect(self.choices(page)).to_have_count(len(names))
+                for choice, name in zip(self.choices(page).all(), names, strict=True):
+                    expect(choice).to_have_accessible_name(name)
+                button.click()  # Closes it.
+                expect(menu).to_be_hidden()
+
+    def test_later_today_is_offered_until_it_would_be_past_17_00(self) -> None:
+        page = self.visit(hour=13)
+        later = page.get_by_role("menuitem", name="Later today")
+        button = self.row(page, 1).locator(".snooze")
+        button.click()
+        expect(later).to_be_visible()
+        page.keyboard.press("Escape")
+        page.clock.set_fixed_time(self.now.replace(hour=14))  # The page stayed open.
+        button.click()
+        expect(self.choices(page).first).to_be_visible()
+        expect(later).to_be_hidden()
+
+    def test_the_arrows_enter_and_esc_work(self) -> None:
+        page = self.visit()
+        page.keyboard.press("j")
+        page.keyboard.press("s")
+        choices = self.choices(page)
+        expect(choices.nth(0)).to_be_focused()
+        for key, at in (("ArrowDown", 1), ("ArrowDown", 2), ("ArrowUp", 1), ("End", 4), ("ArrowDown", 0), ("ArrowUp", 4), ("Home", 0)):
+            page.keyboard.press(key)
+            expect(choices.nth(at)).to_be_focused()
+        page.locator("#q").evaluate("(input) => input.value = 'mine'")
+        page.keyboard.press("Escape")
+        expect(choices.first).to_be_hidden()
+        expect(page.locator("#q")).to_have_value("mine")  # It only closed the menu.
+        first = page.locator(".pr:visible .line1 > .title").first
+        expect(first).to_be_focused()
+        self.mark(page)
+        page.keyboard.press("s")
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+        expect(page.locator("body:not([data-is-same])")).to_have_count(1)
+        self.unfold(page)
+        expect(page.locator(".comes-back")).to_have_text("Back tomorrow at 9:00")
+
+    def test_the_focus_goes_to_the_next_row_by_key_and_by_mouse(self) -> None:
+        page = self.visit()
+        refs = page.locator(".pr .line1 > .title").evaluate_all("(titles) => titles.map((title) => title.closest('[data-ref]').dataset.ref)")
+        first, second, third = (int(ref.split("#")[1]) for ref in refs)
+        self.title(page, first).focus()
+        page.keyboard.press("s")
+        page.keyboard.press("Enter")
+        expect(page.locator('.tile[data-lane="snoozed"] .count')).to_have_text("1")
+        expect(self.title(page, second)).to_be_focused()
+        self.row(page, third).locator(".snooze").click()
+        page.get_by_role("menuitem", name="Tomorrow").click()
+        expect(page.locator('.tile[data-lane="snoozed"] .count')).to_have_text("2")
+        expect(self.title(page, second)).to_be_focused()
+
+    def test_a_day_is_picked_and_none_in_the_past(self) -> None:
+        for hour, first in ((8, 0), (10, 1)):  # Before 9:00, today still is one.
+            with self.subTest(hour=hour):
+                page = self.visit(hour=hour)
+                self.row(page, 1).locator(".snooze").click()
+                page.get_by_role("menuitem", name="Pick a day…").click()
+                day = page.get_by_label("Until 9:00 on")
+                expect(day).to_be_focused()
+                expect(day).to_have_attribute("min", self.in_days(first).date().isoformat())
+                day.fill(self.in_days(first - 1).date().isoformat())
+                self.assertFalse(day.evaluate("(input) => input.validity.valid"))
+                self.mark(page)
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(300)  # For it to be sent, if it is.
+                expect(page.locator("body[data-is-same]")).to_have_count(1)
+                expect(day).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(day).to_be_hidden()
+                self.row(page, 1).locator(".snooze").click()
+                expect(self.choices(page).first).to_be_focused()  # It starts over.
+                page.keyboard.press("Escape")
+        picked = self.in_days(40)
+        self.row(page, 1).locator(".snooze").click()
+        page.get_by_role("menuitem", name="Pick a day…").click()
+        day.fill(picked.date().isoformat())
+        page.get_by_role("dialog", name="Snooze").get_by_role("button", name="Snooze").click()
+        expect(page.locator("body:not([data-is-same])")).to_have_count(1)
+        self.unfold(page)
+        year = f", {picked.year}" if picked.year != self.now.year else ""
+        expect(page.locator(".comes-back")).to_have_text(f"Back {picked:%a, %b} {picked.day}{year} at 9:00")
+
+    def test_snoozed_says_until_when_soonest_first(self) -> None:
+        page = self.visit(hour=None)
+        self.now = datetime.now().astimezone()
+        self.assertEqual(self.press("snooze", 1)[0], 200)
+        self.assertEqual(self.press("snooze", 2, until="day", day=self.in_days(9).date().isoformat())[0], 200)
+        self.assertEqual(self.press("snooze", 3, until="tomorrow")[0], 200)
+        page.reload()
+        lane = self.unfold(page)
+        expect(lane.locator(".comes-back")).to_have_text(["Back tomorrow at 9:00", re.compile(r"^Back \w+, \w+ \d+(, \d+)? at 9:00$"), "Back when something is new"])
+        expect(lane.locator("time.back").first).to_have_attribute("title", re.compile("9:00:00"))
+        lane.locator(".wake").first.click()  # At once.
+        expect(self.row(page, 3).locator(".snooze")).to_be_visible()
+
+    def test_an_open_page_shows_it_at_its_next_check(self) -> None:
+        page = self.visit()
+        self.assertEqual(self.press("snooze", 1, until="tomorrow")[0], 200)
+        page.reload()
+        self.mark(page)
+        self.come_back(page)
+        expect(page.locator("body[data-is-same]")).to_have_count(1)
+        expect(self.row(page, 1).locator(".snooze")).to_have_count(0)
+        self.now = self.in_days(1)
+        with mock.patch.object(self.store, "_start_locked", side_effect=AssertionError("It fetched")):
+            self.come_back(page)
+            expect(page.locator("body:not([data-is-same])")).to_have_count(1)
+            expect(self.row(page, 1).locator(".snooze")).to_be_visible()
+
+    def test_the_sentence_stays_right_past_midnight(self) -> None:
+        page = self.visit(hour=23)
+        self.assertEqual(self.press("snooze", 1, until="tomorrow")[0], 200)
+        page.reload()
+        self.unfold(page)
+        expect(page.locator(".comes-back")).to_have_text("Back tomorrow at 9:00")
+        page.clock.run_for(40 * 60 * 1000)
+        expect(page.locator(".comes-back")).to_have_text("Back today at 9:00")
+
+    def test_an_answer_that_refuses_says_why(self) -> None:
+        page = self.visit(hour=13)
+        self.row(page, 1).locator(".snooze").click()
+        self.now = self.now.replace(hour=14, minute=31)  # It stayed open too long.
+        page.get_by_role("menuitem", name="Later today").click()
+        expect(page.locator("#toast")).to_have_text("It’s too late for later today: pick another time.")
+        expect(self.row(page, 1).locator(".snooze")).to_be_enabled()
+
+    def test_it_follows_its_button_and_moves_to_another(self) -> None:
+        page = self.visit(height=500)
+        menu = page.locator("#snooze-menu")
+        buttons = page.locator(".pr .snooze")
+        before = page.evaluate("scrollY")
+        buttons.nth(0).click()
+        expect(menu).to_be_visible()
+        self.assertEqual(page.evaluate("scrollY"), before)  # The page doesn't move.
+        page.evaluate("scrollBy(0, 40)")
+        expect(menu).to_be_visible()
+        buttons.nth(1).click()
+        expect(menu).to_contain_text(str(page.locator(".pr").nth(1).get_attribute("data-ref")))
+        expect(self.choices(page).first).to_be_focused()
+
+    def test_it_fits_every_width_in_light_and_dark(self) -> None:
+        page = self.visit()
+        for address, number in (("/?view=mine", 1), ("/?view=issues", 11)):
+            for width, height in ((1440, 900), (1024, 768), (768, 1024), (390, 844), (844, 390)):
+                for scheme in ("light", "dark"):
+                    with self.subTest(address, width=width, scheme=scheme):
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.emulate_media(color_scheme="dark" if scheme == "dark" else "light", reduced_motion="reduce")
+                        page.goto(address)
+                        self.row(page, number).locator(".snooze").click()
+                        menu = page.locator("#snooze-menu")
+                        expect(menu).to_have_attribute("style", re.compile("top"))  # It was put in its place.
+                        for part in (self.choices(page).first, page.get_by_label("Until 9:00 on")):
+                            expect(part).to_be_visible()
+                            box = menu.bounding_box()
+                            assert box
+                            self.assertGreaterEqual(box["x"], 8)
+                            self.assertGreaterEqual(box["y"], 8)
+                            self.assertLessEqual(box["x"] + box["width"], width - 8)
+                            self.assertLessEqual(box["y"] + box["height"], height)
+                            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                            self.assertLessEqual(menu.evaluate("(menu) => menu.scrollWidth - menu.clientWidth"), 0)
+                            self.assertEqual(page.evaluate(TOO_FAINT), [])
+                            if self.choices(page).count():
+                                page.get_by_role("menuitem", name="Pick a day…").click()
 
 
 class SavedReviewTests(UiCase, DraftCase):
@@ -6815,7 +7058,7 @@ class NeedsYouTests(UiCase, MergeCase):
             page.keyboard.press("Escape")
         self.assertEqual(launched.call_count, 1)
         for number in (1, 2):
-            self.row(page, number).locator(".snooze").click()
+            snooze(self.row(page, number).locator(".snooze"))
             expect(self.row(page, number)).to_have_count(0)
         expect(page.locator(".headline")).to_contain_text("all caught up")
 
@@ -6842,6 +7085,7 @@ class NeedsYouTests(UiCase, MergeCase):
         expect(self.row(page, 1)).to_be_visible()
         second.focus()
         page.keyboard.press("s")
+        page.keyboard.press("Enter")
         expect(self.row(page, 2)).to_have_count(0)
         for key, address in (("2", "/?view=mine"), ("3", "/?view=reviews"), ("4", "/?view=issues"), ("1", "/")):
             page.keyboard.press(key)

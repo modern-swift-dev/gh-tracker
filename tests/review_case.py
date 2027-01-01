@@ -1528,10 +1528,11 @@ class ReviewCase(RepositoryCase):
         status, answer, _ = self.fetch("POST", path, {TOKEN_HEADER: self.token}, body)
         return status, json.loads(answer)
 
-    def press(self, name: str, number: int = 1, page: str | None = None) -> tuple[int, dict[str, Any]]:
-        """What a button of the pull request's row sends, on that page or on the list as it is now."""
+    def press(self, name: str, number: int = 1, page: str | None = None, **more: str) -> tuple[int, dict[str, Any]]:
+        """What a button of the pull request's row sends, on that page or on the list as it is now. `more` is what you pick
+        in the menu of Snooze, whose first choice it is otherwise."""
         url = f"https://github.com/acme/app/pull/{number}"
-        return self.post(f"/{name}", {"url": url, "shown": shown_by(name, url, page or self.get("/?view=mine")[1] + self.get("/?view=reviews")[1])})
+        return self.post(f"/{name}", {"url": url, "shown": shown_by(name, url, page or self.get("/?view=mine")[1] + self.get("/?view=reviews")[1])} | ({"until": "something-new"} | more if name == "snooze" else {}))
 
     def diff(self, number: int, query: str = "") -> str:
         status, body = self.get(f"/review/acme/app/{number}/diff{query}")

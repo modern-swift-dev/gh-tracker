@@ -1,4 +1,4 @@
-// What the list and an issue's page share: the message at the bottom, and the Run menu, which starts agents.
+// What the list and an issue's page share: the message at the bottom, where a menu goes, and the Run menu, which starts agents.
 const runs = (() => {
   const toast = document.getElementById("toast");
   let toastTimer;
@@ -12,6 +12,15 @@ const runs = (() => {
     toast.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hideToast, isError ? 12000 : 6000);
+  };
+
+  // Puts a menu under the button that opened it, or above it when there is no room.
+  const placeBy = (menu, button) => {
+    const rect = button.getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = menu;
+    const below = rect.bottom + 6;
+    menu.style.top = `${Math.max(8, below + height > innerHeight ? rect.top - 6 - height : below)}px`;
+    menu.style.left = `${Math.max(8, Math.min(rect.right - width, innerWidth - width - 8))}px`;
   };
 
   // One shared "Run" menu, placed under whichever button opened it. Each of `buttons` is in an element that names what an
@@ -37,11 +46,7 @@ const runs = (() => {
       menu.dataset.for = opener.dataset.for;
       for (const item of menu.querySelectorAll("[data-action]")) item.hidden = item.dataset.for !== menu.dataset.for;
       document.getElementById("run-menu-pr").textContent = opener.closest(target).dataset.ref;
-      const rect = opener.getBoundingClientRect();
-      const { offsetWidth: width, offsetHeight: height } = menu;
-      const below = rect.bottom + 6;
-      menu.style.top = `${Math.max(8, below + height > innerHeight ? rect.top - 6 - height : below)}px`;
-      menu.style.left = `${Math.max(8, Math.min(rect.right - width, innerWidth - width - 8))}px`;
+      placeBy(menu, opener);
       menu.querySelector("button:not([hidden])").focus();
     };
     const add = (added) => {
@@ -105,5 +110,5 @@ const runs = (() => {
     return add;
   };
 
-  return { notify, setUp };
+  return { notify, placeBy, setUp };
 })();

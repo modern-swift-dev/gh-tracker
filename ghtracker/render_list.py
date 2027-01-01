@@ -14,6 +14,8 @@ from .config import Action, Target
 from .drafts import DraftKind, ItemDrafts
 from .model import Label, Person
 from .runs import Run
+from .snooze import LAST_LATER_TODAY, Until
+from .stats import WORKDAY_START
 from .tips import Tip
 from .triage import Badge, FollowWindow, Merge, PendingComment, Tone, View, issue_path, review_path
 from .unreadable import Unreadable
@@ -157,10 +159,12 @@ def render_list(listing: Listing, viewer: str, generated_at: datetime | None, co
 </div>
 {_keys_dialog()}
 {run_menu(_targets(controls.view), controls.actions, controls.agents, controls.default_agent)}
+{_snooze_menu()}
 {_tips()}
 <div class="toast" id="toast" role="status" hidden></div>
 <script>{(ASSETS / "requests.js").read_text()}</script>
 <script>{(ASSETS / "run.js").read_text()}</script>
+<script>{(ASSETS / "snoozing.js").read_text()}</script>
 <script>{(ASSETS / "check-logs.js").read_text()}</script>
 <script>{(ASSETS / "merge.js").read_text()}</script>
 <script>{(ASSETS / "ticking.js").read_text()}</script>
@@ -292,6 +296,32 @@ def run_menu(targets: tuple[Target, ...], actions: tuple[Action, ...], agents: t
 </div>"""
 
 
+def _snooze_menu() -> str:
+    """The menu that every Snooze button opens (see snoozing.js), and the day to pick, which takes its place. What each
+    choice means is decided in snooze.py, once it is sent."""
+    last = {Until.LATER_TODAY: f' data-last="{LAST_LATER_TODAY:%H:%M}"'}  # The time of day it isn't offered after.
+    first = {Until.SOMETHING_NEW: " autofocus"}
+    items = "".join(
+        f'<button type="button" role="menuitem" data-until="{until.value}"{last.get(until, "")}{first.get(until, "")}>{escape(until.title)} <small>{escape(until.meaning)}</small></button>'
+        for until in Until
+    )
+    return f"""<div class="menu" id="snooze-menu" popover role="dialog" aria-label="Snooze">
+  <p class="menu-pr"></p>
+  <div role="menu" aria-label="Snooze" aria-describedby="snooze-note">{items}</div>
+  <form data-start="{WORKDAY_START:%H:%M}" aria-describedby="snooze-note" hidden>
+    <label>Until {WORKDAY_START.hour}:{WORKDAY_START:%M} on <input type="date" required></label>
+    <button>Snooze</button>
+  </form>
+  <p class="menu-note" id="snooze-note">Something new for you always brings it back sooner.</p>
+</div>"""
+
+
+def snoozed_until(until: datetime | None) -> str:
+    """When a snoozed one comes back, for its row. snoozing.js writes the day and the time."""
+    when = "when something is new" if until is None else f'<time class="back" datetime="{until.isoformat()}">{until.astimezone():%Y-%m-%d %H:%M}</time>'
+    return f'<span class="comes-back">Back {when}</span>'
+
+
 def pick_menu(id: str, name: str, noun: str, *, applies: bool) -> str:
     """The picker that pickers.js fills, opened by the buttons that name its `id`. With `applies`, your ticks are sent with
     a button; otherwise each counts at once."""
@@ -349,7 +379,7 @@ def _tips() -> str:
 _KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("j", "k"), "Next or previous row"),
     (("Enter",), "Open it"),
-    (("s",), "Snooze or unsnooze it"),
+    (("s",), "Snooze it until something new or a time, or unsnooze it"),
     (("m",), "Merge…, when the row has it"),
     (tuple(str(key) for key, _ in enumerate(View, 1)), ", ".join(view.title for view in View)),
     (("/",), "Filter"),

@@ -731,11 +731,11 @@ class SnoozeCase(IssueCase):
         (title,) = [re.findall("<h2>(.*?)</h2>", lane)[0] for lane in lanes if f'data-url="https://github.com/{repo}/issues/{number}"' in lane]
         return str(title)
 
-    def press_on_issue(self, name: str, number: int = 1, page: str | None = None, repo: str = "acme/app") -> tuple[int, dict[str, Any]]:
-        """What a button of the issue's row sends, on that page or on the list as it is now."""
+    def press_on_issue(self, name: str, number: int = 1, page: str | None = None, repo: str = "acme/app", **more: str) -> tuple[int, dict[str, Any]]:
+        """As ReviewCase.press, of an issue."""
         url = f"https://github.com/{repo}/issues/{number}"
         shown = shown_by(name, url, page or self.issues_page()) if name == "snooze" else None
-        return self.post(f"/{name}", {"url": url} | ({"shown": shown} if shown else {}))
+        return self.post(f"/{name}", {"url": url} | ({"shown": shown, "until": "something-new"} | more if shown else {}))
 
     def snooze(self, number: int = 1) -> None:
         self.assertEqual(self.press_on_issue("snooze", number), (200, {}))
@@ -900,7 +900,7 @@ class SnoozeIssueTests(SnoozeCase):
                 self.assertEqual(self.post(path, {"url": "https://github.com/acme/app/pull/404"}), (404, {"error": "Unknown pull request: reload the page."}))
         for shown in (None, "nonsense", "{}", '{"sections": ["ready"], "names": [], "last": {}, "blocked": false}', '{"sections": [], "names": [], "last": {}, "blocked": "no"}'):
             with self.subTest(shown=shown):
-                self.assertEqual(self.post("/snooze", {"url": url} | ({"shown": shown} if shown else {})), (400, {"error": "Stale page: reload it and try again."}))
+                self.assertEqual(self.post("/snooze", {"url": url, "until": "something-new"} | ({"shown": shown} if shown else {})), (400, {"error": "Stale page: reload it and try again."}))
         self.assertEqual(self.section_of(1), "To triage")
 
     def test_a_snoozed_parent_has_a_row_only_when_it_would_have_one(self) -> None:
@@ -2855,7 +2855,7 @@ class LongSectionTests(LongSectionCase):
         self.assertEqual(list(self.rows(address)), ["rows"])
         page = self.get("/?view=issues")[1]
         url = "https://github.com/acme/app/issues/2"
-        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, page)}), (200, {}))
+        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, page), "until": "something-new"}), (200, {}))
         self.assertEqual(self.rows(address), {"isStale": True})
         address = self.address("Waiting on others")
         self.add_issue(3, "needs-info")

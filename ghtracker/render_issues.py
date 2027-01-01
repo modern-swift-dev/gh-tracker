@@ -27,6 +27,7 @@ from .render_list import (
     render_list,
     run_badges,
     run_button,
+    snoozed_until,
     time_tag,
     unsent_link,
 )
@@ -153,7 +154,7 @@ def issue_row(item: TriagedIssue, show_repo: bool, controls: Controls, extras: s
     status = (issue.shown_status.name,) if issue.shown_status else ()
     search_text = " ".join([issue.title, name, f"@{issue.author_login}", *(label.name for label in issue.labels), *status])
     toggle, panel = _waiting(item, escape(f"issue-{issue.repo}-{issue.number}"))
-    line3 = toggle + _unsent(controls.drafts.get(issue.url)) + label_tags(issue.labels) + run_badges(issue.url, controls.runs) + extras + "".join(map(badge_tag, item.badges))
+    line3 = toggle + _unsent(controls.drafts.get(issue.url)) + label_tags(issue.labels) + run_badges(issue.url, controls.runs) + (snoozed_until(item.snoozed_until) if item.section is IssueSection.SNOOZED else "") + extras + "".join(map(badge_tag, item.badges))
     return f"""
         <li class="issue" data-search="{escape(search_text.lower())}" data-url="{escape(issue.url)}" data-ref="{escape(name)}">{_tick("tick", issue.title, item.section)}
           {_ICON_ISSUE}
@@ -183,5 +184,5 @@ def _snooze(item: TriagedIssue) -> str:
         return '<button class="action wake" type="button" title="Put it back in its section">Unsnooze</button>'
     if not item.section.needs_you:
         return ""
-    tip = "Set it aside until there is something new for you: a comment, another section, or its last blocker closing"
-    return f'<button class="action snooze" type="button" data-shown="{escape(json.dumps(SnoozedIssue.of(item).saved()))}" title="{tip}">Snooze</button>'
+    tip = "Set it aside until there is something new for you (a comment, another section, or its last blocker closing), or until a time you pick"
+    return f'<button class="action snooze" type="button" popovertarget="snooze-menu" aria-haspopup="dialog" data-shown="{escape(json.dumps(SnoozedIssue.of(item).saved()))}" title="{tip}">Snooze</button>'

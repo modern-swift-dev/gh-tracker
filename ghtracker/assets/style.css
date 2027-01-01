@@ -496,7 +496,7 @@ a.stat:hover { text-decoration: underline; text-underline-offset: 2px; }
 .checks-toggle { color: var(--danger); }
 .toggle.ask-again, .toggle.rerun { color: var(--info); }
 .rerun:disabled { color: var(--faint); background: none; cursor: default; }
-.rerun-off { color: var(--muted); }
+.rerun-off, .comes-back { color: var(--muted); }
 
 .label {
   display: inline-flex; align-items: center; gap: 5px;
@@ -606,6 +606,11 @@ a.badge:hover { border-color: var(--tone); }
 .menu-new { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 .menu-agent + .menu-new { margin-top: 0; padding-top: 0; border-top: 0; } /* No actions yet. */
 .menu-new button { color: var(--muted); }
+.menu-note { margin: 6px 8px 4px; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+#snooze-menu { width: min(260px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; }
+#snooze-menu label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; }
+#snooze-menu input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--field); border-radius: 6px; padding: 2px 4px; }
+#snooze-menu form button { font-weight: 600; color: var(--focus); }
 .menu button:hover, .menu button:focus-visible { background: color-mix(in srgb, var(--focus) 12%, transparent); }
 
 .toast {

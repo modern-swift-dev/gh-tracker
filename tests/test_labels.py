@@ -284,7 +284,7 @@ class QuietLabelTests(LabelCase, IssueNotificationCase):
     def snooze(self, number: int) -> None:
         """As the button of its row does."""
         url = f"https://github.com/acme/app/issues/{number}"
-        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, self.get("/?view=issues")[1])}), (200, {}))
+        self.assertEqual(self.post("/snooze", {"url": url, "shown": shown_by("snooze", url, self.get("/?view=issues")[1]), "until": "something-new"}), (200, {}))
         self.assertEqual(self.where(number), "Snoozed")
 
     def test_saying_of_a_label_notifies_nothing(self) -> None:
