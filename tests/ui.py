@@ -2833,7 +2833,7 @@ class SettingsTests(UiCase):
     def test_following_another_after_a_restart(self) -> None:
         page = self.open("/settings")
         self.restart()
-        field = page.get_by_role("textbox", name="Follow another")
+        field = page.get_by_role("textbox", name="Follow another repository")
         field.fill("pub/nowhere")
         field.press("Enter")
         expect(page.get_by_role("alert")).to_contain_text("pub/nowhere can’t be read")
@@ -2849,7 +2849,7 @@ class SettingsTests(UiCase):
         self.github.down = NO_CONNECTION
         page = self.open("/settings")
         expect(page.get_by_role("alert")).to_contain_text("GitHub can’t be reached")
-        field = page.get_by_role("textbox", name="Follow another")
+        field = page.get_by_role("textbox", name="Follow another repository")
         field.fill("pub/tool")
         field.press("Enter")
         expect(page.locator(".refusal")).to_contain_text("GitHub can’t be reached")
@@ -3448,6 +3448,29 @@ class ReviewTests(ReviewUiCase):
         self.assertEqual(self.texts(), {})
         page.goto("about:blank")
         self.assert_soon_saved({"comment": "Nice"})
+
+    def test_the_times_of_threads_are_told_however_late_they_show(self) -> None:
+        self.push({"app.py": NEW, "package-lock.json": "{}\n"})
+        self.github.discuss(7, 200, "bob", "Locked?", path="package-lock.json", line=1)
+        page = self.open("about:blank")
+        page.clock.set_fixed_time(datetime(2026, 12, 29, tzinfo=UTC))  # Nine days after they were written.
+        held: list[Route] = []
+        page.route("**/review/acme/app/7/diff?*", held.append)
+        page.goto("/review/acme/app/7")
+        expect(page.locator("#details")).to_contain_text("2 threads")  # The code comes after them.
+        page.route("**/review/acme/app/7/diff?*", lambda route: route.continue_())  # Takes the place of the other.
+        for route in held:
+            route.continue_()
+
+        def assert_told(thread: Locator) -> None:
+            expect(thread.locator("time")).to_have_text(["last week", "last week"])
+            self.assertTrue(thread.locator("time").evaluate_all("(times) => times.every((time) => time.title === new Date(time.dateTime).toLocaleString())"))
+
+        assert_told(page.locator('.thread[data-file="app.py"]'))
+        lock = page.locator('.file[data-file="package-lock.json"]')
+        expect(lock.locator(".thread")).to_have_count(0)  # Its lines aren't read while it is folded.
+        lock.locator(".unfold").click()
+        assert_told(lock.locator(".thread"))
 
     def test_without_gh_tracker_a_button_can_be_used_again(self) -> None:
         page = self.review()
@@ -4294,6 +4317,130 @@ class ReadingTests(DiffUiCase):
         page.wait_for_timeout(200)
         self.assertAlmostEqual(self.line(page, "f4.txt", 100).evaluate("row => row.getBoundingClientRect().top"), 60, delta=3)
         self.assertEqual(self.current(page), "f4.txt")
+
+
+WIDTHS = (1200, 1024, 901, 900, 768, 390)
+TITLE = "Retry a sync that lost its connection halfway, without uploading again what had already arrived"
+DEEP = "Sources/Networking/Synchronisation/ConflictResolutionCoordinatorTests.swift"
+
+# Wide enough to read: never a column of letters.
+IS_WIDE = """(el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  return el.getBoundingClientRect().width >= 150 || range.getClientRects().length === 1;
+}"""
+
+
+def assert_fits(case: UiCase, page: Page, texts: str) -> None:
+    """The page doesn't scroll sideways, and each of those texts has room."""
+    case.assertEqual(page.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
+    for text in page.locator(texts).all():
+        case.assertTrue(text.evaluate(IS_WIDE), text.inner_text())
+
+
+class NarrowPageTests(UiCase):
+    def test_the_other_pages_with_that_header_fit_narrow_windows(self) -> None:
+        self.add_issue(11, title=TITLE)
+        self.add_issue_page(11, title=TITLE)
+        self.refresh()
+        for address in ("/issue/acme/app/11", "/new-issue", "/settings"):
+            page = self.open(address)
+            for width in WIDTHS:
+                with self.subTest(address, width=width):
+                    page.set_viewport_size({"width": width, "height": 700})
+                    assert_fits(self, page, "#header h1")
+
+
+class ReviewLayoutTests(DiffUiCase):
+    def long_review(self) -> Page:
+        """With a long title, long names, and a button for an unsent comment."""
+        self.github.nodes[7]["title"] = TITLE
+        self.refresh()
+        self.read({}, LONG | {DEEP: "x\n"})
+        self.write("x", start=None, path="f1.txt")
+        page = self.review_again()
+        expect(page.locator("#show-drafts")).to_be_visible()
+        return page
+
+    def test_it_fits_narrow_windows(self) -> None:
+        page = self.long_review()
+        for width in WIDTHS:
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 700})
+                assert_fits(self, page, "#header h1 span:last-child, .file .name")
+                if width == 1024:
+                    self.assertGreaterEqual(page.locator(".diffs").evaluate("diffs => diffs.offsetWidth"), 500)
+
+    def test_review_stays_at_hand_once_the_header_is_out_of_sight(self) -> None:
+        page = self.long_review()
+        page.evaluate("document.documentElement.style.overflowAnchor = 'none'")  # As in Safari, which doesn't keep your place by itself.
+        finish, header, body = page.get_by_role("button", name="Review…"), page.locator("#header"), page.locator("body")
+        line = page.locator('.file[data-file="f1.txt"] .line:has(i:last-of-type[data-n="30"])')
+        past = re.compile("past-header")
+
+        def box(locator: Locator) -> tuple[float, float, float, float]:
+            """Its left, top, right and bottom, from the window's."""
+            left, top, right, bottom = locator.evaluate("el => { const { left, top, right, bottom } = el.getBoundingClientRect(); return [left, top, right, bottom]; }")
+            return left, top, right, bottom
+
+        for width in (1200, 920, 500, 390):  # At 920 and 500, the header has a row less without the button.
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 700})
+                page.evaluate("scrollTo(0, 0)")
+                expect(body).not_to_have_class(past)
+                at_top, height = box(finish), box(header)[3]
+                finish.focus()
+                page.evaluate("(to) => scrollTo(0, to)", height - 2)  # The header's last pixels still show.
+                expect(body).not_to_have_class(past)
+                before = box(line)[1]
+                page.evaluate("scrollBy(0, 4)")
+                expect(body).to_have_class(past)
+                self.assertAlmostEqual(box(line)[1], before - 4, delta=0.5)
+                self.assertEqual(box(finish)[2:], (width - 20, 700 - 12))
+                expect(finish).to_be_focused()
+                expect(finish).to_have_attribute("title", "Finish the review (a)")
+                # Messages go above it.
+                page.keyboard.press("c")
+                page.locator('.file[data-file="f1.txt"] .line i:nth-child(2)[data-n="3"]').dispatch_event("click")
+                expect(page.locator("#writer")).to_be_visible()
+                for said in ("#said", "#writer"):
+                    self.assertLessEqual(box(page.locator(said))[3], box(finish)[1])
+                page.keyboard.press("a")
+                expect(page.locator("#finishing")).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(page.locator("#finishing")).to_be_hidden()
+                page.keyboard.press("Escape")  # No current line anymore.
+                page.evaluate("scrollTo(0, 0)")
+                expect(body).not_to_have_class(past)
+                self.assertEqual(box(finish), at_top)
+
+    def test_the_controls_of_a_file_are_easy_to_hit(self) -> None:
+        self.push({"app.py": NEW, "package-lock.json": "{}\n"})
+        page = self.review()
+        file = page.locator('.file[data-file="app.py"]')
+        fold = file.get_by_role("button", name="Fold or unfold")
+        expect(fold.locator("svg.chev")).to_be_visible()
+        expect(fold).to_have_attribute("aria-expanded", "true")
+        expect(page.locator('.file[data-file="package-lock.json"] .fold')).to_have_attribute("aria-expanded", "false")
+        width, height = fold.evaluate("el => [el.offsetWidth, el.offsetHeight]")
+        self.assertGreaterEqual(min(width, height), 24)
+        middles = []
+        for selector in (".whitespace", ".touched-by", ".comment-on", ".viewed", ".viewed input"):
+            top, height = file.locator(f"header {selector}").evaluate("el => [el.getBoundingClientRect().top, el.getBoundingClientRect().height]")
+            middles.append(top + height / 2)
+            if selector != ".viewed input":
+                self.assertGreaterEqual(height, 24, selector)
+        self.assertLessEqual(max(middles) - min(middles), 1, middles)
+        fold.click()
+        expect(file).to_have_class(re.compile("folded"))
+        expect(fold).to_have_attribute("aria-expanded", "false")
+        page.keyboard.press("e")
+        expect(fold).to_have_attribute("aria-expanded", "true")
+
+    def test_the_list_of_keys_has_a_title(self) -> None:
+        page = self.review()
+        page.keyboard.press("?")
+        expect(page.get_by_role("dialog", name="Keyboard shortcuts").get_by_role("heading")).to_have_text("Keyboard shortcuts")
 
 
 def png(red: int) -> bytes:

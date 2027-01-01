@@ -47,11 +47,11 @@ def render_settings_page(token: str, choices: Choices, offered: Offered | None, 
   <div class="heading"><h1>Settings</h1></div></header>
 <main class="settings">{errors}
 <h2>Followed repositories</h2>
-<p class="none">Every open issue of a followed repository is on the page. Until you say otherwise of one, you follow it when you administer it.</p>
-<p class="none">Under <strong>Labels</strong>, say what those of a followed one mean: that decides the section of its issues.</p>
+<p class="none">Issues and unreviewed pull requests of the repositories you follow are on your lists. You follow those you administer from the start: untick any you don’t want.</p>
+<p class="none">Unfold a repository’s <strong>Labels</strong> to say what each one means. That decides which section its issues go in.</p>
 <form id="add-repository" autocomplete="off">
-<label for="repository">Follow another</label>
-<input id="repository" type="text" placeholder="owner/name, or its address on GitHub" spellcheck="false">
+<label for="repository">Follow another repository</label>
+<input id="repository" type="text" placeholder="owner/name, or a link to it on GitHub" spellcheck="false">
 <button type="submit" class="button">Follow</button>
 </form>
 <p class="refusal" role="alert" hidden></p>{repositories}
@@ -88,7 +88,7 @@ def _saved_repositories(choices: Choices, read: list[SavedLabels]) -> str:
         _Row(saved.labels.repo_id, saved.repo, True, f"<span>{saved.labels.permission.value.title()}</span>")
         for saved in read if choices.follows(saved.labels.repo_id, saved.labels.permission)
     ]
-    return f'\n<p class="none">Only those you follow whose labels were read are listed.</p>{_list(rows)}' if rows else ""
+    return f'\n<p class="none">GitHub’s list can’t be read, so only the repositories you follow whose labels were read before are listed.</p>{_list(rows)}' if rows else ""
 
 
 def _list(rows: list[_Row]) -> str:

@@ -123,7 +123,7 @@ def render_header(repo: str, number: int, item: TriagedPR | None, state: PullReq
     <h1>{icon}<span>{escape(pr.title)}</span></h1>
     <p class="line2"><span class="state state-{state.value.lower()}">{escape(label)}</span><span class="ref">{escape(repo)}#{number}</span>{size_chip(pr)}<span class="author">@{escape(pr.author_login)}</span><span><code>{escape(pr.head_ref)}</code> → <code>{escape(pr.base_ref)}</code></span><span>updated {time_tag(pr.updated_at)}</span></p>
   </div>
-  {github}{merge_button(merge, "button") + move_button(item, "button") if state is PullRequestState.OPEN else ""}<button class="button" type="button" id="show-drafts" title="Read over your unsent comments (d)" hidden></button><button class="button" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
+  {github}{merge_button(merge, "button") + move_button(item, "button") if state is PullRequestState.OPEN else ""}<button class="button" type="button" id="show-drafts" title="Read over your unsent comments (d)" hidden></button><button class="button primary" type="button" id="finish"{' data-own' if item.role is Role.AUTHOR else ""} title="Finish the review (a)">Review…</button><button class="button" type="button" id="show-keys" title="Keyboard shortcuts">?</button>"""
 
 
 def render_details(detailed: DetailedPR) -> str:
@@ -189,7 +189,7 @@ def _thread(thread: Thread) -> str:
         '<button type="button" class="button cancel">Cancel</button><button type="submit" class="button primary">Reply on GitHub</button></p></form>'
     )
     return f"""<details class="thread" data-thread="{escape(thread.id)}" data-first="{first.id}" data-file="{file_key(thread.path)}"{place}{"" if thread.is_resolved else " open"}>
-<summary><strong>@{escape(login(first.author))}</strong><span>{was}</span>{tags}<span class="by">{plural(thread.comment_count, "comment")}, last {time_tag(last.created_at)}</span></summary>
+<summary><strong>@{escape(login(first.author))}</strong><span>{was}</span>{tags}<span class="by">{plural(thread.comment_count, "comment")}, latest {time_tag(last.created_at)}</span></summary>
 {f'<div class="became">{code}</div>' if code else ""}<ol>{"".join(_thread_comment(comment) for comment in thread.comments)}</ol>{more}
 <p class="actions">{reply}{resolve}<a href="{escape(first.url)}" target="_blank" rel="noopener">On GitHub ↗</a></p><div class="refusal" role="alert" hidden></div>{form if thread.can_reply else ""}</details>"""
 
@@ -353,6 +353,9 @@ _KIND_TEXT: dict[ChangeKind, str] = {
 }
 
 
+_FOLD_CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>'  # Turned right when folded, as on the list.
+
+
 def _file(reviewed: ReviewedFile, body: str | None, whitespace: WhitespaceView) -> str:
     file = reviewed.change
     kind = _KIND_TEXT[file.kind]
@@ -361,7 +364,7 @@ def _file(reviewed: ReviewedFile, body: str | None, whitespace: WhitespaceView) 
     waiting = f' data-waiting="{file.lines}"' if body is None else ""
     noise = f"{reviewed.noise.value}: {_changed_lines(file)}" if reviewed.noise else _changed_lines(file).capitalize()
     return f"""<article class="file{" folded" if reviewed.noise else ""}" data-file="{file_key(file.path)}" data-lines="{file.lines}"{_image_sides(file)}>
-<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3>{tag}{_mode(file)}{_line_counts(file)}{_whitespace(file, whitespace)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="link comment-on" title="Comment on the whole file (C)">Comment</button><label class="viewed" title="Mark it as viewed on GitHub, and fold it (v)"><input type="checkbox"> Viewed</label><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold"></button></header>
+<header><h3>{renamed}<span class="name">{escape(shown_path(file.path))}</span></h3><div class="controls">{tag}{_mode(file)}{_line_counts(file)}{_whitespace(file, whitespace)}<button type="button" class="link touched-by" title="List the commits that touched it">Commits</button><button type="button" class="link comment-on" title="Comment on the whole file (C)">Comment</button><label class="viewed" title="Mark it as viewed on GitHub, and fold it (v)"><input type="checkbox"> Viewed</label></div><button type="button" class="fold" title="Fold or unfold (e)" aria-label="Fold or unfold" aria-expanded="{str(not reviewed.noise).lower()}">{_FOLD_CHEVRON}</button></header>
 <p class="fold-note">{escape(noise)}. <button type="button" class="link unfold">Show it</button></p>
 <div class="body"{waiting}>{body or ""}</div></article>"""
 

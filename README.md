@@ -239,7 +239,7 @@ Click a title to [read the issue](#reading-an-issue). Its row, or its title over
 A **followed repository** is one whose every open issue is on the page, as are the open pull requests [nobody is reviewing](#nobody-is-reviewing) there. Until you say otherwise of one, you follow it when you administer it. **Settings**, at the top of the list, opens the page where you choose:
 
 - **It lists** the repositories you may access through your account, those you contributed to lately and those you follow already, each with your permission there and how many issues are open. Archived ones, and those whose issues are turned off, are left out. The filter finds one by name.
-- **Tick one** to follow it, untick it to stop. **Follow another** adds any other, by `owner/name` or its address on GitHub. One that can't be read says why, and isn't added.
+- **Tick one** to follow it, untick it to stop. **Follow another repository** adds any other, by `owner/name` or a link to it on GitHub. One that can't be read says why, and isn't added.
 - **Only what you said is kept,** so a repository you create later is followed, and renaming one changes nothing.
 - **Following one fetches its issues** and the pull requests nobody is reviewing. Stopping drops them from the list at once, but for the issues that involve you, which then follow the rules of those elsewhere. Neither [notifies](#notifications) you of what was already there.
 - **It is gh-tracker's own choice:** it changes nothing on GitHub, and isn't watching the repository there.
@@ -464,7 +464,7 @@ A file that failed to load says why, and is asked for again when you go back to 
 - what `.gitattributes` marks as `linguist-generated`. It has the last word: `-linguist-generated` keeps any of the above unfolded. It is read from the base branch, so a pull request can't fold its own files
 - files only renamed or moved
 
-Changed images are never folded. `e` unfolds a file, or folds any other.
+Changed images are never folded. `e`, or the arrow in the corner of a file's header, unfolds it, or folds any other.
 
 **Changed words are highlighted** within a line. `s` switches between unified and side by side; this browser remembers it. The buttons in a row of left out lines show 20 more on either side, or all of them, up to the whole file; `m` shows more around the current change.
 
@@ -627,7 +627,7 @@ For this, have your prompt ask for JSON in the file `{{findings}}`, in this form
 
 ### Sending your review
 
-`a`, or **Review…** at the top, opens a form to approve, request changes or only comment, with a summary in Markdown. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen, with all your comments: the author gets one notification. An approval can go without a summary, and so can the others when you wrote comments. On your own pull requests, you can only comment.
+`a`, or **Review…**, opens a form to approve, request changes or only comment, with a summary in Markdown. **Review…** is at the top of the page, and moves to the bottom right of the window once you scroll past it. Its button, or `⌘Enter` in it, sends the review to GitHub, for the commits on screen, with all your comments: the author gets one notification. An approval can go without a summary, and so can the others when you wrote comments. On your own pull requests, you can only comment.
 
 - **When the pull request got new commits** since the ones on screen, nothing is sent: the form says so, and offers to show them or to send your review anyway.
 - **When you have a review pending on GitHub,** it takes no other: the form says so and links to it.
